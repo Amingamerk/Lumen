@@ -53,6 +53,18 @@ impl PlayerHandle {
         }
     }
 
+    /// A player whose Queue finds its songs in `tracks`.
+    #[cfg(test)]
+    pub(super) fn with_tracks(
+        catalog: Arc<Catalog>,
+        engine: Box<dyn Engine>,
+        tracks: Box<dyn TrackLookup>,
+    ) -> Self {
+        let handle = Self::new(catalog, engine);
+        lock(&handle.player).set_tracks(tracks);
+        handle
+    }
+
     /// Where the plays of this run are written.
     fn log_to(&self, log: Box<dyn PlayLog>) {
         lock(&self.player).set_log(log);
@@ -147,6 +159,31 @@ impl PlayerHandle {
         sink.player_changed(&state)?;
         let player = Arc::clone(&self.player);
         Ok(Some((video, Pending { player, key })))
+    }
+}
+
+/// The transport commands, as the UI and the media keys give them.
+impl PlayerHandle {
+    pub fn state(&self) -> PlayerState {
+        lock(&self.player).state()
+    }
+
+    /// Plays or pauses. A stream that failed is asked for again instead, and
+    /// returned for the caller to resolve.
+    pub fn toggle(&self, sink: &impl EventSink) -> Result<Option<(String, Pending)>, IpcError> {
+        let retried = self.retry_stream(sink)?;
+        if retried.is_none() {
+            command(self, sink, |p| Ok(p.toggle_play()))?;
+        }
+        Ok(retried)
+    }
+
+    pub fn next(&self, sink: &impl EventSink) -> Result<(), IpcError> {
+        command(self, sink, |p| Ok(p.next_track()))
+    }
+
+    pub fn previous(&self, sink: &impl EventSink) -> Result<(), IpcError> {
+        command(self, sink, |p| Ok(p.previous_track()))
     }
 }
 
@@ -341,7 +378,7 @@ fn command(
 
 #[tauri::command]
 pub fn get_player_state(player: State<'_, PlayerHandle>) -> PlayerState {
-    lock(&player.player).state()
+    player.state()
 }
 
 #[tauri::command]
@@ -376,13 +413,10 @@ pub fn toggle_play<R: Runtime>(
     app: AppHandle<R>,
     player: State<'_, PlayerHandle>,
 ) -> Result<(), IpcError> {
-    match player.retry_stream(&app)? {
-        Some((video, pending)) => {
-            resolve_in_background(&app, pending, video);
-            Ok(())
-        }
-        None => command(&player, &app, |p| Ok(p.toggle_play())),
+    if let Some((video, pending)) = player.toggle(&app)? {
+        resolve_in_background(&app, pending, video);
     }
+    Ok(())
 }
 
 #[tauri::command]
@@ -390,7 +424,7 @@ pub fn next_track<R: Runtime>(
     app: AppHandle<R>,
     player: State<'_, PlayerHandle>,
 ) -> Result<(), IpcError> {
-    command(&player, &app, |p| Ok(p.next_track()))
+    player.next(&app)
 }
 
 #[tauri::command]
@@ -398,7 +432,7 @@ pub fn previous_track<R: Runtime>(
     app: AppHandle<R>,
     player: State<'_, PlayerHandle>,
 ) -> Result<(), IpcError> {
-    command(&player, &app, |p| Ok(p.previous_track()))
+    player.previous(&app)
 }
 
 #[tauri::command]

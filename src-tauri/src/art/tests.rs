@@ -317,3 +317,15 @@ async fn a_picture_that_failed_is_left_alone_for_a_while() {
     assert_eq!(third, Err(ArtError::Fetch(FetchError::Status(404))));
     assert_eq!(host.asked().len(), 2);
 }
+
+#[tokio::test]
+async fn the_kept_large_picture_can_be_had_as_a_file() {
+    let host = FakeHost::default().serving(COVER, Ok(picture(1, 640, 480)));
+    let (dir, cache) = open(&host);
+
+    let file = cache.file(COVER, Size::Large).await.unwrap();
+
+    assert!(file.starts_with(dir.path()));
+    assert_eq!(dimensions(&std::fs::read(file).unwrap()), (300, 300));
+    assert_eq!(host.asked().len(), 1);
+}

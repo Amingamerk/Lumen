@@ -5,6 +5,7 @@ mod audio;
 mod catalog;
 mod ipc;
 mod library;
+mod media;
 mod queue;
 mod recs;
 mod resolver;
@@ -53,7 +54,10 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::youtube::start(app.handle())?;
             ipc::library::start(app.handle(), list)?;
             ipc::playback::start(app.handle())?;
-            Ok(ipc::player::start(app.handle(), play_file)?)
+            ipc::player::start(app.handle(), play_file)?;
+            // Last: it follows the player, and needs the window.
+            ipc::media::start(app.handle());
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             ipc::get_app_state,
@@ -109,6 +113,7 @@ pub fn run() -> Result<(), tauri::Error> {
         .build(tauri::generate_context!())?
         .run(|app, event| {
             if matches!(event, RunEvent::Exit) {
+                ipc::media::stop(app);
                 ipc::playback::stop(app);
                 ipc::player::stop(app);
                 ipc::library::stop(app);
