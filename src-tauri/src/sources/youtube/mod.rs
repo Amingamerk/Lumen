@@ -20,7 +20,7 @@ pub use gate::PauseReason;
 // The gate and the network seam serve Spotify too, which has its own state file.
 pub use gate::{Gate, GateClock, GateError, GateView, Kind, SystemClock, Verdict};
 pub use http::HttpTransport;
-pub use search::{Parsed, key as search_key};
+pub use search::{Parsed, SongHit, key as search_key};
 #[cfg(test)]
 pub use service::Check;
 pub use service::{ServiceError, ServiceStatus, YouTube};
@@ -34,6 +34,7 @@ pub const CREDENTIAL_SERVICE: &str = "lumen-youtube-music";
 #[cfg(test)]
 pub(crate) mod testing {
     pub(crate) use super::gate::{FakeClock, TempDir};
+    pub(crate) use super::search::song_reply;
     pub use super::session::fake::{cookie, music_page, signed_in_cookies};
     pub(crate) use super::transport::fake::FakeTransport;
 }

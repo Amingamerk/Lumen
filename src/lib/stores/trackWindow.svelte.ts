@@ -1,4 +1,4 @@
-import { SvelteMap } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { TrackRow, TrackSlice } from '../ipc';
 import { pagesCovering } from '../virtual';
 
@@ -21,6 +21,8 @@ export class TrackWindow {
   #used: number[] = [];
   #pending: number[] = [];
   #wanted: number[] = [];
+  /** Pages that changed while they were on their way. */
+  readonly #stale = new SvelteSet<number>();
 
   /** `total` is the length already known, so the list keeps it while loading. */
   constructor(
@@ -54,6 +56,21 @@ export class TrackWindow {
     }
   }
 
+  /**
+   * Says the rows have changed: the ones in view are asked for again and stay
+   * until the answers come. The others are dropped.
+   */
+  refresh(): void {
+    for (const page of this.#used) {
+      if (!this.#wanted.includes(page)) this.#pages.delete(page);
+    }
+    this.#used = this.#used.filter((page) => this.#wanted.includes(page));
+    for (const page of this.#wanted) {
+      if (this.#pending.includes(page)) this.#stale.add(page);
+      else void this.#fetch(page);
+    }
+  }
+
   async #fetch(page: number) {
     this.#pending.push(page);
     try {
@@ -65,6 +82,7 @@ export class TrackWindow {
       // moves onto it, never in a loop.
     } finally {
       this.#pending = this.#pending.filter((other) => other !== page);
+      if (this.#stale.delete(page)) void this.#fetch(page);
     }
   }
 

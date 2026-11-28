@@ -70,6 +70,7 @@ lumen/
 │  │  ├─ sources/        Source trait; youtube (session, safety gate, web client, search), spotify (import only); soundcloud later
 │  │  ├─ resolver/       Resolver trait, yt-dlp + Deno runs, cookie jar, stream cache
 │  │  ├─ library/        SQLite (rusqlite), migrations
+│  │  ├─ matching/       Spotify -> YouTube Music scoring and the background matching queue
 │  │  ├─ recs/           recommendation engine
 │  │  ├─ art/            thumbnail download, resize, cache
 │  │  └─ media/          souvlaki media keys

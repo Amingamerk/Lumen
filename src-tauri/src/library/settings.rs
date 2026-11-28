@@ -67,6 +67,7 @@ mod tests {
                  ALTER TABLE playlists DROP COLUMN spotify_id;
                  ALTER TABLE playlists DROP COLUMN cover_id;
                  ALTER TABLE playlists DROP COLUMN cover_url;
+                 DROP TABLE IF EXISTS spotify_isrc; DROP TABLE IF EXISTS spotify_unmatched;
                  PRAGMA user_version = 3;",
             )
             .unwrap();

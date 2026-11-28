@@ -313,7 +313,8 @@ async fn the_session_is_forgotten_when_no_work_is_pending() {
     f.log_in();
     assert!(f.stored_secret().contains(COOKIE));
     f.token_flow();
-    f.page(1, &[1]);
+    // Nothing on it can be looked up later.
+    f.page(1, &[]);
     f.no_playlists();
 
     f.spotify.run().await;
@@ -346,7 +347,9 @@ async fn a_restart_keeps_the_session_only_while_an_import_is_unfinished() {
 
     assert_eq!(f.offsets(), [0, 1, 1, 0]);
     assert_eq!(f.titles(), ["Song 1", "Song 2"]);
-    assert!(f.secrets.keys().is_empty());
+    for song in [1, 2] {
+        f.library.give_up_matching(&page::fake::id(song)).unwrap();
+    }
 
     // A session left behind with nothing to do is removed at the next start.
     ChunkedSecret::new(f.secrets.clone())
@@ -685,4 +688,6 @@ fn the_status_has_the_shape_the_ui_expects() {
     );
 }
 
+#[path = "lookup_tests.rs"]
+mod lookup;
 mod playlists;

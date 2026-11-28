@@ -5,6 +5,7 @@ mod audio;
 mod catalog;
 mod ipc;
 mod library;
+mod matching;
 mod media;
 mod queue;
 mod recs;
@@ -57,6 +58,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::youtube::start(app.handle())?;
             ipc::library::start(app.handle(), list)?;
             ipc::spotify::start(app.handle(), list)?;
+            ipc::matching::start(app.handle());
             ipc::playback::start(app.handle())?;
             ipc::player::start(app.handle(), play_file)?;
             // Last: it follows the player, and needs the window.
@@ -117,6 +119,8 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::spotify::import_from_spotify,
             ipc::spotify::cancel_spotify_import,
             ipc::spotify::get_spotify_slice,
+            ipc::matching::get_matching,
+            ipc::matching::resume_matching,
         ])
         .build(context)?
         .run(|app, event| {

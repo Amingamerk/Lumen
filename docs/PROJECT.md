@@ -301,6 +301,12 @@ scoring.
 7. Weights live in data, not magic numbers. Cache the match together with its scores (the `matches` table: the
    Spotify song, the playable `SourceRef` and the artist, title, duration and overall scores).
 
+As built: one songs search is made per song (after the ISRC search, when that gives no single verified hit), so
+step 2 has no further search to skip. A length of 0 is unknown: the duration step is left out and the kept
+duration score is 0. "Verified" is YouTube Music's official-audio video type, which also settles ties. The
+view-count bonus spreads 0-15 from the least to the most played of the eight, and is left out where a row gives
+no count Lumen can read (English and Danish are read). The explicit mark comes with the ISRC from track metadata.
+
 **Unmatched or low-confidence tracks:**
 - No match on YouTube Music -> try SoundCloud -> otherwise grey the track out, skip it during playback and
   show a toast.
@@ -343,7 +349,7 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
 
 The target layout is documented in [CLAUDE.md](../CLAUDE.md) under "Repo layout". Rust code lives in
 `src-tauri/src/` split into `ipc/`, `catalog/`, `audio/`, `queue/`, `sources/`, `resolver/`, `library/`,
-`recs/`, `art/` and `media/`, plus `state.rs` for navigation, search and catalog state and `secrets.rs` for
+`matching/`, `recs/`, `art/` and `media/`, plus `state.rs` for navigation, search and catalog state and `secrets.rs` for
 sessions in Credential Manager (split into chunks); the Svelte app lives in `src/`; spikes in `spikes/`; developer scripts in `scripts/`; docs in `docs/`. `catalog/` holds the domain
 shapes, the views built from them, search and Track slices; its static fixtures (sample playlists and albums,
 and a generated 5,000-Track playlist) are used by tests and, through `--list`, to fill a throwaway library. The
@@ -379,20 +385,25 @@ query and chip.
 `sources/mod.rs` holds the `Source` trait and `sources/youtube/source.rs` implements it over the service.
 
 `sources/spotify/` imports the liked songs and the playlists: the captured session (`session.rs`), the web
-player's requests and replies (`web.rs`, `totp.rs`, `page.rs`, `playlists.rs`) and the paced import
-(`service.rs`), which reads the liked songs, then the list of playlists, then each playlist. `library/spotify.rs`
-keeps the imported list, the progress and the songs of the playlist being read; its last page writes the local
-playlist (`library/playlists.rs`) in one step, in place on a re-import. An imported playlist is read-only in
-Lumen: it can be deleted, not renamed or changed. One removed on Spotify stays here. A playlist Spotify will not
-show (403, gone or of an unknown kind) is passed over, and one whose page fails three times is too; its local
-copy stays. A reply or an item of an unknown shape writes nothing. `ipc/spotify.rs` owns the login window, the
-commands and the progress event.
+player's requests and replies (`web.rs`, `totp.rs`, `page.rs`, `playlists.rs`, and `isrc.rs` for a song's track
+metadata) and the paced import (`service.rs`, with `service/lookup.rs` for one song's lookup), which reads the
+liked songs, then the list of playlists, then each playlist. `library/spotify.rs` keeps the imported list, the
+progress and the songs of the playlist being read; its last page writes the local playlist
+(`library/playlists.rs`) in one step, in place on a re-import. An imported playlist is read-only in Lumen: it can
+be deleted, not renamed or changed. One removed on Spotify stays here. A playlist Spotify will not show (403, gone
+or of an unknown kind) is passed over, and one whose page fails three times is too; its local copy stays. A reply
+or an item of an unknown shape writes nothing. `ipc/spotify.rs` owns the login window, the commands and the
+progress event.
+
+`matching/` makes the imported songs playable: `score.rs` holds the weights and judges the candidates that
+`sources/youtube/search/songs.rs` finds, and `service.rs` is the background queue. `library/matches.rs` keeps the
+matches, the looked-up ISRCs, the tries and the songs given up on; `ipc/matching.rs` owns its commands and
+progress event.
 
 `resolver/` holds the `Resolver` trait and its first backend, `YtDlpResolver`, which runs the bundled yt-dlp and
 Deno for one video at a time through that gate: the arguments (`args.rs`), the temporary cookie jar (`jar.rs`),
 the process tree (`process.rs`), reading the answer (`stream.rs`), the in-memory stream cache and the streams kept
-in the library (`kept.rs`, over `library/streams.rs`). `library/matches.rs` holds the match cache that Spotify
-import fills later. `ipc/` connects these to the UI (`account.rs`, `search.rs`, `playback.rs`, `recovery.rs`),
+in the library (`kept.rs`, over `library/streams.rs`). `ipc/` connects these to the UI (`account.rs`, `search.rs`, `playback.rs`, `recovery.rs`),
 and `audio/` holds the engine and the player, including stream recovery.
 
 ## 7. Milestones

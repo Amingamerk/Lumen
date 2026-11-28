@@ -18,15 +18,20 @@ pub(super) enum Class {
     Ignored,
 }
 
+/// The kind of video a row plays, as YouTube Music names it.
+pub(super) fn video_type(row: &Value) -> Option<&str> {
+    row["overlay"]["musicItemThumbnailOverlayRenderer"]["content"]["musicPlayButtonRenderer"]
+        ["playNavigationEndpoint"]["watchEndpoint"]["watchEndpointMusicSupportedConfigs"]
+        ["watchEndpointMusicConfig"]["musicVideoType"]
+        .as_str()
+}
+
 /// What a row is. `None` if it leads nowhere Lumen can tell. In the unfiltered
 /// reply a music video is told from a song by its video type; a filtered reply
 /// holds only what was asked for.
 pub(super) fn classify(row: &Value, typed: bool) -> Option<Class> {
     if super::parse::video_of(row).is_some() {
-        let video_type = row["overlay"]["musicItemThumbnailOverlayRenderer"]["content"]
-            ["musicPlayButtonRenderer"]["playNavigationEndpoint"]["watchEndpoint"]
-            ["watchEndpointMusicSupportedConfigs"]["watchEndpointMusicConfig"]["musicVideoType"]
-            .as_str();
+        let video_type = video_type(row);
         let other = typed && video_type.is_some_and(|kind| kind != SONG_TYPE);
         return Some(if other { Class::Ignored } else { Class::Song });
     }
