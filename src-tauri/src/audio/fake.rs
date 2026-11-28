@@ -21,6 +21,12 @@ pub struct Fake {
     pub refuse: Option<EngineError>,
     pub plays_samples: bool,
     pub stops: usize,
+    /// What it holds to go on to.
+    pub next: Option<Media>,
+    /// Every media it was given to go on to, in order.
+    pub handed: Vec<Media>,
+    /// Whether it refuses what it is given to go on to.
+    pub refuses_next: bool,
 }
 
 /// Clones share the state, so a test keeps one after the player takes another.
@@ -41,6 +47,7 @@ impl Engine for FakeEngine {
     fn load(&mut self, media: &Media, start: Duration) -> Result<(), EngineError> {
         let mut fake = self.fake();
         fake.loads.push((media.clone(), start));
+        fake.next = None;
         fake.playing = false;
         fake.position = Duration::ZERO;
         fake.duration = Duration::ZERO;
@@ -54,6 +61,7 @@ impl Engine for FakeEngine {
     fn stop(&mut self) {
         let mut fake = self.fake();
         fake.stops += 1;
+        fake.next = None;
         fake.playing = false;
         fake.position = Duration::ZERO;
         fake.duration = Duration::ZERO;
@@ -61,6 +69,24 @@ impl Engine for FakeEngine {
 
     fn set_playing(&mut self, playing: bool) {
         self.fake().playing = playing;
+    }
+
+    fn set_next(&mut self, media: Option<&Media>) -> bool {
+        let mut fake = self.fake();
+        fake.next = media.filter(|_| !fake.refuses_next).cloned();
+        let taken = fake.next.clone();
+        fake.handed.extend(taken);
+        fake.next.is_some()
+    }
+
+    fn follow_next(&mut self) -> bool {
+        let mut fake = self.fake();
+        if fake.next.take().is_none() {
+            return false;
+        }
+        fake.position = Duration::ZERO;
+        fake.duration = Duration::ZERO;
+        true
     }
 
     fn seek(&mut self, position: Duration) {

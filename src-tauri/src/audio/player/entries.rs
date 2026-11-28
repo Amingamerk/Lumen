@@ -144,7 +144,7 @@ impl<E: Engine> Player<E> {
             || TrackRow::untagged("A missing song".to_owned()),
             TrackRow::from,
         );
-        self.engine.stop();
+        self.stop_engine();
         self.direct = Some(Direct {
             key: entry.key,
             queued: true,

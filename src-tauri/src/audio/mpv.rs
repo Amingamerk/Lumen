@@ -22,6 +22,9 @@ const OPTIONS: &[(&str, &str)] = &[
     ("demuxer-max-bytes", "8MiB"),
     ("demuxer-max-back-bytes", "1MiB"),
     ("cache-secs", "20"),
+    // The next song, once taken, is opened as the current one is all read, so
+    // there is no gap between them (docs/PROJECT.md section 3c).
+    ("prefetch-playlist", "yes"),
     ("config", "no"),
     ("load-scripts", "no"),
     // Lumen resolves streams itself.
@@ -41,6 +44,9 @@ const OPTIONS: &[(&str, &str)] = &[
     ("audio-client-name", "Lumen"),
 ];
 
+/// How a command to mpv went.
+type Done = libmpv2::Result<()>;
+
 /// libmpv's codes only: no paths or URLs.
 #[derive(Debug, thiserror::Error)]
 #[error("libmpv could not start: {0}")]
@@ -51,6 +57,10 @@ pub struct MpvEngine {
     timeline: Arc<Mutex<Timeline>>,
     /// Restored for media that brings no `User-Agent` of its own.
     user_agent: String,
+    /// What mpv was last told to play, and to go on to. Either can be a Stream
+    /// URL.
+    current: Option<String>,
+    next: Option<String>,
 }
 
 impl MpvEngine {
@@ -84,35 +94,37 @@ impl MpvEngine {
             mpv,
             timeline,
             user_agent,
+            current: None,
+            next: None,
         };
         Ok((engine, events))
     }
 
     fn open(&mut self, media: &Media, start: Duration) -> Result<(), EngineError> {
-        let (target, headers) = match media {
-            Media::Sample { .. } => return Err(EngineError::Unplayable),
-            Media::File(path) => {
-                let path = local_path(path)
-                    .filter(|path| path.is_file())
-                    .and_then(|path| path.into_os_string().into_string().ok())
-                    .ok_or(EngineError::NotFound)?;
-                (path, [].as_slice())
-            }
-            Media::Stream { url, headers, .. } => (url.clone(), headers.as_slice()),
-        };
-        if !headers.iter().all(|(name, value)| is_header(name, value)) {
-            return Err(EngineError::Unplayable);
-        }
+        let (target, headers) = source(media)?;
         self.apply(&target, headers, start)
-            .map_err(|_| EngineError::Unplayable)
+            .map_err(|_| EngineError::Unplayable)?;
+        self.current = Some(target);
+        Ok(())
     }
 
-    fn apply(
-        &mut self,
-        target: &str,
-        headers: &[(String, String)],
-        start: Duration,
-    ) -> libmpv2::Result<()> {
+    fn apply(&self, target: &str, headers: &[(String, String)], start: Duration) -> Done {
+        self.apply_headers(headers)?;
+        self.mpv.set_property("pause", true)?;
+        self.set_start(start)?;
+        *self.timeline() = Timeline::opening_at(start);
+        self.mpv.command("loadfile", &[target])
+    }
+
+    /// Puts `media` behind what is playing. The headers and the start hold for
+    /// whatever mpv opens from now on; what is open keeps its own.
+    fn append(&self, target: &str, headers: &[(String, String)]) -> Done {
+        self.apply_headers(headers)?;
+        self.set_start(Duration::ZERO)?;
+        self.mpv.command("loadfile", &[target, "append"])
+    }
+
+    fn apply_headers(&self, headers: &[(String, String)]) -> Done {
         let is_agent = |name: &str| name.eq_ignore_ascii_case("user-agent");
         let agent = headers
             .iter()
@@ -127,15 +139,43 @@ impl MpvEngine {
             self.mpv
                 .command("change-list", &["http-header-fields", "append", &field])?;
         }
-        self.mpv.set_property("pause", true)?;
+        Ok(())
+    }
+
+    fn set_start(&self, start: Duration) -> Done {
         let start_at = if start.is_zero() {
             "none".to_owned()
         } else {
             seconds(start)
         };
-        self.mpv.set_property("start", start_at.as_str())?;
-        *self.timeline() = Timeline::opening_at(start);
-        self.mpv.command("loadfile", &[target])
+        self.mpv.set_property("start", start_at.as_str())
+    }
+
+    /// Whether mpv is still on what it was last told to play: it has not gone
+    /// past its end.
+    fn still_on_current(&self) -> bool {
+        let playing = self.mpv.get_property::<String>("path").ok();
+        self.current.is_some() && playing == self.current
+    }
+
+    /// Drops what mpv was to go on to. What it already fetched of that is freed
+    /// when it next opens a file: it has no command to cancel it sooner.
+    ///
+    /// If mpv has already gone on to it and [`EngineEvent::Ended`] is not handled
+    /// yet, `playlist-clear` keeps the dropped song as the current one. The
+    /// window is tiny, and the next load replaces it.
+    fn take_back_next(&mut self) {
+        if self.next.take().is_some() {
+            // mpv refuses only when it is shutting down.
+            let _ = self.mpv.command("playlist-clear", &[]);
+        }
+    }
+
+    /// Forgets the media. mpv has been told to stop.
+    fn forget(&mut self) {
+        self.current = None;
+        self.next = None;
+        *self.timeline() = Timeline::default();
     }
 
     fn timeline(&self) -> MutexGuard<'_, Timeline> {
@@ -165,17 +205,45 @@ impl Engine for MpvEngine {
     }
 
     fn load(&mut self, media: &Media, start: Duration) -> Result<(), EngineError> {
+        // `loadfile` clears mpv's playlist, and so what was to follow.
+        self.next = None;
         self.open(media, start).inspect_err(|_| {
             // Nothing may keep playing under a track that failed.
             let _ = self.mpv.command("stop", &[]);
-            *self.timeline() = Timeline::default();
+            self.forget();
         })
     }
 
     fn stop(&mut self) {
         // mpv refuses only when it is shutting down.
         let _ = self.mpv.command("stop", &[]);
-        *self.timeline() = Timeline::default();
+        self.forget();
+    }
+
+    fn set_next(&mut self, media: Option<&Media>) -> bool {
+        self.take_back_next();
+        let Some((target, headers)) = media.and_then(|media| source(media).ok()) else {
+            return false;
+        };
+        if !self.still_on_current() || self.append(&target, headers).is_err() {
+            return false;
+        }
+        self.next = Some(target);
+        // It may have ended while this was set up, with nothing behind it.
+        if !self.still_on_current() {
+            self.take_back_next();
+        }
+        self.next.is_some()
+    }
+
+    fn follow_next(&mut self) -> bool {
+        let Some(next) = self.next.take() else {
+            return false;
+        };
+        self.current = Some(next);
+        // What mpv says is about the media before until the next one starts.
+        *self.timeline() = Timeline::opening_at(Duration::ZERO);
+        true
     }
 
     // mpv refuses these only when nothing is loaded, and then there is nothing
@@ -303,6 +371,27 @@ impl MpvEvents {
 
 fn lock(timeline: &Mutex<Timeline>) -> MutexGuard<'_, Timeline> {
     timeline.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What mpv is told to open, and the headers to fetch it with.
+type Source<'a> = (String, &'a [(String, String)]);
+
+fn source(media: &Media) -> Result<Source<'_>, EngineError> {
+    let (target, headers) = match media {
+        Media::Sample { .. } => return Err(EngineError::Unplayable),
+        Media::File(path) => {
+            let path = local_path(path)
+                .filter(|path| path.is_file())
+                .and_then(|path| path.into_os_string().into_string().ok())
+                .ok_or(EngineError::NotFound)?;
+            (path, [].as_slice())
+        }
+        Media::Stream { url, headers, .. } => (url.clone(), headers.as_slice()),
+    };
+    if !headers.iter().all(|(name, value)| is_header(name, value)) {
+        return Err(EngineError::Unplayable);
+    }
+    Ok((target, headers))
 }
 
 /// A time as mpv's commands take it.
