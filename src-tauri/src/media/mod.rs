@@ -61,8 +61,9 @@ pub fn command_for(key: Key, status: PlaybackStatus) -> Option<Command> {
     let playing = is_playing(status);
     match key {
         Key::Toggle => Some(Command::TogglePlay),
-        // Windows may press the one that already holds.
-        Key::Play => (!playing).then_some(Command::TogglePlay),
+        // Windows may press the one that already holds. Before there is sound
+        // the overlay reads as paused and its button sends Play: that pauses.
+        Key::Play => (status != PlaybackStatus::Playing).then_some(Command::TogglePlay),
         Key::Pause => playing.then_some(Command::TogglePlay),
         Key::Next => Some(Command::Next),
         Key::Previous => Some(Command::Previous),
@@ -371,14 +372,18 @@ mod tests {
 
     #[test]
     fn keys_ask_only_for_what_changes_something() {
-        use PlaybackStatus::{Error, Loading, Paused, Playing};
+        use PlaybackStatus::{Error, Loading, Paused, Playing, Reconnecting};
         let toggle = Some(Command::TogglePlay);
 
         for (key, status, wanted) in [
             (Key::Play, Paused, toggle),
             (Key::Play, Error, toggle),
             (Key::Play, Playing, None),
-            (Key::Play, Loading, None),
+            // The overlay reads as paused then, so Play is all it sends.
+            (Key::Play, Loading, toggle),
+            (Key::Play, Reconnecting, toggle),
+            (Key::Pause, Loading, toggle),
+            (Key::Pause, Reconnecting, toggle),
             (Key::Pause, Playing, toggle),
             (Key::Pause, Paused, None),
             (Key::Toggle, Playing, toggle),
