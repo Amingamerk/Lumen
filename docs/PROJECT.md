@@ -174,7 +174,13 @@ ordinary user's client and stay quiet.
 - **Spotify import is paced.** Fetch pages slowly, once, and cache. Re-import only on request.
 - **No bulk scraping, no downloading, no mass searching.** Matching 2,000 imported tracks runs as a slow
   background queue, not a burst.
-- **Play like a listener:** only the playing track streams; no audio pre-fetch beyond mpv's small buffer.
+- **Play like a listener:** only the playing track streams, with no audio pre-fetch beyond mpv's small buffer.
+  One bounded exception, so that a natural song change has no gap: the start of the **next entry only** may be
+  fetched, and only in the **last 15 seconds** of the current queued song. The player hands mpv the already
+  resolved stream then; mpv opens it once the current song is all read, and buffers no more of it than its usual
+  limit (20 seconds or 8 MiB, section 2). Nothing further ahead is fetched. The handed stream is **dropped on any
+  queue change, skip or shuffle toggle**, and also when the repeat mode changes what comes next, a seek leaves
+  those last seconds, the stream expires, the account changes or the service is paused.
 - **Fail closed:** on repeated errors, captcha or "unusual traffic" responses, pause that service and tell me.
 
 Personal use / terms of service: YouTube, SoundCloud and Spotify all forbid this kind of access. This is a real
