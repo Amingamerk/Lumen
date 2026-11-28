@@ -51,6 +51,19 @@ pub trait Engine: Send {
     /// Lets go of the media. Nothing is loaded afterwards.
     fn stop(&mut self);
     fn set_playing(&mut self, playing: bool);
+    /// Takes the media to go on to, with no gap, once the current one ends by
+    /// itself, in place of any taken before; `None` only drops that. The engine
+    /// may fetch the start of it once the current one is all read. [`Self::load`]
+    /// and [`Self::stop`] drop it too. Whether it holds the media now.
+    fn set_next(&mut self, _media: Option<&Media>) -> bool {
+        false
+    }
+    /// Asked after [`EngineEvent::Ended`]: whether the engine has gone on to the
+    /// media it took with [`Self::set_next`]. From then on the position and the
+    /// duration are that media's, and [`EngineEvent::Loaded`] follows.
+    fn follow_next(&mut self) -> bool {
+        false
+    }
     /// The caller clamps to the duration.
     fn seek(&mut self, position: Duration);
     /// From 0 to 100.
@@ -75,6 +88,14 @@ impl<E: Engine + ?Sized> Engine for Box<E> {
 
     fn set_playing(&mut self, playing: bool) {
         (**self).set_playing(playing);
+    }
+
+    fn set_next(&mut self, media: Option<&Media>) -> bool {
+        (**self).set_next(media)
+    }
+
+    fn follow_next(&mut self) -> bool {
+        (**self).follow_next()
     }
 
     fn seek(&mut self, position: Duration) {

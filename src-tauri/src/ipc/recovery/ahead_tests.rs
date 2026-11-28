@@ -30,7 +30,7 @@ use crate::sources::youtube::testing::{
 };
 use crate::sources::youtube::{Account, Session};
 
-const NOW_MS: u64 = 1_700_000_000_000;
+pub(super) const NOW_MS: u64 = 1_700_000_000_000;
 pub(super) const SECOND: Duration = Duration::from_secs(1);
 
 type Service = YouTube<MemoryStore, FakeTransport, FakeClock>;
@@ -806,6 +806,12 @@ pub(super) struct Ytdlp {
     refuse: Mutex<Option<(String, &'static str)>>,
     alive: AtomicUsize,
     most_alive: AtomicUsize,
+}
+
+impl Ytdlp {
+    pub(super) fn run_count(&self) -> usize {
+        self.runs.lock().unwrap().len()
+    }
 }
 
 struct Alive<'a>(&'a AtomicUsize);

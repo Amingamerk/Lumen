@@ -27,6 +27,8 @@ enum Next {
     Fetch(Fetch),
     /// Resolve this before its turn, then look again.
     Ahead(Fetch),
+    /// Get the next song's stream to the engine, then look again.
+    HandOver(Fetch),
     /// Read the library for the entries to come, then look again.
     LookUp(Lookup),
     /// Nothing to do until then, or until something changes.
@@ -71,6 +73,7 @@ async fn look_after<S: SecretStore, T: Transport, G: GateClock>(
     // which ends its run.
     let mut ahead: Option<(u32, Work<Option<PlayerState>>)> = None;
     let mut looking: Option<Work<()>> = None;
+    let mut handing: Option<Work<()>> = None;
     let mut account = youtube.account().generation();
     loop {
         let generation = youtube.account().generation();
@@ -87,6 +90,9 @@ async fn look_after<S: SecretStore, T: Transport, G: GateClock>(
                 let run = resolve_ahead(player, resolver, request);
                 ahead = Some((ticket, Box::pin(run)));
             }
+            Next::HandOver(request) => {
+                handing = Some(Box::pin(hand_over(player, resolver, request)));
+            }
             Next::LookUp(lookup) => looking = Some(Box::pin(look_up(player, lookup))),
             Next::Sleep(wait) => tokio::select! {
                 () = wake.notified() => {}
@@ -101,6 +107,7 @@ async fn look_after<S: SecretStore, T: Transport, G: GateClock>(
                     announce(state, sink);
                 }
                 () = finished(looking.as_mut()), if looking.is_some() => looking = None,
+                () = finished(handing.as_mut()), if handing.is_some() => handing = None,
             },
         }
     }
@@ -150,6 +157,9 @@ fn step<S: SecretStore, T: Transport, G: GateClock>(
         return Next::Fetch(request);
     }
     if open {
+        if let Some(request) = player.due_next() {
+            return Next::HandOver(request);
+        }
         if let Some(lookup) = player.due_lookup() {
             return Next::LookUp(lookup);
         }
@@ -179,6 +189,16 @@ async fn resolve_ahead(
     let outcome = resolver.resolve(&youtube_ref(&request.video), wanted).await;
     let outcome = outcome.map(|stream| stream.expires_at).map_err(no_stream);
     lock(player).finish_ahead(request.ticket, outcome)
+}
+
+/// Reads the next song's stream, which the resolve ahead left with the
+/// resolver, and gives it to the player. Should there be none after all, the
+/// song is loaded at its turn.
+async fn hand_over(player: &Mutex<AppPlayer>, resolver: &impl Resolver, request: Fetch) {
+    let wanted = || lock(player).awaits_next(request.ticket);
+    let outcome = resolver.resolve(&youtube_ref(&request.video), wanted).await;
+    let media = outcome.ok().map(|stream| stream.media());
+    lock(player).finish_next(request.ticket, media);
 }
 
 /// Resolves the stream asked for and hands the player the outcome, unless

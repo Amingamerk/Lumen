@@ -180,7 +180,10 @@ ordinary user's client and stay quiet.
   resolved stream then; mpv opens it once the current song is all read, and buffers no more of it than its usual
   limit (20 seconds or 8 MiB, section 2). Nothing further ahead is fetched. The handed stream is **dropped on any
   queue change, skip or shuffle toggle**, and also when the repeat mode changes what comes next, a seek leaves
-  those last seconds, the stream expires, the account changes or the service is paused.
+  those last seconds, the stream expires, the account changes or the service is paused. A dropped stream is
+  taken out of mpv's playlist and never played. mpv cannot cancel a fetch that has begun: it frees that buffer
+  when it next opens a file and fetches no other ahead before then, so a change that late can bring back the
+  short gap, never a second pre-fetch.
 - **Fail closed:** on repeated errors, captcha or "unusual traffic" responses, pause that service and tell me.
 
 Personal use / terms of service: YouTube, SoundCloud and Spotify all forbid this kind of access. This is a real
