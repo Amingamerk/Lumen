@@ -6,6 +6,7 @@ use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use reqwest::Method;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{HeaderName, LOCATION, RETRY_AFTER};
 
@@ -113,11 +114,27 @@ fn never_arrived(error: &reqwest::Error) -> bool {
 
 impl Transport for HttpTransport {
     async fn post(&self, request: Request) -> Result<Response, TransportError> {
+        self.send(Method::POST, request).await
+    }
+
+    async fn get(&self, request: Request) -> Result<Response, TransportError> {
+        self.send(Method::GET, request).await
+    }
+}
+
+impl HttpTransport {
+    async fn send(&self, method: Method, request: Request) -> Result<Response, TransportError> {
+        let has_body = method != Method::GET;
         let builder = request.headers.into_iter().fold(
-            self.client()?.post(&request.url),
+            self.client()?.request(method, &request.url),
             |builder, (name, value)| builder.header(name, value),
         );
-        let reply = builder.body(request.body).send().await.map_err(classify)?;
+        let builder = if has_body {
+            builder.body(request.body)
+        } else {
+            builder
+        };
+        let reply = builder.send().await.map_err(classify)?;
         let header = |name: HeaderName| {
             let value = reply.headers().get(name)?.to_str().ok()?;
             Some(value.to_owned())
@@ -187,6 +204,29 @@ mod tests {
             headers: vec![("Cookie", "marker-cookie".to_owned())],
             body: "marker-body".to_owned(),
         }
+    }
+
+    #[tokio::test]
+    async fn a_get_sends_its_headers_and_no_body() {
+        let (address, received) = serve(|mut stream| {
+            let mut buffer = [0; 4096];
+            let read = stream.read(&mut buffer).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello")
+                .unwrap();
+            String::from_utf8_lossy(&buffer[..read]).into_owned()
+        });
+
+        let reply = HttpTransport::default()
+            .get(request(format!("http://{address}/path")))
+            .await
+            .unwrap();
+
+        assert_eq!((reply.status, reply.body.as_str()), (200, "hello"));
+        let received = received.recv().unwrap();
+        assert!(received.starts_with("GET /path HTTP/1.1\r\n"), "{received}");
+        assert!(received.contains("cookie: marker-cookie"));
+        assert!(!received.contains("marker-body"));
     }
 
     #[test]

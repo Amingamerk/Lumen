@@ -20,6 +20,7 @@ import type {
   ServiceStatus,
   HomeView,
   SourceFilter,
+  SpotifyImport,
   TrackRow,
   TrackSlice,
 } from './ipc';
@@ -30,6 +31,7 @@ import { LibraryStore } from './stores/library.svelte';
 import { PlayerStore } from './stores/player.svelte';
 import { PlaylistsStore } from './stores/playlists.svelte';
 import { QueueStore } from './stores/queue.svelte';
+import { SpotifyStore } from './stores/spotify.svelte';
 import { YoutubeStore } from './stores/youtube.svelte';
 
 /** Every store the app takes, mirroring the same fake. */
@@ -43,7 +45,14 @@ export function appStores(bridge: Bridge) {
     queue: new QueueStore(bridge),
     account: new AccountStore(bridge),
     youtube: new YoutubeStore(bridge),
+    spotify: new SpotifyStore(bridge),
   };
+}
+
+export function spotifyImport(
+  change: Partial<SpotifyImport> & Pick<SpotifyImport, 'state'> = { state: 'idle' },
+): SpotifyImport {
+  return { revision: 0, imported: 0, read: 0, total: null, ...change } as SpotifyImport;
 }
 
 export function serviceStatus(overrides: Partial<ServiceStatus> = {}): ServiceStatus {
@@ -260,6 +269,7 @@ export function fakeBridge({ announce = true } = {}) {
   const historyHandlers = new Set<(change: HistoryChanged) => void>();
   const playlistHandlers = new Set<(change: PlaylistsChanged) => void>();
   let libraryRevision = 0;
+  const spotifyHandlers = new Set<(status: SpotifyImport) => void>();
 
   function summaryOf(list: List): PlaylistSummary {
     const durationMs = list.entries.reduce((sum, row) => sum + row.durationMs, 0);
@@ -615,6 +625,33 @@ export function fakeBridge({ announce = true } = {}) {
       playlistHandlers.add(handler);
       return () => {
         playlistHandlers.delete(handler);
+      };
+    },
+    /** What `getSpotifyImport` answers. */
+    spotify: spotifyImport(),
+    /** The rows `getSpotifySlice` answers from. */
+    spotifySongs: [] as TrackRow[],
+    failSpotify: null as string | null,
+    emitSpotify(status: SpotifyImport) {
+      for (const handler of spotifyHandlers) handler(status);
+    },
+    async getSpotifyImport(): Promise<SpotifyImport> {
+      bridge.calls.push('getSpotifyImport');
+      if (bridge.failSpotify) throw bridge.failSpotify;
+      return bridge.spotify;
+    },
+    async getSpotifySlice(offset: number, limit: number): Promise<TrackSlice> {
+      bridge.calls.push('getSpotifySlice');
+      const rows = bridge.spotifySongs;
+      return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
+    },
+    importFromSpotify: () => command('importFromSpotify'),
+    cancelSpotifyImport: () => command('cancelSpotifyImport'),
+    async onSpotifyImportChanged(handler: (status: SpotifyImport) => void) {
+      bridge.calls.push('onSpotifyImportChanged');
+      spotifyHandlers.add(handler);
+      return () => {
+        spotifyHandlers.delete(handler);
       };
     },
     async getSearch(): Promise<SearchView> {

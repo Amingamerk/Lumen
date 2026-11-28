@@ -13,6 +13,7 @@ pub mod player;
 pub mod playlists;
 mod recovery;
 pub mod search;
+pub mod spotify;
 pub mod youtube;
 
 use serde::{Serialize, Serializer};
@@ -23,6 +24,7 @@ use crate::catalog::{CollectionDetail, Library, SearchView, TrackSlice};
 use crate::library::HomeView;
 use crate::library::LibraryError;
 use crate::secrets::SecretError;
+use crate::sources::spotify::ImportError;
 use crate::state::{AppSnapshot, AppState, NavigationState, Route, StateError};
 
 /// The label of the app's own window, set in `tauri.conf.json`.
@@ -45,6 +47,8 @@ pub enum IpcError {
     LibraryUnavailable(String),
     #[error(transparent)]
     Library(#[from] LibraryError),
+    #[error(transparent)]
+    Spotify(#[from] ImportError),
     #[error("the window failed: {0}")]
     Window(#[from] tauri::Error),
 }

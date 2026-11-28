@@ -874,6 +874,7 @@ mod tests {
             album: None,
             duration_ms: 201_000,
             has_art: true,
+            unmatched: false,
             sources: vec![SourceTag {
                 source: SourceKind::YouTube,
                 badge: "YT",

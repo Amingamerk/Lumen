@@ -115,6 +115,9 @@ pub struct TrackRow {
     /// Whether the picture can be asked for at `lumen://art/<size>/<id>`. The
     /// address it comes from stays in Rust.
     pub has_art: bool,
+    /// A song only Spotify knows: nothing can play it until it is matched.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unmatched: bool,
     pub sources: Vec<SourceTag>,
 }
 
@@ -161,6 +164,7 @@ impl TrackRow {
             album: None,
             duration_ms: 0,
             has_art: false,
+            unmatched: false,
             sources: Vec::new(),
         }
     }
@@ -184,6 +188,11 @@ impl From<&Track> for TrackRow {
             album: track.album.clone(),
             duration_ms: track.duration_ms,
             has_art: track.artwork_url.is_some(),
+            unmatched: !track.sources.is_empty()
+                && track
+                    .sources
+                    .iter()
+                    .all(|source| source.kind == SourceKind::Spotify),
             sources,
         }
     }
@@ -529,6 +538,32 @@ mod tests {
     }
 
     #[test]
+    fn a_song_only_spotify_knows_is_marked_as_not_matched() {
+        let unmatched = |kinds: &[SourceKind]| {
+            let mut track = Catalog::default()
+                .tracks
+                .first()
+                .expect("the catalog has a track")
+                .clone();
+            track.sources = kinds
+                .iter()
+                .map(|&kind| SourceRef {
+                    kind,
+                    id: "ref".to_owned(),
+                })
+                .collect();
+            serde_json::to_value(TrackRow::from(&track)).expect("a row serializes")["unmatched"]
+                .clone()
+        };
+
+        assert_eq!(unmatched(&[SourceKind::Spotify]), true);
+        // Absent for every row that can be played.
+        assert!(unmatched(&[SourceKind::Spotify, SourceKind::YouTube]).is_null());
+        assert!(unmatched(&[SourceKind::YouTube]).is_null());
+        assert!(unmatched(&[]).is_null());
+    }
+
+    #[test]
     fn a_track_row_lists_each_source_once() {
         let mut track = Catalog::default()
             .tracks
@@ -590,6 +625,7 @@ mod tests {
             album: None,
             duration_ms: 201_000,
             has_art: true,
+            unmatched: false,
             sources: vec![SourceTag {
                 source: SourceKind::YouTube,
                 badge: "YT",

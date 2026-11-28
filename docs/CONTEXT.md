@@ -114,7 +114,8 @@ Stream URL, headers or the Engine's own words.
 ### Source
 The metadata role of a service, behind the `Source` trait: `search` and `related` (radio seeds), returning
 Tracks. YouTube Music is the first one. `related` answers "unsupported" without sending anything until
-Milestone 6. Library import also belongs to the source module. A Source never produces audio.
+Milestone 6. Library import also belongs to the source module. A Source never produces audio. Spotify has
+no `Source` implementation: it only imports.
 
 ### Resolver
 The audio role: `SourceRef` -> `StreamInfo`. `yt-dlp` with Deno is the first backend
@@ -140,6 +141,20 @@ is needed to play it:
 
 The current and next 1-2 queue entries are resolved (only the current one until queued playback of real audio
 in Milestone 4). HTTP 403, an expired URL or a stall means resolve again; mpv does not do it.
+
+### Spotify import
+"Import from Spotify" in the Library reads the liked songs once, a page of 50 at a time from the web player's
+Pathfinder query, into **Imported from Spotify**: a list of its own in Spotify's order, apart from the user's
+likes. A song that only Spotify has is **not matched yet**: its row is switched off and cannot be played. A new
+import adds nothing twice and lists its own songs first; songs unliked since stay at the end.
+
+An import is `idle`, `importing`, `coolingDown` (it goes on by itself), `paused` (the Spotify gate), `stopped`
+(a failed request or sign-in; nothing is retried until the user asks), `expired` or `done`. Its progress is kept in
+the library, so an unfinished one goes on after a restart. **Cancel import** forgets the sign-in and keeps the
+songs already read.
+
+The Spotify Session is read-only and kept only while import work is pending; a finished or cancelled import
+removes it from Credential Manager, so a new import asks for a new login. An expired one keeps no cookie.
 
 ### Match
 A cached mapping from a Spotify Track to a playable `YouTube` (else `SoundCloud`) `SourceRef`, with its
@@ -173,13 +188,15 @@ jitter, `429` / `Retry-After` cool-down, pause on captcha or repeated errors, an
 Session. A `yt-dlp` run passes the gate as one unit; the requests inside it are not paced by Lumen. Rules:
 PROJECT.md section 3c.
 
-The YouTube gate (the only one so far) is ready, cooling down or paused:
+YouTube and Spotify each have a gate, with the same rules and a state file of their own
+(`youtube-gate.json`, `spotify-gate.json`). A gate is ready, cooling down or paused:
 
 - One run at a time, at least 1 s after the previous run ended, and 5 s between two `yt-dlp` runs.
 - A `429` cools down for 60 s, doubling to 1 h while no request succeeds, or for the `Retry-After` time if that
   is longer. Jitter only lengthens a wait. A bot check cools down the same way and also pauses.
 - The third failure in a row pauses. A connection that never opened (DNS, refused, unreachable) counts nothing.
-- A pause ends only with Resume, which sends nothing and keeps a running cool-down.
+- A pause ends only with Resume, which sends nothing and keeps a running cool-down. For Spotify, **Resume
+  import** does it.
 - The state is saved in `%LOCALAPPDATA%\dev.lumen.player\youtube-gate.json` and survives a restart. A file
   that cannot be read or written pauses.
 - A `Retry-After` can ask for a very long cool-down, and the UI has no way to shorten it. Deleting

@@ -88,6 +88,23 @@ const STEPS: &[&str] = &[
         value TEXT NOT NULL
     ) STRICT;
     ",
+    // 5: The songs imported from the Spotify liked songs, apart from the user's
+    // own likes, and the one import's progress. A later import's run is higher.
+    "
+    CREATE TABLE spotify_likes (
+        track_id TEXT PRIMARY KEY NOT NULL REFERENCES tracks(id),
+        run INTEGER NOT NULL,
+        position INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX spotify_likes_by_order ON spotify_likes(run DESC, position);
+    CREATE TABLE spotify_import (
+        id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+        run INTEGER NOT NULL,
+        next_offset INTEGER NOT NULL,
+        total INTEGER,
+        finished INTEGER NOT NULL
+    ) STRICT;
+    ",
 ];
 
 /// The version a fresh database ends at.

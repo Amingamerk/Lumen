@@ -17,6 +17,7 @@ mod matches;
 mod playlists;
 mod schema;
 mod settings;
+mod spotify;
 mod streams;
 mod tracks;
 mod writer;
@@ -25,6 +26,7 @@ pub use history::{EndReason, HistoryChange, NoLog, PlayId, PlayLog};
 pub use home::HomeView;
 pub use likes::LikeChange;
 pub use playlists::PlaylistSummary;
+pub use spotify::SpotifyImport;
 pub use streams::StoredStream;
 pub use writer::HistoryWriter;
 

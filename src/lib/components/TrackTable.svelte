@@ -102,6 +102,7 @@
         aria-rowindex={position + 2}
         style:height="{ROW_HEIGHT}px"
         style:transform="translateY({position * ROW_HEIGHT}px)"
+        data-unmatched={track?.unmatched || undefined}
       >
         <span class="track-number" role="cell">{formatNumber(position + 1)}</span>
         {#if track}
@@ -110,17 +111,22 @@
             <span class="block truncate text-[15px] font-semibold" title={track.title}>
               {track.title}
             </span>
-            <span class="text-ink-faint block truncate text-[13px]" title={artists}>{artists}</span>
-            <!-- Lies over the whole row. -->
-            <button
-              type="button"
-              class="row-play"
-              aria-label="Play {track.title} by {artists}"
-              onclick={(event) => {
-                releasePointerFocus(event);
-                onplay(position);
-              }}
-            ></button>
+            <span class="text-ink-faint block truncate text-[13px]" title={artists}>
+              {#if track.unmatched}<span class="font-semibold">Not matched yet</span> ·
+              {/if}{artists}
+            </span>
+            {#if !track.unmatched}
+              <!-- Lies over the whole row. -->
+              <button
+                type="button"
+                class="row-play"
+                aria-label="Play {track.title} by {artists}"
+                onclick={(event) => {
+                  releasePointerFocus(event);
+                  onplay(position);
+                }}
+              ></button>
+            {/if}
           </span>
           <span class="track-album text-ink-soft truncate" role="cell" title={track.album}>
             {track.album}
@@ -138,7 +144,7 @@
                 ontoggle={() => onlike(track.id)}
               />
             {/if}
-            {#if onqueue}
+            {#if onqueue && !track.unmatched}
               <QueueButtons
                 title={track.title}
                 onqueue={(placement) => onqueue(track.id, placement)}
