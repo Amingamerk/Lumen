@@ -77,6 +77,14 @@ accepted both on 2026-11-27 ("its okay Idle after playback", "the peak let it be
 "Resolve while another track plays" cannot happen in Milestone 2, because selecting a song stops playback;
 Milestone 4 re-measures it ([#78](https://github.com/Amingamerk/Lumen/issues/78)).
 
+**Resolve peak after #78 (Milestone 4, release build):** Lumen runs Deno with
+`DENO_V8_FLAGS=--optimize-for-size,--single-threaded-gc`. While a song plays, a resolve ahead peaks at
+379.3 MB with a warm yt-dlp cache and 368.2 MB with a cold one (3-run medians; 407.6 and 418.1 MB without the
+flags), about 2.4 s of it above the 200 MB cap. A resolve with nothing playing peaks at 351.2 MB (405.0 MB).
+**It stays over the cap and cannot be brought under it here:** yt-dlp starts Deno for every resolve, Deno
+parses the whole player script each time, and the playing app plus `yt-dlp` alone is about 210 MB. Findings:
+[ram-baseline.md](ram-baseline.md).
+
 Measure at the end of every milestone. If a feature breaks the budget, fix it before moving on.
 
 ### Rules that keep it light
@@ -440,7 +448,7 @@ Each milestone ends with: it builds, it works in the real app, and RAM is within
 |---|---|
 | YouTube changes break stream extraction, or needs PO tokens / SABR | yt-dlp as primary with pinned version and auto-update, bundled Deno + yt-dlp-ejs, swappable resolver backends |
 | Stream URLs expire mid-play | Store expiry, pre-resolve next 1-2 tracks, re-resolve on 403 or stall |
-| RAM budget exceeded (WebView2, sidecars) | Hard cap 200 MB idle and playing since 2026-11-28, with 100 / 150 MB soft targets ([ram-baseline.md](ram-baseline.md)). Open risks: transient yt-dlp / Deno resolve peaks (about 400 MB in Milestone 2, serialized, exception until #78), idle after playback above 100 MB, and login windows (destroy on capture, re-measure). Virtual lists, thumbnails only, lean mpv settings |
+| RAM budget exceeded (WebView2, sidecars) | Hard cap 200 MB idle and playing since 2026-11-28, with 100 / 150 MB soft targets ([ram-baseline.md](ram-baseline.md)). Open risks: transient yt-dlp / Deno resolve peaks (about 350 to 380 MB after #78, serialized, still over the cap), idle after playback above 100 MB, and login windows (destroy on capture, re-measure). Virtual lists, thumbnails only, lean mpv settings |
 | SoundCloud `client_id` rotates, new official API credentials need a paid plan | Scrape and re-scrape automatically on 401/403 (once, then retry once), add retry on the stream-URL step; SoundCloud is last in the order |
 | SoundCloud Google sign-in popup does not open in WebView2 | Email/password sign-in works; Milestone 7 handles OAuth popups or guides to email/password |
 | Spotify web token flow changes again (TOTP, `client-token`, Pathfinder query hash) | Worked on 2026-11-26 (TOTP v61). Metadata only so playback never depends on it; isolate in one module; manual re-login |
