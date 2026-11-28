@@ -25,7 +25,8 @@ pub enum PageError {
     QueryRotated,
 }
 
-pub fn parse(body: &str) -> Result<LikedPage, PageError> {
+/// A Pathfinder reply, unless it reports errors.
+pub(super) fn reply(body: &str) -> Result<Value, PageError> {
     let reply: Value = serde_json::from_str(body).map_err(|_| PageError::Unreadable)?;
     if let Some(errors) = reply["errors"].as_array().filter(|e| !e.is_empty()) {
         // Server messages can echo the request, so only their kind is kept.
@@ -38,6 +39,11 @@ pub fn parse(body: &str) -> Result<LikedPage, PageError> {
             PageError::Unreadable
         });
     }
+    Ok(reply)
+}
+
+pub fn parse(body: &str) -> Result<LikedPage, PageError> {
+    let reply = reply(body)?;
     let tracks = &reply["data"]["me"]["library"]["tracks"];
     let items = tracks["items"].as_array().ok_or(PageError::Unreadable)?;
     Ok(LikedPage {
@@ -63,6 +69,11 @@ fn song(track: &Value) -> Option<Track> {
     let uri = [&track["_uri"], &track["uri"], &data["uri"]]
         .into_iter()
         .find_map(Value::as_str)?;
+    read_track(uri, data, &data["duration"])
+}
+
+/// The Track of a song's data, whose length each query puts under its own name.
+pub(super) fn read_track(uri: &str, data: &Value, duration: &Value) -> Option<Track> {
     let id = uri
         .strip_prefix("spotify:track:")
         // It goes into an address when its ISRC is looked up.
@@ -78,7 +89,7 @@ fn song(track: &Value) -> Option<Track> {
             .filter_map(|artist| artist["profile"]["name"].as_str().map(str::to_owned))
             .collect(),
         album: album["name"].as_str().map(str::to_owned),
-        duration_ms: u32::try_from(data["duration"]["totalMilliseconds"].as_u64()?).ok()?,
+        duration_ms: u32::try_from(duration["totalMilliseconds"].as_u64()?).ok()?,
         artwork_url: cover(&album["coverArt"]["sources"]),
         // Looked up later, when the song is matched.
         isrc: None,
@@ -90,7 +101,7 @@ fn song(track: &Value) -> Option<Track> {
 }
 
 /// The smallest picture at least [`COVER_WIDTH`] wide, else the largest.
-fn cover(sources: &Value) -> Option<String> {
+pub(super) fn cover(sources: &Value) -> Option<String> {
     sources
         .as_array()?
         .iter()

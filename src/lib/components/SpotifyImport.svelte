@@ -1,4 +1,4 @@
-<!-- The "Imported from Spotify" part of the Library: the import and its songs. -->
+<!-- The "Imported from Spotify" part of the Library: the import and its liked songs. -->
 <script lang="ts">
   import DownloadSimpleIcon from 'phosphor-svelte/lib/DownloadSimpleIcon';
   import { countLabel, formatNumber } from '../format';
@@ -46,8 +46,13 @@
   <div class="mt-6" role="status">
     {#if status.state === 'importing'}
       <p>
-        {#if status.total === null}
+        {#if status.playlists}
+          Importing playlists: {formatNumber(status.playlists.done)} of
+          {formatNumber(status.playlists.total)}
+        {:else if status.total === null}
           Importing your liked songs…
+        {:else if status.read >= status.total}
+          Reading your playlists…
         {:else}
           Importing: {formatNumber(status.read)} of {formatNumber(status.total)} songs
         {/if}
@@ -90,8 +95,8 @@
     </section>
   {:else if status.state === 'idle'}
     <EmptyState Icon={DownloadSimpleIcon} title="Nothing imported yet">
-      Lumen reads your Spotify liked songs once, after you log in. It forgets the sign-in when the
-      import is done.
+      Lumen reads your Spotify liked songs and playlists once, after you log in. It forgets the
+      sign-in when the import is done.
     </EmptyState>
   {/if}
 {/if}

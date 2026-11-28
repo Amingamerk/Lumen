@@ -10,7 +10,7 @@ use tauri::{
 use tokio::sync::oneshot;
 
 use super::library::{self, LibraryHandle};
-use super::{IpcError, MAIN_WINDOW, lock};
+use super::{IpcError, MAIN_WINDOW, lock, playlists};
 use crate::catalog::TrackSlice;
 use crate::secrets::WindowsStore;
 use crate::sources::spotify::{
@@ -81,7 +81,8 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
     let gate_file = app.path().app_local_data_dir()?.join(GATE_FILE);
     let service = library::open_shared(app).map(|library| {
         let sink = app.clone();
-        Arc::new(Service::new(
+        let written = app.clone();
+        let service = Service::new(
             WindowsStore::new(credential_service(list)),
             HttpTransport::default(),
             SystemClock::default(),
@@ -91,7 +92,14 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
                 // A failure means the window is gone: nobody is left to tell.
                 let _ = sink.emit_to(MAIN_WINDOW, SPOTIFY_IMPORT_CHANGED, status);
             },
-        ))
+        );
+        Arc::new(service.on_playlist(move |id| {
+            // The sidebar and an open page follow. As above, a failure means
+            // there is no window left to tell.
+            if let Some(library) = written.try_state::<LibraryHandle>() {
+                let _ = playlists::announce(&library, id, &written);
+            }
+        }))
     });
     if let Some(service) = service.clone() {
         tauri::async_runtime::spawn(async move {

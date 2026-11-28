@@ -165,6 +165,7 @@ describe('playlist page', () => {
         trackCount: list.entries.length,
         durationMs: 0,
         coverTrack: null,
+        fromSpotify: false,
       })),
       changed: 'p2',
     });

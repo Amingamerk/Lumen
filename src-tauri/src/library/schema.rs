@@ -105,6 +105,32 @@ const STEPS: &[&str] = &[
         finished INTEGER NOT NULL
     ) STRICT;
     ",
+    // 6: Playlists imported from Spotify, which an import finds again by their
+    // Spotify id, with covers of their own. The rest is the import's progress:
+    // the playlists still to read and the songs read of them so far.
+    "
+    ALTER TABLE playlists ADD COLUMN spotify_id TEXT;
+    ALTER TABLE playlists ADD COLUMN cover_id TEXT;
+    ALTER TABLE playlists ADD COLUMN cover_url TEXT;
+    CREATE UNIQUE INDEX playlists_by_spotify ON playlists(spotify_id);
+    ALTER TABLE spotify_import ADD COLUMN liked_done INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE spotify_import ADD COLUMN list_offset INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE spotify_import ADD COLUMN list_done INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE spotify_import ADD COLUMN found INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE spotify_queue (
+        spotify_id TEXT PRIMARY KEY NOT NULL,
+        ordinal INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        cover_url TEXT,
+        next_offset INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    CREATE TABLE spotify_staging (
+        spotify_id TEXT NOT NULL REFERENCES spotify_queue(spotify_id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        track_id TEXT NOT NULL REFERENCES tracks(id),
+        PRIMARY KEY (spotify_id, position)
+    ) STRICT;
+    ",
 ];
 
 /// The version a fresh database ends at.

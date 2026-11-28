@@ -62,7 +62,12 @@ mod tests {
             .unwrap()
             .execute_batch(
                 "DROP TABLE IF EXISTS settings; DROP TABLE IF EXISTS spotify_likes;
-                 DROP TABLE IF EXISTS spotify_import; PRAGMA user_version = 3;",
+                 DROP TABLE IF EXISTS spotify_import; DROP TABLE spotify_staging;
+                 DROP TABLE spotify_queue; DROP INDEX playlists_by_spotify;
+                 ALTER TABLE playlists DROP COLUMN spotify_id;
+                 ALTER TABLE playlists DROP COLUMN cover_id;
+                 ALTER TABLE playlists DROP COLUMN cover_url;
+                 PRAGMA user_version = 3;",
             )
             .unwrap();
 

@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::{Library, LibraryError, tracks};
+use super::{Library, LibraryError, SpotifyPlaylist, tracks};
 use crate::catalog::{MAX_SLICE, Track, TrackRow, TrackSlice};
 
 /// A playlist as the sidebar and its page show it.
@@ -17,9 +17,11 @@ pub struct PlaylistSummary {
     pub track_count: usize,
     /// The length of all its entries together.
     pub duration_ms: u64,
-    /// The first of its songs that has a picture, which the playlist's cover is
-    /// drawn from.
+    /// What the playlist's cover is asked for under: the id of its own picture,
+    /// else of the first of its songs that has one.
     pub cover_track: Option<Uuid>,
+    /// Imported from Spotify: the next import writes its name and songs again.
+    pub from_spotify: bool,
 }
 
 /// A name as it is kept: trimmed, and never empty.
@@ -66,10 +68,54 @@ fn append(tx: &Transaction<'_>, id: &str, track: &Track) -> Result<usize, Librar
     Ok(position)
 }
 
+/// Where the own picture of the playlist with this cover id comes from.
+pub(super) fn cover_url(conn: &Connection, cover: Uuid) -> Result<Option<String>, LibraryError> {
+    let url = conn
+        .query_row(
+            "SELECT cover_url FROM playlists WHERE cover_id = ?1",
+            [cover.to_string()],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?;
+    Ok(url.flatten())
+}
+
+/// Makes the local copy of an imported playlist, or writes it again in place,
+/// with the songs staged for it in their order. Gives its id.
+pub(super) fn replace_imported(
+    tx: &Transaction<'_>,
+    from: &SpotifyPlaylist,
+) -> Result<String, LibraryError> {
+    let id = format!("spotify-{}", from.spotify_id);
+    // A new picture is asked for under a new id, so an old one is not shown.
+    let cover_id = from
+        .cover_url
+        .as_ref()
+        .map(|url| Uuid::new_v5(&Uuid::NAMESPACE_URL, url.as_bytes()).to_string());
+    tx.execute(
+        "INSERT INTO playlists (id, name, spotify_id, cover_id, cover_url)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name, cover_id = excluded.cover_id, cover_url = excluded.cover_url",
+        params![id, from.name, from.spotify_id, cover_id, from.cover_url],
+    )?;
+    tx.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [&id])?;
+    // Left out items leave gaps in the staged places; entries have none.
+    tx.execute(
+        "INSERT INTO playlist_entries (playlist_id, position, track_id)
+         SELECT ?1, ROW_NUMBER() OVER (ORDER BY position) - 1, track_id
+         FROM spotify_staging WHERE spotify_id = ?2",
+        params![id, from.spotify_id],
+    )?;
+    Ok(id)
+}
+
 const SUMMARY: &str = "SELECT p.id, p.name, COUNT(e.id), COALESCE(SUM(t.duration_ms), 0),
-            (SELECT c.id FROM playlist_entries ce JOIN tracks c ON c.id = ce.track_id
-              WHERE ce.playlist_id = p.id AND c.artwork_url IS NOT NULL
-              ORDER BY ce.position LIMIT 1)
+            COALESCE(p.cover_id,
+             (SELECT c.id FROM playlist_entries ce JOIN tracks c ON c.id = ce.track_id
+               WHERE ce.playlist_id = p.id AND c.artwork_url IS NOT NULL
+               ORDER BY ce.position LIMIT 1)),
+            p.spotify_id IS NOT NULL
      FROM playlists p
      LEFT JOIN playlist_entries e ON e.playlist_id = p.id
      LEFT JOIN tracks t ON t.id = e.track_id";
@@ -83,6 +129,7 @@ fn summary_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<PlaylistSummary> {
         cover_track: row
             .get::<_, Option<String>>(4)?
             .and_then(|id| Uuid::parse_str(&id).ok()),
+        from_spotify: row.get(5)?,
     })
 }
 

@@ -378,9 +378,12 @@ query and chip.
 
 `sources/mod.rs` holds the `Source` trait and `sources/youtube/source.rs` implements it over the service.
 
-`sources/spotify/` imports the liked songs: the captured session (`session.rs`), the web player's requests and
-replies (`web.rs`, `totp.rs`, `page.rs`) and the paced import (`service.rs`). `library/spotify.rs` keeps the
-imported list and its progress; `ipc/spotify.rs` owns the login window, the commands and the progress event.
+`sources/spotify/` imports the liked songs and the playlists: the captured session (`session.rs`), the web
+player's requests and replies (`web.rs`, `totp.rs`, `page.rs`, `playlists.rs`) and the paced import
+(`service.rs`), which reads the liked songs, then the list of playlists, then each playlist. `library/spotify.rs`
+keeps the imported list, the progress and the songs of the playlist being read; its last page writes the local
+playlist (`library/playlists.rs`) in one step, in place on a re-import, so local changes to an imported playlist
+are overwritten. A playlist no longer on Spotify stays. `ipc/spotify.rs` owns the login window, the commands and the progress event.
 
 `resolver/` holds the `Resolver` trait and its first backend, `YtDlpResolver`, which runs the bundled yt-dlp and
 Deno for one video at a time through that gate: the arguments (`args.rs`), the temporary cookie jar (`jar.rs`),

@@ -60,6 +60,38 @@ describe('the Spotify import', () => {
     expect(button('Import from Spotify')).toBeTruthy();
   });
 
+  it('says how far the playlists have come', async () => {
+    const bridge = await openImport(
+      withState({ revision: 1, state: 'importing', imported: 2, read: 2, total: 2 }),
+    );
+    expect(await main().findByText('Reading your playlists…')).toBeTruthy();
+
+    bridge.emitSpotify(
+      spotifyImport({
+        revision: 2,
+        state: 'importing',
+        read: 2,
+        total: 2,
+        playlists: { done: 1, total: 3 },
+      }),
+    );
+
+    expect(await main().findByText('Importing playlists: 1 of 3')).toBeTruthy();
+  });
+
+  it('marks an imported playlist in the sidebar and the library', async () => {
+    const bridge = fakeBridge();
+    bridge.lists[0].fromSpotify = true;
+    render(App, { props: appStores(bridge) });
+
+    const link = await sidebar().findByRole('link', { name: 'Night shift, playlist from Spotify' });
+    expect(within(link).getByTitle('Spotify')).toBeTruthy();
+    await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
+
+    const card = await main().findByRole('link', { name: /^Night shift, playlist from Spotify,/ });
+    expect(within(card).getByTitle('Spotify')).toBeTruthy();
+  });
+
   it('lists imported songs as not matched yet, with nothing that plays them', async () => {
     const bridge = withState({ state: 'idle', imported: 1 });
     bridge.spotifySongs = [unmatched('Harbor Lights', 's1')];

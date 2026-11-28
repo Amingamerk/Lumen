@@ -22,7 +22,12 @@ const CLIENT_ID: &str = "d8a5ed958d274c2e8ee717e6a4b0971d";
 /// Persisted query hash of `fetchLibraryTracks`, from the web player bundle
 /// (2026-11-26).
 const LIKED_QUERY_HASH: &str = "087278b20b743578a6262c2b0b4bcd20d879c503cc359a2285baf083ef944240";
-/// Songs asked for in one page.
+/// Persisted query hashes of `fetchPlaylistContents` and `libraryV3`, as the
+/// web player bundle had them on 2026-09-29.
+const PLAYLIST_QUERY_HASH: &str =
+    "243c0ba2736f16da721e3a227004bbcdb8df6c846f198bd478172e00aa1faf42";
+const LIBRARY_QUERY_HASH: &str = "390c78e5b951029bad359785e69b07b536a509c581cbcd0aded5e5067f187455";
+/// Songs or playlists asked for in one page.
 pub const PAGE_SIZE: usize = 50;
 const JSON: &str = "application/json";
 
@@ -208,31 +213,73 @@ pub fn parse_client_token(body: &str) -> Result<ClientToken, TokenError> {
     })
 }
 
-/// One page of the liked songs from `offset`.
-pub fn liked_songs(
-    session: &Session,
-    version: &str,
-    access: &AccessToken,
-    client: &ClientToken,
-    offset: usize,
-) -> Request {
+/// What a signed-in query carries.
+pub struct Signed<'a> {
+    pub session: &'a Session,
+    pub version: &'a str,
+    pub access: &'a AccessToken,
+    pub client: &'a ClientToken,
+}
+
+/// One Pathfinder persisted query.
+fn pathfinder(signed: &Signed<'_>, operation: &str, hash: &str, variables: Value) -> Request {
     let body = json!({
-        "operationName": "fetchLibraryTracks",
-        "variables": {"offset": offset, "limit": PAGE_SIZE},
-        "extensions": {"persistedQuery": {"version": 1, "sha256Hash": LIKED_QUERY_HASH}}
+        "operationName": operation,
+        "variables": variables,
+        "extensions": {"persistedQuery": {"version": 1, "sha256Hash": hash}}
     });
-    let mut headers = script(session);
-    headers.push(("authorization", format!("Bearer {}", access.token)));
-    if client.applies_to(PATHFINDER_URL) {
-        headers.push(("client-token", client.token.clone()));
+    let mut headers = script(signed.session);
+    headers.push(("authorization", format!("Bearer {}", signed.access.token)));
+    if signed.client.applies_to(PATHFINDER_URL) {
+        headers.push(("client-token", signed.client.token.clone()));
     }
-    headers.extend(app(version));
+    headers.extend(app(signed.version));
     headers.push(("content-type", "application/json;charset=UTF-8".to_owned()));
     Request {
         url: PATHFINDER_URL.to_owned(),
         headers,
         body: body.to_string(),
     }
+}
+
+/// One page of the liked songs from `offset`.
+pub fn liked_songs(signed: &Signed<'_>, offset: usize) -> Request {
+    let variables = json!({"offset": offset, "limit": PAGE_SIZE});
+    pathfinder(signed, "fetchLibraryTracks", LIKED_QUERY_HASH, variables)
+}
+
+/// One page of the playlists in the library, own and followed, from `offset`.
+/// Folders are flattened away.
+pub fn library_playlists(signed: &Signed<'_>, offset: usize) -> Request {
+    let variables = json!({
+        "filters": ["Playlists"],
+        "order": null,
+        "textFilter": "",
+        "offset": offset,
+        "limit": PAGE_SIZE,
+        "flatten": true,
+        "expandedFolders": [],
+        "folderUri": null,
+        "includeFoldersWhenFlattening": false
+    });
+    pathfinder(signed, "libraryV3", LIBRARY_QUERY_HASH, variables)
+}
+
+/// One page of a playlist's songs from `offset`. The query refuses to run
+/// without `enableWatchFeedEntrypoint`.
+pub fn playlist_contents(signed: &Signed<'_>, id: &str, offset: usize) -> Request {
+    let variables = json!({
+        "uri": format!("spotify:playlist:{id}"),
+        "offset": offset,
+        "limit": PAGE_SIZE,
+        "enableWatchFeedEntrypoint": false
+    });
+    pathfinder(
+        signed,
+        "fetchPlaylistContents",
+        PLAYLIST_QUERY_HASH,
+        variables,
+    )
 }
 
 #[cfg(test)]
@@ -286,7 +333,15 @@ mod tests {
             domains: Vec::new(),
         };
 
-        let request = liked_songs(&session("fake-sp-dc"), "1", &access, &client, 100);
+        let session = session("fake-sp-dc");
+        let signed = Signed {
+            session: &session,
+            version: "1",
+            access: &access,
+            client: &client,
+        };
+
+        let request = liked_songs(&signed, 100);
 
         let body: Value = serde_json::from_str(&request.body).unwrap();
         assert_eq!(body["operationName"], "fetchLibraryTracks");

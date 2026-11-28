@@ -1,8 +1,9 @@
-//! Spotify, for metadata only: the liked songs are imported into the library
-//! with a read-only session that is forgotten when no import work is pending.
+//! Spotify, for metadata only: the liked songs and playlists are imported into
+//! the library with a read-only session that is forgotten when no import work is pending.
 //! Nothing here, or anywhere, gets audio from Spotify.
 
 mod page;
+mod playlists;
 mod service;
 mod session;
 mod totp;

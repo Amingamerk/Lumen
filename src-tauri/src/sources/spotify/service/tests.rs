@@ -89,6 +89,11 @@ impl Fixture {
         self.ok(page(total, songs.iter().map(|&n| item(n)).collect()));
     }
 
+    /// The reply that ends an import: an account with no playlists.
+    fn no_playlists(&self) {
+        self.ok(NO_PLAYLISTS);
+    }
+
     fn log_in(&self) {
         let attempt = self.spotify.begin_login();
         let stored = self.spotify.complete_login(attempt, &session(COOKIE));
@@ -144,6 +149,7 @@ impl Fixture {
     }
 }
 
+const NO_PLAYLISTS: &str = r#"{"data":{"me":{"libraryV3":{"totalCount":0,"items":[]}}}}"#;
 const SERVER_TIME: &str = r#"{"serverTime":1700000000}"#;
 const CLIENT_TOKEN: &str = r#"{"response_type":"RESPONSE_GRANTED_TOKEN_RESPONSE",
     "granted_token":{"token":"FAKE-CLIENT","refresh_after_seconds":1000000,
@@ -170,11 +176,12 @@ async fn two_pages_become_library_rows_in_spotifys_order() {
     f.token_flow();
     f.page(3, &[3, 1]);
     f.page(3, &[2]);
+    f.no_playlists();
 
     f.spotify.run().await;
 
     assert_eq!(f.titles(), ["Song 3", "Song 1", "Song 2"]);
-    assert_eq!(f.offsets(), [0, 2]);
+    assert_eq!(f.offsets(), [0, 2, 0]);
     let status = f.spotify.status();
     assert_eq!(status.state, ImportState::Done);
     assert_eq!(
@@ -200,6 +207,7 @@ async fn requests_are_the_web_players_paced_and_carry_one_identity() {
     f.token_flow();
     f.page(2, &[1]);
     f.page(2, &[2]);
+    f.no_playlists();
 
     f.spotify.run().await;
 
@@ -211,6 +219,7 @@ async fn requests_are_the_web_players_paced_and_carry_one_identity() {
         "https://clienttoken.spotify.com/v1/clienttoken",
         "https://api-partner.spotify.com/pathfinder/v2/query",
         "https://api-partner.spotify.com/pathfinder/v2/query",
+        "https://api-partner.spotify.com/pathfinder/v2/query",
     ];
     assert_eq!(urls.len(), starts.len());
     for (url, start) in urls.iter().zip(starts) {
@@ -218,7 +227,7 @@ async fn requests_are_the_web_players_paced_and_carry_one_identity() {
     }
     assert_eq!(
         f.http.methods(),
-        ["GET", "GET", "GET", "POST", "POST", "POST"]
+        ["GET", "GET", "GET", "POST", "POST", "POST", "POST"]
     );
     assert!(urls[2].ends_with("&totpVer=61"));
     let headers = f.http.headers();
@@ -260,11 +269,12 @@ async fn a_429_pauses_the_import_and_it_goes_on_after_the_cool_down() {
         ..Response::default()
     }));
     f.page(2, &[2]);
+    f.no_playlists();
 
     f.spotify.run().await;
 
     assert_eq!(f.titles(), ["Song 1", "Song 2"]);
-    assert_eq!(f.offsets(), [0, 1, 1]);
+    assert_eq!(f.offsets(), [0, 1, 1, 0]);
     assert_eq!(f.state(), ImportState::Done);
     let until = f
         .heard
@@ -289,6 +299,7 @@ async fn a_re_import_asks_for_a_new_login_and_adds_nothing_twice() {
         assert!(!f.spotify.needs_login());
         f.token_flow();
         f.page(2, &[1, 2]);
+        f.no_playlists();
         f.spotify.run().await;
     }
 
@@ -303,6 +314,7 @@ async fn the_session_is_forgotten_when_no_work_is_pending() {
     assert!(f.stored_secret().contains(COOKIE));
     f.token_flow();
     f.page(1, &[1]);
+    f.no_playlists();
 
     f.spotify.run().await;
 
@@ -329,9 +341,10 @@ async fn a_restart_keeps_the_session_only_while_an_import_is_unfinished() {
     assert!(again.restore());
     f.token_flow();
     f.page(2, &[2]);
+    f.no_playlists();
     again.run().await;
 
-    assert_eq!(f.offsets(), [0, 1, 1]);
+    assert_eq!(f.offsets(), [0, 1, 1, 0]);
     assert_eq!(f.titles(), ["Song 1", "Song 2"]);
     assert!(f.secrets.keys().is_empty());
 
@@ -410,9 +423,10 @@ async fn a_new_login_goes_on_where_an_expired_import_stood() {
     f.log_in();
     f.token_flow();
     f.page(2, &[2]);
+    f.no_playlists();
     f.spotify.run().await;
 
-    assert_eq!(f.offsets(), [0, 1, 1]);
+    assert_eq!(f.offsets(), [0, 1, 1, 0]);
     assert_eq!(f.state(), ImportState::Done);
 }
 
@@ -436,6 +450,7 @@ async fn a_challenge_pauses_the_import_until_the_user_resumes_it() {
     f.spotify.resume();
     f.token_flow();
     f.page(1, &[1]);
+    f.no_playlists();
     f.spotify.run().await;
 
     assert_eq!(f.state(), ImportState::Done);
@@ -539,6 +554,7 @@ async fn a_refusal_of_a_request_without_the_cookie_pauses_and_keeps_the_session(
             f.spotify.resume();
             f.token_flow();
             f.page(1, &[1]);
+            f.no_playlists();
             f.spotify.run().await;
             assert!(f.slept() >= Duration::from_secs(60), "{:?}", f.slept());
         }
@@ -584,6 +600,7 @@ async fn a_second_run_asked_for_during_a_failing_one_does_not_retry_it() {
     // Asked for afterwards, it goes on.
     f.token_flow();
     f.page(1, &[1]);
+    f.no_playlists();
     f.spotify.run().await;
     assert_eq!(f.state(), ImportState::Done);
 }
@@ -602,6 +619,7 @@ async fn a_run_asked_for_while_a_replaced_one_winds_down_still_runs() {
         f.log_in();
         f.token_flow();
         f.page(1, &[1]);
+        f.no_playlists();
         let stale = Response {
             status: 200,
             body: page(1, vec![item(9)]),
@@ -648,12 +666,14 @@ fn the_status_has_the_shape_the_ui_expects() {
         imported: 1,
         read: 3,
         total: Some(5),
+        playlists: Some(PlaylistProgress { done: 1, total: 2 }),
     };
 
     assert_eq!(
         serde_json::to_value(status(ImportState::CoolingDown { until_ms: 9 })).unwrap(),
         serde_json::json!({
-            "revision": 2, "state": "coolingDown", "untilMs": 9, "imported": 1, "read": 3, "total": 5
+            "revision": 2, "state": "coolingDown", "untilMs": 9, "imported": 1, "read": 3, "total": 5,
+            "playlists": {"done": 1, "total": 2}
         })
     );
     let stopped = ImportState::Stopped {
@@ -664,3 +684,5 @@ fn the_status_has_the_shape_the_ui_expects() {
         "why"
     );
 }
+
+mod playlists;

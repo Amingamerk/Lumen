@@ -26,7 +26,7 @@ pub use history::{EndReason, HistoryChange, NoLog, PlayId, PlayLog};
 pub use home::HomeView;
 pub use likes::LikeChange;
 pub use playlists::PlaylistSummary;
-pub use spotify::SpotifyImport;
+pub use spotify::{QueuedPlaylist, SpotifyImport, SpotifyPlaylist};
 pub use streams::StoredStream;
 pub use writer::HistoryWriter;
 
@@ -138,10 +138,15 @@ impl Library {
         tracks::ensure(&self.conn(), track)
     }
 
-    /// Where the picture of the Track under `id` comes from. The webview never
-    /// sees it; the art cache fetches it.
+    /// Where the picture asked for under `id`, a Track's or an imported
+    /// playlist's cover, comes from. The webview never sees it; the art cache
+    /// fetches it.
     pub fn artwork_url(&self, id: Uuid) -> Result<Option<String>, LibraryError> {
-        tracks::artwork_url(&self.conn(), id)
+        let conn = self.conn();
+        match tracks::artwork_url(&conn, id)? {
+            Some(url) => Ok(Some(url)),
+            None => playlists::cover_url(&conn, id),
+        }
     }
 
     fn conn(&self) -> MutexGuard<'_, Connection> {

@@ -7,6 +7,7 @@
   import type { AccountStatus, PlaylistSummary, Route, ServiceStatus } from '../ipc';
   import AccountControl from './AccountControl.svelte';
   import BrandMark from './BrandMark.svelte';
+  import SourceBadge from './SourceBadge.svelte';
 
   interface Props {
     /** `null` until Rust has said. */
@@ -128,11 +129,14 @@
           href="#playlist/{playlist.id}"
           draggable="false"
           title={playlist.name}
-          aria-label="{playlist.name}, playlist"
+          aria-label="{playlist.name}, playlist{playlist.fromSpotify ? ' from Spotify' : ''}"
           aria-current={route?.view === 'playlist' && route.id === playlist.id ? 'page' : undefined}
           onclick={(event) => open(event, { view: 'playlist', id: playlist.id })}
         >
           <span class="min-w-0 truncate">{playlist.name}</span>
+          {#if playlist.fromSpotify}
+            <SourceBadge source="spotify" badge="SP" />
+          {/if}
         </a>
       </li>
     {:else}
