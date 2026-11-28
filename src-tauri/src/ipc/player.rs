@@ -14,8 +14,8 @@ use super::library::{LibraryHandle, blocking, find_track};
 use super::playback::{AppResolver, play_stream, resolve_in_background};
 use super::{EventSink, IpcError, SharedState, lock, recovery};
 use crate::audio::{
-    Engine, EngineEvent, Media, MpvEngine, MpvEvents, MpvShutdown, Placement, Player, PlayerError,
-    PlayerEvent, PlayerState, QueueSlice, TrackLookup, file_media,
+    Engine, EngineEvent, Media, MpvEngine, MpvEvents, MpvShutdown, Placement, PlaybackStatus,
+    Player, PlayerError, PlayerEvent, PlayerState, QueueSlice, TrackLookup, file_media,
 };
 use crate::catalog::{Catalog, Track, TrackRow};
 use crate::library::{Library, PlayLog};
@@ -145,21 +145,6 @@ impl PlayerHandle {
             key,
         })
     }
-
-    /// Asks again for the stream that failed, if one did, and announces it.
-    pub fn retry_stream(
-        &self,
-        sink: &impl EventSink,
-    ) -> Result<Option<(String, Pending)>, IpcError> {
-        // The lock is released before the event goes out. The revision keeps order.
-        let retried = lock(&self.player).retry_stream();
-        let Some((video, key, state)) = retried else {
-            return Ok(None);
-        };
-        sink.player_changed(&state)?;
-        let player = Arc::clone(&self.player);
-        Ok(Some((video, Pending { player, key })))
-    }
 }
 
 /// The transport commands, as the UI and the media keys give them.
@@ -171,11 +156,34 @@ impl PlayerHandle {
     /// Plays or pauses. A stream that failed is asked for again instead, and
     /// returned for the caller to resolve.
     pub fn toggle(&self, sink: &impl EventSink) -> Result<Option<(String, Pending)>, IpcError> {
-        let retried = self.retry_stream(sink)?;
-        if retried.is_none() {
-            command(self, sink, |p| Ok(p.toggle_play()))?;
+        self.toggle_if(sink, |_| true)
+    }
+
+    /// Like [`PlayerHandle::toggle`], if `wanted` says so of the status as it
+    /// stands. Nothing else can change the player in between.
+    pub fn toggle_if(
+        &self,
+        sink: &impl EventSink,
+        wanted: impl FnOnce(PlaybackStatus) -> bool,
+    ) -> Result<Option<(String, Pending)>, IpcError> {
+        // The lock is released before the event goes out. The revision keeps order.
+        let (retried, changed) = {
+            let mut player = lock(&self.player);
+            if !wanted(player.state().status) {
+                return Ok(None);
+            }
+            match player.retry_stream() {
+                Some((video, key, state)) => (Some((video, key)), Some(state)),
+                None => (None, player.toggle_play()),
+            }
+        };
+        if let Some(state) = changed {
+            sink.player_changed(&state)?;
         }
-        Ok(retried)
+        Ok(retried.map(|(video, key)| {
+            let player = Arc::clone(&self.player);
+            (video, Pending { player, key })
+        }))
     }
 
     pub fn next(&self, sink: &impl EventSink) -> Result<(), IpcError> {
@@ -598,8 +606,8 @@ mod tests {
     use super::super::tests::RecordingSink;
     use super::*;
     use crate::audio::{
-        FakeEngine, FakeTracks, NowPlaying, PlaybackStatus, PlayerPosition, QueueItem,
-        SimulatedEngine, Skipped, SystemClock,
+        FakeEngine, FakeTracks, NowPlaying, PlayerPosition, QueueItem, SimulatedEngine, Skipped,
+        SystemClock,
     };
     use crate::catalog::{SourceKind, SourceTag};
     use crate::library::testing::{library_at, memory, reopen};
@@ -648,6 +656,24 @@ mod tests {
 
         assert_eq!(*sink.states.borrow(), [lock(&handle.player).state()]);
         assert_eq!(sink.states.borrow()[0].revision, 1);
+    }
+
+    #[test]
+    fn a_toggle_is_decided_and_done_under_one_lock() {
+        let handle = handle();
+        let sink = RecordingSink::default();
+        play(&handle, &sink).unwrap();
+        let mut held = false;
+
+        handle
+            .toggle_if(&sink, |status| {
+                held = handle.player.try_lock().is_err();
+                status == PlaybackStatus::Playing
+            })
+            .unwrap();
+
+        assert!(held, "another change could slip in before the toggle");
+        assert_eq!(handle.state().status, PlaybackStatus::Paused);
     }
 
     #[test]

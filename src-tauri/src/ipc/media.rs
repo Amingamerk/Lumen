@@ -88,7 +88,8 @@ fn try_start<R: Runtime>(app: &AppHandle<R>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Lets go of the keys and the overlay as the app exits.
+/// Asks the overlay's thread to let go of the keys and the overlay. Best
+/// effort: the exit does not wait for it, so the process may end first.
 pub fn stop<R: Runtime>(app: &AppHandle<R>) {
     if let Some(media) = app.try_state::<MediaHandle>() {
         media.send(Message::Stop);
@@ -143,11 +144,15 @@ pub fn press(
     sink: &impl EventSink,
     key: Key,
 ) -> Result<Option<(String, Pending)>, IpcError> {
-    match command_for(key, player.state().status) {
-        Some(Command::TogglePlay) => return player.toggle(sink),
-        Some(Command::Next) => player.next(sink)?,
-        Some(Command::Previous) => player.previous(sink)?,
-        None => {}
+    match key {
+        Key::Next => player.next(sink)?,
+        Key::Previous => player.previous(sink)?,
+        // Whether these change anything depends on the status.
+        Key::Play | Key::Pause | Key::Toggle => {
+            return player.toggle_if(sink, |status| {
+                command_for(key, status) == Some(Command::TogglePlay)
+            });
+        }
     }
     Ok(None)
 }
@@ -158,7 +163,7 @@ mod tests {
 
     use super::super::tests::RecordingSink;
     use super::*;
-    use crate::audio::{FakeEngine, FakeTracks, PlaybackStatus};
+    use crate::audio::{FakeEngine, FakeTracks, PlaybackStatus, SimulatedEngine, SystemClock};
     use crate::catalog::Catalog;
     use crate::media::{Backend, Metadata, Overlay, Playback};
 
@@ -192,6 +197,7 @@ mod tests {
         overlay: Overlay<FakeBackend>,
         /// How many announced states the overlay has taken up.
         heard: usize,
+        queue: Vec<Uuid>,
     }
 
     impl Rig {
@@ -201,11 +207,30 @@ mod tests {
                 Box::new(FakeEngine::default()),
                 Box::new(FakeTracks::of(3)),
             );
+            Self::over(player, FakeTracks::ids(3))
+        }
+
+        /// The player over an album of samples, which sound as soon as they
+        /// are played.
+        fn samples() -> Self {
+            let catalog = Arc::new(Catalog::default());
+            let queue = catalog.listed("night-shift").unwrap().to_vec();
+            let engine = SimulatedEngine::new(SystemClock::default());
+            let player = PlayerHandle::with_tracks(
+                catalog,
+                Box::new(engine),
+                Box::new(FakeTracks::default()),
+            );
+            Self::over(player, queue)
+        }
+
+        fn over(player: PlayerHandle, queue: Vec<Uuid>) -> Self {
             Self {
                 player,
                 sink: RecordingSink::default(),
                 overlay: Overlay::new(FakeBackend::default()),
                 heard: 0,
+                queue,
             }
         }
 
@@ -219,7 +244,7 @@ mod tests {
 
         fn play(&mut self) {
             self.player
-                .play_list(&self.sink, FakeTracks::ids(3), 0)
+                .play_list(&self.sink, self.queue.clone(), 0)
                 .unwrap();
             self.follow();
         }
@@ -241,16 +266,18 @@ mod tests {
 
     #[test]
     fn playing_shows_title_artists_and_the_playing_state() {
-        let mut rig = Rig::new();
+        let mut rig = Rig::samples();
 
         rig.play();
+
+        let first = Catalog::default().track(rig.queue[0]).unwrap().clone();
 
         assert_eq!(
             rig.overlay.backend().shown,
             Some(Metadata {
-                title: "Track 1".to_owned(),
-                artists: "Mira Sol".to_owned(),
-                duration_ms: 200_000,
+                title: first.title,
+                artists: first.artists.join(", "),
+                duration_ms: first.duration_ms,
                 art: None::<PathBuf>,
             })
         );
@@ -270,7 +297,7 @@ mod tests {
 
     #[test]
     fn a_pause_key_press_pauses_and_a_second_one_changes_nothing() {
-        let mut rig = Rig::new();
+        let mut rig = Rig::samples();
         rig.play();
 
         rig.press(Key::Pause);
@@ -286,6 +313,7 @@ mod tests {
     fn the_overlay_is_cleared_when_the_queue_empties() {
         let mut rig = Rig::new();
         rig.play();
+        // Built by hand: no player action leaves the Queue without a song.
         let mut emptied = rig.sink.states.borrow()[0].clone();
         emptied.revision += 1;
         emptied.current = None;

@@ -108,7 +108,9 @@ impl<B: Backend> Overlay<B> {
         &mut self.backend
     }
 
-    /// Takes up a new state. Returns the song whose picture is to be fetched.
+    /// Takes up a new state. Returns the song whose picture is to be fetched:
+    /// again with each change until it is there. The art cache shares fetches
+    /// under way and leaves a failed picture alone for a while.
     pub fn changed(&mut self, state: &PlayerState) -> Option<Uuid> {
         if state.revision < self.revision {
             return None;
@@ -123,7 +125,6 @@ impl<B: Backend> Overlay<B> {
         let track = &current.track;
         let before = self.shown.take();
         let same = before.as_ref().filter(|shown| shown.track == track.id);
-        let new_song = same.is_none();
         let metadata = Metadata {
             title: track.title.clone(),
             artists: track.artists.join(", "),
@@ -131,7 +132,9 @@ impl<B: Backend> Overlay<B> {
             art: same.and_then(|shown| shown.metadata.art.clone()),
         };
         let playback = Playback {
-            playing: is_playing(state.status),
+            // Windows moves the timeline on while playing, so not before
+            // there is sound.
+            playing: state.status == PlaybackStatus::Playing,
             position_ms: state.position_ms,
         };
         let show = same.is_none_or(|shown| shown.metadata != metadata);
@@ -142,12 +145,13 @@ impl<B: Backend> Overlay<B> {
         if show || same.is_none_or(|shown| shown.playback != playback) {
             self.backend.playback(playback);
         }
+        let wants_art = track.has_art && metadata.art.is_none();
         self.shown = Some(Shown {
             track: track.id,
             metadata,
             playback,
         });
-        (new_song && track.has_art).then_some(track.id)
+        wants_art.then_some(track.id)
     }
 
     pub fn position(&mut self, position: PlayerPosition) {
@@ -245,12 +249,14 @@ mod tests {
     }
 
     #[test]
-    fn the_picture_is_asked_for_once_per_song_and_shown_when_it_arrives() {
+    fn the_picture_is_asked_for_until_it_arrives_and_then_shown() {
         let mut overlay = Overlay::new(Recording::default());
 
         assert_eq!(overlay.changed(&state(1, 1)), Some(Uuid::from_u128(1)));
-        assert_eq!(overlay.changed(&state(2, 1)), None);
+        // The first fetch came to nothing: the next change asks again.
+        assert_eq!(overlay.changed(&state(2, 1)), Some(Uuid::from_u128(1)));
         overlay.art(Uuid::from_u128(1), PathBuf::from("one.jpg"));
+        assert_eq!(overlay.changed(&state(3, 1)), None);
 
         let all = shown(&overlay);
         assert_eq!(all.len(), 2, "an unchanged song is not shown again");
@@ -295,6 +301,30 @@ mod tests {
                 position_ms: 3_000
             }))
         );
+    }
+
+    #[test]
+    fn the_timeline_stands_still_until_there_is_sound() {
+        let mut overlay = Overlay::new(Recording::default());
+
+        for (revision, status, playing) in [
+            (1, PlaybackStatus::Loading, false),
+            (2, PlaybackStatus::Playing, true),
+            (3, PlaybackStatus::Reconnecting, false),
+        ] {
+            let mut next = state(revision, 1);
+            next.status = status;
+            overlay.changed(&next);
+
+            assert_eq!(
+                overlay.backend().0.last(),
+                Some(&Told::Playback(Playback {
+                    playing,
+                    position_ms: 0
+                })),
+                "{status:?}"
+            );
+        }
     }
 
     #[test]

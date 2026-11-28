@@ -6,7 +6,9 @@ use std::time::Duration;
 use souvlaki::{
     MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
 };
-use windows::Media::{MediaPlaybackType, SystemMediaTransportControls};
+use windows::Media::{
+    MediaPlaybackType, SystemMediaTransportControls, SystemMediaTransportControlsTimelineProperties,
+};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
 
@@ -47,7 +49,10 @@ impl Smtc {
         >()?;
         // SAFETY: `hwnd` is the app's main window, which Windows checks; the
         // call only reads the handle.
-        let window = unsafe { interop.GetForWindow(HWND(hwnd)) }?;
+        let window: SystemMediaTransportControls = unsafe { interop.GetForWindow(HWND(hwnd)) }?;
+        // `souvlaki` turns these on, and Lumen does nothing with them.
+        window.SetIsFastForwardEnabled(false)?;
+        window.SetIsRewindEnabled(false)?;
         Ok(Self { controls, window })
     }
 
@@ -62,6 +67,13 @@ impl Smtc {
         let display = self.window.DisplayUpdater()?;
         display.ClearAll()?;
         display.SetType(MediaPlaybackType::Music)
+    }
+
+    /// `souvlaki` keeps the last song's length: this puts all zeros in its
+    /// place.
+    fn empty_timeline(&self) -> windows::core::Result<()> {
+        let timeline = SystemMediaTransportControlsTimelineProperties::new()?;
+        self.window.UpdateTimelineProperties(&timeline)
     }
 
     fn set(&mut self, metadata: &Metadata, art: Option<&Path>) -> Result<(), SmtcError> {
@@ -113,6 +125,8 @@ impl Backend for Smtc {
                 .set_playback(MediaPlayback::Stopped)
                 .map_err(Into::into),
         );
+        // After the playback, which pushes the old timeline again.
+        report(self.empty_timeline().map_err(Into::into));
     }
 }
 
