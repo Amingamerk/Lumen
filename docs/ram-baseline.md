@@ -6,7 +6,8 @@ Measured with [`scripts/measure-ram.ps1`](../scripts/measure-ram.ps1) (summed `W
 
 Measured 2026-11-28 and 29 on two release builds of `e64d17d` (before the gapless change, #117) that differ
 only in what yt-dlp's environment gets: nothing (before), or
-`DENO_V8_FLAGS=--optimize-for-size,--single-threaded-gc` (after).
+`DENO_V8_FLAGS=--optimize-for-size,--single-threaded-gc` (after). Not re-measured with the next-song
+prefetch from #117.
 
 ### Verdict
 

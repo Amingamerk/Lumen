@@ -83,7 +83,8 @@ Milestone 4 re-measures it ([#78](https://github.com/Amingamerk/Lumen/issues/78)
 flags), about 2.4 s of it above the 200 MB cap. A resolve with nothing playing peaks at 351.2 MB (405.0 MB).
 **It stays over the cap and cannot be brought under it here:** yt-dlp starts Deno for every resolve, Deno
 parses the whole player script each time, and the playing app plus `yt-dlp` alone is about 210 MB. Findings:
-[ram-baseline.md](ram-baseline.md).
+[ram-baseline.md](ram-baseline.md). The owner accepted this short peak as a known exception on 2026-11-29
+("its allowed").
 
 Measure at the end of every milestone. If a feature breaks the budget, fix it before moving on.
 
