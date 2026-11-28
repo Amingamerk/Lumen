@@ -7,6 +7,7 @@ pub mod art;
 #[cfg(debug_assertions)]
 mod break_url;
 pub mod library;
+pub mod matching;
 pub mod media;
 pub mod playback;
 pub mod player;

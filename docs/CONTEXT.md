@@ -146,21 +146,36 @@ in Milestone 4). HTTP 403, an expired URL or a stall means resolve again; mpv do
 "Import from Spotify" in the Library reads the liked songs once, a page of 50 at a time from the web player's
 Pathfinder query, into **Imported from Spotify**: a list of its own in Spotify's order, apart from the user's
 likes. A song that only Spotify has is **not matched yet**: its row is switched off and cannot be played. A new
-import adds nothing twice and lists its own songs first; songs unliked since stay at the end.
+import adds nothing twice and lists its own songs first; songs unliked since stay at the end. Pressing a matched
+row queues the list's songs that have had their turn at **Matching**, from that row.
 
 An import is `idle`, `importing`, `coolingDown` (it goes on by itself), `paused` (the Spotify gate), `stopped`
 (a failed request or sign-in; nothing is retried until the user asks), `expired` or `done`. Its progress is kept in
 the library, so an unfinished one goes on after a restart. **Cancel import** forgets the sign-in and keeps the
 songs already read.
 
-The Spotify Session is read-only and kept only while import work is pending; a finished or cancelled import
-removes it from Credential Manager, so a new import asks for a new login. An expired one keeps no cookie. A
-`--list` run stores its Session under a name of its own (`lumen-spotify-list`).
+The Spotify Session is read-only and kept only while import work is pending: a page still to read, or a song
+whose ISRC Matching has not looked up yet. After the last of either, or a cancel, it is removed from Credential
+Manager. A new import always asks for a new login. An expired one keeps no cookie. A `--list` run stores its
+Session under a name of its own (`lumen-spotify-list`).
 
 ### Match
 A cached mapping from a Spotify Track to a playable `YouTube` (else `SoundCloud`) `SourceRef`, with its
 scores (artist, title, duration and overall), kept in the library. ISRC search first, then title/artist/duration scoring. With no match anywhere, the Track is greyed
-out, skipped, and a toast is shown.
+out, skipped, and a toast is shown. A matched Track carries the Match's ref after its own, read from the cache
+each time and never stored with the Track, so it plays through the Queue as that item. A duration score of 0
+means one of the two lengths was unknown.
+
+### Matching
+The background queue that finds Matches: one imported song at a time, in the list's order. It looks up the
+song's ISRC (and explicit mark) at Spotify's `spclient`, once and for good, then searches YouTube Music songs,
+by ISRC first and otherwise by title and artists. Each request passes its service's Account-safety gate, and
+every search is followed by a pause of 2-3 s. A song with no Match is remembered and not searched again.
+Matching is `idle`, `matching`, `coolingDown` (it goes on by itself), `waiting` (YouTube Music signed out or
+paused, which it takes up again by itself once that service can be asked; or a failed request, a Spotify pause or
+an expired Spotify sign-in, which wait for the user) or `done`. It starts when an import finishes and when Lumen
+starts. Without a stored Spotify Session it matches by title, artists and length alone. SoundCloud is not tried
+until Milestone 7.
 
 ### Review list
 Matches more than 3 s off in duration or below the confidence threshold, waiting for a manual fix. A manual
@@ -202,8 +217,8 @@ YouTube and Spotify each have a gate, with the same rules and a state file of th
   that cannot be read or written pauses.
 - A `Retry-After` can ask for a very long cool-down, and the UI has no way to shorten it. Deleting that
   gate's file while Lumen is closed is the only override.
-- For Spotify, only a page of songs counts as a success, so the token flow between two tries wipes no failure
-  or backoff. A 401 or 403 on a request without the cookie or access token counts as a bot check.
+- For Spotify, only a page of songs or one song's metadata counts as a success, so the token flow between two
+  tries wipes no failure or backoff. A 401 or 403 on a request without the cookie or access token counts as a bot check.
 
 ## Boundaries
 
@@ -212,6 +227,7 @@ YouTube and Spotify each have a gate, with the same rules and a state file of th
 | UI (Svelte) | Rendering, user input | Call external services, hold player state or secrets |
 | `ipc` | Commands in, events out | Business logic |
 | `sources` | Service APIs, import, metadata -> Track | Play audio |
+| `matching` | Scoring candidates and the background queue that finds Matches | Send anything past a service's gate, get audio |
 | `catalog` | Domain shapes, the static fixtures (tests and `--list` only), Home shelves, catalog search, Track slices | Call services, store data |
 | `resolver` | `SourceRef` -> `StreamInfo` | Decide queue order |
 | `queue` | Order, shuffle, repeat, pre-resolve timing | Talk to services directly |

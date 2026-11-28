@@ -221,18 +221,42 @@ pub fn liked_songs(
         "variables": {"offset": offset, "limit": PAGE_SIZE},
         "extensions": {"persistedQuery": {"version": 1, "sha256Hash": LIKED_QUERY_HASH}}
     });
-    let mut headers = script(session);
-    headers.push(("authorization", format!("Bearer {}", access.token)));
-    if client.applies_to(PATHFINDER_URL) {
-        headers.push(("client-token", client.token.clone()));
-    }
-    headers.extend(app(version));
+    let mut headers = signed(session, version, access, client, PATHFINDER_URL);
     headers.push(("content-type", "application/json;charset=UTF-8".to_owned()));
     Request {
         url: PATHFINDER_URL.to_owned(),
         headers,
         body: body.to_string(),
     }
+}
+
+/// The headers of a call made as the signed-in web player.
+fn signed(
+    session: &Session,
+    version: &str,
+    access: &AccessToken,
+    client: &ClientToken,
+    url: &str,
+) -> Vec<(&'static str, String)> {
+    let mut headers = script(session);
+    headers.push(("authorization", format!("Bearer {}", access.token)));
+    if client.applies_to(url) {
+        headers.push(("client-token", client.token.clone()));
+    }
+    headers.extend(app(version));
+    headers
+}
+
+/// A signed-in `GET`.
+pub fn signed_get(
+    session: &Session,
+    version: &str,
+    access: &AccessToken,
+    client: &ClientToken,
+    url: String,
+) -> Request {
+    let headers = signed(session, version, access, client, &url);
+    get(url, headers)
 }
 
 #[cfg(test)]

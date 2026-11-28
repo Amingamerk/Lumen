@@ -4,9 +4,13 @@
 mod cache;
 mod hits;
 mod parse;
+mod songs;
 
 pub use cache::{Cache, key};
 pub use parse::Parsed;
+pub use songs::SongHit;
+#[cfg(test)]
+pub(crate) use songs::fake as song_reply;
 
 use super::account::Generation;
 use super::client::{self, Fault};

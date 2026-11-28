@@ -65,8 +65,15 @@ pub(super) fn ensure(conn: &Connection, track: &Track) -> Result<Uuid, LibraryEr
         ],
     )?;
     for reference in &track.sources {
+        // A ref that only a match gave the Track is not stored with it: the
+        // match cache alone says what plays the song, and may change its mind.
         conn.execute(
-            "INSERT OR IGNORE INTO track_sources (kind, source_id, track_id) VALUES (?1, ?2, ?3)",
+            "INSERT OR IGNORE INTO track_sources (kind, source_id, track_id)
+             SELECT ?1, ?2, ?3 WHERE NOT EXISTS (
+                SELECT 1 FROM track_sources s
+                JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id
+                WHERE s.track_id = ?3 AND m.to_kind = ?1 AND m.to_id = ?2
+             )",
             params![kind_name(reference.kind), reference.id, id.to_string()],
         )?;
     }
@@ -106,8 +113,20 @@ pub(super) fn find(conn: &Connection, id: Uuid) -> Result<Option<Track>, Library
     let Some((title, artists, album, duration_ms, artwork_url, isrc)) = row else {
         return Ok(None);
     };
+    // Its own refs, then what matches give it to play from.
     let mut refs = conn.prepare_cached(
-        "SELECT kind, source_id FROM track_sources WHERE track_id = ?1 ORDER BY rowid",
+        "SELECT kind, source_id FROM (
+            SELECT kind, source_id, 0 AS matched, rowid AS place
+            FROM track_sources WHERE track_id = ?1
+            UNION ALL
+            SELECT m.to_kind, m.to_id, 1, s.rowid
+            FROM track_sources s
+            JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id
+            WHERE s.track_id = ?1 AND NOT EXISTS (
+                SELECT 1 FROM track_sources own
+                WHERE own.track_id = ?1 AND own.kind = m.to_kind AND own.source_id = m.to_id
+            )
+         ) ORDER BY matched, place",
     )?;
     let sources = refs
         .query_map([id.to_string()], |row| {
