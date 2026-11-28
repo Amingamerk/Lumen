@@ -39,7 +39,7 @@ Read CLAUDE.md only if it is not already in your context, and do not read docs/P
    - No merge conflicts; the PR is mergeable.
    - Nothing unrelated to the linked issue in the diff.
    - No secrets or credentials: cookies, tokens, API keys, `.env` files, session dumps, Credential Manager exports. Read the diff, do not just trust the description.
-   - If app code changed, the description reports the RAM measurement and it is within budget (see CLAUDE.md).
+   - If the ticket is RAM-risky (see CLAUDE.md), the description reports a RAM reading under the 200 MB cap.
 7. **Not a draft**, and not marked "do not merge" or "wip" in title, labels or comments.
 
 ## How to merge

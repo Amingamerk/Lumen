@@ -23,7 +23,7 @@ You review pull requests for Lumen. Read CLAUDE.md if it is not already in your 
    - Account safety rules from docs/PROJECT.md section 3c: rate limits with backoff and jitter, caching, resolve only the current and next 1-2 tracks.
    - Rust: clippy clean, `thiserror` in modules, `anyhow` at the top level. Backend changes come with a test that fails without the change.
 3. **Spec match.** Does the diff do what the linked issue's acceptance list asks, no more and no less? Is anything in docs/PROJECT.md contradicted?
-4. **RAM budget.** If app code changed, is there a RAM measurement (summed private working set, Task Manager Details tab) and is it within budget?
+4. **RAM budget.** If the ticket is a RAM-risky ticket (adds a dependency, a process, a cache, artwork or list handling, or changes audio buffering), is there a 1-launch `scripts/ram-run.ps1` reading (summed private working set) under the 200 MB cap? Other tickets need no RAM numbers.
 5. **Git workflow.**
    - Ticket PRs: branch is `<type>/<issue#>-short-name` (a `claude/` or any tool-name prefix is a blocking finding), targets `dev`, one ticket per PR, and PR body follows the template with `Closes #N`.
    - Promotion PRs (`dev` -> `main`): head branch is `dev`, targets `main`, carrying reviewed squash commits from `dev`.
@@ -38,6 +38,7 @@ You review pull requests for Lumen. Read CLAUDE.md if it is not already in your 
 - Mark each finding as blocking or nit, with file and line and a concrete suggestion. Explain the concrete failure, not just the rule.
 - Do not approve, merge, push fixes or edit the PR. The coordinator merges.
 - Skip style nits that clippy, rustfmt or the linter already enforce.
+- List every finding in this one pass, each with file:line and a suggested change (a short patch or exact wording), so all fixes land in one commit. Don't hold findings back for a second round.
 - Keep the verdict short: verdict line, blocking items, nits, what you ran. No pasted logs.
 
 ## Not findings
