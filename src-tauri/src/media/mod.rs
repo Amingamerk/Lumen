@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::audio::{PlaybackStatus, PlayerPosition, PlayerState};
 
-pub use identity::{name_process, register};
+pub use identity::{keep_icon, name_process};
 pub use smtc::Smtc;
 
 /// A key or overlay button press.

@@ -15,7 +15,7 @@ use super::playback::resolve_in_background;
 use super::player::{Pending, PlayerHandle};
 use super::{EventSink, IpcError, MAIN_WINDOW, art};
 use crate::audio::{PlayerPosition, PlayerState};
-use crate::media::{Command, Key, Overlay, Smtc, command_for, name_process, register};
+use crate::media::{Command, Key, Overlay, Smtc, command_for, keep_icon, name_process};
 
 /// What the overlay's thread is told.
 enum Message {
@@ -58,11 +58,11 @@ pub fn identify(id: &str) {
     }
 }
 
-/// The app's name and icon as Windows is to show them. Returns the icon.
-fn describe<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+/// The app's icon as a file, for songs without a picture.
+fn icon_file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     let dir = app.path().app_cache_dir().ok()?;
-    register(&app.config().identifier, &dir)
-        .inspect_err(|error| eprintln!("lumen: the overlay may lack a name: {error:#}"))
+    keep_icon(&dir)
+        .inspect_err(|error| eprintln!("lumen: no icon for the overlay: {error}"))
         .ok()
 }
 
@@ -83,8 +83,7 @@ fn try_start<R: Runtime>(app: &AppHandle<R>) -> anyhow::Result<()> {
     let (sender, receiver) = mpsc::channel();
     let keys = sender.clone();
     let thread_app = app.clone();
-    // Before the controls: they are named after what is registered.
-    let icon = describe(app);
+    let icon = icon_file(app);
     // Never joined: it cannot keep the app alive or hold up its exit.
     thread::Builder::new()
         .name("media-overlay".to_owned())
