@@ -186,6 +186,69 @@ async fn an_engine_that_holds_nothing_loads_the_next_song_as_usual() {
     .await;
 }
 
+/// When shuffle is turned on, if at all.
+#[derive(Clone, Copy, PartialEq)]
+enum Shuffle {
+    Off,
+    FromTheStart,
+    AtTheLastEntry,
+}
+
+/// Plays the last entry of a repeating Queue of three to its end, and expects
+/// the engine to go on to the first entry of the next pass.
+async fn goes_round(shuffle: Shuffle) {
+    let rig = rig();
+    rig.answer_all();
+    rig.answer_all();
+
+    rig.watching(async {
+        let from_the_start = shuffle == Shuffle::FromTheStart;
+        rig.act(|p| {
+            p.set_repeat(Repeat::All);
+            p.set_shuffle(from_the_start);
+        })
+        .await;
+        rig.start(3).await;
+        for _ in 0..2 {
+            rig.act(|p| p.next_track()).await;
+            rig.current_arrives().await;
+        }
+        if shuffle == Shuffle::AtTheLastEntry {
+            rig.act(|p| p.set_shuffle(true)).await;
+        }
+        assert_eq!(lock(&rig.player).state().upcoming, 0);
+        let asked = rig.asked().len();
+        rig.reach(NEAR).await;
+        // The one request is for what is handed over.
+        assert_eq!(rig.asked().len(), asked + 1);
+        let next = rig.asked()[asked].replace('v', "Track ");
+        assert!(rig.engine.fake().next.is_some());
+        let loads = rig.engine.fake().loads.len();
+
+        rig.end_at(END).await;
+
+        assert_eq!(rig.engine.fake().loads.len(), loads);
+        assert_eq!(rig.waiting(), 0);
+        assert_eq!(current(&rig), next);
+        let state = lock(&rig.player).state();
+        assert_eq!((state.history, state.upcoming), (0, 2));
+        rig.open().await;
+        assert_eq!(status(&rig), PlaybackStatus::Playing);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_repeating_queue_goes_on_into_its_next_pass() {
+    goes_round(Shuffle::Off).await;
+}
+
+#[tokio::test]
+async fn a_shuffled_repeating_queue_goes_on_into_its_next_pass() {
+    goes_round(Shuffle::FromTheStart).await;
+    goes_round(Shuffle::AtTheLastEntry).await;
+}
+
 /// Hands Track 2 over, then does `change`, and expects it dropped at once.
 async fn dropped_by(change: impl FnOnce(&mut crate::ipc::player::AppPlayer)) {
     let rig = rig();

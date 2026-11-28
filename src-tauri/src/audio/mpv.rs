@@ -160,6 +160,10 @@ impl MpvEngine {
 
     /// Drops what mpv was to go on to. What it already fetched of that is freed
     /// when it next opens a file: it has no command to cancel it sooner.
+    ///
+    /// If mpv has already gone on to it and [`EngineEvent::Ended`] is not handled
+    /// yet, `playlist-clear` keeps the dropped song as the current one. The
+    /// window is tiny, and the next load replaces it.
     fn take_back_next(&mut self) {
         if self.next.take().is_some() {
             // mpv refuses only when it is shutting down.

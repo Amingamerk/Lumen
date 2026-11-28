@@ -556,6 +556,9 @@ impl<E: Engine> Player<E> {
                 } else if self.is_queued() {
                     self.end_listen(EndReason::Finished);
                     // The Queue is over: stay on the last song, ready to replay it.
+                    // An edit as the song ended can leave the engine on a song
+                    // it was told to drop. Pausing stops that one, and the next
+                    // play loads over it.
                     self.set_playing(false);
                     self.phase = Phase::Ended;
                 } else {
