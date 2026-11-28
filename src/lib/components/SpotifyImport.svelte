@@ -21,10 +21,14 @@
     coolingDown: null,
   } as const;
 
-  // A new window whenever the import takes a step.
+  const imported = $derived(spotify.status?.imported ?? 0);
+  const read = $derived(spotify.status?.read ?? 0);
+
+  // A new window only when songs have been read, as long as the list from the
+  // start, so the page does not jump.
   const songs = $derived.by(() => {
-    void spotify.status?.revision;
-    return spotify.songs();
+    void read;
+    return spotify.songs(imported);
   });
 
   const clock = (ms: number) =>

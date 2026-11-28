@@ -22,8 +22,13 @@ export class TrackWindow {
   #pending: number[] = [];
   #wanted: number[] = [];
 
-  constructor(load: (offset: number, limit: number) => Promise<TrackSlice>) {
+  /** `total` is the length already known, so the list keeps it while loading. */
+  constructor(
+    load: (offset: number, limit: number) => Promise<TrackSlice>,
+    total: number | null = null,
+  ) {
     this.#load = load;
+    this.total = total;
   }
 
   /** The Track at this position, if its page is here. */

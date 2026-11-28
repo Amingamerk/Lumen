@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::*;
-use crate::library::testing::memory;
+use crate::library::testing::library_at;
 use crate::secrets::ChunkedSecret;
 use crate::secrets::fake::MemoryStore;
 use crate::sources::spotify::page::fake::{item, page};
@@ -50,7 +50,7 @@ fn fixture() -> Fixture {
     let clock = FakeClock::at(NOW);
     let http = FakeTransport::default();
     let secrets = MemoryStore::default();
-    let library = Arc::new(memory().0);
+    let library = Arc::new(library_at(&dir.path().join("lumen.db")).0);
     let heard = Heard::default();
     let spotify = service(&secrets, &http, &clock, &library, &dir, &heard);
     Fixture {
@@ -129,6 +129,14 @@ impl Fixture {
             .filter_map(|body| serde_json::from_str::<serde_json::Value>(body).ok())
             .filter_map(|body| body["variables"]["offset"].as_u64())
             .collect()
+    }
+
+    /// Takes away the table the import's progress is read from.
+    fn break_library(&self) {
+        rusqlite::Connection::open(self.dir.path().join("lumen.db"))
+            .unwrap()
+            .execute_batch("ALTER TABLE spotify_import RENAME TO hidden")
+            .unwrap();
     }
 
     fn slept(&self) -> Duration {
@@ -507,6 +515,128 @@ async fn a_refused_token_request_says_lumen_needs_an_update() {
     };
     assert!(message.contains("needs an update"), "{message}");
     assert!(!f.spotify.needs_login());
+}
+
+#[tokio::test]
+async fn a_refusal_of_a_request_without_the_cookie_pauses_and_keeps_the_session() {
+    // The player page, the server time and the client token.
+    for refused in [0, 1, 3] {
+        for status in [401, 403] {
+            let f = fixture();
+            f.log_in();
+            let before = [web_page(), SERVER_TIME.to_owned(), token(false)];
+            for body in before.into_iter().take(refused) {
+                f.ok(body);
+            }
+            f.reply(status, "");
+
+            f.spotify.run().await;
+
+            assert_eq!(f.state(), ImportState::Paused, "{refused} {status}");
+            assert!(f.stored_secret().contains(COOKIE));
+            assert!(!f.spotify.needs_login());
+            // Backed off like a bot check: a resume waits before it sends.
+            f.spotify.resume();
+            f.token_flow();
+            f.page(1, &[1]);
+            f.spotify.run().await;
+            assert!(f.slept() >= Duration::from_secs(60), "{:?}", f.slept());
+        }
+    }
+}
+
+#[tokio::test]
+async fn pages_that_keep_failing_pause_although_the_token_flow_works() {
+    let f = fixture();
+    f.log_in();
+    for attempt in 1..=3 {
+        f.token_flow();
+        f.reply(500, "");
+        f.spotify.run().await;
+        let paused = f.state() == ImportState::Paused;
+        assert_eq!(paused, attempt == 3, "attempt {attempt}: {:?}", f.state());
+    }
+    f.spotify.run().await;
+    assert_eq!(f.http.sent(), 15);
+}
+
+#[tokio::test]
+async fn a_second_run_asked_for_during_a_failing_one_does_not_retry_it() {
+    let f = fixture();
+    f.log_in();
+    f.token_flow();
+    let held = f.http.hold();
+
+    let fail = async {
+        while f.http.sent() < 5 {
+            tokio::task::yield_now().await;
+        }
+        let reply = Response {
+            status: 500,
+            ..Response::default()
+        };
+        held.send(Ok(reply)).unwrap();
+    };
+    tokio::join!(f.spotify.run(), f.spotify.run(), fail);
+
+    assert_eq!(f.http.sent(), 5);
+    assert!(matches!(f.state(), ImportState::Stopped { .. }));
+    // Asked for afterwards, it goes on.
+    f.token_flow();
+    f.page(1, &[1]);
+    f.spotify.run().await;
+    assert_eq!(f.state(), ImportState::Done);
+}
+
+#[tokio::test]
+async fn a_run_asked_for_while_a_replaced_one_winds_down_still_runs() {
+    let f = fixture();
+    f.log_in();
+    f.token_flow();
+    let held = f.http.hold();
+
+    let replace = async {
+        while f.http.sent() < 5 {
+            tokio::task::yield_now().await;
+        }
+        f.log_in();
+        f.token_flow();
+        f.page(1, &[1]);
+        let stale = Response {
+            status: 200,
+            body: page(1, vec![item(9)]),
+            ..Response::default()
+        };
+        held.send(Ok(stale)).unwrap();
+    };
+    let second = async {
+        while f.http.sent() < 5 {
+            tokio::task::yield_now().await;
+        }
+        f.spotify.run().await;
+    };
+    tokio::join!(f.spotify.run(), replace, second);
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.titles(), ["Song 1"]);
+}
+
+#[tokio::test]
+async fn a_library_that_cannot_be_read_stops_the_import_and_keeps_the_session() {
+    let f = fixture();
+    f.log_in();
+    f.break_library();
+
+    assert!(!f.spotify.needs_login());
+    f.spotify.run().await;
+    assert!(matches!(f.state(), ImportState::Stopped { .. }));
+    assert!(f.stored_secret().contains(COOKIE));
+
+    let again = f.restarted();
+    assert!(!again.restore());
+    assert!(matches!(again.status().state, ImportState::Stopped { .. }));
+    assert!(f.stored_secret().contains(COOKIE));
+    assert_eq!(f.http.sent(), 0);
 }
 
 /// Mirrored in `src/lib/ipc.ts`.

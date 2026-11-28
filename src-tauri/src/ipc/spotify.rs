@@ -14,7 +14,8 @@ use super::{IpcError, MAIN_WINDOW, lock};
 use crate::catalog::TrackSlice;
 use crate::secrets::WindowsStore;
 use crate::sources::spotify::{
-    CREDENTIAL_SERVICE, ImportStatus, LoginAttempt, PageIdentity, Session, Spotify, session_cookie,
+    CREDENTIAL_SERVICE, ImportStatus, LIST_CREDENTIAL_SERVICE, LoginAttempt, PageIdentity, Session,
+    Spotify, session_cookie,
 };
 use crate::sources::youtube::{Cookie, HttpTransport, SystemClock};
 
@@ -44,6 +45,15 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(600);
 const TIMED_OUT: &str = "the Spotify sign-in took too long";
 const SAVE_FAILED: &str = "Lumen could not save the Spotify sign-in";
 
+/// Where the session of this run is stored.
+fn credential_service(list: bool) -> &'static str {
+    if list {
+        LIST_CREDENTIAL_SERVICE
+    } else {
+        CREDENTIAL_SERVICE
+    }
+}
+
 /// Spotify as the app runs it.
 pub type Service = Spotify<WindowsStore, HttpTransport, SystemClock>;
 
@@ -65,13 +75,14 @@ impl SpotifyHandle {
 }
 
 /// Sets the import up and goes on with one an earlier run left unfinished. A
-/// `--list` run has a throwaway library, so it leaves the stored session alone.
+/// `--list` run has a throwaway library and a stored session of its own, so it
+/// never touches the user's.
 pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
     let gate_file = app.path().app_local_data_dir()?.join(GATE_FILE);
     let service = library::open_shared(app).map(|library| {
         let sink = app.clone();
         Arc::new(Service::new(
-            WindowsStore::new(CREDENTIAL_SERVICE),
+            WindowsStore::new(credential_service(list)),
             HttpTransport::default(),
             SystemClock::default(),
             library,
@@ -82,7 +93,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
             },
         ))
     });
-    if let Some(service) = service.clone().filter(|_| !list) {
+    if let Some(service) = service.clone() {
         tauri::async_runtime::spawn(async move {
             if service.restore() {
                 service.run().await;
@@ -261,6 +272,12 @@ fn page_identity_from(result: &str) -> Option<PageIdentity> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_run_keeps_its_sign_in_away_from_the_users() {
+        assert_eq!(credential_service(false), "lumen-spotify");
+        assert_eq!(credential_service(true), "lumen-spotify-list");
+    }
 
     #[test]
     fn the_login_window_stays_on_https() {

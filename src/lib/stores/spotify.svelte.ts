@@ -36,8 +36,8 @@ export class SpotifyStore {
     return this.#send(() => this.#bridge.cancelSpotifyImport());
   }
 
-  /** A new window onto the imported songs. */
-  songs(): TrackWindow {
+  /** A new window onto the imported songs, of which there are `total`. */
+  songs(total: number): TrackWindow {
     return new TrackWindow(async (offset, limit) => {
       try {
         return await this.#bridge.getSpotifySlice(offset, limit);
@@ -45,7 +45,7 @@ export class SpotifyStore {
         this.error = describeError(error);
         throw error;
       }
-    });
+    }, total);
   }
 
   #apply(status: SpotifyImport) {

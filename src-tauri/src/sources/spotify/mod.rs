@@ -13,3 +13,5 @@ pub use session::{PageIdentity, Session, session_cookie};
 
 /// The Credential Manager name the session is stored under.
 pub const CREDENTIAL_SERVICE: &str = "lumen-spotify";
+/// The name a `--list` run uses instead, beside its throwaway library.
+pub const LIST_CREDENTIAL_SERVICE: &str = "lumen-spotify-list";

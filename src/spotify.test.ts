@@ -95,6 +95,38 @@ describe('the Spotify import', () => {
     ]);
   });
 
+  it('keeps the list at its length while the next songs load', async () => {
+    const bridge = withState({ revision: 1, state: 'importing', imported: 1, read: 1 });
+    bridge.spotifySongs = [unmatched('Harbor Lights', 's1')];
+    await openImport(bridge);
+    await main().findByText('Harbor Lights');
+
+    // The next slice never arrives.
+    bridge.getSpotifySlice = () => new Promise(() => {});
+    bridge.emitSpotify(spotifyImport({ revision: 2, state: 'importing', imported: 120, read: 120 }));
+
+    const table = main().getByRole('table');
+    await waitFor(() => expect(table.getAttribute('aria-rowcount')).toBe('121'));
+  });
+
+  it('asks for the songs again only when more have been read', async () => {
+    const bridge = withState({ revision: 1, state: 'importing', imported: 1, read: 1 });
+    bridge.spotifySongs = [unmatched('Harbor Lights', 's1')];
+    await openImport(bridge);
+    await main().findByText('Harbor Lights');
+    const asked = () => bridge.calls.filter((call) => call === 'getSpotifySlice').length;
+    const before = asked();
+
+    bridge.emitSpotify(
+      spotifyImport({ revision: 2, state: 'coolingDown', untilMs: 0, imported: 1, read: 1 }),
+    );
+    await main().findByText(/slow down/);
+
+    expect(asked()).toBe(before);
+    bridge.emitSpotify(spotifyImport({ revision: 3, state: 'importing', imported: 1, read: 2 }));
+    await waitFor(() => expect(asked()).toBe(before + 1));
+  });
+
   it('ignores an event older than what it has heard', async () => {
     const bridge = await openImport(withState({ revision: 5, state: 'paused' }));
     await main().findByText(/paused/);

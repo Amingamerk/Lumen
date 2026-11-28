@@ -154,7 +154,8 @@ the library, so an unfinished one goes on after a restart. **Cancel import** for
 songs already read.
 
 The Spotify Session is read-only and kept only while import work is pending; a finished or cancelled import
-removes it from Credential Manager, so a new import asks for a new login. An expired one keeps no cookie.
+removes it from Credential Manager, so a new import asks for a new login. An expired one keeps no cookie. A
+`--list` run stores its Session under a name of its own (`lumen-spotify-list`).
 
 ### Match
 A cached mapping from a Spotify Track to a playable `YouTube` (else `SoundCloud`) `SourceRef`, with its
@@ -197,10 +198,12 @@ YouTube and Spotify each have a gate, with the same rules and a state file of th
 - The third failure in a row pauses. A connection that never opened (DNS, refused, unreachable) counts nothing.
 - A pause ends only with Resume, which sends nothing and keeps a running cool-down. For Spotify, **Resume
   import** does it.
-- The state is saved in `%LOCALAPPDATA%\dev.lumen.player\youtube-gate.json` and survives a restart. A file
+- Each gate's state is saved in its file in `%LOCALAPPDATA%\dev.lumen.player\` and survives a restart. A file
   that cannot be read or written pauses.
-- A `Retry-After` can ask for a very long cool-down, and the UI has no way to shorten it. Deleting
-  `youtube-gate.json` while Lumen is closed is the only override.
+- A `Retry-After` can ask for a very long cool-down, and the UI has no way to shorten it. Deleting that
+  gate's file while Lumen is closed is the only override.
+- For Spotify, only a page of songs counts as a success, so the token flow between two tries wipes no failure
+  or backoff. A 401 or 403 on a request without the cookie or access token counts as a bot check.
 
 ## Boundaries
 
