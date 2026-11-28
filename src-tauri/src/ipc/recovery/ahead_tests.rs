@@ -31,18 +31,18 @@ use crate::sources::youtube::testing::{
 use crate::sources::youtube::{Account, Session};
 
 const NOW_MS: u64 = 1_700_000_000_000;
-const SECOND: Duration = Duration::from_secs(1);
+pub(super) const SECOND: Duration = Duration::from_secs(1);
 
 type Service = YouTube<MemoryStore, FakeTransport, FakeClock>;
 type Answer = oneshot::Sender<Result<StreamInfo, ResolveError>>;
 
-struct Rig<R = FakeResolver> {
+pub(super) struct Rig<R = FakeResolver> {
     _gate: TempDir,
-    clock: FakeClock,
-    youtube: Arc<Service>,
-    resolver: R,
-    engine: FakeEngine,
-    player: Mutex<AppPlayer>,
+    pub(super) clock: FakeClock,
+    pub(super) youtube: Arc<Service>,
+    pub(super) resolver: R,
+    pub(super) engine: FakeEngine,
+    pub(super) player: Mutex<AppPlayer>,
     sink: RecordingSink,
     wake: Arc<Notify>,
     /// Fetches for the current song that the watcher started.
@@ -50,11 +50,11 @@ struct Rig<R = FakeResolver> {
 }
 
 /// A signed-in app with a library of Tracks 1 to 9.
-fn rig() -> Rig {
+pub(super) fn rig() -> Rig {
     rig_with(FakeTracks::of(9), |_, _| FakeResolver::default())
 }
 
-fn sign_in(youtube: &Service) {
+pub(super) fn sign_in(youtube: &Service) {
     let session = Session::capture(music_page(), signed_in_cookies()).unwrap();
     let attempt = youtube.account().begin_login();
     youtube.complete_login(attempt, &session, |_| {}).unwrap();
@@ -100,14 +100,14 @@ fn rig_with<R: Resolver>(
 }
 
 /// A stream with six hours left.
-fn stream() -> StreamInfo {
+pub(super) fn stream() -> StreamInfo {
     StreamInfo::fake("https://a.googlevideo.com/x", NOW_MS / 1_000 + 21_600)
 }
 
 impl<R: Resolver> Rig<R> {
     /// Lets the watcher do all it can, and gives a library read, which runs on
     /// a thread of its own, up to a second to come back.
-    async fn settle(&self) {
+    pub(super) async fn settle(&self) {
         let deadline = Instant::now() + SECOND;
         loop {
             for _ in 0..20 {
@@ -121,7 +121,7 @@ impl<R: Resolver> Rig<R> {
     }
 
     /// Runs `script` while the watcher looks after the player.
-    async fn watching(&self, script: impl Future<Output = ()>) {
+    pub(super) async fn watching(&self, script: impl Future<Output = ()>) {
         let watcher = look_after(
             &self.player,
             &self.youtube,
@@ -137,26 +137,26 @@ impl<R: Resolver> Rig<R> {
     }
 
     /// Does one thing to the player and lets the watcher react.
-    async fn act<T>(&self, act: impl FnOnce(&mut AppPlayer) -> T) -> T {
+    pub(super) async fn act<T>(&self, act: impl FnOnce(&mut AppPlayer) -> T) -> T {
         let done = act(&mut lock(&self.player));
         self.settle().await;
         done
     }
 
     /// Queues Tracks 1 to `count`, resolves the first and lets it play.
-    async fn start(&self, count: u128) {
+    pub(super) async fn start(&self, count: u128) {
         let list = FakeTracks::ids(count);
         self.act(|p| p.play_list(list, 0).unwrap()).await;
         self.current_arrives().await;
     }
 
     /// Resolves the stream the current song waits for and opens it.
-    async fn current_arrives(&self) {
+    pub(super) async fn current_arrives(&self) {
         self.current_resolves().await;
         self.open().await;
     }
 
-    async fn current_resolves(&self) {
+    pub(super) async fn current_resolves(&self) {
         let request = self.fetches.lock().unwrap().pop_front();
         let request = request.expect("the current song asks for its stream");
         fetch(&self.player, &self.resolver, &self.sink, request).await;
@@ -164,38 +164,38 @@ impl<R: Resolver> Rig<R> {
     }
 
     /// The engine opens what it was given.
-    async fn open(&self) {
+    pub(super) async fn open(&self) {
         self.engine.fake().duration = 200 * SECOND;
         self.act(|p| p.on_engine_event(EngineEvent::Loaded)).await;
     }
 
-    async fn pass(&self, time: Duration) {
+    pub(super) async fn pass(&self, time: Duration) {
         self.clock.advance(time);
         self.wake.notify_one();
         self.settle().await;
     }
 
     /// The fetches the current song waits for.
-    fn waiting(&self) -> usize {
+    pub(super) fn waiting(&self) -> usize {
         self.fetches.lock().unwrap().len()
     }
 }
 
 impl Rig {
     /// Answers every resolve that is not queued some other way.
-    fn answer_all(&self) {
+    pub(super) fn answer_all(&self) {
         for _ in 0..12 {
             self.resolver.answer(Ok(stream()));
         }
     }
 
     /// The videos asked for, in order.
-    fn asked(&self) -> Vec<String> {
+    pub(super) fn asked(&self) -> Vec<String> {
         self.resolver.resolved().into_iter().map(|r| r.id).collect()
     }
 
     /// Plays Track 1 of `count` while the resolve of Track 2 stays in progress.
-    async fn resolving_the_second(&self, count: u128) -> Answer {
+    pub(super) async fn resolving_the_second(&self, count: u128) -> Answer {
         self.resolver.answer(Ok(stream()));
         let pending = self.resolver.answer_later();
         self.start(count).await;
@@ -203,7 +203,7 @@ impl Rig {
         pending
     }
 
-    async fn answered(&self, answer: Answer) {
+    pub(super) async fn answered(&self, answer: Answer) {
         answer.send(Ok(stream())).expect("the resolve still waits");
         self.settle().await;
     }
@@ -797,7 +797,7 @@ async fn a_slow_library_does_not_hold_the_player() {
 
 /// yt-dlp as the real resolver runs it: counts runs and how many are alive.
 #[derive(Default)]
-struct Ytdlp {
+pub(super) struct Ytdlp {
     /// The video of each run, in order.
     runs: Mutex<Vec<String>>,
     /// Taken by the next run of that video, which then waits for it.
@@ -859,7 +859,7 @@ fn video(n: u128) -> String {
 }
 
 /// The app over the real resolver and gate, with only yt-dlp faked.
-fn real() -> (Rig<RealResolver>, Arc<Ytdlp>, tempfile::TempDir) {
+pub(super) fn real() -> (Rig<RealResolver>, Arc<Ytdlp>, tempfile::TempDir) {
     let tracks = FakeTracks::default();
     for n in 1..=9 {
         let mut track = FakeTracks::track(n);

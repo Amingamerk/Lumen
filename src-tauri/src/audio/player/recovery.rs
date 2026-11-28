@@ -164,9 +164,12 @@ impl<E: Engine> Player<E> {
                 if no.retry {
                     direct.recovery.expired = false;
                     direct.recovery.failed_at = now;
-                    // Paused, it waits to be resumed.
                     if self.playing {
                         self.plan_attempt(Some(&no.reason));
+                    } else {
+                        // Paused, it waits to be resumed, as a stream that was
+                        // let go of does: resuming asks again.
+                        self.phase = Phase::Broken;
                     }
                 } else {
                     self.stop_recovering(Some(&no.reason));

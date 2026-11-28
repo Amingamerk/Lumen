@@ -218,6 +218,8 @@ fn announce(state: Option<PlayerState>, sink: &impl EventSink) {
 #[cfg(test)]
 mod ahead_tests;
 #[cfg(test)]
+mod handover_tests;
+#[cfg(test)]
 mod queue_tests;
 #[cfg(test)]
 mod tests;
