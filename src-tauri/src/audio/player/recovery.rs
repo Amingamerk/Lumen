@@ -164,9 +164,12 @@ impl<E: Engine> Player<E> {
                 if no.retry {
                     direct.recovery.expired = false;
                     direct.recovery.failed_at = now;
-                    // Paused, it waits to be resumed.
                     if self.playing {
                         self.plan_attempt(Some(&no.reason));
+                    } else {
+                        // Paused, it waits to be resumed, as a stream that was
+                        // let go of does: resuming asks again.
+                        self.phase = Phase::Broken;
                     }
                 } else {
                     self.stop_recovering(Some(&no.reason));
@@ -191,15 +194,18 @@ impl<E: Engine> Player<E> {
         Some(self.commit())
     }
 
-    /// How long until [`Self::check_stall`] or [`Self::due_fetch`] has
-    /// something to do, if time alone will bring that about.
+    /// How long until [`Self::check_stall`], [`Self::due_fetch`] or
+    /// [`Self::due_next`] has something to do, if time alone will bring that
+    /// about.
     pub fn recovery_wake(&self) -> Option<Duration> {
         let fetch = self
             .planned()
             .filter(|planned| !planned.started && !self.resolving_current())
             .map(|planned| planned.due);
-        let next = fetch.into_iter().chain(self.stall_deadline()).min()?;
-        Some(next.saturating_sub(self.clock.monotonic()))
+        let deadline = fetch.into_iter().chain(self.stall_deadline()).min();
+        let now = self.clock.monotonic();
+        let wait = deadline.map(|at| at.saturating_sub(now));
+        wait.into_iter().chain(self.next_wait()).min()
     }
 
     /// Whether both attempts have just been used up. Said once.
@@ -386,7 +392,7 @@ impl<E: Engine> Player<E> {
     /// Stops the engine and forgets the stream, keeping the place.
     fn release(&mut self, at: Duration) {
         let duration = self.engine.duration();
-        self.engine.stop();
+        self.stop_engine();
         self.phase = Phase::Broken;
         if let Some(direct) = &mut self.direct {
             direct.media = None;

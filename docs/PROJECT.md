@@ -174,7 +174,16 @@ ordinary user's client and stay quiet.
 - **Spotify import is paced.** Fetch pages slowly, once, and cache. Re-import only on request.
 - **No bulk scraping, no downloading, no mass searching.** Matching 2,000 imported tracks runs as a slow
   background queue, not a burst.
-- **Play like a listener:** only the playing track streams; no audio pre-fetch beyond mpv's small buffer.
+- **Play like a listener:** only the playing track streams, with no audio pre-fetch beyond mpv's small buffer.
+  One bounded exception, so that a natural song change has no gap: the start of the **next entry only** may be
+  fetched, and only in the **last 15 seconds** of the current queued song. The player hands mpv the already
+  resolved stream then; mpv opens it once the current song is all read, and buffers no more of it than its usual
+  limit (20 seconds or 8 MiB, section 2). Nothing further ahead is fetched. The handed stream is **dropped on any
+  queue change, skip or shuffle toggle**, and also when the repeat mode changes what comes next, a seek leaves
+  those last seconds, the stream expires, the account changes or the service is paused. A dropped stream is
+  taken out of mpv's playlist and never played. mpv cannot cancel a fetch that has begun: it frees that buffer
+  when it next opens a file and fetches no other ahead before then, so a change that late can bring back the
+  short gap, never a second pre-fetch.
 - **Fail closed:** on repeated errors, captcha or "unusual traffic" responses, pause that service and tell me.
 
 Personal use / terms of service: YouTube, SoundCloud and Spotify all forbid this kind of access. This is a real
@@ -256,17 +265,19 @@ Both traits use native `async fn` and are used through generics, so tests swap i
   there are no gaps. **Re-resolve on HTTP 403 or a stall**, mpv will not do this on its own.
 - Recovery of the current track: a load or playback error, 10 s without progress while playing, or an end
   more than 5 s early drops the stream and resolves again through the gate, at least 2 s and then 10 s later.
-  After those two attempts it stops with a manual retry and counts one gate failure. An expired URL is
-  replaced before a resume or seek uses it. A debug build started with `--break-url` spoils the first stream.
+  After those two attempts it stops with a manual retry and counts one gate failure. A retryable failure that
+  arrives while paused after both attempts shows the error on resume instead of skipping; it can be retried. An
+  expired URL is replaced before a resume or seek uses it. A debug build started with `--break-url` spoils the
+  first stream.
 - Pre-resolving: while a queued song plays, the next two entries in play order are resolved, one at a time,
   into the same stream cache; moving on to one of them then starts no run. "Next" follows shuffle and
   repeat all; nothing is resolved ahead while one song repeats. A run is ended when its entry is no longer
   the one to resolve (queue edit, shuffle, skip), or when the current song needs a run of its own; a skip to
   the entry being resolved waits for that run and takes its failure as its own. A failed run is not repeated,
   and no more start until another song is current. None starts while the song is paused or loading, also not
-  after waiting out the spacing, or while the gate cools down or is paused. Only stream URLs are fetched
-  ahead, no audio.
-- Gapless via mpv `playlist-append` of pre-resolved URLs (a suggestion, to be verified in a spike).
+  after waiting out the spacing, or while the gate cools down or is paused. Resolving ahead fetches only stream
+  URLs; the one audio pre-fetch is the bounded exception in section 3c.
+- Gapless via mpv `prefetch-playlist` and `loadfile … append` (section 3c).
 - YouTube needs PO tokens / SABR handling in some clients. Bundle Deno + yt-dlp-ejs, optionally a token
   provider later, and auto-update yt-dlp.
 - Spotify track -> match on YouTube Music (see below) -> cache the mapping in SQLite.
@@ -470,7 +481,6 @@ the spotDL matching code (`spotdl/providers/audio/base.py`, `utils/matching.py`)
 
 - `souvlaki` quirks with Tauri.
 - Cold start latency.
-- Gapless playback through libmpv `playlist-append`.
 - RAM returning to budget after the login window closes for YouTube Music and Spotify.
 - The transient Deno resolve peak inside the real app.
 - SABR streaming status.

@@ -17,6 +17,7 @@ use crate::sources::youtube::SystemClock;
 
 mod ahead;
 mod entries;
+mod handover;
 mod history;
 mod modes;
 mod recovery;
@@ -25,6 +26,7 @@ use ahead::Ahead;
 pub use ahead::Lookup;
 use entries::NoTracks;
 pub use entries::{Placement, TrackLookup};
+use handover::Handover;
 use recovery::PlayerClock;
 use recovery::Recovery;
 pub use recovery::{Fetch, NoStream};
@@ -107,6 +109,8 @@ pub struct Player<E: Engine> {
     tickets: u32,
     /// The entries resolved before their turn.
     ahead: Ahead,
+    /// The next song, handed to the engine before its turn.
+    handover: Handover,
     /// Both recovery attempts have just been used up.
     gave_up: bool,
     /// The video whose stream was just let go of.
@@ -144,6 +148,7 @@ impl<E: Engine> Player<E> {
             wake: None,
             tickets: 0,
             ahead: Ahead::default(),
+            handover: Handover::default(),
             gave_up: false,
             dropped: None,
             log: Box::new(NoLog),
@@ -250,7 +255,7 @@ impl<E: Engine> Player<E> {
     pub fn begin_stream(&mut self, video: String, row: TrackRow) -> (u32, PlayerState) {
         let key = self.queue.clear();
         self.skipped = None;
-        self.engine.stop();
+        self.stop_engine();
         self.direct = Some(Direct {
             key,
             queued: false,
@@ -544,10 +549,16 @@ impl<E: Engine> Player<E> {
                     self.phase = Phase::Ended;
                 } else if self.advance() {
                     self.end_listen(EndReason::Finished);
-                    self.start_entry();
+                    // The engine may be on it already, with no gap.
+                    if !self.follow_next() {
+                        self.start_entry();
+                    }
                 } else if self.is_queued() {
                     self.end_listen(EndReason::Finished);
                     // The Queue is over: stay on the last song, ready to replay it.
+                    // An edit as the song ended can leave the engine on a song
+                    // it was told to drop. Pausing stops that one, and the next
+                    // play loads over it.
                     self.set_playing(false);
                     self.phase = Phase::Ended;
                 } else {
@@ -577,6 +588,7 @@ impl<E: Engine> Player<E> {
 impl<E: Engine> Player<E> {
     /// Marks a change and describes the result.
     fn commit(&mut self) -> PlayerState {
+        self.review_handover();
         self.track_listening();
         self.revision += 1;
         self.reported_second = self.position().as_secs();
@@ -603,6 +615,12 @@ impl<E: Engine> Player<E> {
         }
         self.playing = playing;
         self.engine.set_playing(playing);
+    }
+
+    /// Lets go of the media, and of what was to follow it.
+    fn stop_engine(&mut self) {
+        self.handover.let_go();
+        self.engine.stop();
     }
 
     /// Where playback is, also while there is no stream to ask.
@@ -644,6 +662,8 @@ impl<E: Engine> Player<E> {
             // Where it goes on from if it never opens.
             direct.recovery.resume_at = start;
         }
+        // Other media takes the place of what was to come, too.
+        self.handover.let_go();
         match self.engine.load(&media, start) {
             Ok(()) => {
                 self.watch_from_now();

@@ -1,7 +1,7 @@
 //! Resolving ahead: while a queued song plays, the streams of the next entries
 //! are asked for, one at a time, so that moving on needs no run. Only their
-//! videos are remembered here. The resolver keeps the streams, and no audio is
-//! fetched. As with recovery, the player only decides: whoever watches it reads
+//! videos are remembered here. The resolver keeps the streams, and resolving
+//! fetches no audio. As with recovery, the player only decides: whoever watches it reads
 //! the library and resolves, and hands the outcome back.
 
 use std::fmt;
@@ -74,7 +74,7 @@ pub(super) struct Ahead {
 
 impl Ahead {
     /// The video of the entry `key`, once it has been looked up.
-    fn video(&self, key: u32) -> Option<&Option<String>> {
+    pub(super) fn video(&self, key: u32) -> Option<&Option<String>> {
         let found = self.videos.iter().find(|(known, _)| *known == key);
         found.map(|(_, video)| video)
     }
@@ -85,7 +85,7 @@ impl Ahead {
     }
 
     /// Whether the stream of `video` is known to need no run.
-    fn ready(&self, video: &str, now_ms: u64) -> bool {
+    pub(super) fn ready(&self, video: &str, now_ms: u64) -> bool {
         matches!(self.settled(video), Some(Settled::Ready { until_ms }) if now_ms < until_ms)
     }
 
@@ -157,8 +157,9 @@ impl<E: Engine> Player<E> {
     }
 
     /// Gives up resolving ahead and forgets what it found, as while nothing may
-    /// be asked of YouTube.
+    /// be asked of YouTube. A stream handed to the engine is taken back.
     pub fn stop_ahead(&mut self) {
+        self.drop_next();
         self.ahead.running = None;
         self.ahead.settled.clear();
         self.ahead.failed_during = None;
