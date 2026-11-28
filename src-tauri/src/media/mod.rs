@@ -1,6 +1,7 @@
 //! The Windows media overlay and media keys: what is shown there, and what a key
 //! asks of the player. Everything follows player state events.
 
+mod identity;
 mod smtc;
 
 use std::path::PathBuf;
@@ -9,6 +10,7 @@ use uuid::Uuid;
 
 use crate::audio::{PlaybackStatus, PlayerPosition, PlayerState};
 
+pub use identity::{name_process, register};
 pub use smtc::Smtc;
 
 /// A key or overlay button press.
@@ -35,7 +37,7 @@ pub struct Metadata {
     pub title: String,
     pub artists: String,
     pub duration_ms: u32,
-    /// The cached picture on disk.
+    /// The picture on disk: the song's own, or the app's icon.
     pub art: Option<PathBuf>,
 }
 
@@ -78,6 +80,8 @@ fn is_playing(status: PlaybackStatus) -> bool {
 /// Keeps the backend in step with the player.
 pub struct Overlay<B> {
     backend: B,
+    /// Stands in for a picture: an overlay told of none keeps the last one.
+    icon: Option<PathBuf>,
     /// Of the latest state taken up: events can arrive out of order.
     revision: u64,
     shown: Option<Shown>,
@@ -88,12 +92,16 @@ struct Shown {
     track: Uuid,
     metadata: Metadata,
     playback: Playback,
+    /// Whether the picture shown is the song's own.
+    has_picture: bool,
 }
 
 impl<B: Backend> Overlay<B> {
-    pub fn new(backend: B) -> Self {
+    /// `icon` is the picture of a song that has none.
+    pub fn new(backend: B, icon: Option<PathBuf>) -> Self {
         Self {
             backend,
+            icon,
             revision: 0,
             shown: None,
         }
@@ -125,11 +133,13 @@ impl<B: Backend> Overlay<B> {
         let track = &current.track;
         let before = self.shown.take();
         let same = before.as_ref().filter(|shown| shown.track == track.id);
+        let own = same.filter(|shown| shown.has_picture);
+        let has_picture = own.is_some();
         let metadata = Metadata {
             title: track.title.clone(),
             artists: track.artists.join(", "),
             duration_ms: track.duration_ms,
-            art: same.and_then(|shown| shown.metadata.art.clone()),
+            art: own.map_or_else(|| self.icon.clone(), |shown| shown.metadata.art.clone()),
         };
         let playback = Playback {
             // Windows moves the timeline on while playing, so not before
@@ -145,11 +155,12 @@ impl<B: Backend> Overlay<B> {
         if show || same.is_none_or(|shown| shown.playback != playback) {
             self.backend.playback(playback);
         }
-        let wants_art = track.has_art && metadata.art.is_none();
+        let wants_art = track.has_art && !has_picture;
         self.shown = Some(Shown {
             track: track.id,
             metadata,
             playback,
+            has_picture,
         });
         wants_art.then_some(track.id)
     }
@@ -171,6 +182,7 @@ impl<B: Backend> Overlay<B> {
             return;
         };
         shown.metadata.art = Some(file);
+        shown.has_picture = true;
         self.backend.show(&shown.metadata);
         self.backend.playback(shown.playback);
     }
@@ -250,7 +262,7 @@ mod tests {
 
     #[test]
     fn the_picture_is_asked_for_until_it_arrives_and_then_shown() {
-        let mut overlay = Overlay::new(Recording::default());
+        let mut overlay = Overlay::new(Recording::default(), None);
 
         assert_eq!(overlay.changed(&state(1, 1)), Some(Uuid::from_u128(1)));
         // The first fetch came to nothing: the next change asks again.
@@ -266,7 +278,7 @@ mod tests {
 
     #[test]
     fn a_late_picture_of_another_song_is_dropped() {
-        let mut overlay = Overlay::new(Recording::default());
+        let mut overlay = Overlay::new(Recording::default(), None);
         overlay.changed(&state(1, 1));
         overlay.changed(&state(2, 2));
 
@@ -278,8 +290,38 @@ mod tests {
     }
 
     #[test]
+    fn a_song_without_a_picture_replaces_the_last_one_with_the_icon() {
+        let icon = PathBuf::from("icon.png");
+        let mut overlay = Overlay::new(Recording::default(), Some(icon.clone()));
+        overlay.changed(&state(1, 1));
+        overlay.art(Uuid::from_u128(1), PathBuf::from("one.jpg"));
+        let mut bare = state(2, 2);
+        bare.current.as_mut().unwrap().track.has_art = false;
+
+        assert_eq!(overlay.changed(&bare), None);
+        // The first song's fetch ends late.
+        overlay.art(Uuid::from_u128(1), PathBuf::from("one.jpg"));
+
+        assert_eq!(shown(&overlay).last().unwrap().art, Some(icon));
+    }
+
+    #[test]
+    fn the_icon_stands_in_until_the_picture_arrives() {
+        let icon = PathBuf::from("icon.png");
+        let mut overlay = Overlay::new(Recording::default(), Some(icon.clone()));
+
+        assert_eq!(overlay.changed(&state(1, 1)), Some(Uuid::from_u128(1)));
+        assert_eq!(overlay.changed(&state(2, 1)), Some(Uuid::from_u128(1)));
+        overlay.art(Uuid::from_u128(1), PathBuf::from("one.jpg"));
+        assert_eq!(overlay.changed(&state(3, 1)), None);
+
+        let art: Vec<_> = shown(&overlay).iter().map(|m| m.art.clone()).collect();
+        assert_eq!(art, [Some(icon), Some(PathBuf::from("one.jpg"))]);
+    }
+
+    #[test]
     fn position_events_move_the_overlay_and_old_news_does_not() {
-        let mut overlay = Overlay::new(Recording::default());
+        let mut overlay = Overlay::new(Recording::default(), None);
         overlay.changed(&state(5, 1));
         overlay.position(PlayerPosition {
             revision: 5,
@@ -305,7 +347,7 @@ mod tests {
 
     #[test]
     fn the_timeline_stands_still_until_there_is_sound() {
-        let mut overlay = Overlay::new(Recording::default());
+        let mut overlay = Overlay::new(Recording::default(), None);
 
         for (revision, status, playing) in [
             (1, PlaybackStatus::Loading, false),

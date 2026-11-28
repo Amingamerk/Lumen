@@ -15,7 +15,7 @@ use super::playback::resolve_in_background;
 use super::player::{Pending, PlayerHandle};
 use super::{EventSink, IpcError, MAIN_WINDOW, art};
 use crate::audio::{PlayerPosition, PlayerState};
-use crate::media::{Command, Key, Overlay, Smtc, command_for};
+use crate::media::{Command, Key, Overlay, Smtc, command_for, name_process, register};
 
 /// What the overlay's thread is told.
 enum Message {
@@ -50,6 +50,22 @@ pub fn position<R: Runtime>(app: &AppHandle<R>, position: PlayerPosition) {
     }
 }
 
+/// Gives the process the app's identity, which the overlay is named after.
+/// Called before there is a window.
+pub fn identify(id: &str) {
+    if let Err(error) = name_process(id) {
+        eprintln!("lumen: no app identity: {error}");
+    }
+}
+
+/// The app's name and icon as Windows is to show them. Returns the icon.
+fn describe<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    let dir = app.path().app_cache_dir().ok()?;
+    register(&app.config().identifier, &dir)
+        .inspect_err(|error| eprintln!("lumen: the overlay may lack a name: {error:#}"))
+        .ok()
+}
+
 /// Takes up the media keys and the overlay for the main window. Without them
 /// Lumen still plays, so a failure is only reported.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
@@ -67,6 +83,8 @@ fn try_start<R: Runtime>(app: &AppHandle<R>) -> anyhow::Result<()> {
     let (sender, receiver) = mpsc::channel();
     let keys = sender.clone();
     let thread_app = app.clone();
+    // Before the controls: they are named after what is registered.
+    let icon = describe(app);
     // Never joined: it cannot keep the app alive or hold up its exit.
     thread::Builder::new()
         .name("media-overlay".to_owned())
@@ -75,7 +93,7 @@ fn try_start<R: Runtime>(app: &AppHandle<R>) -> anyhow::Result<()> {
                 let _ = keys.send(Message::Key(key));
             };
             match Smtc::new(hwnd, pressed) {
-                Ok(smtc) => follow(&thread_app, Overlay::new(smtc), receiver),
+                Ok(smtc) => follow(&thread_app, Overlay::new(smtc, icon), receiver),
                 Err(error) => eprintln!("lumen: no media keys: {error}"),
             }
         })?;
@@ -228,7 +246,7 @@ mod tests {
             Self {
                 player,
                 sink: RecordingSink::default(),
-                overlay: Overlay::new(FakeBackend::default()),
+                overlay: Overlay::new(FakeBackend::default(), None),
                 heard: 0,
                 queue,
             }

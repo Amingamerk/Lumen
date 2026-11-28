@@ -44,8 +44,9 @@ tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync
 # Version 5 gives a live YouTube Music song the same id every time it is found.
 uuid = { version = "1", features = ["serde", "v4", "v5"] }
 windows-native-keyring-store = "1"
-# Empties the media overlay, which `souvlaki` cannot; the version it uses.
-windows = { version = "0.62", features = ["Media", "Win32_Foundation", "Win32_System_WinRT"] }
+# Empties the media overlay, which `souvlaki` cannot, and names the app there;
+# the version `souvlaki` uses.
+windows = { version = "0.62", features = ["Media", "Win32_Foundation", "Win32_System_Registry", "Win32_System_WinRT", "Win32_UI_Shell"] }
 
 # The lean settings the Milestone 0 RAM baseline was measured with, minus
 # `panic = "abort"`: unwinding must stay on so RAII cleanup guards run.

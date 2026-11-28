@@ -26,6 +26,8 @@ pub fn run() -> Result<(), tauri::Error> {
         .collect();
     let list = state::wants_list(&args);
     let play_file = audio::play_file_arg(std::env::args_os().skip(1));
+    let context = tauri::generate_context!();
+    ipc::media::identify(&context.config().identifier);
     tauri::Builder::default()
         // First, so a second launch exits before it sets anything up.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -110,7 +112,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::youtube::get_youtube_status,
             ipc::youtube::resume_youtube,
         ])
-        .build(tauri::generate_context!())?
+        .build(context)?
         .run(|app, event| {
             if matches!(event, RunEvent::Exit) {
                 ipc::media::stop(app);
