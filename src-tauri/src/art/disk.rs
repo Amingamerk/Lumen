@@ -81,6 +81,11 @@ impl Disk {
         Ok(disk)
     }
 
+    /// Where a picture is kept, whether or not it is there.
+    pub fn path(&self, key: &str, size: Size) -> PathBuf {
+        self.dir.join(file_name(key, size))
+    }
+
     /// The kept picture, if there is one.
     pub fn read(&self, key: &str, size: Size) -> Option<Vec<u8>> {
         let name = file_name(key, size);

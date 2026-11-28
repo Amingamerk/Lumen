@@ -7,6 +7,7 @@ pub mod art;
 #[cfg(debug_assertions)]
 mod break_url;
 pub mod library;
+pub mod media;
 pub mod playback;
 pub mod player;
 pub mod playlists;
@@ -72,10 +73,12 @@ impl<R: Runtime> EventSink for AppHandle<R> {
     }
 
     fn player_changed(&self, state: &PlayerState) -> Result<(), IpcError> {
+        media::changed(self, state);
         Ok(self.emit(player::PLAYER_CHANGED, state)?)
     }
 
     fn player_position(&self, position: &PlayerPosition) -> Result<(), IpcError> {
+        media::position(self, *position);
         Ok(self.emit(player::PLAYER_POSITION, position)?)
     }
 

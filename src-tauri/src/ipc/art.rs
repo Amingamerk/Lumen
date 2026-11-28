@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::library::{LibraryHandle, blocking};
 use super::{MAIN_WINDOW, SharedState, lock};
 use crate::art::{
-    ArtCache, ArtError, CACHE_CAP_BYTES, Clock, Fetch, HttpFetch, SystemClock, parse_request,
+    ArtCache, ArtError, CACHE_CAP_BYTES, Clock, Fetch, HttpFetch, Size, SystemClock, parse_request,
 };
 
 /// The protocol's name, registered in `lib.rs`.
@@ -133,6 +133,14 @@ async fn address_of<R: Runtime>(app: &AppHandle<R>, id: Uuid) -> Option<String> 
         .await
         .ok()
         .flatten()
+}
+
+/// The large picture of a track as a file in the cache, for the overlay.
+pub async fn large_file<R: Runtime>(app: &AppHandle<R>, track: Uuid) -> Option<PathBuf> {
+    let handle = app.try_state::<ArtHandle>()?;
+    let cache = handle.cache().await.ok()?;
+    let address = address_of(app, track).await?;
+    cache.file(&address, Size::Large).await.ok()
 }
 
 /// The protocol handler: only the app's own window may ask.

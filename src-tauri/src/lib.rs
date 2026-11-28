@@ -5,6 +5,7 @@ mod audio;
 mod catalog;
 mod ipc;
 mod library;
+mod media;
 mod queue;
 mod recs;
 mod resolver;
@@ -25,6 +26,8 @@ pub fn run() -> Result<(), tauri::Error> {
         .collect();
     let list = state::wants_list(&args);
     let play_file = audio::play_file_arg(std::env::args_os().skip(1));
+    let context = tauri::generate_context!();
+    ipc::media::identify(&context.config().identifier);
     tauri::Builder::default()
         // First, so a second launch exits before it sets anything up.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -53,7 +56,10 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::youtube::start(app.handle())?;
             ipc::library::start(app.handle(), list)?;
             ipc::playback::start(app.handle())?;
-            Ok(ipc::player::start(app.handle(), play_file)?)
+            ipc::player::start(app.handle(), play_file)?;
+            // Last: it follows the player, and needs the window.
+            ipc::media::start(app.handle());
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             ipc::get_app_state,
@@ -106,9 +112,10 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::youtube::get_youtube_status,
             ipc::youtube::resume_youtube,
         ])
-        .build(tauri::generate_context!())?
+        .build(context)?
         .run(|app, event| {
             if matches!(event, RunEvent::Exit) {
+                ipc::media::stop(app);
                 ipc::playback::stop(app);
                 ipc::player::stop(app);
                 ipc::library::stop(app);
