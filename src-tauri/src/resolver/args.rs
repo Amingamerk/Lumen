@@ -1,4 +1,5 @@
-//! What yt-dlp is asked to do. Nothing else decides its arguments.
+//! What yt-dlp is asked to do. Nothing else decides its arguments or what is
+//! added to its environment.
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -18,6 +19,12 @@ pub enum Clients {
 /// The one place the choice is made. ADR 0003: signed in, `web_music,web` gets
 /// no audio-only format without a PO token, so Lumen keeps the defaults.
 pub const CLIENTS: Clients = Clients::Default;
+
+/// Added to yt-dlp's environment, which the Deno it starts inherits. These V8
+/// flags make the challenge run use less memory (docs/ram-baseline.md). There is
+/// no heap limit: one low enough to save more crashes Deno.
+pub const ENVIRONMENT: [(&str, &str); 1] =
+    [("DENO_V8_FLAGS", "--optimize-for-size,--single-threaded-gc")];
 
 /// The paths one run needs.
 pub struct Paths<'a> {

@@ -2,6 +2,88 @@
 
 Measured with [`scripts/measure-ram.ps1`](../scripts/measure-ram.ps1) (summed `WorkingSetPrivate` across the app and every descendant process). MB means 1,048,576 bytes.
 
+## Resolve peak (#78, Milestone 4)
+
+Measured 2026-11-28 and 29 on two release builds of `e64d17d` (before the gapless change, #117) that differ
+only in what yt-dlp's environment gets: nothing (before), or
+`DENO_V8_FLAGS=--optimize-for-size,--single-threaded-gc` (after). Not re-measured with the next-song
+prefetch from #117.
+
+### Verdict
+
+**The peak is lower, and still far over the 200 MB cap.** 3-run medians of the whole tree:
+
+| Resolve | Song playing | yt-dlp cache | Peak before | Peak after | Change |
+|---|---|---|---|---|---|
+| Chosen song | no | warm | 405.0 MB | **351.2 MB** | -53.8 MB |
+| First resolve ahead | yes | warm | 407.6 MB | **379.3 MB** | -28.3 MB |
+| Second resolve ahead | yes | cold | 418.1 MB | **368.2 MB** | -49.9 MB |
+
+The highest resolve ahead read 436.9 MB before and 381.0 MB after.
+
+### Resolves ahead, while a song plays
+
+| | Warm, before | Warm, after | Cold, before | Cold, after |
+|---|---|---|---|---|
+| Peak, runs 1 to 3 (MB) | 407.6, 401.2, 407.9 | 379.3, 369.3, 379.6 | 436.9, 412.3, 418.1 | 368.2, 357.3, 381.0 |
+| Time above 150 MB, median | 6.2 s | 5.6 s | 6.6 s | 6.5 s |
+| Time above 200 MB, median | 2.6 s | 2.3 s | 2.6 s | 2.4 s |
+| `yt-dlp` seen for, median | 7.1 s | 6.7 s | 7.6 s | 7.6 s |
+| `deno.exe` peak, median | 196.3 MB | 168.2 MB | 206.4 MB | 160.4 MB |
+| `yt-dlp.exe` peak (both processes), median | 80.8 MB | 78.5 MB | 79.6 MB | 80.5 MB |
+| Total just before the run, median | 129.8 MB | 129.8 MB | 130.6 MB | 127.2 MB |
+
+- No resolve got measurably slower.
+- In all three launches of the new build, Next started the following song and its position advanced.
+- A resolve ahead is above 150 MB for most of its run, because the playing app (about 130 MB) and
+  `yt-dlp` alone pass it.
+
+### Deno by itself
+
+The pinned Deno (2.9.8) running the pinned challenge solver (yt-dlp-ejs 0.8.0) on one `tv` player script
+(`b485e332`, 2.5 MB), one `n` and one signature challenge. Peak private working set read every 4 ms; the
+answers were compared with those of a run without flags.
+
+| V8 flags | Peak, median | Answers |
+|---|---|---|
+| none | 228.8 to 236.7 MB (3 batches) | correct |
+| `--optimize-for-size,--single-threaded-gc` (**used**) | **172.3 to 172.7 MB** (2 batches of 9) | correct |
+| `--optimize-for-size` | 184.2 to 185.0 MB | correct |
+| `--max-semi-space-size=1` | 190.5 MB | correct |
+| `--max-old-space-size=128` | 194.9 MB | correct |
+| `--jitless` (also yt-dlp's `youtube-ejs:jitless`) | 224.6 MB, and more than twice as slow | correct |
+| `--max-old-space-size=96` or `64` | | **Deno crashes** |
+
+A signed-out resolve by the pinned `yt-dlp` with the flags set also solved its challenges, with no warning.
+
+### Why it does not drop further
+
+- **Deno starts on every resolve.** The `n` challenge differs per stream and yt-dlp keeps its answer only
+  inside one process. Only the signature order is cached on disk. yt-dlp can keep a preprocessed player script,
+  but that cache is switched off in its source (`_ENABLE_PREPROCESSED_PLAYER_CACHE = False` in 2026.11.23) with
+  no option to turn it on, so the whole player script is parsed each time.
+- **A heap limit does not help.** One low enough to matter crashes Deno, and a looser one saved less than the
+  flags above. A player script that grows would then break every resolve, so Lumen sets none.
+- **Without Deno the cap would still be passed:** the playing app plus `yt-dlp` is about 210 MB.
+
+### Scheduling
+
+One resolve runs at a time through the YouTube gate, at least 5 s apart. A resolve ahead starts only while a
+queued song plays, never while one is loading, though a run already going can last into the next song. A run
+that is given up has its process tree killed before the next may start
+(`resolver::tests::never_more_than_one_run_is_alive`).
+
+### Method
+
+- `measure-ram.ps1`'s sampling functions, mean interval 260 to 268 ms (worst 1.7 s), so peaks are lower
+  bounds.
+- Six launches with `--list`, before and after in turn, the same three searches for both builds, volume 0. Each
+  launch: play a search result, add two other results to the queue once it plays, and sample the three
+  resolves. The app's `yt-dlp-cache` folder was moved away between the two resolves ahead. The driver was a
+  one-off script over Windows UI Automation and is not in the repo.
+
+---
+
 ## Milestone 3 (SQLite library, local playlists, resolver trait and stored streams, artwork cache, search types)
 
 Measured 2026-11-28 on release builds of `dev`, signed in to YouTube Music, with
