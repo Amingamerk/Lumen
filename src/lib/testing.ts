@@ -4,7 +4,6 @@ import type {
   AppSnapshot,
   Bridge,
   Candidate,
-  CollectionSummary,
   HistoryChanged,
   LibrarySummary,
   LikesChanged,
@@ -149,56 +148,6 @@ export function snapshot(): AppSnapshot {
   };
 }
 
-/** Cards for the shelves and search results the fake shows. */
-function sampleCollections(): { playlists: CollectionSummary[]; albums: CollectionSummary[] } {
-  return {
-    playlists: [
-      {
-        id: 'night-shift',
-        kind: 'playlist',
-        title: 'Night shift',
-        subtitle: 'Slow songs for after midnight',
-        source: 'youtube',
-        badge: 'YT',
-      },
-      {
-        id: 'tunnel-mixes',
-        kind: 'playlist',
-        title: 'Tunnel mixes',
-        subtitle: 'Long, low and echoing',
-        source: 'soundcloud',
-        badge: 'SC',
-      },
-      {
-        id: 'liked-on-spotify',
-        kind: 'playlist',
-        title: 'Liked on Spotify',
-        subtitle: 'Your liked songs, imported',
-        source: 'spotify',
-        badge: 'SP',
-      },
-    ],
-    albums: [
-      {
-        id: 'low-tide',
-        kind: 'album',
-        title: 'Low Tide',
-        subtitle: 'Mira Sol',
-        source: 'youtube',
-        badge: 'YT',
-      },
-    ],
-  };
-}
-
-function collection(id: string): CollectionSummary {
-  const { playlists, albums } = sampleCollections();
-  const found = [...playlists, ...albums].find((item) => item.id === id);
-  // Rust rejects with a plain string.
-  if (!found) throw `no playlist or album has the id “${id}”`;
-  return found;
-}
-
 export function tracks(): TrackRow[] {
   return [
     {
@@ -251,13 +200,13 @@ export function searchView(
     filter,
     kind: 'all',
     status: 'results',
+    youtube: overrides.status ?? 'results',
+    soundcloud: 'idle',
     top: null,
     tracks: tracks(),
     albums: [],
     artists: [],
     playlists: [],
-    // Only the sample catalog has any.
-    collections: filter === 'soundcloud' ? [collection('low-tide')] : [],
     ...overrides,
   };
 }

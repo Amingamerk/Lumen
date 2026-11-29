@@ -41,6 +41,8 @@ export interface TrackRow {
   hasArt: boolean;
   /** Set for a song that only Spotify has: it cannot be played until it is matched. */
   unmatched?: boolean;
+  /** Set for a search result no service lets Lumen play: blocked, DRM or only a preview. */
+  unplayable?: boolean;
   sources: SourceTag[];
 }
 
@@ -128,12 +130,14 @@ export interface SearchView {
   /** The type chip. */
   kind: SearchKind;
   status: SearchStatus;
+  /** Where each service stands; `idle` when it is not part of this search. */
+  youtube: SearchStatus;
+  soundcloud: SearchStatus;
   top: TopView | null;
   tracks: TrackRow[];
   albums: HitRow[];
   artists: HitRow[];
   playlists: HitRow[];
-  collections: CollectionSummary[];
 }
 
 export type Route =

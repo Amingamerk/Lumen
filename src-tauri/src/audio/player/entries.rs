@@ -186,6 +186,17 @@ impl<E: Engine> Player<E> {
             let waiting = track.is_some() && self.tracks.waiting(entry.track);
             let message = match &track {
                 Some(track) if waiting => format!("“{}” is not matched yet.", track.title),
+                Some(track)
+                    if track
+                        .sources
+                        .iter()
+                        .any(|s| s.kind == SourceKind::SoundCloud) =>
+                {
+                    format!(
+                        "“{}” is on SoundCloud, which cannot be played yet.",
+                        track.title
+                    )
+                }
                 Some(track) => format!("No match for “{}” on YouTube Music.", track.title),
                 None => {
                     "Lumen skipped “A missing song”: it is not in the library any more.".to_owned()

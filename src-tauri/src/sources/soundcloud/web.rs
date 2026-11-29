@@ -12,6 +12,9 @@ use crate::sources::youtube::{Request, Response};
 pub const HOME_URL: &str = "https://soundcloud.com/";
 const ORIGIN: &str = "https://soundcloud.com";
 const ME_URL: &str = "https://api-v2.soundcloud.com/me";
+const SEARCH_URL: &str = "https://api-v2.soundcloud.com/search/tracks";
+/// How many songs one search asks for, which is also the most that are shown.
+pub const SEARCH_PAGE: usize = 50;
 /// Found in the challenges of DataDome, SoundCloud's bot protection.
 const BOT_CHECK_MARKERS: [&str; 2] = ["captcha", "datadome"];
 /// Longer than any real display name.
@@ -30,10 +33,33 @@ pub fn page(session: &Session, url: &str) -> Request {
     }
 }
 
-/// Who is signed in: the one request that carries the token.
+/// Who is signed in.
 pub fn me(session: &Session, client_id: &str) -> Request {
     // The id is letters and digits only, so it needs no escaping.
-    let mut request = page(session, &format!("{ME_URL}?client_id={client_id}"));
+    api(session, &format!("{ME_URL}?client_id={client_id}"))
+}
+
+/// The first page of songs matching `query`.
+pub fn search(session: &Session, client_id: &str, query: &str) -> Request {
+    let limit = SEARCH_PAGE.to_string();
+    let url = Url::parse_with_params(
+        SEARCH_URL,
+        [
+            ("q", query),
+            ("client_id", client_id),
+            ("limit", limit.as_str()),
+            ("offset", "0"),
+            ("linked_partitioning", "1"),
+        ],
+    )
+    .expect("a constant address is valid");
+    api(session, url.as_str())
+}
+
+/// A call to the web API, as the web player makes it: the only requests that
+/// carry the token.
+fn api(session: &Session, url: &str) -> Request {
+    let mut request = page(session, url);
     request.headers.extend([
         ("origin", ORIGIN.to_owned()),
         ("referer", HOME_URL.to_owned()),
@@ -100,7 +126,16 @@ mod tests {
 
         let public = page(&session, HOME_URL);
         let api = me(&session, "FAKEid");
+        let found = search(&session, "FAKEid", "a&b=c #d");
 
+        assert_eq!(
+            found.url,
+            "https://api-v2.soundcloud.com/search/tracks?q=a%26b%3Dc+%23d&client_id=FAKEid&limit=50&offset=0&linked_partitioning=1"
+        );
+        assert_eq!(
+            header(&found, "authorization"),
+            header(&api, "authorization")
+        );
         assert_eq!(header(&public, "authorization"), None);
         assert_eq!(header(&public, "cookie"), None);
         assert_eq!(api.url, "https://api-v2.soundcloud.com/me?client_id=FAKEid");

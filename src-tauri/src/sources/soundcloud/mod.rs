@@ -3,8 +3,10 @@
 //! unofficial and stays in this module.
 
 mod scrape;
+mod search;
 mod service;
 mod session;
+mod source;
 mod web;
 
 pub use service::{LoginAttempt, SoundCloud, Status};

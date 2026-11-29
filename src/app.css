@@ -946,6 +946,10 @@
   }
 
   /* A song that cannot be played yet reads as switched off. */
+  .track [data-unplayable] {
+    color: var(--color-ink-faint);
+  }
+
   .track-row[data-unmatched] {
     color: var(--color-ink-faint);
   }

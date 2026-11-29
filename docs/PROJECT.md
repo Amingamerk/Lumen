@@ -417,8 +417,9 @@ progress event.
 
 `sources/soundcloud/` holds the SoundCloud account: the captured session (`session.rs`), finding the public
 `client_id` in the web player's bundles (`scrape.rs`), the web client's requests and what their replies mean
-(`web.rs`) and the service that owns the session, the transport and a gate with a state of its own
-(`service.rs`), the only way a request goes out. `ipc/soundcloud.rs` owns the login window, the commands and the
+(`web.rs`), the service that owns the session, the transport and a gate with a state of its own
+(`service.rs`), the only way a request goes out, with the search cache, reading a search reply (`search.rs`) and
+the `Source` implementation (`source.rs`). `ipc/soundcloud.rs` owns the login window, the commands and the
 status event; `ipc/login_window.rs` holds what reading any login window takes.
 
 `matching/` makes the imported songs playable: `score.rs` holds the weights and judges the candidates that
