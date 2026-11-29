@@ -12,6 +12,7 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use super::ResolveError;
+use super::args::ENVIRONMENT;
 
 const TIMEOUT: Duration = Duration::from_secs(90);
 /// No console window for a child process.
@@ -90,6 +91,7 @@ impl Sidecars {
         let mut command = tokio::process::Command::new(program);
         command
             .args(args)
+            .envs(ENVIRONMENT)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -283,6 +285,41 @@ mod tests {
         assert!(!output.success);
         assert!(output.stdout.starts_with(b"out"));
         assert!(output.stderr.starts_with(b"err"));
+    }
+
+    /// Deno is started by yt-dlp, so it only gets what yt-dlp's children
+    /// inherit.
+    #[tokio::test]
+    async fn a_run_hands_the_v8_flags_down_to_the_processes_it_starts() {
+        let output = Sidecars::default()
+            .execute(
+                &cmd(),
+                args(&["/d", "/c", "cmd", "/d", "/c", "echo %DENO_V8_FLAGS%"]),
+                TIMEOUT,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            "--optimize-for-size,--single-threaded-gc"
+        );
+    }
+
+    /// yt-dlp gives up on a challenge if Deno prints anything to stderr, as it
+    /// does for a flag it does not know. Guards a new Deno version.
+    #[tokio::test]
+    async fn the_bundled_deno_takes_the_v8_flags_in_silence() {
+        let sidecars = Sidecars::bundled();
+        let deno = sidecars.deno().expect("the pinned sidecars are fetched");
+
+        let output = sidecars
+            .execute(&deno, args(&["eval", "--no-config", "0"]), TIMEOUT)
+            .await
+            .unwrap();
+
+        assert!(output.success);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
     }
 
     #[tokio::test]
