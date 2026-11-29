@@ -1,0 +1,26 @@
+[package]
+name = "spotify-playback-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow = "1"
+keyring-core = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["custom-protocol"] }
+tokio = { version = "1", features = ["sync", "time"] }
+webview2-com = "0.39"
+windows-core = "0.62"
+windows-native-keyring-store = "1"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+
+[workspace]
