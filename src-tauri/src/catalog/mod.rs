@@ -36,6 +36,30 @@ impl SourceKind {
     }
 }
 
+/// Why a service will not stream a song.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Unplayable {
+    /// Only a preview of it is given.
+    Preview,
+    /// Blocked, as in the listener's country.
+    Blocked,
+    /// Not to be streamed, or only as encrypted (DRM) audio.
+    Refused,
+    /// Removed from the service.
+    Gone,
+}
+
+/// What a service said about streaming one song.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Playability {
+    /// The whole song can be played.
+    Whole,
+    No(Unplayable),
+    /// The reply did not say.
+    Unsaid,
+}
+
 /// A pointer to one item on one service.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SourceRef {
@@ -145,10 +169,9 @@ pub struct TrackRow {
     /// A song only Spotify knows: nothing can play it until it is matched.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unmatched: bool,
-    /// A search result that no service lets Lumen play: blocked, DRM or only a
-    /// preview.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub unplayable: bool,
+    /// Why no service lets Lumen play the song, if none does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unplayable: Option<Unplayable>,
     pub sources: Vec<SourceTag>,
 }
 
@@ -196,7 +219,7 @@ impl TrackRow {
             duration_ms: 0,
             has_art: false,
             unmatched: false,
-            unplayable: false,
+            unplayable: None,
             sources: Vec::new(),
         }
     }
@@ -225,7 +248,7 @@ impl From<&Track> for TrackRow {
                     .sources
                     .iter()
                     .all(|source| source.kind == SourceKind::Spotify),
-            unplayable: false,
+            unplayable: None,
             sources,
         }
     }
@@ -685,7 +708,7 @@ mod tests {
             duration_ms: 201_000,
             has_art: true,
             unmatched: false,
-            unplayable: false,
+            unplayable: None,
             sources: vec![SourceTag {
                 source: SourceKind::YouTube,
                 badge: "YT",

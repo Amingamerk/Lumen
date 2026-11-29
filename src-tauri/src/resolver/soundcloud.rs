@@ -127,7 +127,7 @@ mod tests {
 
     use super::*;
     use crate::audio::Media;
-    use crate::catalog::SourceKind;
+    use crate::catalog::{SourceKind, Unplayable};
     use crate::secrets::fake::MemoryStore;
     use crate::sources::soundcloud::StreamFault;
     use crate::sources::soundcloud::testing::{
@@ -225,29 +225,82 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_preview_only_song_is_unavailable_and_asks_for_no_address() {
-        let rig = rig();
-        rig.answer(ok(json!({
-            "id": 42, "policy": "SNIP",
-            "media": {"transcodings": [{
-                "url": "https://api-v2.soundcloud.com/media/x/preview/progressive",
-                "snipped": true, "format": {"protocol": "progressive"}
-            }]}
-        })
-        .to_string()));
+    async fn a_song_soundcloud_will_not_stream_says_why_and_asks_for_no_address() {
+        let whole = json!([{
+            "url": "https://api-v2.soundcloud.com/media/x/stream/progressive",
+            "snipped": false, "format": {"protocol": "progressive"}
+        }]);
+        let preview = json!([{
+            "url": "https://api-v2.soundcloud.com/media/x/preview/progressive",
+            "snipped": true, "format": {"protocol": "progressive"}
+        }]);
+        let encrypted = json!([{
+            "url": "https://api-v2.soundcloud.com/media/x/stream/ctr-encrypted-hls",
+            "snipped": false, "format": {"protocol": "ctr-encrypted-hls"}
+        }]);
+        for (policy, streamable, forms, why, said) in [
+            (
+                "SNIP",
+                true,
+                &preview,
+                Unplayable::Preview,
+                "SoundCloud only lets Lumen play a preview of this song",
+            ),
+            (
+                "ALLOW",
+                true,
+                &preview,
+                Unplayable::Preview,
+                "SoundCloud only lets Lumen play a preview of this song",
+            ),
+            (
+                "BLOCK",
+                true,
+                &whole,
+                Unplayable::Blocked,
+                "this song is not available here on SoundCloud",
+            ),
+            (
+                "ALLOW",
+                false,
+                &whole,
+                Unplayable::Refused,
+                "SoundCloud does not let Lumen play this song",
+            ),
+            (
+                "ALLOW",
+                true,
+                &encrypted,
+                Unplayable::Refused,
+                "SoundCloud does not let Lumen play this song",
+            ),
+        ] {
+            let rig = rig();
+            rig.answer(ok(json!({
+                "id": 42, "policy": policy, "streamable": streamable,
+                "media": {"transcodings": forms}
+            })
+            .to_string()));
 
-        assert_eq!(rig.fault().await, StreamFault::Unavailable);
-        assert_eq!(rig.transport.sent(), 1);
-        let error = ResolveError::from(StreamFault::Unavailable);
-        assert!(error.is_about_the_song() && !error.worth_retrying());
+            let error = rig.resolve().await.unwrap_err();
+
+            assert_eq!(error, StreamFault::Barred(why).into(), "{policy} {forms}");
+            assert_eq!(error.to_string(), said);
+            assert!(error.is_about_the_song() && !error.worth_retrying());
+            assert_eq!(rig.transport.sent(), 1);
+        }
     }
 
     #[tokio::test]
-    async fn a_song_that_is_gone_is_unavailable() {
+    async fn a_removed_song_is_said_to_be_no_longer_on_soundcloud() {
         let rig = rig();
         rig.answer(status(404));
 
-        assert_eq!(rig.fault().await, StreamFault::Unavailable);
+        let error = rig.resolve().await.unwrap_err();
+
+        assert_eq!(error, StreamFault::Barred(Unplayable::Gone).into());
+        assert_eq!(error.to_string(), "this song is no longer on SoundCloud");
+        assert!(error.is_about_the_song() && !error.worth_retrying());
         assert_eq!(rig.transport.sent(), 1);
     }
 
@@ -391,7 +444,7 @@ mod tests {
         rig.answer(status(403));
         rig.answer(status(403));
 
-        assert_eq!(rig.fault().await, StreamFault::Unavailable);
+        assert_eq!(rig.fault().await, StreamFault::Barred(Unplayable::Refused));
         assert_eq!(rig.service.status().account, AccountStatus::Connected);
         // Each form is asked once, and the id that just worked is kept.
         assert_eq!(rig.transport.sent(), 3);

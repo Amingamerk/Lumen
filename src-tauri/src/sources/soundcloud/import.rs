@@ -258,10 +258,9 @@ where
             (Got::Playlist(contents), _, Some(id)) => self.wrote(generation, |library| {
                 library.open_soundcloud_playlist(&id, &contents.ids, &contents.songs, import)
             }),
-            (Got::Songs(songs), Want::Songs(asked), Some(id)) => self
-                .wrote(generation, |library| {
-                    library.fill_soundcloud_playlist(&id, asked, &songs, import)
-                }),
+            (Got::Songs(got), Want::Songs(asked), Some(id)) => self.wrote(generation, |library| {
+                library.fill_soundcloud_playlist(&id, asked, &got.songs, &got.gone, import)
+            }),
             _ => Err(why(StreamFault::Unexpected)),
         }
     }
@@ -277,7 +276,7 @@ where
     ) -> Result<SoundcloudImport, String> {
         let id = &queued.playlist.soundcloud_id;
         let drop = match fault {
-            StreamFault::Unavailable => true,
+            StreamFault::Barred(_) => true,
             StreamFault::Unexpected => {
                 let tries =
                     self.keep(generation, |library| library.fail_soundcloud_playlist(id))?;

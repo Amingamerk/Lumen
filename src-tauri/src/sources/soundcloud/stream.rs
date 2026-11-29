@@ -12,7 +12,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::scrape::on_domain;
-use super::search::{Media, Transcoding, allowed};
+use super::search::{Media, Transcoding, playability};
+use crate::catalog::{Playability, Unplayable};
 
 /// A resolved stream: the address, until when it works and what to send with it.
 #[derive(Clone, PartialEq)]
@@ -53,17 +54,23 @@ impl fmt::Debug for Stream {
     }
 }
 
-/// The addresses to ask for the audio of track `id`, the best first. Empty for a
-/// song that may not be played: blocked, encrypted or only a preview. `None`
-/// when the reply is not about that track.
-pub(super) fn candidates(body: &str, id: u64) -> Option<Vec<String>> {
+/// The addresses to ask for the audio of track `id`, the best first and never
+/// none, or why the song may not be played. `None` when the reply is not about
+/// that track.
+pub(super) fn candidates(body: &str, id: u64) -> Option<Result<Vec<String>, Unplayable>> {
     // The serde error is dropped on purpose: it can quote the body.
     let reply: Reply = serde_json::from_str(body).ok()?;
     if reply.id != id {
         return None;
     }
-    if !allowed(reply.policy.as_deref(), reply.streamable) {
-        return Some(Vec::new());
+    match playability(
+        reply.policy.as_deref(),
+        reply.streamable,
+        reply.media.as_ref(),
+    ) {
+        Playability::Whole => {}
+        Playability::No(why) => return Some(Err(why)),
+        Playability::Unsaid => return Some(Err(Unplayable::Refused)),
     }
     let mut plain: Vec<Transcoding> = reply
         .media
@@ -74,6 +81,10 @@ pub(super) fn candidates(body: &str, id: u64) -> Option<Vec<String>> {
         .collect();
     // A progressive file seeks best. Otherwise the reply's order is kept.
     plain.sort_by_key(|transcoding| transcoding.format.protocol != "progressive");
+    let preview = plain
+        .iter()
+        .filter_map(|transcoding| transcoding.url.as_deref())
+        .any(|url| url.contains("/preview/"));
     let authorization = reply.track_authorization.as_deref();
     let mut found: Vec<String> = Vec::new();
     for transcoding in plain {
@@ -89,7 +100,15 @@ pub(super) fn candidates(body: &str, id: u64) -> Option<Vec<String>> {
             found.push(address);
         }
     }
-    Some(found)
+    if found.is_empty() {
+        let why = if preview {
+            Unplayable::Preview
+        } else {
+            Unplayable::Refused
+        };
+        return Some(Err(why));
+    }
+    Some(Ok(found))
 }
 
 /// The last part of an address's path, which names the form it asks for.
@@ -207,12 +226,13 @@ mod tests {
 
         assert_eq!(
             candidates(&body.to_string(), 42),
-            Some(vec![media("progressive", "c"), media("hls", "a")])
+            Some(Ok(vec![media("progressive", "c"), media("hls", "a")]))
         );
     }
 
     #[test]
-    fn previews_encrypted_and_blocked_songs_have_no_address() {
+    fn previews_encrypted_and_blocked_songs_have_no_address_and_say_why() {
+        use Unplayable::{Blocked, Preview, Refused};
         let whole = || vec![transcoding("progressive", "a")];
         let mut preview = transcoding("progressive", "a");
         preview["snipped"] = json!(true);
@@ -225,17 +245,17 @@ mod tests {
             changed
         };
 
-        for body in [
-            track(vec![preview]),
-            track(vec![named_preview]),
-            track(vec![transcoding("cbc-encrypted-hls", "a")]),
-            track(vec![]),
-            changed("policy", json!("SNIP")),
-            changed("policy", json!("BLOCK")),
-            changed("streamable", json!(false)),
-            changed("media", Value::Null),
+        for (body, why) in [
+            (track(vec![preview]), Preview),
+            (track(vec![named_preview]), Preview),
+            (track(vec![transcoding("cbc-encrypted-hls", "a")]), Refused),
+            (track(vec![]), Refused),
+            (changed("policy", json!("SNIP")), Preview),
+            (changed("policy", json!("BLOCK")), Blocked),
+            (changed("streamable", json!(false)), Refused),
+            (changed("media", Value::Null), Refused),
         ] {
-            assert_eq!(candidates(&body.to_string(), 42), Some(vec![]), "{body}");
+            assert_eq!(candidates(&body.to_string(), 42), Some(Err(why)), "{body}");
         }
     }
 
@@ -258,7 +278,7 @@ mod tests {
 
             let found = candidates(&track(vec![bad]).to_string(), 42);
 
-            assert_eq!(found, Some(vec![]), "{url}");
+            assert_eq!(found, Some(Err(Unplayable::Refused)), "{url}");
         }
     }
 

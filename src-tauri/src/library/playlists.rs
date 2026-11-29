@@ -6,7 +6,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::{Library, LibraryError, SoundcloudPlaylist, SpotifyPlaylist, tracks};
-use crate::catalog::{MAX_SLICE, SourceKind, Track, TrackRow, TrackSlice};
+use crate::catalog::{MAX_SLICE, SourceKind, Track, TrackSlice};
 
 /// A playlist as the sidebar and its page show it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -355,8 +355,7 @@ impl Library {
         let rows = ids
             .iter()
             .filter_map(|track| Uuid::parse_str(track).ok())
-            .filter_map(|track| tracks::find(&conn, track).transpose())
-            .map(|track| track.map(|track| TrackRow::from(&track)))
+            .filter_map(|track| tracks::find_row(&conn, track).transpose())
             .collect::<Result<_, _>>()?;
         Ok(TrackSlice {
             total: count_entries(&conn, id)?,

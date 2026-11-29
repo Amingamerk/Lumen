@@ -30,7 +30,9 @@ pub use likes::LikeChange;
 pub use matches::{Match, MatchScores, SpotifyMeta, Waiting};
 pub use playlists::PlaylistSummary;
 pub use review::ReviewLimits;
-pub use soundcloud::{QueuedSoundcloudPlaylist, SoundcloudImport, SoundcloudPlaylist};
+pub use soundcloud::{
+    QueuedSoundcloudPlaylist, SoundcloudImport, SoundcloudPlaylist, SoundcloudSong,
+};
 pub use spotify::{QueuedPlaylist, SpotifyImport, SpotifyPlaylist};
 pub use streams::StoredStream;
 pub use writer::HistoryWriter;

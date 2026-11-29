@@ -6,7 +6,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::art::allowed_address;
-use crate::catalog::{Results, SourceKind, SourceRef, Track};
+use crate::catalog::{Playability, Results, SourceKind, SourceRef, Track, Unplayable};
+use crate::library::SoundcloudSong;
 
 /// The stream forms Lumen can hand to the player. The others are encrypted.
 pub(super) const PLAIN_PROTOCOLS: [&str; 2] = ["progressive", "hls"];
@@ -73,22 +74,37 @@ impl Transcoding {
     }
 }
 
-/// Whether SoundCloud lets the song be played at all: not blocked and not cut
-/// to a preview.
-pub(super) fn allowed(policy: Option<&str>, streamable: Option<bool>) -> bool {
-    !matches!(policy, Some("BLOCK" | "SNIP")) && streamable != Some(false)
+/// Whether the song can be played: not blocked, not cut to a preview, and with
+/// a whole stream that is not encrypted (DRM).
+pub(super) fn playability(
+    policy: Option<&str>,
+    streamable: Option<bool>,
+    media: Option<&Media>,
+) -> Playability {
+    let no = Playability::No;
+    match policy {
+        Some("BLOCK") => return no(Unplayable::Blocked),
+        Some("SNIP") => return no(Unplayable::Preview),
+        _ => {}
+    }
+    if streamable == Some(false) {
+        return no(Unplayable::Refused);
+    }
+    let forms = media.map_or(&[][..], |media| &media.transcodings);
+    if forms.is_empty() {
+        Playability::Unsaid
+    } else if forms.iter().any(Transcoding::plain) {
+        Playability::Whole
+    } else if forms.iter().any(|form| form.snipped) {
+        no(Unplayable::Preview)
+    } else {
+        no(Unplayable::Refused)
+    }
 }
 
 impl Item {
-    /// Not blocked, not a preview, and with a whole stream that is not
-    /// encrypted (DRM).
-    fn playable(&self) -> bool {
-        allowed(self.policy.as_deref(), self.streamable)
-            && self
-                .media
-                .iter()
-                .flat_map(|media| &media.transcodings)
-                .any(Transcoding::plain)
+    fn playability(&self) -> Playability {
+        playability(self.policy.as_deref(), self.streamable, self.media.as_ref())
     }
 
     /// The song as a Track, if it has a title and an artist.
@@ -132,10 +148,16 @@ pub(super) fn picture(address: &str) -> Option<String> {
     allowed_address(&larger).map(|_| larger)
 }
 
-/// One song as the web API describes it in full. `None` for anything else.
-pub(super) fn song(item: Value) -> Option<Track> {
+/// One song as the web API describes it in full, for an import. `None` for
+/// anything else.
+pub(super) fn imported(item: Value) -> Option<SoundcloudSong> {
     let item: Item = serde_json::from_value(item).ok()?;
-    (item.kind == "track").then(|| item.track()).flatten()
+    if item.kind != "track" {
+        return None;
+    }
+    let playability = item.playability();
+    let track = item.track()?;
+    Some(SoundcloudSong { track, playability })
 }
 
 /// The songs of a reply, at most `limit`. `None` when it is not a search reply.
@@ -156,7 +178,8 @@ pub fn parse(body: &str, limit: usize) -> Option<Results> {
         if found.songs.len() == limit {
             break;
         }
-        let playable = item.playable();
+        // A result that names no stream has none to play.
+        let playable = item.playability() == Playability::Whole;
         let Some(track) = item.track() else {
             continue;
         };
@@ -209,7 +232,7 @@ mod tests {
 
     use super::fake::{reply, track, transcoding};
     use super::*;
-    use crate::catalog::{SourceKind, SourceRef, Track};
+    use crate::catalog::{Playability, SourceKind, SourceRef, Track, Unplayable};
 
     fn songs(tracks: Vec<Value>) -> Vec<Track> {
         parse(&reply(tracks), 50).expect("a search reply").songs
@@ -322,6 +345,44 @@ mod tests {
             .map(|song| song.sources[0].id.as_str())
             .collect();
         assert_eq!(marked, ["3", "4", "5", "6", "7", "8", "9"]);
+    }
+
+    #[test]
+    fn an_imported_song_says_whether_and_why_it_cannot_be_played() {
+        use Playability::{Unsaid, Whole};
+        let no = Playability::No;
+        let changed = |key: &str, value: Value| {
+            let mut changed = track(1, "Song");
+            changed[key] = value;
+            changed
+        };
+        let forms = |list: Vec<Value>| changed("media", json!({ "transcodings": list }));
+
+        for (item, expected) in [
+            (track(1, "Fine"), Whole),
+            (changed("policy", json!("MONETIZE")), Whole),
+            (changed("policy", json!("BLOCK")), no(Unplayable::Blocked)),
+            (changed("policy", json!("SNIP")), no(Unplayable::Preview)),
+            (changed("streamable", json!(false)), no(Unplayable::Refused)),
+            (
+                forms(vec![
+                    transcoding("ctr-encrypted-hls", false),
+                    transcoding("cbc-encrypted-hls", false),
+                ]),
+                no(Unplayable::Refused),
+            ),
+            (
+                forms(vec![transcoding("progressive", true)]),
+                no(Unplayable::Preview),
+            ),
+            // A reply that names no streams does not say there are none.
+            (forms(vec![]), Unsaid),
+            (changed("media", Value::Null), Unsaid),
+        ] {
+            let read = imported(item.clone()).expect("a song");
+
+            assert_eq!(read.playability, expected, "{item}");
+        }
     }
 
     #[test]

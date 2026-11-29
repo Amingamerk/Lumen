@@ -44,7 +44,11 @@ impl fmt::Debug for Lookup {
 impl Lookup {
     /// Reads the library, so it belongs on a blocking thread.
     pub fn run(&self) -> Found {
-        let source = |id| self.tracks.track(id)?.playable_source().cloned();
+        let source = |id| {
+            let track = self.tracks.track(id)?;
+            let barred = self.tracks.unplayable(&track).is_some();
+            track.playable_source().filter(|_| !barred).cloned()
+        };
         let entries = self.entries.iter();
         entries.map(|&(key, id)| (key, source(id))).collect()
     }

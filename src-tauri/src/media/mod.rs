@@ -234,7 +234,7 @@ mod tests {
                     duration_ms: 200_000,
                     has_art: true,
                     unmatched: false,
-                    unplayable: false,
+                    unplayable: None,
                     sources: Vec::new(),
                 },
                 autoplay: false,

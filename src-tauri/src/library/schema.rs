@@ -202,6 +202,14 @@ const STEPS: &[&str] = &[
         PRIMARY KEY (soundcloud_id, position)
     ) STRICT;
     ",
+    // 10: What SoundCloud last said, to an import, about streaming each song.
+    // No reason means it can be played.
+    "
+    CREATE TABLE soundcloud_playability (
+        source_id TEXT PRIMARY KEY NOT NULL,
+        unplayable TEXT
+    ) STRICT;
+    ",
 ];
 
 /// The version a fresh database ends at.
