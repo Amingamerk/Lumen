@@ -121,6 +121,9 @@ enum Failure {
     /// One playlist's own page failed; the requests before it did not.
     #[error("Spotify did not answer as expected")]
     BadPlaylist,
+    /// One song's own lookup failed; the requests before it did not.
+    #[error("Spotify did not answer as expected")]
+    BadSong,
     #[error("Spotify changed how its web player works, so Lumen needs an update")]
     Changed,
     #[error("Spotify asked for a check that Lumen cannot pass")]
@@ -904,13 +907,15 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     /// no song to look up. While the library cannot say, it stays. True when
     /// there was one to forget.
     fn release(&self) -> bool {
-        let unused = self.stored().is_some()
-            && matches!(self.pending(), Ok(None))
+        let unused = matches!(self.pending(), Ok(None))
             && matches!(self.library.spotify_lookups_pending(), Ok(false));
-        if unused {
-            self.forget();
+        if !unused {
+            return false;
         }
-        unused
+        let stored = self.stored().is_some();
+        // Also what cannot be read as a session any more.
+        self.forget();
+        stored
     }
 
     fn save(&self, session: &Session) -> Result<(), SecretError> {

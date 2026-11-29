@@ -42,16 +42,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             return Err(LookupError::Expired);
         }
         let tokens = turn.tokens(generation);
-        // A failure of the token flow says nothing about the song.
-        let mut asked = false;
-        let outcome = match self.authorize(generation, tokens, &session).await {
-            Ok(signed) => {
-                asked = true;
-                self.metadata(generation, &signed, id).await
-            }
-            Err(failure) => Err(failure),
-        };
-        let meta = match outcome {
+        let meta = match self.metadata(generation, tokens, &session, id).await {
             Ok(meta) => meta,
             // Remembered too, so it is not asked for again.
             Err(Failure::Missing) => SpotifyMeta::default(),
@@ -70,7 +61,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             Err(failure) => {
                 *tokens = Tokens::default();
                 // Said also when this failure has just paused the gate.
-                if asked && failure == Failure::Unexpected {
+                if failure == Failure::BadSong {
                     return Err(LookupError::Unanswered(failure.to_string()));
                 }
                 return Err(match self.gate.view() {
@@ -94,14 +85,22 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     async fn metadata(
         &self,
         generation: u64,
-        signed: &Signed<'_>,
+        tokens: &mut Tokens,
+        session: &Session,
         id: &str,
     ) -> Result<SpotifyMeta, Failure> {
-        let request = isrc::metadata(signed, id).ok_or(Failure::Missing)?;
+        let signed = self.authorize(generation, tokens, session).await?;
+        let request = isrc::metadata(&signed, id).ok_or(Failure::Missing)?;
         self.get(generation, Step::Lookup, request, |body| {
             isrc::parse(body).ok_or(Failure::Unexpected)
         })
         .await
+        // The song's own request: a failure of the token flow says nothing
+        // about it.
+        .map_err(|failure| match failure {
+            Failure::Unexpected => Failure::BadSong,
+            other => other,
+        })
     }
 }
 
