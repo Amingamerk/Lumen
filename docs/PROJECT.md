@@ -445,9 +445,11 @@ and `audio/` holds the engine and the player, including stream recovery.
    tracks, re-resolve on 403, media keys + Windows media overlay.
 5. **Spotify import** - in-app login (web token), paced import of playlists + liked songs, YouTube matching with cache,
    fallback chain (YTM -> SoundCloud -> grey out + toast) and the "couldn't match" review list.
-6. **Recommendations** - radio from any track, Home screen rows, skip/like signals.
 7. **SoundCloud** - search + playback in the same queue, source badges, combined search view.
    Last of the sources because it is the shakiest (scraped `client_id` + web login token).
+   Runs before Milestone 6 (decided 2026-11-29): recommendations then draw on every source, and the
+   SoundCloud fallback for unmatched Spotify songs exists before recommendations pick songs.
+6. **Recommendations** - radio from any track, Home screen rows, skip/like signals.
 8. **Polish** - artwork-color gradients, animations, settings page, mini-player, Discord status,
    installer, auto-update of yt-dlp.
 
