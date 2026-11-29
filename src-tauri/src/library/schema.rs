@@ -161,6 +161,47 @@ const STEPS: &[&str] = &[
     ALTER TABLE matches ADD COLUMN to_duration_ms INTEGER;
     ALTER TABLE matches ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;
     ",
+    // 9: The songs imported from the SoundCloud likes, the playlists imported
+    // from SoundCloud, and the import's progress. A staged song without a Track
+    // has still to be read.
+    "
+    ALTER TABLE playlists ADD COLUMN soundcloud_id TEXT;
+    CREATE UNIQUE INDEX playlists_by_soundcloud ON playlists(soundcloud_id);
+    CREATE TABLE soundcloud_likes (
+        track_id TEXT PRIMARY KEY NOT NULL REFERENCES tracks(id),
+        run INTEGER NOT NULL,
+        position INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX soundcloud_likes_by_order ON soundcloud_likes(run DESC, position);
+    CREATE TABLE soundcloud_import (
+        id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+        run INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        next_page TEXT,
+        pages INTEGER NOT NULL,
+        read INTEGER NOT NULL,
+        liked_done INTEGER NOT NULL,
+        list_done INTEGER NOT NULL,
+        found INTEGER NOT NULL,
+        finished INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE soundcloud_queue (
+        soundcloud_id TEXT PRIMARY KEY NOT NULL,
+        ordinal INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        cover_url TEXT,
+        opened INTEGER NOT NULL DEFAULT 0,
+        failures INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    CREATE TABLE soundcloud_staging (
+        soundcloud_id TEXT NOT NULL
+            REFERENCES soundcloud_queue(soundcloud_id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        song_id TEXT NOT NULL,
+        track_id TEXT REFERENCES tracks(id),
+        PRIMARY KEY (soundcloud_id, position)
+    ) STRICT;
+    ",
 ];
 
 /// The version a fresh database ends at.

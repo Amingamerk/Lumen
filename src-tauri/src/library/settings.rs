@@ -73,6 +73,10 @@ mod tests {
                  ALTER TABLE matches DROP COLUMN to_artists;
                  ALTER TABLE matches DROP COLUMN to_duration_ms;
                  ALTER TABLE matches DROP COLUMN manual;
+                 DROP TABLE soundcloud_likes; DROP TABLE soundcloud_import;
+                 DROP TABLE soundcloud_staging; DROP TABLE soundcloud_queue;
+                 DROP INDEX playlists_by_soundcloud;
+                 ALTER TABLE playlists DROP COLUMN soundcloud_id;
                  PRAGMA user_version = 3;",
             )
             .unwrap();
