@@ -836,6 +836,129 @@ async fn a_failing_soundcloud_search_lets_youtube_go_on_and_ends_after_three_tri
     assert_eq!(f.state(), MatchState::Done);
 }
 
+/// Runs the SoundCloud search more often than a song may fail, and gives what
+/// matching says it waits for.
+async fn tried_too_often(f: &Fixture, mut answer: impl FnMut()) -> MatchState {
+    nothing_on_youtube(f);
+    for _ in 0..=MAX_SONG_TRIES {
+        answer();
+        f.soundcloud.resume();
+        f.matcher.resume();
+        f.matcher.run().await;
+        assert_eq!(f.library.next_to_match().unwrap(), None);
+        assert!(f.library.next_soundcloud_search().unwrap().is_some());
+    }
+    f.state()
+}
+
+fn waits(message: &str) -> MatchState {
+    MatchState::Waiting {
+        message: message.to_owned(),
+    }
+}
+
+/// SoundCloud answers properly again: the song is still searched, and matched.
+/// `unread` says that the web player's id has to be looked up first.
+async fn is_matched_after_all(f: &Fixture, unread: bool) {
+    if unread {
+        for reply in soundcloud_fake::web_player() {
+            f.soundcloud_http.answer(Ok(reply));
+        }
+    }
+    on_soundcloud(f, 0);
+    f.soundcloud.resume();
+    f.matcher.resume();
+
+    f.matcher.run().await;
+
+    assert_eq!(f.video(1).as_deref(), Some("42"));
+    assert_eq!(f.state(), MatchState::Done);
+}
+
+/// As [`with_soundcloud`], with the web player's id still to be looked up.
+fn without_client_id() -> (Fixture, MemoryStore) {
+    let mut f = fixture(1);
+    let (soundcloud, store) =
+        soundcloud_fake::without_client_id(&f._dir, &f.clock, f.soundcloud_http.clone());
+    f.soundcloud = soundcloud;
+    f.matcher = f.restarted_matcher();
+    (f, store)
+}
+
+#[tokio::test]
+async fn a_missing_client_id_does_not_count_against_the_song() {
+    // No script on the home page, a failing home page, a script without an id.
+    for replies in [
+        vec![ok("<html></html>")],
+        vec![status(500)],
+        vec![
+            Ok(soundcloud_fake::web_player()[0].clone()),
+            ok("nothing here"),
+        ],
+    ] {
+        let (f, _) = without_client_id();
+
+        let state = tried_too_often(&f, || {
+            for reply in replies.clone() {
+                f.soundcloud_http.answer(reply);
+            }
+        })
+        .await;
+
+        assert_eq!(state, waits(SOUNDCLOUD_NO_CLIENT_ID), "{replies:?}");
+        is_matched_after_all(&f, true).await;
+    }
+}
+
+#[tokio::test]
+async fn a_client_id_that_cannot_be_renewed_does_not_count_against_the_song() {
+    let f = with_soundcloud(1);
+
+    // The search is refused, and then the web player cannot be read.
+    let state = tried_too_often(&f, || {
+        f.soundcloud_http.answer(status(401));
+        f.soundcloud_http.answer(status(500));
+    })
+    .await;
+
+    assert_eq!(state, waits(SOUNDCLOUD_NO_CLIENT_ID));
+    // The old id is still stored.
+    is_matched_after_all(&f, false).await;
+}
+
+#[tokio::test]
+async fn an_unsaved_session_does_not_count_against_the_song() {
+    let (f, store) = without_client_id();
+    *store.changes_left.lock().unwrap() = Some(0);
+
+    let state = tried_too_often(&f, || {
+        for reply in soundcloud_fake::web_player() {
+            f.soundcloud_http.answer(Ok(reply));
+        }
+    })
+    .await;
+
+    assert_eq!(state, waits(SOUNDCLOUD_UNSAVED));
+    *store.changes_left.lock().unwrap() = None;
+    is_matched_after_all(&f, true).await;
+}
+
+#[tokio::test]
+async fn a_search_reply_that_cannot_be_read_ends_the_search_after_three_tries() {
+    let f = with_soundcloud(1);
+    nothing_on_youtube(&f);
+
+    for _ in 0..MAX_SONG_TRIES {
+        f.soundcloud_http.answer(ok("<html></html>"));
+        f.soundcloud.resume();
+        f.matcher.resume();
+        f.matcher.run().await;
+    }
+
+    assert_eq!(f.library.next_soundcloud_search().unwrap(), None);
+    assert_eq!(f.state(), MatchState::Done);
+}
+
 #[tokio::test]
 async fn a_soundcloud_cool_down_does_not_stop_matching() {
     let f = with_soundcloud(2);

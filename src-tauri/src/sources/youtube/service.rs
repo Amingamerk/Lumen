@@ -36,6 +36,12 @@ pub enum ServiceError {
     Blocked,
     #[error("YouTube Music gave an unexpected answer")]
     Unexpected,
+    /// SoundCloud's search only, as [`Self::Unsaved`]: no request for the
+    /// query itself was answered.
+    #[error("Lumen could not read SoundCloud's web player")]
+    NoClientId,
+    #[error("Lumen could not save the SoundCloud sign-in")]
+    Unsaved,
 }
 
 impl From<Fault> for ServiceError {

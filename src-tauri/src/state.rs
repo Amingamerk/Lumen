@@ -522,7 +522,9 @@ impl AppState {
         share.status = match outcome {
             Ok(found) => share.keep(found),
             Err(ServiceError::Offline) => SearchStatus::Offline,
-            Err(ServiceError::Unexpected) => SearchStatus::Unexpected,
+            Err(ServiceError::Unexpected | ServiceError::NoClientId | ServiceError::Unsaved) => {
+                SearchStatus::Unexpected
+            }
             Err(ServiceError::Gate(GateError::Superseded)) => SearchStatus::Idle,
             Err(
                 ServiceError::Disconnected

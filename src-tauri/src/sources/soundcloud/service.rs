@@ -101,7 +101,7 @@ impl From<Failure> for StreamFault {
             // The second refusal has expired the session.
             Failure::Refused => Self::Expired,
             Failure::Offline => Self::Offline,
-            Failure::Unexpected => Self::Unexpected,
+            Failure::Unexpected | Failure::PlayerUnexpected => Self::Unexpected,
             Failure::NoClientId => Self::NoClientId,
             Failure::Unsaved => Self::Unsaved,
             Failure::Superseded | Failure::Gate(GateError::Superseded) => Self::Superseded,
@@ -150,6 +150,9 @@ enum Failure {
     NoClientId,
     #[error("Lumen could not save the SoundCloud sign-in")]
     Unsaved,
+    /// The web player's pages, read for its id, did not answer as expected.
+    #[error("SoundCloud did not answer as expected")]
+    PlayerUnexpected,
     /// The session was replaced or removed meanwhile.
     #[error("the SoundCloud sign-in changed")]
     Superseded,
@@ -169,9 +172,11 @@ impl Failure {
     /// already tell the rest.
     fn problem(self) -> Option<String> {
         match self {
-            Self::Offline | Self::Unexpected | Self::NoClientId | Self::Unsaved => {
-                Some(self.to_string())
-            }
+            Self::Offline
+            | Self::Unexpected
+            | Self::PlayerUnexpected
+            | Self::NoClientId
+            | Self::Unsaved => Some(self.to_string()),
             Self::RateLimited
             | Self::BotCheck
             | Self::Refused
@@ -212,7 +217,9 @@ impl From<Failure> for ServiceError {
             // The second refusal has expired the session.
             Failure::Refused => Self::Expired,
             Failure::Offline => Self::Offline,
-            Failure::Unexpected | Failure::NoClientId | Failure::Unsaved => Self::Unexpected,
+            Failure::Unexpected => Self::Unexpected,
+            Failure::PlayerUnexpected | Failure::NoClientId => Self::NoClientId,
+            Failure::Unsaved => Self::Unsaved,
             Failure::Superseded => Self::Gate(GateError::Superseded),
             Failure::Gate(refused) => Self::Gate(refused),
             // Only a song's requests can say these.
@@ -657,7 +664,11 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
 
     /// Looks the web player's id up and keeps it.
     async fn renew_client_id(&self, run: Run<'_>, session: &mut Session) -> Result<(), Failure> {
-        let found = self.scrape(run, session).await?;
+        let found = self.scrape(run, session).await;
+        let found = found.map_err(|failure| match failure {
+            Failure::Unexpected => Failure::PlayerUnexpected,
+            other => other,
+        })?;
         if session.client_id.as_ref() != Some(&found) {
             self.update(run.generation, |stored| {
                 stored.client_id = Some(found.clone())

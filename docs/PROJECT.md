@@ -358,8 +358,8 @@ earlier, but not one passed over for failed requests) gets one songs search thro
 same query, scoring, cuts and review rules; the explicit mark and the view-count bonus do not apply. Blocked,
 preview and DRM-only songs are left out. It is skipped without a connected account, while the gate is cooling down
 or paused, and starts when the account can be asked. An answered search is never made again. One that gets no usable
-answer waits for **Resume matching** and is dropped after three tries; being offline or timing out waits the same way
-but is not counted. A correction by hand always wins.
+reply waits for **Resume matching** and is dropped after three tries. Being offline, timing out, not finding the web
+player's client id and not saving the session wait the same way but are not counted. A correction by hand always wins.
 
 ### Recommendations ("Radio" and "Home")
 Score and mix candidates from several signals:
