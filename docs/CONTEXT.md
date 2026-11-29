@@ -25,9 +25,9 @@ A playlist is an ordered list of Tracks that someone put together; an album is a
 **Collection** is the word for either one: both are shown as cards. Albums and the sample playlists exist
 only as test fixtures. What the user sees are **local playlists**: made, renamed and deleted by the user,
 stored in the library, listed in the sidebar and in the Library view, and opened on the playlist route.
-An **imported playlist** is a local playlist copied from Spotify, marked as such, with Spotify's name, cover
-and order. A re-import writes it again in place. It is read-only: it can be deleted, but not renamed, and its
-songs cannot be added to or removed. One removed on Spotify stays.
+An **imported playlist** is a local playlist copied from Spotify or SoundCloud, marked as such, with that
+service's name, cover and order. A re-import writes it again in place. It is read-only: it can be deleted, but not renamed, and its
+songs cannot be added to or removed. One removed on the service stays.
 
 A playlist holds **entries**, each a place in the list that points to a Track. The same Track added twice is two
 entries, and removing one moves the later ones up. Deleting a playlist removes its entries and nothing else: the
@@ -162,6 +162,14 @@ is needed to play it:
 
 The current and next 1-2 queue entries are resolved (only the current one until queued playback of real audio
 in Milestone 4). HTTP 403, an expired URL or a stall means resolve again; mpv does not do it.
+
+### SoundCloud import
+"Import from SoundCloud" in the Library reads the likes and then the playlists the account itself made, once, when
+asked. The liked songs go into **Imported from SoundCloud**, a list of its own in SoundCloud's order. Each playlist
+becomes an imported playlist once all its songs are read; a song that is gone is left out. An import is `idle`,
+`importing`, `paused` (an earlier run left it unfinished), `stopped` (a 429, an expired sign-in or a failed
+request; nothing is retried until asked) or `done`. It goes on where it stopped. **Cancel import** keeps the songs
+already read and the sign-in.
 
 ### Spotify import
 "Import from Spotify" in the Library reads the liked songs and then the playlists the user owns or follows, once,
