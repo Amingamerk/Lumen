@@ -16,7 +16,8 @@ but uses a fraction of the memory of a browser tab or an Electron app.
 - Good "radio" / recommendations based on what I play, not tied to one service.
 
 ### Non-goals (for now)
-- No playing Spotify audio directly (needs Spotify's own player; `librespot` breaks their terms and needs Premium).
+- No playing Spotify audio outside Spotify's own web player (`librespot` breaks their terms and needs Premium).
+  Since 2026-11-29 Spotify tracks may play in that web player, hidden in a WebView2 window ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
 - No mobile version, no web version, no multi-user accounts, no social features.
 - Not a downloader. Caching is only for smooth playback.
 - Personal use, not a commercial product, no redistribution of audio. Use own name, colors and logo:
@@ -90,12 +91,18 @@ parses the whole player script each time, and the playing app plus `yt-dlp` alon
 playing with the 5,000-row playlist open, 124.3 MB idle after playback; the search + resolve peak is 365.8 MB
 (accepted transient). Full table: [ram-baseline.md](ram-baseline.md).
 
+**Spotify playback exception (2026-11-29, [ADR 0004](adr/0004-spotify-playback-web-player.md)):** while the hidden Spotify web player window is open the
+hard cap is **550 MB** in total (spike #79: 372 MB for the web player alone while playing, about 500 MB with
+Lumen, not measured together). The window opens only for a Spotify track that is playing or next and is destroyed
+as soon as there is none; then the 200 MB cap applies again.
+
 Measure at the end of every milestone. If a feature breaks the budget, fix it before moving on.
 
 ### Rules that keep it light
 1. **All heavy work lives in Rust**: networking, stream resolving, audio, database, recommendations,
    image resizing. The webview only renders.
-2. **Audio plays in Rust (libmpv)**, never via an HTML `<audio>` element.
+2. **Audio plays in Rust (libmpv)**, never via an HTML `<audio>` element of Lumen's own. Only exception: Spotify
+   tracks play inside Spotify's web player ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
 3. **Lightweight frontend**: Svelte 5, no large component libraries.
 4. **Virtualized lists** for anything that can be long (playlists, search results, library). Keep the full
    5,000 rows in Rust and send only the visible slice to a windowed list.
@@ -148,7 +155,8 @@ Lumen has no developer apps and no API keys. Each service is connected by loggin
    - **SoundCloud:** the OAuth token from the web login, plus the scraped `client_id`. Likes are read from
      `/users/{id}/track_likes`.
    - **Spotify:** the web player access token obtained from the `sp_dc` cookie (TOTP), plus a `client-token`.
-     Library pages come from Pathfinder `fetchLibraryTracks`. Metadata only.
+     Library pages come from Pathfinder `fetchLibraryTracks`. Playback (Milestone 9) uses a separate account
+     signed in to the hidden web player window; the two sessions are never mixed ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
 4. On 401/403 the session is marked expired and the app asks me to log in again. No silent retry loops.
 
 Measured in Milestone 0 (2026-11-26, see [ADR 0002](adr/0002-in-app-login-no-api-keys.md)):
@@ -176,7 +184,8 @@ ordinary user's client and stay quiet.
 - **One user, one session per service.** One logged-in session each, no parallel logins, no account sharing,
   one device identity. One accepted exception: signed in, `yt-dlp` keeps its default clients, and two of them
   send their own User-Agent while extracting; the stream download uses the login one
-  ([ADR 0003](adr/0003-ytdlp-client-set.md)).
+  ([ADR 0003](adr/0003-ytdlp-client-set.md)). A second one: Spotify has a library session and, on a separate
+  account, a playback session for the web player ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
 - **Honest, consistent web-client behavior.** Send the headers a real web client sends (user agent, client
   name/version, language), taken from the same WebView2 build that did the login, and keep them stable.
   Keep yt-dlp updated, since it tracks current client versions.
@@ -202,7 +211,9 @@ ordinary user's client and stay quiet.
 
 Personal use / terms of service: YouTube, SoundCloud and Spotify all forbid this kind of access. This is a real
 risk to my own accounts (warnings, rate blocks, in the worst case a ban). Use accounts I can afford to lose.
-Spotify audio is never played or downloaded.
+Spotify audio is never downloaded or recorded; it plays only inside Spotify's own web player, ads included, on a
+separate account. Its licence requests are paced by the Spotify safety gate (to start: at most 7 track starts per
+rolling 30 minutes, at least 90 s apart, stop at the first 429 or refused licence) ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
 
 ## 4. Architecture
 
@@ -473,6 +484,8 @@ and `audio/` holds the engine and the player, including stream recovery.
    Runs before Milestone 6 (decided 2026-11-29): recommendations then draw on every source, and the
    SoundCloud fallback for unmatched Spotify songs exists before recommendations pick songs.
 6. **Recommendations** - radio from any track, Home screen rows, skip/like signals.
+9. **Spotify playback** - Spotify tracks play in Spotify's web player in a hidden WebView2 window on a separate
+   account, paced by the safety gate, with matching as the fallback. Runs after 6 and before 8 ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
 8. **Polish** - artwork-color gradients, animations, settings page, mini-player, Discord status,
    installer, auto-update of yt-dlp.
 
@@ -489,7 +502,8 @@ Each milestone ends with: it builds, it works in the real app, and RAM is within
 - Session data is stored with `keyring` (Windows Credential Manager), never committed.
 
 ### Spotify notes
-- Spotify is accessed through the web player token, metadata only (liked songs, playlists, followed artists).
+- Spotify's library is read through the web player token (liked songs, playlists, followed artists). Playback
+  goes through the web player itself on a separate account (Milestone 9, [ADR 0004](adr/0004-spotify-playback-web-player.md)).
   The token flow is unofficial and has changed before (TOTP, 2025). Only liked songs were read in Milestone 0.
 - List the library through Pathfinder `fetchLibraryTracks`, not REST `/v1/me/tracks` (HTTP 429 with a web
   player token).
@@ -507,7 +521,8 @@ Each milestone ends with: it builds, it works in the real app, and RAM is within
 | RAM budget exceeded (WebView2, sidecars) | Hard cap 200 MB idle and playing since 2026-11-28, with 100 / 150 MB soft targets ([ram-baseline.md](ram-baseline.md)). Open risks: transient yt-dlp / Deno resolve peaks (about 350 to 380 MB after #78, serialized, still over the cap), idle after playback above 100 MB, and login windows (destroy on capture, re-measure). Virtual lists, thumbnails only, lean mpv settings |
 | SoundCloud `client_id` rotates, new official API credentials need a paid plan | Scrape and re-scrape automatically on 401/403 (once, then retry once), add retry on the stream-URL step; SoundCloud is last in the order |
 | SoundCloud Google sign-in popup does not open in WebView2 | Email/password sign-in works; Milestone 7 handles OAuth popups or guides to email/password |
-| Spotify web token flow changes again (TOTP, `client-token`, Pathfinder query hash) | Worked on 2026-11-26 (TOTP v61). Metadata only so playback never depends on it; isolate in one module; manual re-login |
+| Spotify web token flow changes again (TOTP, `client-token`, Pathfinder query hash) | Worked on 2026-11-26 (TOTP v61). Import does not depend on playback; isolate in one module; manual re-login |
+| Spotify web player playback (Milestone 9): page changes, ads, account warnings, about 500 MB while playing | Separate account, licence pacing, stop at the first 429; window destroyed when no Spotify track is playing or next; matching as the fallback ([ADR 0004](adr/0004-spotify-playback-web-player.md)) |
 | Spotify rate limits (REST `/v1/me/tracks` answered 429) | Use Pathfinder, fetch ISRCs lazily and paced, honor 429 with a cool-down |
 | Account flagged or banned for unofficial access | Section 3c: one session per service, low rates, backoff, caching, resolve only current + next 1-2, pause on 429/captcha. Not a guarantee |
 | Session cookies leaked or expired | Credential Manager only, re-login on 401/403, never log tokens |
