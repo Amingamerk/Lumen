@@ -185,9 +185,13 @@ function Invoke-Launch([int]$Run, [string]$Dir) {
         $m['CPU while minimized and playing'] = [math]::Round(($b - $a) / $el / [Environment]::ProcessorCount * 100, 3)
         [void][Win]::ShowWindow($app.Hwnd, 9); Start-Sleep 3
 
-        $seek = Get-Range (Get-Slider $app '^Seek$')
-        $max = $seek.Current.Maximum
-        $seek.SetValue($max - ($max / 100))
+        # A short song may already have ended; the seek bar is then switched off.
+        $slider = Get-Slider $app '^Seek$'
+        if ($slider.Current.IsEnabled) {
+            $seek = Get-Range $slider
+            $max = $seek.Current.Maximum
+            $seek.SetValue($max - ($max / 100))
+        }
         $deadline = (Get-Date).AddSeconds(200)
         while ($true) {
             if (@(Find-All $app 'Button' | ForEach-Object { $_.Current.Name }) -ccontains 'Play') { break }
