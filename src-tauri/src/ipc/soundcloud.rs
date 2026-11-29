@@ -1,4 +1,5 @@
-//! The SoundCloud login window, the account commands and their event.
+//! The SoundCloud login window, the account and import commands and their
+//! events.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -8,17 +9,22 @@ use tauri::{
     WebviewWindowBuilder,
 };
 
-use super::{IpcError, MAIN_WINDOW, lock, login_window, search};
+use super::library::{self, LibraryHandle};
+use super::{IpcError, MAIN_WINDOW, lock, login_window, playlists, search};
+use crate::catalog::TrackSlice;
 use crate::secrets::WindowsStore;
 use crate::sources::soundcloud::{
-    CREDENTIAL_SERVICE, LIST_CREDENTIAL_SERVICE, LoginAttempt, PageIdentity, Session, SoundCloud,
-    Status, token_cookie,
+    CREDENTIAL_SERVICE, Import, ImportStatus, LIST_CREDENTIAL_SERVICE, LoginAttempt, PageIdentity,
+    Session, SoundCloud, Status, token_cookie,
 };
 use crate::sources::youtube::{HttpTransport, SystemClock};
 use crate::state::Service;
 
 /// Sent on every change of the account or its gate. Mirrored in `src/lib/ipc.ts`.
 pub const SOUNDCLOUD_CHANGED: &str = "soundcloud-changed";
+
+/// Sent on every step of an import. Mirrored in `src/lib/ipc.ts`.
+pub const SOUNDCLOUD_IMPORT_CHANGED: &str = "soundcloud-import-changed";
 
 /// Where the SoundCloud gate's state is kept, in the app's local data folder.
 const GATE_FILE: &str = "soundcloud-gate.json";
@@ -43,9 +49,13 @@ const SAVE_FAILED: &str = "Lumen could not save the SoundCloud sign-in";
 /// SoundCloud as the app runs it.
 pub type Client = SoundCloud<WindowsStore, HttpTransport, SystemClock>;
 
+type Importer = Import<WindowsStore, HttpTransport, SystemClock>;
+
 /// The SoundCloud account behind the commands.
 pub struct SoundCloudHandle {
     service: Arc<Client>,
+    /// There is none without a library to import into.
+    import: Option<Arc<Importer>>,
     /// Held while the login window is looked up and built, so there is one.
     opening: Mutex<()>,
 }
@@ -62,6 +72,13 @@ fn credential_service(list: bool) -> &'static str {
 impl SoundCloudHandle {
     pub fn service(&self) -> &Arc<Client> {
         &self.service
+    }
+
+    fn import(&self) -> Result<&Arc<Importer>, IpcError> {
+        let problem = || "there is no library to import into".to_owned();
+        self.import
+            .as_ref()
+            .ok_or_else(|| IpcError::LibraryUnavailable(problem()))
     }
 }
 
@@ -83,8 +100,25 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
     ));
     let waiting = Arc::clone(&service);
     tauri::async_runtime::spawn(async move { waiting.follow_cooldowns().await });
+    // Nothing is read until the user asks, also for an unfinished import.
+    let import = library::open_shared(app).map(|library| {
+        let sink = app.clone();
+        let written = app.clone();
+        let import = Import::new(Arc::clone(&service), library, move |status| {
+            // A failure means the window is gone: nobody is left to tell.
+            let _ = sink.emit_to(MAIN_WINDOW, SOUNDCLOUD_IMPORT_CHANGED, status);
+        });
+        Arc::new(import.on_playlist(move |id| {
+            // The sidebar and an open page follow. As above, a failure means
+            // there is no window left to tell.
+            if let Some(library) = written.try_state::<LibraryHandle>() {
+                let _ = playlists::announce(&library, id, &written);
+            }
+        }))
+    });
     app.manage(SoundCloudHandle {
         service,
+        import,
         opening: Mutex::default(),
     });
     Ok(())
@@ -147,6 +181,40 @@ pub async fn resume_soundcloud(handle: State<'_, SoundCloudHandle>) -> Result<()
     let service = Arc::clone(&handle.service);
     tauri::async_runtime::spawn(async move { service.watch_cooldown().await });
     Ok(())
+}
+
+#[tauri::command]
+pub async fn get_soundcloud_import(
+    handle: State<'_, SoundCloudHandle>,
+) -> Result<ImportStatus, IpcError> {
+    Ok(handle.import()?.status())
+}
+
+/// Starts an import of the likes and playlists, or goes on with the unfinished
+/// one. The outcome arrives as events.
+#[tauri::command]
+pub async fn import_from_soundcloud(handle: State<'_, SoundCloudHandle>) -> Result<(), IpcError> {
+    let import = Arc::clone(handle.import()?);
+    tauri::async_runtime::spawn(async move { import.run().await });
+    Ok(())
+}
+
+/// Gives up on the import. The sign-in stays.
+#[tauri::command]
+pub async fn cancel_soundcloud_import(handle: State<'_, SoundCloudHandle>) -> Result<(), IpcError> {
+    handle.import()?.cancel();
+    Ok(())
+}
+
+/// The visible window of the imported liked songs.
+#[tauri::command]
+pub async fn get_soundcloud_slice(
+    library: State<'_, LibraryHandle>,
+    offset: usize,
+    limit: usize,
+) -> Result<TrackSlice, IpcError> {
+    let handle = library.inner().clone();
+    library::blocking(move || Ok(handle.library()?.soundcloud_slice(offset, limit)?)).await
 }
 
 /// Closes the login window, if one is open.
@@ -233,6 +301,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::sources::soundcloud::{ImportState, PlaylistProgress};
     use crate::sources::youtube::{AccountStatus, GateView};
 
     #[test]
@@ -264,6 +333,32 @@ mod tests {
         for other in ["", "null", "{}", r#"["https://soundcloud.com","agent"]"#] {
             assert_eq!(page_identity_from(other), None, "{other:?}");
         }
+    }
+
+    /// Mirrored in `src/lib/ipc.ts`.
+    #[test]
+    fn the_import_status_has_the_shape_the_ui_expects() {
+        let status = ImportStatus {
+            revision: 2,
+            state: ImportState::Stopped {
+                message: "why".to_owned(),
+            },
+            imported: 3,
+            read: 4,
+            playlists: Some(PlaylistProgress { done: 1, total: 2 }),
+        };
+
+        assert_eq!(
+            serde_json::to_value(status).unwrap(),
+            json!({
+                "revision": 2,
+                "state": "stopped",
+                "message": "why",
+                "imported": 3,
+                "read": 4,
+                "playlists": { "done": 1, "total": 2 }
+            })
+        );
     }
 
     /// Mirrored in `src/lib/ipc.ts`.

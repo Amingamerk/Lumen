@@ -12,7 +12,9 @@ mod source;
 mod stream;
 mod web;
 
-pub use import::{Import, ImportState, ImportStatus};
+pub use import::{Import, ImportStatus};
+#[cfg(test)]
+pub use import::{ImportState, PlaylistProgress};
 pub use service::{LoginAttempt, SoundCloud, Status, StreamFault};
 pub use session::{PageIdentity, Session, token_cookie};
 pub use stream::Stream;

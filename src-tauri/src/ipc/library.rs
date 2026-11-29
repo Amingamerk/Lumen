@@ -359,6 +359,8 @@ pub enum PlayList {
     Recent,
     /// The songs imported from Spotify.
     Spotify,
+    /// The songs imported from the SoundCloud likes.
+    Soundcloud,
 }
 
 /// The songs of `list` by id, in the order the UI shows them.
@@ -369,6 +371,7 @@ fn list_ids(handle: &LibraryHandle, list: &PlayList) -> Result<Vec<Uuid>, IpcErr
         PlayList::Liked => library.liked_list()?,
         PlayList::Recent => library.recent_list()?,
         PlayList::Spotify => library.spotify_queue()?,
+        PlayList::Soundcloud => library.soundcloud_list()?,
     })
 }
 
@@ -706,6 +709,7 @@ mod tests {
         assert_eq!(read(r#"{"kind":"liked"}"#), PlayList::Liked);
         assert_eq!(read(r#"{"kind":"recent"}"#), PlayList::Recent);
         assert_eq!(read(r#"{"kind":"spotify"}"#), PlayList::Spotify);
+        assert_eq!(read(r#"{"kind":"soundcloud"}"#), PlayList::Soundcloud);
         assert_eq!(
             read(r#"{"kind":"playlist","id":"p1"}"#),
             PlayList::Playlist {
