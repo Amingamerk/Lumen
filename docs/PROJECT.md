@@ -166,6 +166,7 @@ Measured in Milestone 0 (2026-11-26, see [ADR 0002](adr/0002-in-app-login-no-api
   (import cookies from a browser I am already logged in to) was not needed and was only tested offline.
 - **SoundCloud:** email/password sign-in worked and likes were read via `/users/{id}/track_likes`. The Google
   social sign-in popup did not open in the default WebView2 window, so Lumen says to use email and password.
+  The login window refuses every popup, and when the page asks for one its title says the same.
   The login window is InPrivate, so Credential Manager holds the only copy of the session.
 - **Spotify:** TOTP version 61 + `client-token` + Pathfinder `fetchLibraryTracks` worked, with ISRC in none of
   the 10 sampled tracks. `spclient` track metadata returned ISRC for 10 of 10. REST `/v1/me/tracks` returned

@@ -4,6 +4,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use tauri::webview::NewWindowResponse;
 use tauri::{
     AppHandle, Emitter, Manager, Runtime, State, Url, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
@@ -32,6 +33,8 @@ const GATE_FILE: &str = "soundcloud-gate.json";
 /// shows cannot call into Rust.
 const LOGIN_WINDOW: &str = "soundcloud-login";
 const LOGIN_URL: &str = "https://soundcloud.com/signin";
+/// The login window's title after its page asked for a popup.
+const POPUP_HINT: &str = "Lumen blocked a popup. Use email and password; Google and Apple sign-in are not supported here";
 /// Cookies are read for this address.
 const COOKIE_URL: &str = "https://soundcloud.com/";
 /// Evaluated in the login page. The origin comes back with the values, so they
@@ -228,17 +231,40 @@ async fn check(service: Arc<Client>) {
     service.watch_cooldown().await;
 }
 
+/// Where Lumen can say something without touching the sign-in page.
+trait TitleBar {
+    fn show(&self, title: &str);
+}
+
+impl<R: Runtime> TitleBar for AppHandle<R> {
+    fn show(&self, title: &str) {
+        if let Some(window) = self.get_webview_window(LOGIN_WINDOW) {
+            // The window keeps its first title, which names the way in too.
+            let _ = window.set_title(title);
+        }
+    }
+}
+
+/// No new window opens, so none can outlive the login. The page may then warn
+/// that popups are blocked: the title says what to use instead. The address
+/// asked for is never looked at, as it may carry a token.
+fn refuse_popup<R: Runtime>(bar: &impl TitleBar) -> NewWindowResponse<R> {
+    bar.show(POPUP_HINT);
+    NewWindowResponse::Deny
+}
+
 /// SoundCloud in an InPrivate window of its own: nothing of the login stays in
 /// the WebView2 profile, so Credential Manager holds the only copy.
 fn open_login<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let url = Url::parse(LOGIN_URL).map_err(tauri::Error::InvalidUrl)?;
+    let titled = app.clone();
     WebviewWindowBuilder::new(app, LOGIN_WINDOW, WebviewUrl::External(url))
-        // The Google button's popup does not open here.
         .title("Log in to SoundCloud with email and password")
         // soundcloud.com scrolls sideways below about 1000 px.
         .inner_size(1040.0, 760.0)
         .incognito(true)
         .on_navigation(login_window::allows_navigation)
+        .on_new_window(move |_, _| refuse_popup(&titled))
         .build()?;
     Ok(())
 }
@@ -298,6 +324,8 @@ fn page_identity_from(result: &str) -> Option<PageIdentity> {
 
 #[cfg(test)]
 mod tests {
+    use std::mem::ManuallyDrop;
+
     use serde_json::json;
 
     use super::*;
@@ -316,6 +344,28 @@ mod tests {
         assert!(login_window::allows_navigation(
             &Url::parse(LOGIN_URL).unwrap()
         ));
+    }
+
+    #[derive(Default)]
+    struct FakeTitleBar(Mutex<Vec<String>>);
+
+    impl TitleBar for FakeTitleBar {
+        fn show(&self, title: &str) {
+            lock(&self.0).push(title.to_owned());
+        }
+    }
+
+    #[test]
+    fn a_new_window_is_refused_and_the_title_says_what_to_use() {
+        let bar = FakeTitleBar::default();
+
+        // Never dropped: dropping a Tauri type links the menu library, which the
+        // test binary cannot load. A refusal holds nothing, so nothing leaks.
+        let response = ManuallyDrop::new(refuse_popup::<tauri::Wry>(&bar));
+
+        assert!(matches!(*response, NewWindowResponse::Deny));
+        assert_eq!(*lock(&bar.0), [POPUP_HINT]);
+        assert!(POPUP_HINT.contains("email and password"));
     }
 
     #[test]
