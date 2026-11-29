@@ -88,6 +88,12 @@ impl Failure {
     }
 }
 
+/// Up to `limit_ms` milliseconds, picked by the clock's varying number.
+fn random_wait(raw: u64, limit_ms: u64) -> Duration {
+    // In microseconds, so that a coarse clock still gives every millisecond.
+    Duration::from_millis(raw / 1_000 % limit_ms)
+}
+
 /// What a public request gave.
 enum Page {
     Body(String),
@@ -376,7 +382,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             Err(Failure::Refused) => {}
             other => return other,
         }
-        let jitter = Duration::from_millis(self.clock.jitter() % 1_000);
+        let jitter = random_wait(self.clock.jitter(), 1_000);
         self.clock.sleep(RETRY_PAUSE + jitter).await;
         self.renew_client_id(generation, session).await?;
         let again = self.ask(generation, session, request, parse).await;
@@ -419,7 +425,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
     ) -> Result<R, Failure> {
         let current = || self.lock().generation == generation;
         let work = || async {
-            let jitter = Duration::from_millis(self.clock.jitter() % JITTER_MS);
+            let jitter = random_wait(self.clock.jitter(), JITTER_MS);
             if !jitter.is_zero() {
                 self.clock.sleep(jitter).await;
             }
@@ -704,6 +710,17 @@ mod tests {
 
     fn paused(reason: PauseReason) -> GateView {
         GateView::Paused { reason }
+    }
+
+    #[test]
+    fn the_random_wait_varies_although_windows_counts_in_steps_of_100_ns() {
+        // The system clock's number: nanoseconds, always a multiple of 100.
+        let waits: std::collections::BTreeSet<_> = (0..10_000)
+            .map(|tick| random_wait(tick * 100, 500))
+            .collect();
+
+        assert!(waits.len() > 400, "only {}", waits.len());
+        assert!(waits.iter().all(|wait| *wait < Duration::from_millis(500)));
     }
 
     #[test]
