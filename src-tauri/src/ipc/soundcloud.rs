@@ -36,7 +36,7 @@ const COOKIE_CHECK: Duration = Duration::from_secs(1);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(600);
 
 // Fixed texts: an error from the webview or the store is never passed on.
-const TIMED_OUT: &str = "the SoundCloud sign-in took too long";
+const TIMED_OUT: &str = "The SoundCloud sign-in took too long";
 const SAVE_FAILED: &str = "Lumen could not save the SoundCloud sign-in";
 
 /// SoundCloud as the app runs it.

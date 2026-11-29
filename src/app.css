@@ -200,7 +200,18 @@
     color: var(--color-lume);
   }
 
-  /* The account sits under the playlists. */
+  /* The playlists take what is left, and keep a few rows in a low window. */
+  .playlist-nav {
+    flex: 1;
+    min-height: 88px;
+  }
+
+  /* The accounts sit under the playlists, and scroll when there is no room. */
+  .accounts {
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+
   .account {
     margin-top: 12px;
     padding: 14px 12px 2px;

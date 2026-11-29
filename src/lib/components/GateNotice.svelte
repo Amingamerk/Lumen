@@ -3,20 +3,22 @@
   import type { GateView, PauseReason, SessionCheck } from '../ipc';
 
   interface Props {
+    service?: 'YouTube Music' | 'SoundCloud';
     gate: GateView | undefined;
     check: SessionCheck | undefined;
     onresume: () => void;
   }
 
-  let { gate, check, onresume }: Props = $props();
+  let { service = 'YouTube Music', gate, check, onresume }: Props = $props();
 
-  const PAUSED: Record<PauseReason, string> = {
-    botCheck: 'YouTube Music asked for a bot check, so Lumen paused it.',
-    repeatedFailures: 'Three YouTube Music requests failed in a row, so Lumen paused it.',
-    stateUnreadable: 'Lumen could not read its saved YouTube pause, so it paused to be safe.',
-    stateUnwritable: 'Lumen could not save its YouTube pause, so it paused to be safe.',
-    expiryUnsaved: 'Lumen could not save that the session expired, so it paused YouTube Music.',
-  };
+  const short = $derived(service === 'YouTube Music' ? 'YouTube' : service);
+  const paused: Record<PauseReason, string> = $derived({
+    botCheck: `${service} asked for a bot check, so Lumen paused it.`,
+    repeatedFailures: `Three ${service} requests failed in a row, so Lumen paused it.`,
+    stateUnreadable: `Lumen could not read its saved ${short} pause, so it paused to be safe.`,
+    stateUnwritable: `Lumen could not save its ${short} pause, so it paused to be safe.`,
+    expiryUnsaved: `Lumen could not save that the session expired, so it paused ${service}.`,
+  });
 
   const PROBLEMS: Partial<Record<SessionCheck, string>> = {
     offline: 'Could not reach YouTube Music. Check your internet connection.',
@@ -41,13 +43,13 @@
 <div aria-live="polite">
   {#if gate?.state === 'paused'}
     <div class="gate-notice" data-blocked>
-      <p>{PAUSED[gate.reason]}</p>
+      <p>{paused[gate.reason]}</p>
       <p>Check your account in a browser first, then resume.</p>
       <button type="button" class="chip" onclick={onresume}>Resume</button>
     </div>
   {:else if gate?.state === 'coolingDown'}
     <div class="gate-notice" data-blocked>
-      <p>YouTube Music asked Lumen to slow down.</p>
+      <p>{service} asked Lumen to slow down.</p>
       <p>{waiting(gate.untilMs)}</p>
     </div>
   {:else if problem}

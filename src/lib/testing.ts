@@ -22,6 +22,7 @@ import type {
   SearchKind,
   SearchView,
   ServiceStatus,
+  SoundcloudStatus,
   HomeView,
   SourceFilter,
   SpotifyImport,
@@ -35,6 +36,7 @@ import { LibraryStore } from './stores/library.svelte';
 import { PlayerStore } from './stores/player.svelte';
 import { PlaylistsStore } from './stores/playlists.svelte';
 import { QueueStore } from './stores/queue.svelte';
+import { SoundcloudStore } from './stores/soundcloud.svelte';
 import { SpotifyStore } from './stores/spotify.svelte';
 import { YoutubeStore } from './stores/youtube.svelte';
 
@@ -49,6 +51,7 @@ export function appStores(bridge: Bridge) {
     queue: new QueueStore(bridge),
     account: new AccountStore(bridge),
     youtube: new YoutubeStore(bridge),
+    soundcloud: new SoundcloudStore(bridge),
     spotify: new SpotifyStore(bridge),
   };
 }
@@ -75,6 +78,18 @@ export function matching(
 
 export function serviceStatus(overrides: Partial<ServiceStatus> = {}): ServiceStatus {
   return { revision: 1, gate: { state: 'ready' }, check: 'unchecked', ...overrides };
+}
+
+export function soundcloudStatus(overrides: Partial<SoundcloudStatus> = {}): SoundcloudStatus {
+  return {
+    revision: 1,
+    account: 'disconnected',
+    name: null,
+    checking: false,
+    problem: null,
+    gate: { state: 'ready' },
+    ...overrides,
+  };
 }
 
 export function playerState(overrides: Partial<PlayerState> = {}): PlayerState {
@@ -284,6 +299,7 @@ export function fakeBridge({ announce = true } = {}) {
   const accountHandlers = new Set<(status: AccountStatus) => void>();
   const signInFailureHandlers = new Set<(reason: string) => void>();
   const youtubeHandlers = new Set<(status: ServiceStatus) => void>();
+  const soundcloudHandlers = new Set<(status: SoundcloudStatus) => void>();
   const likesHandlers = new Set<(change: LikesChanged) => void>();
   const historyHandlers = new Set<(change: HistoryChanged) => void>();
   const playlistHandlers = new Set<(change: PlaylistsChanged) => void>();
@@ -541,6 +557,29 @@ export function fakeBridge({ announce = true } = {}) {
       youtubeHandlers.add(handler);
       return () => {
         youtubeHandlers.delete(handler);
+      };
+    },
+    /** What `getSoundcloudStatus` answers. */
+    soundcloud: soundcloudStatus({ revision: 0 }),
+    get soundcloudListeners() {
+      return soundcloudHandlers.size;
+    },
+    emitSoundcloud(status: SoundcloudStatus) {
+      for (const handler of soundcloudHandlers) handler(status);
+    },
+    async getSoundcloudStatus(): Promise<SoundcloudStatus> {
+      bridge.calls.push('getSoundcloudStatus');
+      return bridge.soundcloud;
+    },
+    connectSoundcloud: () => command('connectSoundcloud'),
+    disconnectSoundcloud: () => command('disconnectSoundcloud'),
+    checkSoundcloud: () => command('checkSoundcloud'),
+    resumeSoundcloud: () => command('resumeSoundcloud'),
+    async onSoundcloudChanged(handler: (status: SoundcloudStatus) => void) {
+      bridge.calls.push('onSoundcloudChanged');
+      soundcloudHandlers.add(handler);
+      return () => {
+        soundcloudHandlers.delete(handler);
       };
     },
     requested: [] as Route[],
