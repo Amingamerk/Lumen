@@ -394,6 +394,25 @@ async fn a_later_import_updates_what_can_be_played() {
 }
 
 #[tokio::test]
+async fn an_empty_reply_for_several_songs_marks_none_of_them() {
+    let f = Fixture::new();
+    let old = search::imported(track(7, "Song 7")).expect("a song");
+    f.library.like(&old.track).unwrap();
+    f.me();
+    f.likes(&[], None);
+    f.lists(&[9]);
+    f.answer(ok(
+        json!({"kind": "playlist", "id": 9, "tracks": [{"id": 7}, {"id": 8}]}).to_string(),
+    ));
+    f.songs(&[]);
+
+    f.import.run().await;
+
+    f.stopped("did not answer as expected");
+    assert_eq!(f.library.unplayable(&old.track).unwrap(), None);
+}
+
+#[tokio::test]
 async fn a_known_song_soundcloud_no_longer_gives_is_marked_as_removed() {
     use Unplayable::{Gone, Refused};
     let f = Fixture::new();
@@ -410,8 +429,8 @@ async fn a_known_song_soundcloud_no_longer_gives_is_marked_as_removed() {
         track(1, "Song 1"), {"id": 5}, {"id": 6}, {"id": 7}, {"id": 8}
     ]})
     .to_string()));
-    // SoundCloud gives none of those asked for.
-    f.songs(&[]);
+    // SoundCloud only names song 6, and gives none of those asked for.
+    f.answer(ok(json!([{"id": 6, "kind": "track"}]).to_string()));
 
     f.import.run().await;
 

@@ -103,10 +103,12 @@ pub fn contents(body: &str, id: u64) -> Option<Contents> {
     })
 }
 
-/// Songs asked for by id. One that is gone is simply not in the reply.
+/// Songs asked for by id. One that is gone is simply not in the reply. An empty
+/// reply says that only of a song asked for alone: of several it is refused, as
+/// is a reply that names no song.
 pub fn songs(body: &str, asked: &[String]) -> Option<AskedSongs> {
     let items: Vec<Value> = serde_json::from_str(body).ok()?;
-    let any = !items.is_empty();
+    let alone_and_gone = items.is_empty() && asked.len() <= 1;
     let named: HashSet<String> = items
         .iter()
         .filter_map(|item| item["id"].as_u64().map(|id| id.to_string()))
@@ -114,7 +116,7 @@ pub fn songs(body: &str, asked: &[String]) -> Option<AskedSongs> {
     let songs: Vec<_> = items.into_iter().filter_map(search::imported).collect();
     let gone = asked.iter().filter(|id| !named.contains(*id));
     let gone = gone.cloned().collect();
-    (!any || !songs.is_empty()).then_some(AskedSongs { songs, gone })
+    (alone_and_gone || !named.is_empty()).then_some(AskedSongs { songs, gone })
 }
 
 /// The items of one page and where the next one is.
@@ -214,7 +216,7 @@ mod tests {
         ] {
             assert_eq!(contents(body, 9), None, "{body}");
         }
-        for body in ["{}", r#"[{"id": 1}]"#] {
+        for body in ["{}", "[{}]"] {
             assert_eq!(songs(body, &[]), None, "{body}");
         }
     }
@@ -228,7 +230,24 @@ mod tests {
 
         assert_eq!(found.songs.len(), 1);
         assert_eq!(found.gone, ["2"]);
-        assert_eq!(songs("[]", &asked).expect("songs").gone, asked);
+    }
+
+    #[test]
+    fn an_empty_reply_says_gone_only_of_a_song_asked_for_alone() {
+        let asked = ["1", "2"].map(str::to_owned);
+
+        assert_eq!(songs("[]", &asked), None);
+        assert_eq!(songs("[]", &asked[..1]).expect("songs").gone, ["1"]);
+    }
+
+    #[test]
+    fn a_reply_that_only_names_songs_is_taken() {
+        let asked = ["1", "2"].map(str::to_owned);
+
+        let found = songs(r#"[{"id": 1, "kind": "track"}]"#, &asked).expect("songs");
+
+        assert!(found.songs.is_empty());
+        assert_eq!(found.gone, ["2"]);
     }
 
     #[test]
