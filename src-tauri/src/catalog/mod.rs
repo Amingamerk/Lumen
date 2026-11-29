@@ -235,6 +235,8 @@ impl From<&Track> for TrackRow {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Candidate {
+    /// The service that has the song.
+    pub source: SourceKind,
     pub video: String,
     /// Empty for a match kept before Lumen noted what the song was called.
     pub title: String,

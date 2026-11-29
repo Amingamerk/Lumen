@@ -286,3 +286,60 @@ fn only_a_song_without_a_match_or_a_verdict_is_waiting() {
 
     assert_eq!((waits(1), waits(2), waits(3)), (false, false, true));
 }
+
+#[test]
+fn a_correction_wins_over_a_soundcloud_match_found_later() {
+    let library = with_imported(1);
+    let id = Uuid::from_u128(1);
+    library.correct_match(id, &item(1, "chosen", 0)).unwrap();
+    let from = imported(1).sources.remove(0);
+    let found = Match {
+        from,
+        to: SourceRef {
+            kind: SourceKind::SoundCloud,
+            id: "42".to_owned(),
+        },
+        scores: MatchScores {
+            artist: 100.0,
+            title: 100.0,
+            duration: 100.0,
+            overall: 100.0,
+        },
+    };
+
+    library
+        .keep_soundcloud_match(&found, &item(1, "x", 0))
+        .unwrap();
+
+    assert_eq!(plays(&library, 1), ["chosen"]);
+}
+
+#[test]
+fn a_listed_soundcloud_match_can_be_played_and_accepted() {
+    let library = with_imported(1);
+    let id = Uuid::from_u128(1);
+    let to = SourceRef {
+        kind: SourceKind::SoundCloud,
+        id: "42".to_owned(),
+    };
+    let found = Match {
+        from: imported(1).sources.remove(0),
+        to: to.clone(),
+        scores: MatchScores {
+            artist: 100.0,
+            title: 100.0,
+            duration: 60.0,
+            overall: 100.0,
+        },
+    };
+    library.keep_match(&found).unwrap();
+
+    let slice = library
+        .review_slice(review_limits(&WEIGHTS), 0, 10)
+        .unwrap();
+    let candidate = slice.tracks[0].candidate.clone().unwrap();
+    assert_eq!(candidate.source, SourceKind::SoundCloud);
+    assert_eq!(library.match_ref(id, "42").unwrap(), Some(to));
+    library.accept_match(id, "42").unwrap();
+    assert!(listed(&library).is_empty());
+}

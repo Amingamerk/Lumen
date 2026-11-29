@@ -86,6 +86,10 @@ impl Library {
         Ok(matched)
     }
 
+    pub fn match_ref(&self, _: Uuid, _: &str) -> Result<Option<SourceRef>, LibraryError> {
+        Ok(None)
+    }
+
     /// Takes the match with `video`, the one shown for the song, as the right
     /// one.
     pub fn accept_match(&self, track: Uuid, video: &str) -> Result<(), LibraryError> {
@@ -184,6 +188,7 @@ impl Library {
                     let artists: Option<String> = row.get(4)?;
                     let duration_ms: Option<u32> = row.get(5)?;
                     let candidate = video.map(|video| Candidate {
+                        source: SourceKind::YouTube,
                         video,
                         title: title.unwrap_or_default(),
                         artists: artists

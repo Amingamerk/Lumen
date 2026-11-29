@@ -13,6 +13,7 @@ use super::{WEIGHTS, best, measure};
 use crate::catalog::{SourceKind, SourceRef};
 use crate::library::{Library, LibraryError, Match, MatchScores, Waiting};
 use crate::secrets::SecretStore;
+use crate::sources::soundcloud::SoundCloud;
 use crate::sources::spotify::{LookupError, Spotify};
 use crate::sources::youtube::{
     GateClock, GateError, GateView, ServiceError, SongHit, Transport, YouTube,
@@ -125,6 +126,7 @@ pub struct Matcher<S, T, C> {
     library: Arc<Library>,
     spotify: Arc<Spotify<S, T, C>>,
     youtube: Arc<YouTube<S, T, C>>,
+    soundcloud: Arc<SoundCloud<S, T, C>>,
     clock: C,
     /// Held for a whole run, so one song is matched at a time.
     turn: tokio::sync::Mutex<Leftover>,
@@ -138,6 +140,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         library: Arc<Library>,
         spotify: Arc<Spotify<S, T, C>>,
         youtube: Arc<YouTube<S, T, C>>,
+        soundcloud: Arc<SoundCloud<S, T, C>>,
         clock: C,
         announce: impl Fn(MatchStatus) + Send + Sync + 'static,
     ) -> Self {
@@ -145,6 +148,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
             library,
             spotify,
             youtube,
+            soundcloud,
             clock,
             turn: Default::default(),
             inner: Mutex::new(Inner {
@@ -241,6 +245,11 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         }
         self.resume();
         true
+    }
+
+    /// True if a song waits for SoundCloud and it can be asked now.
+    pub fn soundcloud_changed(&self) -> bool {
+        false
     }
 
     /// Counts a try that failed for the song itself, and passes the song over

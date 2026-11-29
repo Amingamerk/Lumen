@@ -28,6 +28,7 @@ fn video_of(track: &Track) -> Option<&str> {
 fn candidates(found: &[Track]) -> Vec<Candidate> {
     let candidate = |track: &Track| {
         Some(Candidate {
+            source: SourceKind::YouTube,
             video: video_of(track)?.to_owned(),
             title: track.title.clone(),
             artists: track.artists.clone(),
@@ -162,6 +163,7 @@ mod tests {
         assert_eq!(
             offered,
             [Candidate {
+                source: SourceKind::YouTube,
                 video: "video000002".to_owned(),
                 title: "Song 2".to_owned(),
                 artists: vec!["Mira Sol".to_owned()],

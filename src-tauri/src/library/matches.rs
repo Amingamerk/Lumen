@@ -262,6 +262,11 @@ impl Library {
         Ok(())
     }
 
+    /// As [`Self::keep_found`], for a song that had been given up on.
+    pub fn keep_soundcloud_match(&self, _: &Match, _: &Track) -> Result<(), LibraryError> {
+        Ok(())
+    }
+
     /// Gives up on every Spotify song there is, matched or not yet.
     pub fn give_up_all_matching(&self) -> Result<(), LibraryError> {
         self.conn().execute(
