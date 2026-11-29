@@ -343,3 +343,17 @@ fn a_listed_soundcloud_match_can_be_played_and_accepted() {
     library.accept_match(id, "42").unwrap();
     assert!(listed(&library).is_empty());
 }
+
+#[test]
+fn a_failed_soundcloud_search_for_a_song_corrected_meanwhile_is_finished() {
+    let library = with_imported(1);
+    let spotify_id = imported(1).sources.remove(0).id;
+    library.give_up_matching(&spotify_id).unwrap();
+    library
+        .correct_match(Uuid::from_u128(1), &item(1, "chosen", 0))
+        .unwrap();
+
+    let tries = library.count_failed_soundcloud(&spotify_id).unwrap();
+
+    assert!(tries >= 3, "{tries}");
+}

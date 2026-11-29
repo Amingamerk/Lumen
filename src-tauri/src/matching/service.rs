@@ -281,7 +281,8 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         if self.lock().blocked != Some(Block::YouTube) || self.youtube.ready().is_err() {
             return false;
         }
-        self.resume();
+        // A held SoundCloud search still waits for Resume matching.
+        self.lock().blocked = None;
         true
     }
 

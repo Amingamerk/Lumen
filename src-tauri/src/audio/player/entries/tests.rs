@@ -314,10 +314,7 @@ fn an_unmatched_song_is_skipped_with_a_notice_and_without_a_request() {
     let state = rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
 
     assert_eq!(title(&state), "Track 2");
-    assert_eq!(
-        state.skipped.unwrap().message,
-        "No match for “Track 1” on YouTube Music."
-    );
+    assert_eq!(state.skipped.unwrap().message, "No match for “Track 1”.");
     assert_eq!(rig.due().unwrap().1, "v2");
 }
 
@@ -365,10 +362,7 @@ fn a_queue_ending_in_unmatched_songs_stops_and_says_why() {
 
     assert_eq!(title(&state), "Track 3");
     assert_eq!(state.status, PlaybackStatus::Error);
-    assert_eq!(
-        state.error.as_deref(),
-        Some("No match for “Track 3” on YouTube Music.")
-    );
+    assert_eq!(state.error.as_deref(), Some("No match for “Track 3”."));
     // The error is the word about it: no earlier skip speaks over it.
     assert_eq!(state.skipped, None);
     assert_eq!(rig.due(), None);

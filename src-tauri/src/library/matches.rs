@@ -300,15 +300,19 @@ impl Library {
     }
 
     /// Counts a SoundCloud search for the song that gave no usable answer, and
-    /// gives how many there have been.
+    /// gives how many there have been. A song settled meanwhile (corrected by
+    /// hand) counts as done: `usize::MAX`.
     pub fn count_failed_soundcloud(&self, spotify_id: &str) -> Result<usize, LibraryError> {
-        let failures: i64 = self.conn().query_row(
-            "UPDATE spotify_unmatched SET soundcloud_failures = soundcloud_failures + 1
-             WHERE source_id = ?1 RETURNING soundcloud_failures",
-            [spotify_id],
-            |row| row.get(0),
-        )?;
-        Ok(usize::try_from(failures).unwrap_or(0))
+        let failures: Option<i64> = self
+            .conn()
+            .query_row(
+                "UPDATE spotify_unmatched SET soundcloud_failures = soundcloud_failures + 1
+                 WHERE source_id = ?1 RETURNING soundcloud_failures",
+                [spotify_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(failures.map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(0)))
     }
 
     /// Remembers that SoundCloud is not to be asked about the song again.

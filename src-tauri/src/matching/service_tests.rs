@@ -872,3 +872,18 @@ fn the_status_has_the_shape_the_ui_expects() {
         })
     );
 }
+
+#[tokio::test]
+async fn youtube_music_coming_back_keeps_a_held_soundcloud_search_held() {
+    let f = with_soundcloud(1);
+    nothing_on_youtube(&f);
+    f.soundcloud_http.answer(status(500));
+    f.matcher.run().await;
+    assert!(!f.matcher.soundcloud_changed());
+
+    f.matcher.lock().blocked = Some(Block::YouTube);
+    assert!(f.matcher.youtube_changed());
+
+    // Only Resume matching asks SoundCloud again.
+    assert!(!f.matcher.soundcloud_changed());
+}
