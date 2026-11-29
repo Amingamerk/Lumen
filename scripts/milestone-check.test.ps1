@@ -157,6 +157,36 @@ Test-Case 'the exit code is 1 only for a failure' {
     Assert-Equal 1 (Get-ExitCode @()) 'nothing ran'
 }
 
+Test-Case 'without -Only every check is selected, with it only that one' {
+    Assert-Equal True (Test-Selected 3 0) 'all'
+    Assert-Equal True (Test-Selected 3 3) 'the one'
+    Assert-Equal False (Test-Selected 4 3) 'another'
+}
+
+# A queue that changes as the given reads, one per send.
+function Invoke-FakeMove([object[]]$AfterSend) {
+    $fake = @{ sends = 0 }
+    Invoke-KeyMove -Before 'a', 'b' -After 'b', 'a' -Seconds 0.3 -Send { $fake.sends++ } -Read {
+        if ($fake.sends) { $AfterSend[$fake.sends - 1] } else { 'a', 'b' }
+    }
+}
+
+Test-Case 'a key move that lands is sent once' {
+    Assert-Equal 1 (Invoke-FakeMove @(, @('b', 'a'))) 'sends'
+}
+
+Test-Case 'a key that moved nothing is sent once more' {
+    Assert-Equal 2 (Invoke-FakeMove @(@('a', 'b'), @('b', 'a'))) 'sends'
+}
+
+Test-Case 'a key that moves nothing twice fails' {
+    Assert-Throws { Invoke-FakeMove @(@('a', 'b'), @('a', 'b'), @('b', 'a')) } 'moved nothing in 2 sends'
+}
+
+Test-Case 'a wrong order fails without another send' {
+    Assert-Throws { Invoke-FakeMove @(@('a'), @('b', 'a')) } 'wrong order after send 1'
+}
+
 Write-Host "$script:passed passed, $script:failed failed"
 if ($script:failed -gt 0) { exit 1 }
 exit 0

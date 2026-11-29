@@ -26,14 +26,21 @@ Where log.txt and summary.md go. Default: src-tauri/target/milestone-check/<time
 .PARAMETER Query
 Search text. Default 'lofi hip hop'.
 
+.PARAMETER Only
+Run just this check (1 to 9), after the same setup. Default 0: all of them.
+
 .EXAMPLE
 pwsh -File scripts/milestone-check.ps1
+
+.EXAMPLE
+pwsh -File scripts/milestone-check.ps1 -Only 3
 #>
 [CmdletBinding()]
 param(
     [string]$ExePath,
     [string]$OutDir,
-    [string]$Query = 'lofi hip hop'
+    [string]$Query = 'lofi hip hop',
+    [ValidateRange(0, 9)][int]$Only = 0
 )
 
 function Resolve-CheckOptions([string]$RepoRoot, [string]$ExePath, [string]$OutDir) {
@@ -91,6 +98,24 @@ function Test-SameList([string[]]$Expected, [string[]]$Actual) {
     if ($e.Count -ne $a.Count) { return $false }
     for ($i = 0; $i -lt $e.Count; $i++) { if ($e[$i] -cne $a[$i]) { return $false } }
     $true
+}
+
+function Test-Selected([int]$Number, [int]$Only) { -not $Only -or $Number -eq $Only }
+
+# Runs -Send, which presses a key that should turn the list -Before into -After, and watches -Read for it. A posted
+# key can be lost, so one that changed nothing is sent once more. Returns how many sends it took.
+function Invoke-KeyMove([string[]]$Before, [string[]]$After, [scriptblock]$Send, [scriptblock]$Read, [double]$Seconds = 10) {
+    foreach ($attempt in 1..2) {
+        & $Send
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            $list = @(& $Read)
+            if (Test-SameList $After $list) { return $attempt }
+            Start-Sleep -Milliseconds 100
+        } while ($clock.Elapsed.TotalSeconds -lt $Seconds)
+        if (-not (Test-SameList $Before $list)) { throw "wrong order after send $attempt" }
+    }
+    throw 'the key moved nothing in 2 sends'
 }
 
 # Whether a media key would reach Lumen: 'ok', 'other' (another app is current) or 'none' (no Lumen session).
@@ -342,6 +367,7 @@ function Add-Row($Row) {
 }
 # The body's last output is the reason for a pass; a thrown 'SKIP: ...' skips, any other error fails.
 function Invoke-Check([int]$Number, [string]$Name, [scriptblock]$Body) {
+    if (-not (Test-Selected $Number $Only)) { return }
     if ($script:halt) { Add-Row (New-CheckRow $Number $Name 'SKIP' "not run: $($script:halt)"); return }
     try {
         Add-Row (New-CheckRow $Number $Name 'PASS' (@(& $Body)[-1]))
@@ -418,14 +444,19 @@ try {
         Press-Named "Queue $(Title 1) to play next"; Assert-Queue 1, 6, 7, 8, 2 'play next'
         Press-Named "Remove $(Title 7) from the queue"; Assert-Queue 1, 6, 8, 2 'remove'
         # The handle moves its row with the arrow keys.
-        $handle = Get-Named "Move $(Title 8)" 'Button'
+        $before = @(1, 6, 8, 2 | ForEach-Object { Title $_ })
+        $after = @(1, 8, 6, 2 | ForEach-Object { Title $_ })
         $previous = [Win]::GetForegroundWindow()
-        if (-not (Set-AppForeground $app)) { throw 'could not bring the window to the foreground' }
         try {
-            Send-AppKey $app $handle 0x26 0x48 -Extended
-            Assert-Queue 1, 8, 6, 2 'move up'
+            $sends = Invoke-KeyMove -Before $before -After $after -Read { Get-Queue } -Send {
+                if (-not (Set-AppForeground $app)) { throw 'could not bring the window to the foreground' }
+                Send-AppKey $app (Get-Named "Move $(Title 8)" 'Button') 0x26 0x48 -Extended -MustFocus
+            }
+        } catch {
+            throw "move up - $($_.Exception.Message); queue shows rows $(Format-Rows @(Get-Queue) $script:songs), expected 1,8,6,2"
         } finally { [void][Win]::SetForegroundWindow($previous) }
-        'add: 6,7,8,2; play next: 1,6,7,8,2; remove 7: 1,6,8,2; arrow up on 8: 1,8,6,2'
+        $note = if ($sends -gt 1) { ' (the first key press moved nothing, the second did)' } else { '' }
+        "add: 6,7,8,2; play next: 1,6,7,8,2; remove 7: 1,6,8,2; arrow up on 8: 1,8,6,2$note"
     }
 
     Invoke-Check 2 'Next, Previous and a natural song end' {
@@ -580,7 +611,7 @@ try {
         $v = Get-Player
         $row = 0
         foreach ($i in 1..$SongCount) { if ($v.Title -ceq (Title $i)) { $row = $i } }
-        if (-not $row) { throw 'no song is current to like' }
+        if (-not $row) { Start-Row 1; $null = Wait-Playing 1; $row = 1 }
         $like = Get-Named "Like $(Title $row)" 'Button' (Get-Named 'Player' 'Group')
         if ([string](Get-Pattern $like 'Toggle').Current.ToggleState -ne 'On') { Press $like }
         Start-Sleep 2

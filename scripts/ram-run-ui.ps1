@@ -98,11 +98,19 @@ function Set-WindowForeground([IntPtr]$Hwnd) {
     $false
 }
 function Set-AppForeground($App) { Set-WindowForeground $App.Hwnd }
-# Posts one key to an element. Posted keys reach the web view only while its window has the focus.
-function Send-AppKey($App, $Element, [int]$Key, [int]$ScanCode, [switch]$Extended, [int]$Char = 0) {
+# Posts one key to an element. Posted keys reach the web view only while its window has the focus; with -MustFocus
+# nothing is posted until the window is in front and the element reports the keyboard focus.
+function Send-AppKey($App, $Element, [int]$Key, [int]$ScanCode, [switch]$Extended, [int]$Char = 0, [switch]$MustFocus) {
     $web = [IntPtr][long](([Win]::Children($App.Hwnd) | Where-Object { $_ -match 'Chrome_RenderWidgetHostHWND' } | Select-Object -First 1) -split '\|')[0]
     [void][Win]::SetForegroundWindow($App.Hwnd); Start-Sleep -Milliseconds 400
     $Element.SetFocus(); Start-Sleep -Milliseconds 400
+    if ($MustFocus) {
+        $deadline = (Get-Date).AddSeconds(5)
+        while ([Win]::GetForegroundWindow() -ne $App.Hwnd -or -not $Element.Current.HasKeyboardFocus) {
+            if ((Get-Date) -gt $deadline) { throw 'the element did not get the keyboard focus' }
+            Start-Sleep -Milliseconds 100
+        }
+    }
     $down = [long](1 -bor ($ScanCode -shl 16) -bor $(if ($Extended) { 1 -shl 24 } else { 0 }))
     [void][Win]::PostMessage($web, 0x100, [IntPtr]$Key, [IntPtr]$down)
     if ($Char) { [void][Win]::PostMessage($web, 0x102, [IntPtr]$Char, [IntPtr]$down) }
