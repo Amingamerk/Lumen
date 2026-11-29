@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::{ResolveError, Resolver, StreamInfo, lasts_until, reuse_ms};
 use crate::catalog::{SourceKind, SourceRef};
+use crate::library::Library;
 use crate::secrets::SecretStore;
 use crate::sources::soundcloud::{SoundCloud, StreamFault};
 use crate::sources::youtube::{GateClock, Transport};
@@ -33,6 +34,8 @@ pub struct SoundCloudResolver<S, T, C> {
     /// Held while a stream is asked for, so that a second asker waits for it.
     turn: tokio::sync::Mutex<()>,
     cache: Mutex<Cache>,
+    /// Where an import's marks are, if the library is open.
+    library: Option<Arc<Library>>,
 }
 
 impl<S, T, C: GateClock> SoundCloudResolver<S, T, C> {
@@ -42,7 +45,25 @@ impl<S, T, C: GateClock> SoundCloudResolver<S, T, C> {
             clock,
             turn: Default::default(),
             cache: Mutex::default(),
+            library: None,
         }
+    }
+
+    /// Frees the songs that resolve of the marks `library` holds on them.
+    #[must_use]
+    pub fn clearing_marks_in(mut self, library: Arc<Library>) -> Self {
+        self.library = Some(library);
+        self
+    }
+
+    /// A library that fails costs the mark's removal and nothing else.
+    async fn clear_mark(&self, id: &str) {
+        let Some(library) = self.library.clone() else {
+            return;
+        };
+        let ids = [id.to_owned()];
+        let work = move || library.clear_soundcloud_marks(&ids);
+        let _ = tokio::task::spawn_blocking(work).await;
     }
 
     /// A stream of this login with enough time left.
@@ -105,6 +126,7 @@ where
         }
         // An answer that was paid for is kept, wanted or not.
         self.keep(login, id, &stream);
+        self.clear_mark(id).await;
         Ok(stream)
     }
 
@@ -128,6 +150,7 @@ mod tests {
     use super::*;
     use crate::audio::Media;
     use crate::catalog::{SourceKind, Unplayable};
+    use crate::library::testing::mark_soundcloud;
     use crate::secrets::fake::MemoryStore;
     use crate::sources::soundcloud::StreamFault;
     use crate::sources::soundcloud::testing::{
@@ -289,6 +312,22 @@ mod tests {
             assert!(error.is_about_the_song() && !error.worth_retrying());
             assert_eq!(rig.transport.sent(), 1);
         }
+    }
+
+    #[tokio::test]
+    async fn a_song_that_resolves_loses_its_mark() {
+        let library = Arc::new(crate::library::testing::memory().0);
+        let marked = mark_soundcloud(&library, 42);
+        let mut rig = rig();
+        rig.resolver = rig.resolver.clearing_marks_in(Arc::clone(&library));
+        rig.answer(status(404));
+        rig.resolve().await.unwrap_err();
+        assert!(library.unplayable(&marked).unwrap().is_some());
+        rig.playable(EXPIRES_S);
+
+        rig.resolve().await.unwrap();
+
+        assert_eq!(library.unplayable(&marked).unwrap(), None);
     }
 
     #[tokio::test]

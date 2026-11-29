@@ -37,13 +37,15 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) -> anyhow::Result<()> {
         jar_dir(),
         cache,
     );
-    if let Some(library) = super::library::open_shared(app) {
-        youtube_resolver = youtube_resolver.keeping_in(library);
-    }
     let soundcloud = Arc::clone(app.state::<SoundCloudHandle>().service());
+    let mut soundcloud_resolver = SoundCloudResolver::new(soundcloud, SystemClock::default());
+    if let Some(library) = super::library::open_shared(app) {
+        youtube_resolver = youtube_resolver.keeping_in(Arc::clone(&library));
+        soundcloud_resolver = soundcloud_resolver.clearing_marks_in(library);
+    }
     app.manage(Arc::new(AppResolver {
         youtube: youtube_resolver,
-        soundcloud: SoundCloudResolver::new(soundcloud, SystemClock::default()),
+        soundcloud: soundcloud_resolver,
     }));
     #[cfg(debug_assertions)]
     app.manage(BreakUrl::from_args(std::env::args_os()));

@@ -209,12 +209,19 @@ const STEPS: &[&str] = &[
     ALTER TABLE spotify_unmatched ADD COLUMN soundcloud_tried INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE spotify_unmatched ADD COLUMN soundcloud_failures INTEGER NOT NULL DEFAULT 0;
     ",
-    // 11: What SoundCloud last said, to an import, about streaming each song.
+    // 11: What SoundCloud last said about streaming each song an import read.
     // No reason means it can be played.
     "
     CREATE TABLE soundcloud_playability (
         source_id TEXT PRIMARY KEY NOT NULL,
         unplayable TEXT
+    ) STRICT;
+    ",
+    // 12: The songs the running SoundCloud import has asked for by id, so no
+    // later playlist asks for them again.
+    "
+    CREATE TABLE soundcloud_asked (
+        song_id TEXT PRIMARY KEY NOT NULL
     ) STRICT;
     ",
 ];
