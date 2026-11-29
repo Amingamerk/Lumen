@@ -1,6 +1,13 @@
 //! The play order. Pure logic: no clock, no Tauri, no catalog.
 
+use std::collections::HashSet;
+
 use uuid::Uuid;
+
+mod modes;
+
+use modes::Dice;
+pub use modes::Repeat;
 
 /// One place in the Queue. The same Track queued twice has two entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,10 +25,13 @@ pub enum QueueError {
     OutOfRange { index: usize, len: usize },
     #[error("no queue entry has the key {key}")]
     UnknownEntry { key: u32 },
+    #[error("the entry {key} is playing or has played, so it cannot be removed")]
+    NotUpcoming { key: u32 },
 }
 
 /// Entries in play order with one of them current. History is the entries before
-/// the current one.
+/// the current one. The list order is kept beside the play order, which differs
+/// from it once shuffle has been on.
 #[derive(Debug, Default)]
 pub struct Queue {
     entries: Vec<Entry>,
@@ -29,6 +39,22 @@ pub struct Queue {
     current: usize,
     next_key: u32,
     revision: u64,
+    repeat: Repeat,
+    /// Every entry in list order, which shuffle leaves alone. Without shuffle,
+    /// the Queue starts over in this order.
+    list: Vec<Entry>,
+    shuffled: bool,
+    /// While shuffled: how many entries at the front of the play order were
+    /// there before shuffle was turned on. They are shuffled when the Queue
+    /// starts over.
+    ordered: usize,
+    dice: Dice,
+    /// The keys, in play order, of the pass before this one, which going back
+    /// from the first entry returns to.
+    pass_before: Option<Vec<u32>>,
+    /// The same for the pass that going back left, so that a shuffled Queue
+    /// goes on to it again.
+    pass_after: Option<Vec<u32>>,
 }
 
 impl Queue {
@@ -46,6 +72,9 @@ impl Queue {
             self.entries.push(entry);
         }
         self.current = start;
+        self.list.clone_from(&self.entries);
+        self.forget_passes();
+        self.shuffle_replaced();
         self.revision += 1;
         Ok(())
     }
@@ -68,13 +97,89 @@ impl Queue {
     pub fn append_autoplay(&mut self, track: Uuid) {
         let entry = self.entry(track, true);
         self.entries.push(entry);
+        self.list.push(entry);
         self.revision += 1;
+    }
+
+    /// Puts a song right after the current entry, ahead of what was queued
+    /// before. On an empty Queue it becomes the only entry. Returns its key.
+    pub fn insert_next(&mut self, track: Uuid) -> u32 {
+        let entry = self.entry(track, false);
+        let key = entry.key;
+        let at = if self.entries.is_empty() {
+            0
+        } else {
+            self.current + 1
+        };
+        self.list.insert(self.after_current_in_list(), entry);
+        self.entries.insert(at, entry);
+        self.revision += 1;
+        key
+    }
+
+    /// Puts a song after the entries the user queued and ahead of the
+    /// Recommender's picks. Returns its key.
+    pub fn insert_last(&mut self, track: Uuid) -> u32 {
+        let entry = self.entry(track, false);
+        let key = entry.key;
+        let start = if self.entries.is_empty() {
+            0
+        } else {
+            self.current + 1
+        };
+        let in_list = before_picks(&self.list, self.after_current_in_list());
+        self.list.insert(in_list, entry);
+        let at = before_picks(&self.entries, start);
+        self.entries.insert(at, entry);
+        self.revision += 1;
+        key
+    }
+
+    /// Makes `track` the current entry of an empty Queue under a key that
+    /// `clear` handed out, for the song that is already playing.
+    pub fn adopt(&mut self, key: u32, track: Uuid) {
+        let entry = Entry {
+            key,
+            track,
+            autoplay: false,
+        };
+        self.entries = vec![entry];
+        self.list = vec![entry];
+        self.forget_passes();
+        self.current = 0;
+        self.revision += 1;
+    }
+
+    /// Takes one upcoming entry out.
+    pub fn remove(&mut self, key: u32) -> Result<(), QueueError> {
+        let at = self.index_of(key)?;
+        if at <= self.current {
+            return Err(QueueError::NotUpcoming { key });
+        }
+        self.entries.remove(at);
+        self.list.retain(|entry| entry.key != key);
+        self.revision += 1;
+        Ok(())
+    }
+
+    /// Drops every upcoming entry. Returns whether there were any.
+    pub fn clear_upcoming(&mut self) -> bool {
+        let keep = (self.current + 1).min(self.entries.len());
+        if self.entries.len() == keep {
+            return false;
+        }
+        let dropped: HashSet<u32> = self.entries.drain(keep..).map(|e| e.key).collect();
+        self.list.retain(|entry| !dropped.contains(&entry.key));
+        self.revision += 1;
+        true
     }
 
     /// Empties the Queue and returns a key no entry has had, for what plays
     /// outside it.
     pub fn clear(&mut self) -> u32 {
         self.entries.clear();
+        self.list.clear();
+        self.forget_passes();
         self.current = 0;
         self.revision += 1;
         let key = self.next_key;
@@ -82,22 +187,29 @@ impl Queue {
         key
     }
 
-    /// Makes the next entry current. `false` when there is none.
+    /// Makes the next entry current, starting over after the last one when the
+    /// whole Queue repeats. `false` when there is none.
     pub fn advance(&mut self) -> bool {
-        if self.upcoming().is_empty() {
+        if !self.upcoming().is_empty() {
+            self.current += 1;
+        } else if self.repeat == Repeat::All && !self.entries.is_empty() {
+            self.wrap();
+        } else {
             return false;
         }
-        self.current += 1;
         self.revision += 1;
         true
     }
 
-    /// Makes the previous entry current. `false` when there is none.
+    /// Makes the entry that played before current. From the first entry of a
+    /// Queue that started over, that is the one the pass before ended on, one
+    /// pass back at most. `false` when there is none.
     pub fn retreat(&mut self) -> bool {
-        if self.current == 0 {
+        if self.current > 0 {
+            self.current -= 1;
+        } else if !self.return_to_pass_before() {
             return false;
         }
-        self.current -= 1;
         self.revision += 1;
         true
     }
@@ -120,8 +232,23 @@ impl Queue {
         let entry = self.entries.remove(from);
         let to = if gap > from { gap - 1 } else { gap };
         self.entries.insert(to, entry);
+        // A drag made while shuffled changes the play order only. Without
+        // shuffle, the list order takes it too: behind the same song.
+        if !self.shuffled {
+            let behind = self.entries[to - 1].key;
+            self.list.retain(|e| e.key != entry.key);
+            let at = self.list.iter().position(|e| e.key == behind);
+            self.list.insert(at.map_or(0, |at| at + 1), entry);
+        }
         self.revision += 1;
         Ok(true)
+    }
+
+    /// The place in the list right after the current entry.
+    fn after_current_in_list(&self) -> usize {
+        let current = self.current().map(|entry| entry.key);
+        let at = self.list.iter().position(|e| Some(e.key) == current);
+        at.map_or(0, |at| at + 1)
     }
 
     fn entry(&mut self, track: Uuid, autoplay: bool) -> Entry {
@@ -145,6 +272,15 @@ impl Queue {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+}
+
+/// Where a song the user adds goes: ahead of the first pick from `start` on, or
+/// at the end.
+fn before_picks(entries: &[Entry], start: usize) -> usize {
+    entries[start..]
+        .iter()
+        .position(|e| e.autoplay)
+        .map_or(entries.len(), |n| start + n)
 }
 
 #[cfg(test)]
@@ -386,6 +522,148 @@ mod tests {
             .move_before(key(&queue, 5), Some(key(&queue, 2)))
             .unwrap();
         assert_eq!(queue.revision(), 4);
+    }
+
+    #[test]
+    fn play_next_on_an_empty_upcoming_list_goes_right_after_current() {
+        let mut queue = five(4);
+        let revision = queue.revision();
+
+        let key = queue.insert_next(id(9));
+
+        assert_eq!(numbers(queue.upcoming()), [9]);
+        assert_eq!(queue.upcoming()[0].key, key);
+        assert!(!queue.upcoming()[0].autoplay);
+        assert_eq!(current(&queue), 5);
+        assert_eq!(queue.revision(), revision + 1);
+    }
+
+    #[test]
+    fn two_play_nexts_keep_the_last_one_first() {
+        let mut queue = five(0);
+
+        queue.insert_next(id(8));
+        queue.insert_next(id(9));
+
+        assert_eq!(numbers(queue.upcoming()), [9, 8, 2, 3, 4, 5]);
+        assert_eq!(current(&queue), 1);
+    }
+
+    #[test]
+    fn add_to_queue_goes_after_the_users_entries_and_before_the_picks() {
+        let mut queue = five(3);
+        queue.append_autoplay(id(7));
+
+        queue.insert_last(id(8));
+        queue.insert_last(id(9));
+
+        assert_eq!(numbers(queue.upcoming()), [5, 8, 9, 7]);
+    }
+
+    #[test]
+    fn the_same_track_queued_twice_is_two_entries_with_unique_keys() {
+        let mut queue = five(0);
+
+        let first = queue.insert_next(id(2));
+        let second = queue.insert_last(id(2));
+
+        assert_ne!(first, second);
+        let keys: Vec<u32> = queue.entries.iter().map(|e| e.key).collect();
+        let mut unique = keys.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), keys.len());
+    }
+
+    #[test]
+    fn removing_an_unknown_key_errors_and_changes_nothing() {
+        let mut queue = five(0);
+        let revision = queue.revision();
+
+        assert_eq!(
+            queue.remove(999),
+            Err(QueueError::UnknownEntry { key: 999 })
+        );
+
+        assert_eq!(queue.revision(), revision);
+        assert_eq!(numbers(&queue.entries), [1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn the_current_and_played_entries_cannot_be_removed() {
+        let mut queue = five(2);
+
+        assert_eq!(
+            queue.remove(key(&queue, 3)),
+            Err(QueueError::NotUpcoming {
+                key: key(&queue, 3)
+            })
+        );
+        assert_eq!(
+            queue.remove(key(&queue, 1)),
+            Err(QueueError::NotUpcoming {
+                key: key(&queue, 1)
+            })
+        );
+        assert_eq!(numbers(&queue.entries), [1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn removing_an_upcoming_entry_keeps_the_rest_and_never_reuses_its_key() {
+        let mut queue = five(0);
+        let gone = key(&queue, 3);
+        let revision = queue.revision();
+
+        queue.remove(gone).unwrap();
+
+        assert_eq!(numbers(queue.upcoming()), [2, 4, 5]);
+        assert_eq!(queue.revision(), revision + 1);
+        assert!(queue.insert_next(id(3)) != gone);
+    }
+
+    #[test]
+    fn clearing_keeps_the_current_entry_and_the_history() {
+        let mut queue = five(2);
+
+        assert!(queue.clear_upcoming());
+
+        assert_eq!(current(&queue), 3);
+        assert_eq!(numbers(queue.history()), [1, 2]);
+        assert!(queue.upcoming().is_empty());
+    }
+
+    #[test]
+    fn clearing_nothing_changes_nothing() {
+        let mut queue = five(4);
+        let revision = queue.revision();
+
+        assert!(!queue.clear_upcoming());
+
+        assert_eq!(queue.revision(), revision);
+    }
+
+    #[test]
+    fn reordering_by_key_works_after_an_insert() {
+        let mut queue = five(0);
+        let added = queue.insert_next(id(9));
+
+        queue.move_before(key(&queue, 5), Some(added)).unwrap();
+        queue.move_before(added, None).unwrap();
+
+        assert_eq!(numbers(queue.upcoming()), [5, 2, 3, 4, 9]);
+    }
+
+    #[test]
+    fn an_adopted_song_is_current_under_its_old_key() {
+        let mut queue = Queue::default();
+        let key = queue.clear();
+
+        queue.adopt(key, id(4));
+        let next = queue.insert_next(id(5));
+
+        assert_eq!((queue.current().unwrap().key, current(&queue)), (key, 4));
+        assert_ne!(next, key);
+        assert_eq!(numbers(queue.upcoming()), [5]);
     }
 
     #[test]

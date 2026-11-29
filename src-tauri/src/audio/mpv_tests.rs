@@ -1,6 +1,10 @@
 //! The real `libmpv-2.dll`, playing to a null audio output: no device, no sound.
 
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use super::mpv::{MpvEngine, MpvEvents, Step};
@@ -119,6 +123,7 @@ fn is_set_up_lean_and_cut_off_from_user_files() {
     assert_eq!(engine.option_number("demuxer-max-bytes"), 8.0 * 1_048_576.0);
     assert_eq!(engine.option_number("demuxer-max-back-bytes"), 1_048_576.0);
     assert_eq!(engine.option_number("cache-secs"), 20.0);
+    assert_eq!(engine.option_text("prefetch-playlist"), "yes");
 }
 
 #[test]
@@ -318,6 +323,242 @@ fn refuses_headers_that_could_smuggle_in_more_and_samples() {
         Err(EngineError::Unplayable)
     );
     assert!(!engine.plays_samples());
+}
+
+/// Plays `first` and takes `next` to follow it.
+fn playing_before(engine: &mut MpvEngine, events: &mut MpvEvents, first: &Path, next: &Media) {
+    play(engine, first);
+    until(events, EngineEvent::Loaded);
+    assert!(engine.set_next(Some(next)));
+}
+
+#[test]
+fn goes_on_to_the_next_file_by_itself() {
+    let scratch = Scratch::new("gapless");
+    let first = scratch.tone("first.wav", Duration::from_millis(1_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(1_500));
+    let (mut engine, mut events) = engine();
+    playing_before(&mut engine, &mut events, &first, &Media::File(next));
+
+    until(&mut events, EngineEvent::Ended);
+    let ended = Instant::now();
+    // The last file's length is still known when its end is heard of.
+    assert!(near(engine.duration(), 1_000), "{:?}", engine.duration());
+
+    assert!(engine.follow_next());
+    assert_eq!(
+        (engine.position(), engine.duration()),
+        (Duration::ZERO, Duration::ZERO)
+    );
+    until(&mut events, EngineEvent::Loaded);
+    let gap = ended.elapsed();
+
+    assert!(gap < Duration::from_millis(100), "{gap:?}");
+    assert!(near(engine.duration(), 1_500), "{:?}", engine.duration());
+    let rest = until(&mut events, EngineEvent::Ended);
+    assert!(!rest.contains(&EngineEvent::Failed), "{rest:?}");
+    // There was only the one.
+    assert!(!engine.follow_next());
+}
+
+#[test]
+fn a_next_file_that_was_taken_back_is_not_played() {
+    let scratch = Scratch::new("takenback");
+    let first = scratch.tone("first.wav", Duration::from_millis(1_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(1_500));
+    let (mut engine, mut events) = engine();
+    playing_before(&mut engine, &mut events, &first, &Media::File(next));
+
+    assert!(!engine.set_next(None));
+
+    until(&mut events, EngineEvent::Ended);
+    assert!(!engine.follow_next());
+    assert_eq!(during(&mut events, Duration::from_millis(500)), []);
+    assert_eq!(engine.option_text_of("idle-active"), "yes");
+}
+
+#[test]
+fn the_latest_next_file_is_the_one_that_follows() {
+    let scratch = Scratch::new("latest");
+    let first = scratch.tone("first.wav", Duration::from_millis(1_000));
+    let old = scratch.tone("old.wav", Duration::from_millis(1_500));
+    let new = scratch.tone("new.wav", Duration::from_millis(2_500));
+    let (mut engine, mut events) = engine();
+    playing_before(&mut engine, &mut events, &first, &Media::File(old));
+    // Long enough to have fetched the first choice.
+    during(&mut events, Duration::from_millis(300));
+
+    assert!(engine.set_next(Some(&Media::File(new))));
+
+    until(&mut events, EngineEvent::Ended);
+    assert!(engine.follow_next());
+    until(&mut events, EngineEvent::Loaded);
+    assert!(near(engine.duration(), 2_500), "{:?}", engine.duration());
+}
+
+#[test]
+fn a_load_or_a_stop_takes_the_next_file_back() {
+    let scratch = Scratch::new("loadover");
+    let first = scratch.tone("first.wav", Duration::from_secs(30));
+    let next = scratch.tone("next.wav", Duration::from_millis(1_500));
+    let other = scratch.tone("other.wav", Duration::from_millis(600));
+    let (mut engine, mut events) = engine();
+    playing_before(&mut engine, &mut events, &first, &Media::File(next.clone()));
+
+    play(&mut engine, &other);
+
+    until(&mut events, EngineEvent::Ended);
+    assert!(!engine.follow_next());
+    assert_eq!(during(&mut events, Duration::from_millis(400)), []);
+
+    playing_before(&mut engine, &mut events, &first, &Media::File(next));
+    engine.stop();
+    assert!(!engine.follow_next());
+}
+
+#[test]
+fn takes_no_next_media_it_could_not_play() {
+    let scratch = Scratch::new("nonext");
+    let tone = scratch.tone("tone.wav", Duration::from_secs(30));
+    let (mut engine, mut events) = engine();
+    // Nothing is playing, so there is nothing to follow.
+    assert!(!engine.set_next(Some(&Media::File(tone.clone()))));
+    play(&mut engine, &tone);
+    until(&mut events, EngineEvent::Loaded);
+
+    for refused in [
+        Media::Sample {
+            duration: Duration::from_secs(1),
+        },
+        Media::File(scratch.0.join("gone.wav")),
+        Media::Stream {
+            url: "http://127.0.0.1:1/a".to_owned(),
+            headers: vec![("X-A".to_owned(), "b\r\nCookie: c".to_owned())],
+            expires_at: None,
+        },
+    ] {
+        assert!(!engine.set_next(Some(&refused)), "{refused:?}");
+    }
+}
+
+/// Serves `bodies` by request path on this computer only, and tells when each
+/// request came.
+fn serve(bodies: Vec<(&'static str, Vec<u8>)>) -> (u16, mpsc::Receiver<(String, Instant)>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tell, requests) = mpsc::channel();
+    thread::spawn(move || {
+        for connection in listener.incoming() {
+            let Ok(mut connection) = connection else {
+                return;
+            };
+            let mut request = Vec::new();
+            let mut byte = [0];
+            while !request.ends_with(b"\r\n\r\n") && connection.read_exact(&mut byte).is_ok() {
+                request.push(byte[0]);
+            }
+            let request = String::from_utf8_lossy(&request).into_owned();
+            let body = bodies
+                .iter()
+                .find(|(path, _)| request.starts_with(&format!("GET {path} ")))
+                .map(|(_, body)| body.clone());
+            if tell.send((request, Instant::now())).is_err() {
+                return;
+            }
+            let Some(body) = body else {
+                continue;
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            // mpv may close early: that is its choice.
+            let _ = connection
+                .write_all(head.as_bytes())
+                .and_then(|()| connection.write_all(&body));
+        }
+    });
+    (port, requests)
+}
+
+#[test]
+fn the_next_stream_is_fetched_with_its_own_headers_before_the_current_one_ends() {
+    let scratch = Scratch::new("prefetch");
+    let tone = |name, length| std::fs::read(scratch.tone(name, length)).unwrap();
+    let (port, requests) = serve(vec![
+        ("/first", tone("first.wav", Duration::from_secs(3))),
+        ("/next", tone("next.wav", Duration::from_secs(1))),
+    ]);
+    let stream = |path: &str, agent: &str| Media::Stream {
+        url: format!("http://127.0.0.1:{port}{path}"),
+        headers: vec![("User-Agent".to_owned(), agent.to_owned())],
+        expires_at: None,
+    };
+    let (mut engine, mut events) = engine();
+    engine
+        .load(&stream("/first", "Lumen-First"), Duration::ZERO)
+        .unwrap();
+    engine.set_playing(true);
+    until(&mut events, EngineEvent::Loaded);
+
+    assert!(engine.set_next(Some(&stream("/next", "Lumen-Next"))));
+    until(&mut events, EngineEvent::Ended);
+    let ended = Instant::now();
+
+    let seen: Vec<(String, Instant)> = requests.try_iter().collect();
+    assert_eq!(seen.len(), 2, "{} requests", seen.len());
+    let (request, at) = &seen[1];
+    assert!(request.starts_with("GET /next "), "{request}");
+    assert!(request.contains("Lumen-Next"), "{request}");
+    assert!(
+        ended.duration_since(*at) > Duration::from_secs(1),
+        "fetched only {:?} before the end",
+        ended.duration_since(*at)
+    );
+    assert!(engine.follow_next());
+    until(&mut events, EngineEvent::Loaded);
+    let gap = ended.elapsed();
+    assert!(gap < Duration::from_millis(100), "{gap:?}");
+    // And it was not asked for a second time.
+    assert_eq!(requests.try_iter().count(), 0);
+}
+
+/// mpv cannot be told to cancel what it is fetching ahead: it holds that one,
+/// and starts no other, until it opens a file.
+#[test]
+fn a_next_stream_that_replaces_a_fetched_one_is_opened_at_the_change() {
+    let scratch = Scratch::new("refetch");
+    let tone = |name, length| std::fs::read(scratch.tone(name, length)).unwrap();
+    let (port, requests) = serve(vec![
+        ("/first", tone("first.wav", Duration::from_secs(2))),
+        ("/old", tone("old.wav", Duration::from_secs(1))),
+        ("/new", tone("new.wav", Duration::from_millis(1_500))),
+    ]);
+    let stream = |path: &str| Media::Stream {
+        url: format!("http://127.0.0.1:{port}{path}"),
+        headers: Vec::new(),
+        expires_at: None,
+    };
+    let asked = || -> Vec<String> {
+        let paths = |(request, _): (String, Instant)| request.split(' ').nth(1).map(str::to_owned);
+        requests.try_iter().filter_map(paths).collect()
+    };
+    let (mut engine, mut events) = engine();
+    engine.load(&stream("/first"), Duration::ZERO).unwrap();
+    engine.set_playing(true);
+    until(&mut events, EngineEvent::Loaded);
+    assert!(engine.set_next(Some(&stream("/old"))));
+    during(&mut events, Duration::from_millis(500));
+
+    assert!(engine.set_next(Some(&stream("/new"))));
+    until(&mut events, EngineEvent::Ended);
+
+    // Nothing beside the one already fetched.
+    assert_eq!(asked(), ["/first", "/old"]);
+    assert!(engine.follow_next());
+    until(&mut events, EngineEvent::Loaded);
+    assert!(near(engine.duration(), 1_500), "{:?}", engine.duration());
+    assert_eq!(asked(), ["/new"]);
 }
 
 #[test]

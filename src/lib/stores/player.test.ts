@@ -43,6 +43,10 @@ describe('player store', () => {
     await player.setVolume(35);
     await player.changeVolume(5);
     await player.moveQueueEntry(13, null);
+    await player.queueTrack('t2', 'next');
+    await player.queueTrack('t3', 'last');
+    await player.removeQueueEntry(14);
+    await player.clearQueue();
 
     expect(bridge.commands).toEqual([
       ['playSearchResult', 't1'],
@@ -54,6 +58,10 @@ describe('player store', () => {
       ['setVolume', 35],
       ['changeVolume', 5],
       ['moveQueueEntry', 13, null],
+      ['queueTrack', 't2', 'next'],
+      ['queueTrack', 't3', 'last'],
+      ['removeQueueEntry', 14],
+      ['clearQueue'],
     ]);
   });
 
@@ -137,6 +145,23 @@ describe('player store', () => {
     bridge.emitPlayer({ ...state, revision: 3, current });
 
     expect(player.notice?.message).toBe('broken');
+  });
+
+  it('gives notice once of a song that was skipped, and again for the next one', async () => {
+    const { bridge, player } = await connected();
+    const skipped = { key: 4, message: 'Lumen skipped “Paper”: this song is unavailable.' };
+
+    bridge.emitPlayer(playerState({ revision: 2, skipped }));
+    const first = player.notice;
+    expect(first?.message).toBe(skipped.message);
+    bridge.emitPlayer(playerState({ revision: 3, skipped, volume: 10 }));
+    expect(player.notice).toBe(first);
+    player.dismissNotice();
+    bridge.emitPlayer(playerState({ revision: 4, skipped }));
+    expect(player.notice).toBeNull();
+
+    bridge.emitPlayer(playerState({ revision: 5, skipped: { ...skipped, key: 5 } }));
+    expect(player.notice).not.toBeNull();
   });
 
   it('says a failure again when Play is pressed and it fails again', async () => {

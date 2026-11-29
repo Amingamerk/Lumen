@@ -178,6 +178,13 @@ impl<F: Fetch, C: Clock> ArtCache<F, C> {
             .ok_or_else(|| ArtError::Disk("the picture was dropped as it was made".to_owned()))
     }
 
+    /// Like [`ArtCache::get`], as the file the picture is kept in.
+    pub async fn file(&self, address: &str, size: Size) -> Result<PathBuf, ArtError> {
+        self.get(address, size).await?;
+        let url = host::allowed(address).ok_or(ArtError::NotAllowed)?;
+        Ok(self.disk.path(&key(&url), size))
+    }
+
     async fn read(&self, key: &str, size: Size) -> Option<Vec<u8>> {
         let (disk, key) = (Arc::clone(&self.disk), key.to_owned());
         tokio::task::spawn_blocking(move || disk.read(&key, size))

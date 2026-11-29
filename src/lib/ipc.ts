@@ -48,11 +48,13 @@ export interface TrackSlice {
   tracks: TrackRow[];
 }
 
-/** One horizontal row of cards on Home. */
-export interface Shelf {
-  id: string;
-  title: string;
-  items: CollectionSummary[];
+/** The shelves on Home, one row of cards for each shelf. A shelf with nothing is empty. */
+export interface HomeView {
+  /** Songs played, the latest first, each once. */
+  recent: TrackRow[];
+  /** Liked songs, the newest like first. */
+  liked: TrackRow[];
+  playlists: PlaylistSummary[];
 }
 
 export type SourceFilter = 'all' | 'youtube' | 'soundcloud';
@@ -142,6 +144,9 @@ export interface NowPlaying {
   autoplay: boolean;
 }
 
+/** What repeats when the Queue, or a song, runs out. */
+export type RepeatMode = 'off' | 'all' | 'one';
+
 /** Everything about playback but the Queue's rows. */
 export interface PlayerState {
   revision: number;
@@ -155,9 +160,22 @@ export interface PlayerState {
   canPrevious: boolean;
   /** How many entries come after the current one. */
   upcoming: number;
+  /** How many entries came before it. */
+  history: number;
   queueRevision: number;
+  shuffle: boolean;
+  repeat: RepeatMode;
   /** Why playback failed, in words for the user. Set in the error state only. */
   error: string | null;
+  /** The latest queued song that could not be played and was passed over. */
+  skipped: Skipped | null;
+}
+
+/** A queued song that was skipped because it could not be played. */
+export interface Skipped {
+  /** The Queue entry that was passed over, so it is said once. */
+  key: number;
+  message: string;
 }
 
 /** The clock moving on. It belongs to the state with the same revision. */
@@ -166,13 +184,19 @@ export interface PlayerPosition {
   positionMs: number;
 }
 
+/** A list of the library that plays through the Queue. */
+export type PlayList = { kind: 'playlist'; id: string } | { kind: 'liked' } | { kind: 'recent' };
+
+/** Where a queued song goes: right after the playing one, or after what is queued. */
+export type QueuePlacement = 'next' | 'last';
+
 export interface QueueItem {
   key: number;
   track: TrackRow;
   autoplay: boolean;
 }
 
-/** Some consecutive upcoming entries. */
+/** Some consecutive upcoming entries, or played ones with the latest first. */
 export interface QueueSlice {
   queueRevision: number;
   offset: number;
@@ -253,7 +277,7 @@ export interface PlaylistsChanged {
 export interface Bridge {
   getAppState(): Promise<AppSnapshot>;
   navigate(route: Route): Promise<void>;
-  getHome(): Promise<Shelf[]>;
+  getHome(): Promise<HomeView>;
   /** The search Rust remembers, with its results. */
   getSearch(): Promise<SearchView>;
   /** The only thing that sends a search. The outcome arrives as events. */
@@ -272,6 +296,8 @@ export interface Bridge {
   getPlayerState(): Promise<PlayerState>;
   /** Up to `limit` upcoming entries, starting at `offset`. */
   getQueue(offset: number, limit: number): Promise<QueueSlice>;
+  /** Up to `limit` entries played before the current one, the latest first. */
+  getQueueHistory(offset: number, limit: number): Promise<QueueSlice>;
   // The answer to each of these arrives as an event.
   playSearchResult(trackId: string): Promise<void>;
   togglePlay(): Promise<void>;
@@ -282,6 +308,15 @@ export interface Bridge {
   setVolume(volume: number): Promise<void>;
   changeVolume(delta: number): Promise<void>;
   moveQueueEntry(key: number, before: number | null): Promise<void>;
+  /** Adds a song to the Queue; nothing is asked of any service. */
+  queueTrack(trackId: string, placement: QueuePlacement): Promise<void>;
+  /** Takes one upcoming entry out. The playing one is refused. */
+  removeQueueEntry(key: number): Promise<void>;
+  /** Drops every upcoming entry. The playing song carries on. */
+  clearQueue(): Promise<void>;
+  toggleShuffle(): Promise<void>;
+  /** Off, all, one, and off again. */
+  cycleRepeat(): Promise<void>;
   toggleQueue(): Promise<void>;
   onPlayerChanged(handler: (state: PlayerState) => void): Promise<() => void>;
   onPlayerPosition(handler: (position: PlayerPosition) => void): Promise<() => void>;
@@ -296,8 +331,11 @@ export interface Bridge {
   getLikedSlice(offset: number, limit: number): Promise<TrackSlice>;
   /** Up to `limit` played songs from `offset`, the one played last first. */
   getRecentSlice(offset: number, limit: number): Promise<TrackSlice>;
-  /** Plays a song of the library by itself. The answer arrives as an event. */
-  playLibraryTrack(trackId: string): Promise<void>;
+  /**
+   * Queues a whole list and plays from one of its rows, named by its place and
+   * its song. The answer arrives as an event.
+   */
+  playList(list: PlayList, position: number, trackId: string): Promise<void>;
   onLikesChanged(handler: (change: LikesChanged) => void): Promise<() => void>;
   onHistoryChanged(handler: (change: HistoryChanged) => void): Promise<() => void>;
 
@@ -348,7 +386,7 @@ const YOUTUBE_STATUS_CHANGED = 'youtube-status-changed';
 export const tauriBridge: Bridge = {
   getAppState: () => invoke<AppSnapshot>('get_app_state'),
   navigate: (route) => invoke('navigate', { route }),
-  getHome: () => invoke<Shelf[]>('get_home'),
+  getHome: () => invoke<HomeView>('get_home'),
   getSearch: () => invoke<SearchView>('get_search'),
   submitSearch: (query, filter) => invoke('submit_search', { query, filter }),
   setSearchFilter: (filter) => invoke('set_search_filter', { filter }),
@@ -359,6 +397,8 @@ export const tauriBridge: Bridge = {
     listen<NavigationState>(NAVIGATION_CHANGED, (event) => handler(event.payload)),
   getPlayerState: () => invoke<PlayerState>('get_player_state'),
   getQueue: (offset, limit) => invoke<QueueSlice>('get_queue', { offset, limit }),
+  getQueueHistory: (offset, limit) =>
+    invoke<QueueSlice>('get_queue_history', { offset, limit }),
   playSearchResult: (trackId) => invoke('play_search_result', { trackId }),
   togglePlay: () => invoke('toggle_play'),
   nextTrack: () => invoke('next_track'),
@@ -368,6 +408,11 @@ export const tauriBridge: Bridge = {
   setVolume: (volume) => invoke('set_volume', { volume }),
   changeVolume: (delta) => invoke('change_volume', { delta }),
   moveQueueEntry: (key, before) => invoke('move_queue_entry', { key, before }),
+  queueTrack: (trackId, placement) => invoke('queue_track', { trackId, placement }),
+  removeQueueEntry: (key) => invoke('remove_queue_entry', { key }),
+  clearQueue: () => invoke('clear_queue'),
+  toggleShuffle: () => invoke('toggle_shuffle'),
+  cycleRepeat: () => invoke('cycle_repeat'),
   toggleQueue: () => invoke('toggle_queue'),
   onPlayerChanged: (handler) =>
     listen<PlayerState>(PLAYER_CHANGED, (event) => handler(event.payload)),
@@ -379,7 +424,7 @@ export const tauriBridge: Bridge = {
   getLikedIds: (trackIds) => invoke<string[]>('get_liked_ids', { trackIds }),
   getLikedSlice: (offset, limit) => invoke<TrackSlice>('get_liked_slice', { offset, limit }),
   getRecentSlice: (offset, limit) => invoke<TrackSlice>('get_recent_slice', { offset, limit }),
-  playLibraryTrack: (trackId) => invoke('play_library_track', { trackId }),
+  playList: (list, position, trackId) => invoke('play_list', { list, position, trackId }),
   onLikesChanged: (handler) =>
     listen<LikesChanged>(LIKES_CHANGED, (event) => handler(event.payload)),
   onHistoryChanged: (handler) =>

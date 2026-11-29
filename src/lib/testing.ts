@@ -10,6 +10,7 @@ import type {
   NavigationState,
   PlayerPosition,
   PlayerState,
+  PlayList,
   PlaylistsChanged,
   PlaylistSummary,
   QueueSlice,
@@ -17,7 +18,7 @@ import type {
   SearchKind,
   SearchView,
   ServiceStatus,
-  Shelf,
+  HomeView,
   SourceFilter,
   TrackRow,
   TrackSlice,
@@ -60,8 +61,12 @@ export function playerState(overrides: Partial<PlayerState> = {}): PlayerState {
     canNext: true,
     canPrevious: true,
     upcoming: 3,
+    history: 0,
     queueRevision: 1,
+    shuffle: false,
+    repeat: 'off',
     error: null,
+    skipped: null,
     ...overrides,
   };
 }
@@ -75,6 +80,7 @@ export function idleState(): PlayerState {
     canNext: false,
     canPrevious: false,
     upcoming: 0,
+    history: 0,
     queueRevision: 0,
   });
 }
@@ -149,17 +155,6 @@ function collection(id: string): CollectionSummary {
   // Rust rejects with a plain string.
   if (!found) throw `no playlist or album has the id “${id}”`;
   return found;
-}
-
-export function home(): Shelf[] {
-  return [
-    {
-      id: 'jump-back-in',
-      title: 'Jump back in',
-      items: [collection('night-shift'), collection('low-tide')],
-    },
-    { id: 'soundcloud', title: 'From SoundCloud', items: [collection('tunnel-mixes')] },
-  ];
 }
 
 export function tracks(): TrackRow[] {
@@ -319,6 +314,12 @@ export function fakeBridge({ announce = true } = {}) {
       offset: number,
       limit: number,
     ) => QueueSlice | Promise<QueueSlice>,
+    historyRequests: [] as { offset: number; limit: number }[],
+    /** What `getQueueHistory` answers. */
+    answerHistory: ((offset: number, limit: number) => queueSlice(offset, limit, 0)) as (
+      offset: number,
+      limit: number,
+    ) => QueueSlice | Promise<QueueSlice>,
     get playerListeners() {
       return playerHandlers.size + positionHandlers.size;
     },
@@ -350,6 +351,10 @@ export function fakeBridge({ announce = true } = {}) {
       bridge.queueRequests.push({ offset, limit });
       return bridge.answerQueue(offset, limit);
     },
+    async getQueueHistory(offset: number, limit: number): Promise<QueueSlice> {
+      bridge.historyRequests.push({ offset, limit });
+      return bridge.answerHistory(offset, limit);
+    },
     playSearchResult: (trackId: string) => command('playSearchResult', trackId),
     togglePlay: () => command('togglePlay'),
     nextTrack: () => command('nextTrack'),
@@ -358,7 +363,12 @@ export function fakeBridge({ announce = true } = {}) {
     seekBy: (deltaMs: number) => command('seekBy', deltaMs),
     setVolume: (volume: number) => command('setVolume', volume),
     changeVolume: (delta: number) => command('changeVolume', delta),
+    toggleShuffle: () => command('toggleShuffle'),
+    cycleRepeat: () => command('cycleRepeat'),
     moveQueueEntry: (key: number, before: number | null) => command('moveQueueEntry', key, before),
+    queueTrack: (trackId: string, placement: string) => command('queueTrack', trackId, placement),
+    removeQueueEntry: (key: number) => command('removeQueueEntry', key),
+    clearQueue: () => command('clearQueue'),
     toggleQueue: () => command('toggleQueue'),
     /** The ids of the liked songs, newest like first. */
     likedIds: [] as string[],
@@ -422,7 +432,8 @@ export function fakeBridge({ announce = true } = {}) {
       const rows = bridge.played;
       return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
     },
-    playLibraryTrack: (trackId: string) => command('playLibraryTrack', trackId),
+    playList: (list: PlayList, position: number, trackId: string) =>
+      command('playList', list, position, trackId),
     async onLikesChanged(handler: (change: LikesChanged) => void) {
       bridge.calls.push('onLikesChanged');
       likesHandlers.add(handler);
@@ -512,7 +523,6 @@ export function fakeBridge({ announce = true } = {}) {
     failSlices: null as string | null,
     /** The local playlists, in the order they were made, with their entries. */
     lists: [{ id: 'night-shift', name: 'Night shift', entries: trackSlice(0, 2, 2).tracks }] as List[],
-    shelves: home(),
     get listeners() {
       return handlers.size;
     },
@@ -535,9 +545,15 @@ export function fakeBridge({ announce = true } = {}) {
       current = route;
       if (announce) bridge.emit({ route, queueOpen: false, revision: ++revision });
     },
-    async getHome(): Promise<Shelf[]> {
+    /** Like Rust: a few of each, from the same lists the library views read. */
+    async getHome(): Promise<HomeView> {
       catalogCall('getHome');
-      return bridge.shelves;
+      const liked = bridge.likedIds.map((id) => bridge.rowsById.get(id) ?? { ...tracks()[0], id });
+      return {
+        recent: bridge.played.slice(0, 8),
+        liked: liked.slice(0, 8),
+        playlists: summaries().slice(0, 8),
+      };
     },
     async getPlaylists(): Promise<PlaylistsChanged> {
       bridge.calls.push('getPlaylists');

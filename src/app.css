@@ -641,6 +641,17 @@
     color: var(--color-ink);
   }
 
+  .show-all {
+    color: var(--color-ink-faint);
+    font-size: 13px;
+    font-weight: 650;
+  }
+
+  .show-all:hover {
+    color: var(--color-ink);
+    text-decoration: underline;
+  }
+
   .step:hover {
     background: var(--color-lit);
   }
@@ -881,7 +892,7 @@
 
   .track-line {
     display: grid;
-    grid-template-columns: 48px minmax(0, 1.5fr) minmax(0, 1fr) 72px 176px;
+    grid-template-columns: 48px minmax(0, 1.5fr) minmax(0, 1fr) 72px 240px;
     align-items: center;
     column-gap: 16px;
     padding-right: 8px;
@@ -944,7 +955,7 @@
 
   @container (max-width: 599px) {
     .track-line {
-      grid-template-columns: 48px minmax(0, 1fr) 72px 176px;
+      grid-template-columns: 48px minmax(0, 1fr) 72px 240px;
     }
   }
 
@@ -1216,6 +1227,25 @@
   .transport[aria-disabled='true'] {
     opacity: 0.38;
     cursor: default;
+  }
+
+  /* Shuffle and repeat. On shows as light and a dot, not by colour alone. */
+  .transport-mode {
+    position: relative;
+  }
+
+  .transport-mode[aria-pressed='true'] {
+    color: var(--color-lume-hi);
+  }
+
+  .transport-mode[aria-pressed='true']::after {
+    content: '';
+    position: absolute;
+    bottom: 1px;
+    width: 4px;
+    height: 4px;
+    border-radius: 999px;
+    background: currentColor;
   }
 
   /* The cover of the current Track, small: its initials sit in the middle. */

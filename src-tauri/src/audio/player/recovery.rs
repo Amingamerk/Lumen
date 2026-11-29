@@ -49,6 +49,9 @@ pub struct NoStream {
     pub reason: String,
     /// Whether asking again could help.
     pub retry: bool,
+    /// Whether the song is the problem, not the account or the machine. Then a
+    /// queued song is passed over.
+    pub skip: bool,
 }
 
 /// A fetch that is planned or in progress.
@@ -107,8 +110,12 @@ impl<E: Engine> Player<E> {
         Some(self.commit())
     }
 
-    /// Takes the planned fetch once its time has come.
+    /// Takes the planned fetch once its time has come. While the same song is
+    /// being resolved ahead, it waits for that answer.
     pub fn due_fetch(&mut self) -> Option<Fetch> {
+        if self.resolving_current() {
+            return None;
+        }
         let now = self.clock.monotonic();
         let direct = self.direct.as_mut()?;
         let video = direct.video.clone()?;
@@ -153,15 +160,27 @@ impl<E: Engine> Player<E> {
                 let (start, playing) = (direct.recovery.resume_at, self.playing);
                 self.load(start, playing);
             }
-            Err(no) if no.retry => {
-                direct.recovery.expired = false;
-                direct.recovery.failed_at = now;
-                // Paused, it waits to be resumed.
-                if self.playing {
-                    self.plan_attempt(Some(&no.reason));
+            Err(no) => {
+                if no.retry {
+                    direct.recovery.expired = false;
+                    direct.recovery.failed_at = now;
+                    if self.playing {
+                        self.plan_attempt(Some(&no.reason));
+                    } else {
+                        // Paused, it waits to be resumed, as a stream that was
+                        // let go of does: resuming asks again.
+                        self.phase = Phase::Broken;
+                    }
+                } else {
+                    self.stop_recovering(Some(&no.reason));
+                }
+                // A queued song that gave up is passed over, unless the account
+                // or the machine is why.
+                let queued = self.direct.as_ref().is_some_and(|d| d.queued);
+                if no.skip && queued && matches!(self.phase, Phase::Failed(_)) {
+                    self.skip_entry(&no.reason);
                 }
             }
-            Err(no) => self.stop_recovering(Some(&no.reason)),
         }
         Some(self.commit())
     }
@@ -175,15 +194,18 @@ impl<E: Engine> Player<E> {
         Some(self.commit())
     }
 
-    /// How long until [`Self::check_stall`] or [`Self::due_fetch`] has
-    /// something to do, if time alone will bring that about.
+    /// How long until [`Self::check_stall`], [`Self::due_fetch`] or
+    /// [`Self::due_next`] has something to do, if time alone will bring that
+    /// about.
     pub fn recovery_wake(&self) -> Option<Duration> {
         let fetch = self
             .planned()
-            .filter(|planned| !planned.started)
+            .filter(|planned| !planned.started && !self.resolving_current())
             .map(|planned| planned.due);
-        let next = fetch.into_iter().chain(self.stall_deadline()).min()?;
-        Some(next.saturating_sub(self.clock.monotonic()))
+        let deadline = fetch.into_iter().chain(self.stall_deadline()).min();
+        let now = self.clock.monotonic();
+        let wait = deadline.map(|at| at.saturating_sub(now));
+        wait.into_iter().chain(self.next_wait()).min()
     }
 
     /// Whether both attempts have just been used up. Said once.
@@ -209,6 +231,18 @@ impl<E: Engine> Player<E> {
         recovery.duration = duration;
         let state = self.commit();
         Some((video, key, state))
+    }
+
+    /// Asks again for the stream of the queued song that gave up, going on where
+    /// it stopped.
+    pub(super) fn retry_entry(&mut self) {
+        if let Some(direct) = &mut self.direct {
+            direct.recovery.attempts = 0;
+            direct.recovery.expired = false;
+        }
+        self.phase = Phase::Loading;
+        self.set_playing(true);
+        self.plan_replacement();
     }
 
     /// Whether what is loaded, or was, is a live stream that can be resolved
@@ -341,6 +375,12 @@ impl<E: Engine> Player<E> {
         self.direct.as_ref()?.recovery.planned.as_ref()
     }
 
+    /// Whether the current song is the one being resolved ahead.
+    pub(super) fn resolving_current(&self) -> bool {
+        let current = self.direct.as_ref().and_then(|d| d.video.as_deref());
+        current.is_some() && current == self.ahead.resolving()
+    }
+
     /// When the playing stream counts as stalled.
     fn stall_deadline(&self) -> Option<Duration> {
         let watched = self.playing && matches!(self.phase, Phase::Loading | Phase::Open);
@@ -352,7 +392,7 @@ impl<E: Engine> Player<E> {
     /// Stops the engine and forgets the stream, keeping the place.
     fn release(&mut self, at: Duration) {
         let duration = self.engine.duration();
-        self.engine.stop();
+        self.stop_engine();
         self.phase = Phase::Broken;
         if let Some(direct) = &mut self.direct {
             direct.media = None;
@@ -363,10 +403,13 @@ impl<E: Engine> Player<E> {
             direct.recovery.planned = None;
             direct.recovery.reconnecting = false;
             self.dropped = direct.video.clone();
+            if let Some(video) = &direct.video {
+                self.ahead.forget(video);
+            }
         }
     }
 
-    fn plan_replacement(&mut self) {
+    pub(super) fn plan_replacement(&mut self) {
         let now = self.clock.monotonic();
         self.plan(now, false);
     }
@@ -403,7 +446,7 @@ impl<E: Engine> Player<E> {
     }
 
     /// Ends in the error state, from which only a retry goes on.
-    fn stop_recovering(&mut self, reason: Option<&str>) {
+    pub(super) fn stop_recovering(&mut self, reason: Option<&str>) {
         self.set_playing(false);
         let failed = match (reason, self.direct.as_ref()) {
             (Some(reason), Some(direct)) => Phase::Failed(format!(

@@ -1,10 +1,14 @@
 //! An engine tests drive by hand: it records what it is asked, and the test says
 //! what it found out.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use super::{Engine, EngineError, Media};
+use uuid::Uuid;
+
+use super::{Engine, EngineError, Media, TrackLookup};
+use crate::catalog::{SourceKind, SourceRef, Track};
 
 #[derive(Debug, Default)]
 pub struct Fake {
@@ -17,6 +21,12 @@ pub struct Fake {
     pub refuse: Option<EngineError>,
     pub plays_samples: bool,
     pub stops: usize,
+    /// What it holds to go on to.
+    pub next: Option<Media>,
+    /// Every media it was given to go on to, in order.
+    pub handed: Vec<Media>,
+    /// Whether it refuses what it is given to go on to.
+    pub refuses_next: bool,
 }
 
 /// Clones share the state, so a test keeps one after the player takes another.
@@ -37,6 +47,7 @@ impl Engine for FakeEngine {
     fn load(&mut self, media: &Media, start: Duration) -> Result<(), EngineError> {
         let mut fake = self.fake();
         fake.loads.push((media.clone(), start));
+        fake.next = None;
         fake.playing = false;
         fake.position = Duration::ZERO;
         fake.duration = Duration::ZERO;
@@ -50,6 +61,7 @@ impl Engine for FakeEngine {
     fn stop(&mut self) {
         let mut fake = self.fake();
         fake.stops += 1;
+        fake.next = None;
         fake.playing = false;
         fake.position = Duration::ZERO;
         fake.duration = Duration::ZERO;
@@ -57,6 +69,24 @@ impl Engine for FakeEngine {
 
     fn set_playing(&mut self, playing: bool) {
         self.fake().playing = playing;
+    }
+
+    fn set_next(&mut self, media: Option<&Media>) -> bool {
+        let mut fake = self.fake();
+        fake.next = media.filter(|_| !fake.refuses_next).cloned();
+        let taken = fake.next.clone();
+        fake.handed.extend(taken);
+        fake.next.is_some()
+    }
+
+    fn follow_next(&mut self) -> bool {
+        let mut fake = self.fake();
+        if fake.next.take().is_none() {
+            return false;
+        }
+        fake.position = Duration::ZERO;
+        fake.duration = Duration::ZERO;
+        true
     }
 
     fn seek(&mut self, position: Duration) {
@@ -73,5 +103,52 @@ impl Engine for FakeEngine {
 
     fn duration(&self) -> Duration {
         self.fake().duration
+    }
+}
+
+/// Library Tracks held in memory. Clones share them, so a test can add more after
+/// the player took one.
+#[derive(Debug, Clone, Default)]
+pub struct FakeTracks(Arc<Mutex<HashMap<Uuid, Track>>>);
+
+impl FakeTracks {
+    /// Tracks 1 to `count`, each of 200 seconds and playing from the YouTube
+    /// video `v<n>`.
+    pub fn of(count: u128) -> Self {
+        let tracks = Self::default();
+        for n in 1..=count {
+            tracks.add(Self::track(n));
+        }
+        tracks
+    }
+
+    pub fn track(n: u128) -> Track {
+        Track {
+            id: Uuid::from_u128(n),
+            title: format!("Track {n}"),
+            artists: vec!["Mira Sol".to_owned()],
+            album: None,
+            duration_ms: 200_000,
+            artwork_url: None,
+            isrc: None,
+            sources: vec![SourceRef {
+                kind: SourceKind::YouTube,
+                id: format!("v{n}"),
+            }],
+        }
+    }
+
+    pub fn add(&self, track: Track) {
+        self.0.lock().unwrap().insert(track.id, track);
+    }
+
+    pub fn ids(count: u128) -> Vec<Uuid> {
+        (1..=count).map(Uuid::from_u128).collect()
+    }
+}
+
+impl TrackLookup for FakeTracks {
+    fn track(&self, id: Uuid) -> Option<Track> {
+        self.0.lock().unwrap().get(&id).cloned()
     }
 }

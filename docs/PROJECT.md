@@ -28,8 +28,8 @@ but uses a fraction of the memory of a browser tab or an Electron app.
 
 | Metric | Target |
 |---|---|
-| RAM, idle with home screen open | <= 100 MB total |
-| RAM, playing + 5,000-track playlist open | <= 150 MB |
+| RAM, idle with home screen open | <= 200 MB total (aim for about 100 MB) |
+| RAM, playing + 5,000-track playlist open | <= 200 MB (aim for about 150 MB) |
 | Cold start to usable UI | <= 1.5 s |
 | CPU while playing, window minimized | <= 1-2 % |
 | Installer size | <= 20 MB, excluding the mpv DLL (the LGPL `libmpv-2.dll` is about 103 MB on disk, spike #2), yt-dlp and Deno |
@@ -44,7 +44,7 @@ home screen and 74.2 MB with a 5,000-row virtualized list open (3-run medians, 7
 13.1 MB that spike #2 measured for libmpv playback gives an estimate of about 87 MB while playing. The login
 spikes (#4 to #6) idled between 72.9 and 76.6 MB (3-run medians for YouTube Music and Spotify, a single
 73.5 MB reading for SoundCloud, whose earlier launch read 80.5 MB).
-**Decision: the budget stays at 100 MB idle and 150 MB playing.** Full numbers and method:
+**Decision (Milestone 0): the budget stays at 100 MB idle and 150 MB playing.** **Raised on 2026-11-28 by the owner to a hard cap of 200 MB for both;** 100 / 150 MB remain soft targets, and memory above them must buy something the user notices. Full numbers and method:
 [ram-baseline.md](ram-baseline.md).
 
 **Transient over-budget peaks seen in Milestone 0** (the budget is not relaxed for them):
@@ -76,6 +76,19 @@ The two later idle-after readings (median 127.9 MB) and the 415.3 MB resolve fel
 accepted both on 2026-11-27 ("its okay Idle after playback", "the peak let it be okay for now").
 "Resolve while another track plays" cannot happen in Milestone 2, because selecting a song stops playback;
 Milestone 4 re-measures it ([#78](https://github.com/Amingamerk/Lumen/issues/78)).
+
+**Resolve peak after #78 (Milestone 4, release build):** Lumen runs Deno with
+`DENO_V8_FLAGS=--optimize-for-size,--single-threaded-gc`. While a song plays, a resolve ahead peaks at
+379.3 MB with a warm yt-dlp cache and 368.2 MB with a cold one (3-run medians; 407.6 and 418.1 MB without the
+flags), about 2.4 s of it above the 200 MB cap. A resolve with nothing playing peaks at 351.2 MB (405.0 MB).
+**It stays over the cap and cannot be brought under it here:** yt-dlp starts Deno for every resolve, Deno
+parses the whole player script each time, and the playing app plus `yt-dlp` alone is about 210 MB. Findings:
+[ram-baseline.md](ram-baseline.md). The owner accepted this short peak as a known exception on 2026-11-29
+("its allowed").
+
+**Measured at the end of Milestone 4 (2026-11-29, release build, 3-run medians):** 101.3 MB idle on Home, 124.0 MB
+playing with the 5,000-row playlist open, 124.3 MB idle after playback; the search + resolve peak is 365.8 MB
+(accepted transient). Full table: [ram-baseline.md](ram-baseline.md).
 
 Measure at the end of every milestone. If a feature breaks the budget, fix it before moving on.
 
@@ -174,7 +187,16 @@ ordinary user's client and stay quiet.
 - **Spotify import is paced.** Fetch pages slowly, once, and cache. Re-import only on request.
 - **No bulk scraping, no downloading, no mass searching.** Matching 2,000 imported tracks runs as a slow
   background queue, not a burst.
-- **Play like a listener:** only the playing track streams; no audio pre-fetch beyond mpv's small buffer.
+- **Play like a listener:** only the playing track streams, with no audio pre-fetch beyond mpv's small buffer.
+  One bounded exception, so that a natural song change has no gap: the start of the **next entry only** may be
+  fetched, and only in the **last 15 seconds** of the current queued song. The player hands mpv the already
+  resolved stream then; mpv opens it once the current song is all read, and buffers no more of it than its usual
+  limit (20 seconds or 8 MiB, section 2). Nothing further ahead is fetched. The handed stream is **dropped on any
+  queue change, skip or shuffle toggle**, and also when the repeat mode changes what comes next, a seek leaves
+  those last seconds, the stream expires, the account changes or the service is paused. A dropped stream is
+  taken out of mpv's playlist and never played. mpv cannot cancel a fetch that has begun: it frees that buffer
+  when it next opens a file and fetches no other ahead before then, so a change that late can bring back the
+  short gap, never a second pre-fetch.
 - **Fail closed:** on repeated errors, captcha or "unusual traffic" responses, pause that service and tell me.
 
 Personal use / terms of service: YouTube, SoundCloud and Spotify all forbid this kind of access. This is a real
@@ -256,9 +278,19 @@ Both traits use native `async fn` and are used through generics, so tests swap i
   there are no gaps. **Re-resolve on HTTP 403 or a stall**, mpv will not do this on its own.
 - Recovery of the current track: a load or playback error, 10 s without progress while playing, or an end
   more than 5 s early drops the stream and resolves again through the gate, at least 2 s and then 10 s later.
-  After those two attempts it stops with a manual retry and counts one gate failure. An expired URL is
-  replaced before a resume or seek uses it. A debug build started with `--break-url` spoils the first stream.
-- Gapless via mpv `playlist-append` of pre-resolved URLs (a suggestion, to be verified in a spike).
+  After those two attempts it stops with a manual retry and counts one gate failure. A retryable failure that
+  arrives while paused after both attempts shows the error on resume instead of skipping; it can be retried. An
+  expired URL is replaced before a resume or seek uses it. A debug build started with `--break-url` spoils the
+  first stream.
+- Pre-resolving: while a queued song plays, the next two entries in play order are resolved, one at a time,
+  into the same stream cache; moving on to one of them then starts no run. "Next" follows shuffle and
+  repeat all; nothing is resolved ahead while one song repeats. A run is ended when its entry is no longer
+  the one to resolve (queue edit, shuffle, skip), or when the current song needs a run of its own; a skip to
+  the entry being resolved waits for that run and takes its failure as its own. A failed run is not repeated,
+  and no more start until another song is current. None starts while the song is paused or loading, also not
+  after waiting out the spacing, or while the gate cools down or is paused. Resolving ahead fetches only stream
+  URLs; the one audio pre-fetch is the bounded exception in section 3c.
+- Gapless via mpv `prefetch-playlist` and `loadfile … append` (section 3c).
 - YouTube needs PO tokens / SABR handling in some clients. Bundle Deno + yt-dlp-ejs, optionally a token
   provider later, and auto-update yt-dlp.
 - Spotify track -> match on YouTube Music (see below) -> cache the mapping in SQLite.
@@ -421,7 +453,7 @@ Each milestone ends with: it builds, it works in the real app, and RAM is within
 |---|---|
 | YouTube changes break stream extraction, or needs PO tokens / SABR | yt-dlp as primary with pinned version and auto-update, bundled Deno + yt-dlp-ejs, swappable resolver backends |
 | Stream URLs expire mid-play | Store expiry, pre-resolve next 1-2 tracks, re-resolve on 403 or stall |
-| RAM budget exceeded (WebView2, sidecars) | Milestone 0 kept the 100 / 150 MB budget ([ram-baseline.md](ram-baseline.md)). Open risks: transient yt-dlp / Deno resolve peaks (about 400 MB in Milestone 2, serialized, exception until #78), idle after playback above 100 MB, and login windows (destroy on capture, re-measure). Virtual lists, thumbnails only, lean mpv settings |
+| RAM budget exceeded (WebView2, sidecars) | Hard cap 200 MB idle and playing since 2026-11-28, with 100 / 150 MB soft targets ([ram-baseline.md](ram-baseline.md)). Open risks: transient yt-dlp / Deno resolve peaks (about 350 to 380 MB after #78, serialized, still over the cap), idle after playback above 100 MB, and login windows (destroy on capture, re-measure). Virtual lists, thumbnails only, lean mpv settings |
 | SoundCloud `client_id` rotates, new official API credentials need a paid plan | Scrape and re-scrape automatically on 401/403 (once, then retry once), add retry on the stream-URL step; SoundCloud is last in the order |
 | SoundCloud Google sign-in popup does not open in WebView2 | Email/password sign-in works; Milestone 7 handles OAuth popups or guides to email/password |
 | Spotify web token flow changes again (TOTP, `client-token`, Pathfinder query hash) | Worked on 2026-11-26 (TOTP v61). Metadata only so playback never depends on it; isolate in one module; manual re-login |
@@ -450,7 +482,7 @@ the spotDL matching code (`spotdl/providers/audio/base.py`, `utils/matching.py`)
 
 | Question | Verdict | Record |
 |---|---|---|
-| RAM budget | Keep 100 MB idle / 150 MB playing; transient resolve and login-window peaks are open (section 2) | [ram-baseline.md](ram-baseline.md) |
+| RAM budget | Hard cap 200 MB idle and playing (soft targets 100 / 150 MB); transient resolve and login-window peaks are open (section 2) | [ram-baseline.md](ram-baseline.md) |
 | Playback and resolver | yt-dlp + Deno resolves and libmpv plays; yt-dlp behind the `Resolver` trait | [ADR 0001](adr/0001-ytdlp-primary-resolver.md) |
 | yt-dlp client set, signed in | Defaults (Opus 251); `web_music,web` needs a PO token for audio on a free account | [ADR 0003](adr/0003-ytdlp-client-set.md) |
 | YouTube Music login | Works in WebView2; authenticated library call and resolve passed | [ADR 0002](adr/0002-in-app-login-no-api-keys.md) |
@@ -462,7 +494,6 @@ the spotDL matching code (`spotdl/providers/audio/base.py`, `utils/matching.py`)
 
 - `souvlaki` quirks with Tauri.
 - Cold start latency.
-- Gapless playback through libmpv `playlist-append`.
 - RAM returning to budget after the login window closes for YouTube Music and Spotify.
 - The transient Deno resolve peak inside the real app.
 - SABR streaming status.

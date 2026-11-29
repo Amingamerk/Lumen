@@ -1,5 +1,5 @@
 import { describeError } from '../errors';
-import type { Bridge, PlayerPosition, PlayerState } from '../ipc';
+import type { Bridge, PlayerPosition, PlayerState, QueuePlacement } from '../ipc';
 
 /** Something to tell the user. A new object each time it should be said. */
 export interface Notice {
@@ -25,6 +25,8 @@ export class PlayerStore {
   #revision = -1;
   /** The playback failure already given notice of. */
   #failure: string | null = null;
+  /** The skipped song already given notice of. */
+  #skipped: number | null = null;
 
   constructor(bridge: Bridge) {
     this.#bridge = bridge;
@@ -87,6 +89,27 @@ export class PlayerStore {
     return this.#send(() => this.#bridge.moveQueueEntry(key, before));
   }
 
+  /** Adds a song to the Queue. Rust answers with an event. */
+  queueTrack(trackId: string, placement: QueuePlacement) {
+    return this.#send(() => this.#bridge.queueTrack(trackId, placement));
+  }
+
+  removeQueueEntry(key: number) {
+    return this.#send(() => this.#bridge.removeQueueEntry(key));
+  }
+
+  clearQueue() {
+    return this.#send(() => this.#bridge.clearQueue());
+  }
+
+  toggleShuffle() {
+    return this.#send(() => this.#bridge.toggleShuffle());
+  }
+
+  cycleRepeat() {
+    return this.#send(() => this.#bridge.cycleRepeat());
+  }
+
   dismissNotice() {
     this.notice = null;
   }
@@ -109,6 +132,13 @@ export class PlayerStore {
     this.state = next;
     this.positionMs = next.positionMs;
     this.#noticeFailure(next);
+    this.#noticeSkip(next);
+  }
+
+  #noticeSkip({ skipped }: PlayerState) {
+    if (skipped === null || skipped.key === this.#skipped) return;
+    this.#skipped = skipped.key;
+    this.notice = { message: skipped.message, from: 'playback' };
   }
 
   #noticeFailure({ error, current }: PlayerState) {

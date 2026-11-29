@@ -114,6 +114,37 @@ describe('player bar', () => {
     expect(bridge.commands).toEqual([['setVolume', 35]]);
   });
 
+  it('shows shuffle and repeat as Rust says, and only asks for a change', async () => {
+    const { bridge } = await playing();
+    const pressed = (name: string) => button(name).getAttribute('aria-pressed');
+    expect([pressed('Shuffle'), pressed('Repeat')]).toEqual(['false', 'false']);
+
+    await fireEvent.click(button('Shuffle'));
+    await fireEvent.click(button('Repeat'));
+
+    expect(bridge.commands).toEqual([['toggleShuffle'], ['cycleRepeat']]);
+    // Nothing shows until Rust answers.
+    expect([pressed('Shuffle'), pressed('Repeat')]).toEqual(['false', 'false']);
+
+    bridge.emitPlayer(playerState({ revision: 2, shuffle: true, repeat: 'all' }));
+    await waitFor(() => expect(pressed('Shuffle')).toBe('true'));
+    expect(pressed('Repeat all')).toBe('true');
+
+    bridge.emitPlayer(playerState({ revision: 3, repeat: 'one' }));
+    await waitFor(() => expect(pressed('Repeat one')).toBe('true'));
+    expect(pressed('Shuffle')).toBe('false');
+  });
+
+  it('takes shuffle and repeat with nothing playing', async () => {
+    const { bridge } = await openApp();
+    await waitFor(() => expect(button('Shuffle').disabled).toBe(false));
+
+    await fireEvent.click(button('Shuffle'));
+    await fireEvent.click(button('Repeat'));
+
+    expect(bridge.commands).toEqual([['toggleShuffle'], ['cycleRepeat']]);
+  });
+
   it('asks Rust to toggle the queue', async () => {
     const { bridge } = await openApp();
 
@@ -161,7 +192,7 @@ describe('playing from a list', () => {
     expect(await bar().findByText('Harbor Lights')).toBeTruthy();
   });
 
-  it('plays the song of a playlist row far down the list, by its id', async () => {
+  it('plays a playlist from a row far down the list, by its place and id', async () => {
     const bridge = fakeBridge();
     bridge.lists[0].entries = trackSlice(0, 5000, 5000).tracks;
     await openApp(bridge);
@@ -174,6 +205,6 @@ describe('playing from a list', () => {
     await fireEvent.scroll(scroller);
     await fireEvent.click(await main().findByRole('button', { name: /^Play Track 4000 by/ }));
 
-    expect(bridge.commands).toEqual([['playLibraryTrack', 'n4000']]);
+    expect(bridge.commands).toEqual([['playList', { kind: 'playlist', id: 'night-shift' }, 3999, 'n4000']]);
   });
 });
