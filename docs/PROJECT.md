@@ -96,6 +96,10 @@ hard cap is **550 MB** in total (spike #79: 372 MB for the web player alone whil
 Lumen, not measured together). The window opens only for a Spotify track that is playing or next and is destroyed
 as soon as there is none; then the 200 MB cap applies again.
 
+**Measured at the end of Milestone 7 (2026-11-30, release build, 3-run medians):** 102.5 MB idle on Home, 130.5 MB
+playing with the 5,000-row playlist open, 131.1 MB idle after playback; the search + resolve peak is 364.3 MB
+(accepted transient). Full table: [ram-baseline.md](ram-baseline.md).
+
 Measure at the end of every milestone. If a feature breaks the budget, fix it before moving on.
 
 ### Rules that keep it light
