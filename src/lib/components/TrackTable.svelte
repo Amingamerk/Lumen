@@ -7,7 +7,7 @@
   import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
   import { releasePointerFocus } from '../focus';
-  import { formatDuration, formatNumber } from '../format';
+  import { formatDuration, formatNumber, UNPLAYABLE } from '../format';
   import type { QueuePlacement, TrackRow } from '../ipc';
   import type { TrackWindow } from '../stores/trackWindow.svelte';
   import { rowRange } from '../virtual';
@@ -103,19 +103,24 @@
         style:height="{ROW_HEIGHT}px"
         style:transform="translateY({position * ROW_HEIGHT}px)"
         data-unmatched={track?.unmatched || undefined}
+        data-unplayable={track?.unplayable}
       >
         <span class="track-number" role="cell">{formatNumber(position + 1)}</span>
         {#if track}
           {@const artists = track.artists.join(', ')}
+          {@const playable = !track.unmatched && !track.unplayable}
           <span class="min-w-0" role="cell">
             <span class="block truncate text-[15px] font-semibold" title={track.title}>
               {track.title}
             </span>
             <span class="text-ink-faint block truncate text-[13px]" title={artists}>
               {#if track.unmatched}<span class="font-semibold">Not matched yet</span> ·
+              {:else if track.unplayable}<span class="font-semibold"
+                  >{UNPLAYABLE[track.unplayable]}</span
+                > ·
               {/if}{artists}
             </span>
-            {#if !track.unmatched}
+            {#if playable}
               <!-- Lies over the whole row. -->
               <button
                 type="button"
@@ -144,7 +149,7 @@
                 ontoggle={() => onlike(track.id)}
               />
             {/if}
-            {#if onqueue && !track.unmatched}
+            {#if onqueue && playable}
               <QueueButtons
                 title={track.title}
                 onqueue={(placement) => onqueue(track.id, placement)}

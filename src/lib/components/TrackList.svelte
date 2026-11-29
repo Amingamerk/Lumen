@@ -2,7 +2,7 @@
 <script lang="ts">
   import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
   import { releasePointerFocus } from '../focus';
-  import { formatDuration } from '../format';
+  import { formatDuration, UNPLAYABLE } from '../format';
   import type { QueuePlacement, TrackRow } from '../ipc';
   import CoverArt from './CoverArt.svelte';
   import LikeButton from './LikeButton.svelte';
@@ -43,10 +43,10 @@
     <div class="size-10">
       <CoverArt title={track.album ?? track.title} trackId={track.hasArt ? track.id : null} />
     </div>
-    <div class="min-w-0" data-unplayable={track.unplayable || undefined}>
+    <div class="min-w-0" data-unplayable={track.unplayable}>
       <p class="track-title truncate text-[15px] font-semibold" title={track.title}>{track.title}</p>
       <p class="track-meta text-ink-faint truncate text-[13px]">
-        {#if track.unplayable}<span class="font-semibold">Cannot be played</span> ·
+        {#if track.unplayable}<span class="font-semibold">{UNPLAYABLE[track.unplayable]}</span> ·
         {/if}{[artists, track.album, track.durationMs > 0 ? formatDuration(track.durationMs) : ''].filter(Boolean).join(' · ')}
       </p>
     </div>

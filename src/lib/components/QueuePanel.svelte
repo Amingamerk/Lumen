@@ -9,7 +9,7 @@
   import { tick } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
   import { releasePointerFocus } from '../focus';
-  import { formatNumber } from '../format';
+  import { formatNumber, UNPLAYABLE } from '../format';
   import type { QueueItem } from '../ipc';
   import { dropGap, isSamePlace } from '../reorder';
   import type { PlayerStore } from '../stores/player.svelte';
@@ -269,6 +269,7 @@
             <li
               class="queue-row"
               data-dragged={drag?.key === item.key}
+              data-unplayable={item.track.unplayable}
               aria-setsize={total}
               aria-posinset={position + 1}
               style:height="{ROW_HEIGHT}px"
@@ -279,7 +280,12 @@
                   <p class="queue-heading">{heading}</p>
                 {/if}
                 <p class="truncate font-semibold" title={item.track.title}>{item.track.title}</p>
-                <p class="text-ink-faint truncate text-[12px]" title={artists}>{artists}</p>
+                <p class="text-ink-faint truncate text-[12px]" title={artists}>
+                  {#if item.track.unplayable}<span class="font-semibold"
+                      >{UNPLAYABLE[item.track.unplayable]}</span
+                    > ·
+                  {/if}{artists}
+                </p>
               </div>
               {#if view === 'next'}
               <button
