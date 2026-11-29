@@ -208,7 +208,7 @@ where
     if youtube.status().gate != GateView::Ready {
         shut.push(SourceKind::YouTube);
     }
-    if soundcloud.ready_login().is_err() {
+    if !soundcloud.open() {
         shut.push(SourceKind::SoundCloud);
     }
     let mut player = lock(player);

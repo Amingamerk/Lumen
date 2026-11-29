@@ -263,6 +263,9 @@ struct Inner {
     /// SoundCloud refused the stored session. Remembered here as well, in case
     /// that cannot be saved.
     rejected: bool,
+    /// Whether the stored session may be sent, as of the latest change. `None`
+    /// until it has been read.
+    signed_in: Option<bool>,
     /// What recent searches found, for the login of one generation.
     searches: SearchCache<u64>,
 }
@@ -415,6 +418,35 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         }
         if waited {
             self.changed(&mut self.lock());
+        }
+    }
+
+    /// Whether a song may be asked for before its turn: signed in, and the gate
+    /// open. The stored session is read only after a change, so this is cheap to
+    /// ask often.
+    pub fn open(&self) -> bool {
+        let mut inner = self.lock();
+        let signed_in = match inner.signed_in {
+            Some(known) => known,
+            None => {
+                let known = self.usable(&inner).is_some();
+                *inner.signed_in.insert(known)
+            }
+        };
+        signed_in && self.gate.view() == GateView::Ready
+    }
+
+    /// Announces the end of every cool-down, also one that a song's requests
+    /// ran into, for as long as the service lives. Sends nothing.
+    pub async fn follow_cooldowns(&self) {
+        let mut changes = self.watch();
+        loop {
+            changes.borrow_and_update();
+            if matches!(self.gate.view(), GateView::CoolingDown { .. }) {
+                self.watch_cooldown().await;
+            } else if changes.changed().await.is_err() {
+                return;
+            }
         }
     }
 
@@ -829,7 +861,9 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
     /// arrive in the order the changes happened.
     fn changed(&self, inner: &mut Inner) {
         inner.revision += 1;
-        (self.announce)(self.snapshot(inner));
+        let status = self.snapshot(inner);
+        inner.signed_in = Some(status.account == AccountStatus::Connected);
+        (self.announce)(status);
         self.changes.send_replace(inner.revision);
     }
 
@@ -1228,6 +1262,40 @@ mod tests {
         assert_eq!(restarted.status().gate, cooling);
         restarted.check().await;
         assert_eq!(f.transport.sent(), 4);
+    }
+
+    #[tokio::test]
+    async fn a_service_is_open_while_signed_in_and_not_cooling_down() {
+        let f = Fixture::new();
+        assert!(!f.service.open());
+        f.log_in();
+        assert!(f.service.open());
+        f.scrape(ID);
+        f.too_many("90");
+        f.service.check().await;
+        assert!(!f.service.open());
+        f.service.watch_cooldown().await;
+        assert!(f.service.open());
+        f.service.disconnect().unwrap();
+        assert!(!f.service.open());
+    }
+
+    #[tokio::test]
+    async fn the_end_of_a_later_cool_down_is_announced_too() {
+        let f = Fixture::connected().await;
+        let service = Arc::clone(&f.service);
+        let watching = tokio::spawn(async move { service.follow_cooldowns().await });
+        yield_now().await;
+        f.too_many("90");
+
+        f.service.check().await;
+        for _ in 0..20 {
+            yield_now().await;
+        }
+
+        let last = f.seen.lock().unwrap().last().unwrap().gate;
+        assert_eq!(last, GateView::Ready);
+        watching.abort();
     }
 
     #[tokio::test]

@@ -86,8 +86,7 @@ describe('SoundCloud search', () => {
     expect(preview.textContent).toContain('Cannot be played');
     expect(within(preview).queryAllByRole('button')).toEqual([]);
     expect(rain.textContent).not.toContain('Cannot be played');
-    // No queue yet for a song only SoundCloud has.
-    expect(within(rain).queryByRole('button', { name: /queue|next/i })).toBeNull();
+    expect(within(rain).getAllByRole('button', { name: /queue|next/i }).length).toBeGreaterThan(0);
   });
 
   it.each([

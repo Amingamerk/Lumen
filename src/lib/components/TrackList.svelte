@@ -59,8 +59,7 @@
       {#if liked && onlike && !track.unplayable}
         <LikeButton liked={liked(track.id)} title={track.title} ontoggle={() => onlike(track.id)} />
       {/if}
-      <!-- Nothing plays a song only SoundCloud has yet, so none is queued. -->
-      {#if onqueue && !track.unplayable && track.sources.some((tag) => tag.source !== 'soundcloud')}
+      {#if onqueue && !track.unplayable}
         <QueueButtons title={track.title} onqueue={(placement) => onqueue(track.id, placement)} />
       {/if}
       {#if onadd && !track.unplayable}
