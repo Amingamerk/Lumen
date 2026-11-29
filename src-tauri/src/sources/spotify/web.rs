@@ -221,6 +221,23 @@ pub struct Signed<'a> {
     pub client: &'a ClientToken,
 }
 
+/// The headers of a call to `url` made as the signed-in web player.
+fn signed_headers(signed: &Signed<'_>, url: &str) -> Vec<(&'static str, String)> {
+    let mut headers = script(signed.session);
+    headers.push(("authorization", format!("Bearer {}", signed.access.token)));
+    if signed.client.applies_to(url) {
+        headers.push(("client-token", signed.client.token.clone()));
+    }
+    headers.extend(app(signed.version));
+    headers
+}
+
+/// A signed-in `GET`.
+pub fn signed_get(signed: &Signed<'_>, url: String) -> Request {
+    let headers = signed_headers(signed, &url);
+    get(url, headers)
+}
+
 /// One Pathfinder persisted query.
 fn pathfinder(signed: &Signed<'_>, operation: &str, hash: &str, variables: Value) -> Request {
     let body = json!({
@@ -228,12 +245,7 @@ fn pathfinder(signed: &Signed<'_>, operation: &str, hash: &str, variables: Value
         "variables": variables,
         "extensions": {"persistedQuery": {"version": 1, "sha256Hash": hash}}
     });
-    let mut headers = script(signed.session);
-    headers.push(("authorization", format!("Bearer {}", signed.access.token)));
-    if signed.client.applies_to(PATHFINDER_URL) {
-        headers.push(("client-token", signed.client.token.clone()));
-    }
-    headers.extend(app(signed.version));
+    let mut headers = signed_headers(signed, PATHFINDER_URL);
     headers.push(("content-type", "application/json;charset=UTF-8".to_owned()));
     Request {
         url: PATHFINDER_URL.to_owned(),

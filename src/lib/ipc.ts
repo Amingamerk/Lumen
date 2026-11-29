@@ -189,7 +189,11 @@ export interface PlayerPosition {
 }
 
 /** A list of the library that plays through the Queue. */
-export type PlayList = { kind: 'playlist'; id: string } | { kind: 'liked' } | { kind: 'recent' };
+export type PlayList =
+  | { kind: 'playlist'; id: string }
+  | { kind: 'liked' }
+  | { kind: 'recent' }
+  | { kind: 'spotify' };
 
 /** Where a queued song goes: right after the playing one, or after what is queued. */
 export type QueuePlacement = 'next' | 'last';
@@ -292,10 +296,27 @@ export type SpotifyImport = {
   total: number | null;
   /** How far the playlists have come, once all of them are known. */
   playlists: { done: number; total: number } | null;
+  /** A sign-in is stored with no import left to use it: matching may still need it. */
+  signInKept: boolean;
 } & (
   | { state: 'idle' | 'importing' | 'paused' | 'expired' | 'done' }
   | { state: 'coolingDown'; untilMs: number }
   | { state: 'stopped'; message: string }
+);
+
+// Matching imported songs. Mirrors src-tauri/src/matching/service.rs.
+
+/** Where matching the imported songs to YouTube Music stands. */
+export type Matching = {
+  /** Rises with every change, so an older one can be dropped. */
+  revision: number;
+  matched: number;
+  /** How many songs are imported. */
+  total: number;
+} & (
+  | { state: 'idle' | 'matching' | 'done' }
+  | { state: 'coolingDown'; untilMs: number }
+  | { state: 'waiting'; message: string }
 );
 
 export interface Bridge {
@@ -399,6 +420,11 @@ export interface Bridge {
   /** Gives up on the import and forgets the sign-in. */
   cancelSpotifyImport(): Promise<void>;
   onSpotifyImportChanged(handler: (status: SpotifyImport) => void): Promise<() => void>;
+
+  getMatching(): Promise<Matching>;
+  /** Goes on with matching after it stopped. The outcome arrives as events. */
+  resumeMatching(): Promise<void>;
+  onMatchingChanged(handler: (status: Matching) => void): Promise<() => void>;
 }
 
 /** Must match NAVIGATION_CHANGED in src-tauri/src/ipc/mod.rs. */
@@ -420,6 +446,8 @@ const SEARCH_CHANGED = 'search-changed';
 const YOUTUBE_STATUS_CHANGED = 'youtube-status-changed';
 /** Must match the name in src-tauri/src/ipc/spotify.rs. */
 const SPOTIFY_IMPORT_CHANGED = 'spotify-import-changed';
+/** Must match the name in src-tauri/src/ipc/matching.rs. */
+const MATCHING_CHANGED = 'matching-changed';
 
 export const tauriBridge: Bridge = {
   getAppState: () => invoke<AppSnapshot>('get_app_state'),
@@ -496,4 +524,8 @@ export const tauriBridge: Bridge = {
   cancelSpotifyImport: () => invoke('cancel_spotify_import'),
   onSpotifyImportChanged: (handler) =>
     listen<SpotifyImport>(SPOTIFY_IMPORT_CHANGED, (event) => handler(event.payload)),
+  getMatching: () => invoke<Matching>('get_matching'),
+  resumeMatching: () => invoke('resume_matching'),
+  onMatchingChanged: (handler) =>
+    listen<Matching>(MATCHING_CHANGED, (event) => handler(event.payload)),
 };

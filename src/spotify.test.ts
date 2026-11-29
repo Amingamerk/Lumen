@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
 import type { SpotifyImport, TrackRow } from './lib/ipc';
-import { appStores, fakeBridge, spotifyImport, tracks } from './lib/testing';
+import { appStores, fakeBridge, matching, spotifyImport, tracks } from './lib/testing';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
@@ -127,6 +127,37 @@ describe('the Spotify import', () => {
     ]);
   });
 
+  it.each([
+    [{ state: 'idle' } as const, 'Import from Spotify'],
+    [{ state: 'done' } as const, 'Import from Spotify'],
+    [{ state: 'expired' } as const, 'Log in again'],
+    [{ state: 'stopped', message: 'the sign-in took too long' } as const, 'Try again'],
+  ])(
+    'offers to forget a sign-in kept for matching: %o',
+    async (state, action) => {
+      const bridge = await openImport(
+        withState({ ...state, imported: 1, revision: 1, signInKept: true }),
+      );
+
+      await fireEvent.click(await main().findByRole('button', { name: 'Forget Spotify sign-in' }));
+
+      expect(bridge.commands).toEqual([['cancelSpotifyImport']]);
+      // No import is left to cancel, and the other button stays.
+      expect(noButton('Cancel import')).toBeNull();
+      expect(button(action)).toBeTruthy();
+
+      bridge.emitSpotify(spotifyImport({ revision: 2, state: 'idle', imported: 1 }));
+      await waitFor(() => expect(noButton('Forget Spotify sign-in')).toBeNull());
+    },
+  );
+
+  it('offers nothing to forget when no sign-in is kept', async () => {
+    await openImport(withState({ state: 'done', imported: 1 }));
+    await main().findByText('Import finished');
+
+    expect(noButton('Forget Spotify sign-in')).toBeNull();
+  });
+
   it('keeps the list at its length while the next songs load', async () => {
     const bridge = withState({ revision: 1, state: 'importing', imported: 1, read: 1 });
     bridge.spotifySongs = [unmatched('Harbor Lights', 's1')];
@@ -170,6 +201,53 @@ describe('the Spotify import', () => {
     expect(main().queryByText('Import finished')).toBeNull();
   });
 
+  it('shows how far matching is, and plays a song once it is matched', async () => {
+    const bridge = withState({ state: 'done', imported: 2000 });
+    bridge.spotifySongs = [unmatched('Harbor Lights', 's1')];
+    await openImport(bridge);
+    const title = await main().findByText('Harbor Lights');
+
+    bridge.spotifySongs = [{ ...unmatched('Harbor Lights', 's1'), unmatched: undefined }];
+    bridge.emitMatching(matching({ revision: 1, state: 'matching', matched: 312, total: 2000 }));
+
+    expect(await main().findByText('312 of 2,000 matched')).toBeTruthy();
+    const play = await main().findByRole('button', { name: /^Play Harbor Lights/ });
+    expect(title.closest('[data-unmatched]')).toBeNull();
+    await fireEvent.click(play);
+    expect(bridge.commands).toEqual([['playList', { kind: 'spotify' }, 0, 's1']]);
+  });
+
+  it.each([
+    [{ state: 'coolingDown', untilMs: 0 } as const, /Matching goes on after/, false],
+    [
+      { state: 'waiting', message: 'Log in to YouTube Music to match your songs' } as const,
+      /Log in to YouTube Music/,
+      true,
+    ],
+  ])('says why matching waits: %o', async (state, words, resumable) => {
+    const bridge = withState({ state: 'done', imported: 1 });
+    bridge.matching = matching({ ...state, total: 1 });
+    await openImport(bridge);
+
+    expect(await main().findByText(words)).toBeTruthy();
+    if (!resumable) return expect(noButton('Resume matching')).toBeNull();
+    await fireEvent.click(button('Resume matching'));
+
+    expect(bridge.commands).toEqual([['resumeMatching']]);
+  });
+
+  it('ignores a matching event older than what it has heard', async () => {
+    const bridge = withState({ state: 'done', imported: 3 });
+    bridge.matching = matching({ revision: 5, state: 'done', matched: 2, total: 3 });
+    await openImport(bridge);
+    await main().findByText('2 of 3 matched');
+
+    bridge.emitMatching(matching({ revision: 4, state: 'matching', matched: 1, total: 3 }));
+    bridge.emitMatching(matching({ revision: 6, state: 'done', matched: 3, total: 3 }));
+
+    expect(await main().findByText('3 of 3 matched')).toBeTruthy();
+  });
+
   it('says in the tab when the import is not available', async () => {
     const bridge = fakeBridge();
     bridge.failSpotify = 'there is no library to import into';
@@ -194,6 +272,22 @@ describe('an imported playlist', () => {
     await main().findByRole('heading', { level: 1, name: 'Night shift' });
     return bridge;
   }
+
+  it('shows a song as playable once it is matched', async () => {
+    const bridge = imported();
+    const [first, ...rest] = bridge.lists[0].entries;
+    bridge.lists[0].entries = [{ ...first, unmatched: true }, ...rest];
+    await openIt(bridge);
+    expect(await main().findByText('Not matched yet')).toBeTruthy();
+
+    bridge.lists[0].entries = [{ ...first, unmatched: undefined }, ...rest];
+    bridge.emitMatching(matching({ revision: 1, state: 'matching', matched: 1, total: 2 }));
+
+    await waitFor(() => expect(main().queryByText('Not matched yet')).toBeNull());
+    expect(
+      main().getByRole('button', { name: new RegExp(`^Play ${first.title}`) }),
+    ).toBeTruthy();
+  });
 
   it('can be deleted, after asking, but not renamed or have songs removed', async () => {
     const bridge = await openIt();

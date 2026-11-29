@@ -25,6 +25,7 @@ mod writer;
 pub use history::{EndReason, HistoryChange, NoLog, PlayId, PlayLog};
 pub use home::HomeView;
 pub use likes::LikeChange;
+pub use matches::{Match, MatchScores, SpotifyMeta, Waiting};
 pub use playlists::PlaylistSummary;
 pub use spotify::{QueuedPlaylist, SpotifyImport, SpotifyPlaylist};
 pub use streams::StoredStream;

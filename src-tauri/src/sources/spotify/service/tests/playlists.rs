@@ -82,7 +82,8 @@ async fn a_playlist_with_two_pages_imports_in_order() {
     assert_eq!(playlists[0].name, "Road trip");
     assert_eq!(f.songs_of(&playlists[0]), ["Song 3", "Song 1", "Song 2"]);
     assert_eq!(f.offsets(), [0, 0, 0, 2]);
-    assert!(f.secrets.keys().is_empty());
+    // Matching still has the playlist's songs to look up.
+    assert!(f.spotify.status().sign_in_kept);
 }
 
 #[tokio::test]
@@ -307,7 +308,7 @@ async fn a_forbidden_playlist_is_passed_over_and_keeps_its_copy() {
 
     assert_eq!(f.state(), ImportState::Done);
     assert_eq!(f.all_songs(), [["Song 1"], ["Song 3"]]);
-    assert!(f.secrets.keys().is_empty());
+    assert!(f.spotify.status().sign_in_kept);
 }
 
 #[tokio::test]

@@ -74,7 +74,10 @@
   </fieldset>
 
   {#if library.part === 'spotify'}
-    <SpotifyImport {spotify} />
+    <SpotifyImport
+      {spotify}
+      onplay={(position, id) => void library.play({ kind: 'spotify' }, position, id)}
+    />
   {:else if library.part === 'liked'}
     {#if summary?.likedCount}
       <section class="mt-6" aria-labelledby="library-liked">

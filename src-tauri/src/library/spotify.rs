@@ -4,7 +4,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
-use super::{Library, LibraryError, playlists, sql_int, tracks};
+use super::{Library, LibraryError, matches, playlists, sql_int, tracks};
 use crate::catalog::{MAX_SLICE, Track, TrackRow, TrackSlice};
 
 /// A playlist as Spotify lists it.
@@ -66,6 +66,7 @@ impl Library {
             finished: false,
         };
         clear_queue(&conn)?;
+        matches::retry_passed_over(&conn)?;
         write_import(&conn, import)?;
         Ok(import)
     }

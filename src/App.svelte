@@ -191,7 +191,13 @@
       <Library {playlists} {library} {spotify} onopen={openPlaylist} onqueue={queueTrack} />
     {:else if route?.view === 'playlist'}
       {@const id = route.id}
-      <Playlist {playlists} {library} {id} onqueue={queueTrack} />
+      <Playlist
+        {playlists}
+        {library}
+        {id}
+        matched={spotify.matching?.matched ?? 0}
+        onqueue={queueTrack}
+      />
     {/if}
   </MainFrame>
 

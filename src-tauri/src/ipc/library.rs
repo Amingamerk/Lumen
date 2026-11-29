@@ -343,9 +343,13 @@ pub async fn get_recent_slice(
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PlayList {
-    Playlist { id: String },
+    Playlist {
+        id: String,
+    },
     Liked,
     Recent,
+    /// The songs imported from Spotify.
+    Spotify,
 }
 
 /// The songs of `list` by id, in the order the UI shows them.
@@ -355,6 +359,7 @@ fn list_ids(handle: &LibraryHandle, list: &PlayList) -> Result<Vec<Uuid>, IpcErr
         PlayList::Playlist { id } => library.playlist_track_ids(id)?,
         PlayList::Liked => library.liked_list()?,
         PlayList::Recent => library.recent_list()?,
+        PlayList::Spotify => library.spotify_queue()?,
     })
 }
 
@@ -396,7 +401,9 @@ mod tests {
 
     use super::super::tests::RecordingSink;
     use super::*;
+    use crate::catalog::{SourceKind, SourceRef};
     use crate::library::testing::{library_at, song};
+    use crate::library::{Match, MatchScores};
 
     fn handle() -> LibraryHandle {
         let dir = tempfile::tempdir().unwrap().keep();
@@ -592,6 +599,42 @@ mod tests {
     }
 
     #[test]
+    fn the_imported_list_queues_the_songs_that_have_had_their_turn() {
+        let handle = handle();
+        let library = handle.library().unwrap();
+        let imported = |n| Track {
+            sources: vec![SourceRef {
+                kind: SourceKind::Spotify,
+                id: format!("spotify{n:015}"),
+            }],
+            ..song(n)
+        };
+        let import = library.begin_spotify_import().unwrap();
+        let page = [(0, imported(1)), (1, imported(2)), (2, imported(3))];
+        library.store_spotify_page(&page, import).unwrap();
+        library
+            .give_up_matching(&imported(1).sources[0].id)
+            .unwrap();
+        library
+            .keep_match(&Match {
+                from: imported(3).sources.remove(0),
+                to: song(3).sources.remove(0),
+                scores: MatchScores {
+                    artist: 100.0,
+                    title: 100.0,
+                    duration: 100.0,
+                    overall: 100.0,
+                },
+            })
+            .unwrap();
+
+        let ids = list_ids(&handle, &PlayList::Spotify).unwrap();
+
+        // Song 2 still waits.
+        assert_eq!(ids, [song(1).id, song(3).id]);
+    }
+
+    #[test]
     fn a_list_starts_at_the_row_pressed_or_where_its_song_has_moved_to() {
         let ids = [song(1).id, song(2).id, song(1).id, song(3).id];
 
@@ -612,6 +655,7 @@ mod tests {
 
         assert_eq!(read(r#"{"kind":"liked"}"#), PlayList::Liked);
         assert_eq!(read(r#"{"kind":"recent"}"#), PlayList::Recent);
+        assert_eq!(read(r#"{"kind":"spotify"}"#), PlayList::Spotify);
         assert_eq!(
             read(r#"{"kind":"playlist","id":"p1"}"#),
             PlayList::Playlist {

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::audio::{EngineError, FakeEngine, FakeTracks};
-use crate::catalog::{Catalog, SourceKind, SourceRef};
+use crate::catalog::{Catalog, SourceKind, SourceRef, Track};
 use crate::library::EndReason;
 use crate::sources::youtube::testing::FakeClock;
 
@@ -539,4 +539,48 @@ fn removing_and_clearing_leave_the_playing_song_alone() {
     assert_eq!(cleared.status, PlaybackStatus::Playing);
     assert_eq!(rig.player.clear_queue(), None);
     assert_eq!(rig.engine.fake().loads.len(), loads);
+}
+
+/// The library as the app looks Tracks up in it.
+struct Kept(Arc<crate::library::Library>);
+
+impl TrackLookup for Kept {
+    fn track(&self, id: Uuid) -> Option<Track> {
+        self.0.track(id).unwrap()
+    }
+}
+
+#[test]
+fn a_matched_spotify_song_is_asked_for_as_its_youtube_music_item() {
+    let (library, _) = crate::library::testing::memory();
+    let from = SourceRef {
+        kind: SourceKind::Spotify,
+        id: "4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+    };
+    let song = Track {
+        sources: vec![from.clone()],
+        ..crate::library::testing::song(1)
+    };
+    let id = library.keep(&song).unwrap();
+    library
+        .keep_match(&crate::library::Match {
+            from,
+            to: SourceRef {
+                kind: SourceKind::YouTube,
+                id: "dQw4w9WgXcQ".to_owned(),
+            },
+            scores: crate::library::MatchScores {
+                artist: 100.0,
+                title: 100.0,
+                duration: 100.0,
+                overall: 100.0,
+            },
+        })
+        .unwrap();
+    let mut rig = rig(0);
+    rig.player.set_tracks(Box::new(Kept(Arc::new(library))));
+
+    rig.player.play_list(vec![id], 0).unwrap();
+
+    assert_eq!(rig.due().unwrap().1, "dQw4w9WgXcQ");
 }

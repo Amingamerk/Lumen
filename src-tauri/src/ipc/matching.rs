@@ -1,0 +1,107 @@
+//! Matching imported songs: the commands, the progress event and what starts
+//! the queue again. The rules live in `matching`.
+
+use std::sync::Arc;
+
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+
+use super::account::AccountHandle;
+use super::spotify::SpotifyHandle;
+use super::{IpcError, MAIN_WINDOW, library};
+use crate::matching::{MatchStatus, Matcher};
+use crate::secrets::WindowsStore;
+use crate::sources::youtube::{HttpTransport, SystemClock};
+
+/// Sent on every step of the matching queue. Mirrored in `src/lib/ipc.ts`.
+pub const MATCHING_CHANGED: &str = "matching-changed";
+
+/// The matching queue as the app runs it.
+type Service = Matcher<WindowsStore, HttpTransport, SystemClock>;
+
+/// The matching queue behind the commands: there is none without a library.
+pub struct MatchingHandle(Option<Arc<Service>>);
+
+impl MatchingHandle {
+    fn service(&self) -> Result<&Arc<Service>, IpcError> {
+        let problem = || "there is no library to match songs in".to_owned();
+        let service = self.0.as_ref();
+        service.ok_or_else(|| IpcError::LibraryUnavailable(problem()))
+    }
+}
+
+/// Sets the queue up, once the library, Spotify and YouTube Music are, and goes
+/// on with the songs an earlier run left waiting. It also goes on by itself when
+/// YouTube Music can be asked again, as after a login.
+pub fn start<R: Runtime>(app: &AppHandle<R>) {
+    let youtube = Arc::clone(app.state::<AccountHandle>().youtube());
+    let spotify = app.state::<SpotifyHandle>().shared();
+    let service = library::open_shared(app)
+        .zip(spotify)
+        .map(|(library, spotify)| {
+            let sink = app.clone();
+            Arc::new(Service::new(
+                library,
+                spotify,
+                Arc::clone(&youtube),
+                SystemClock::default(),
+                move |status| {
+                    // A failure means the window is gone: nobody is left to tell.
+                    let _ = sink.emit_to(MAIN_WINDOW, MATCHING_CHANGED, status);
+                },
+            ))
+        });
+    app.manage(MatchingHandle(service.clone()));
+    let Some(service) = service else {
+        return;
+    };
+    run(Arc::clone(&service));
+    let mut statuses = youtube.watch();
+    tauri::async_runtime::spawn(async move {
+        while statuses.changed().await.is_ok() {
+            if service.youtube_changed() {
+                run(Arc::clone(&service));
+            }
+        }
+    });
+}
+
+fn run(service: Arc<Service>) {
+    tauri::async_runtime::spawn(async move { service.run().await });
+}
+
+/// Matches what waits, unless something has stopped the queue. Called when an
+/// import has finished; does nothing before [`start`].
+pub fn songs_arrived<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(service) = app
+        .try_state::<MatchingHandle>()
+        .and_then(|handle| handle.0.clone())
+    {
+        run(service);
+    }
+}
+
+/// Goes on also after a stop, because the user asked or saw to its cause.
+pub fn go_on<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(service) = app
+        .try_state::<MatchingHandle>()
+        .and_then(|handle| handle.0.clone())
+    {
+        service.resume();
+        run(service);
+    }
+}
+
+#[tauri::command]
+pub async fn get_matching(handle: State<'_, MatchingHandle>) -> Result<MatchStatus, IpcError> {
+    Ok(handle.service()?.status())
+}
+
+/// The user asks matching to go on. This also ends a pause of the Spotify gate;
+/// YouTube Music's has a button of its own.
+#[tauri::command]
+pub async fn resume_matching(handle: State<'_, MatchingHandle>) -> Result<(), IpcError> {
+    let service = handle.service()?;
+    service.user_resumes();
+    run(Arc::clone(service));
+    Ok(())
+}

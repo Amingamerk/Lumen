@@ -1,10 +1,14 @@
 import { describeError } from '../errors';
-import type { Bridge, SpotifyImport } from '../ipc';
+import type { Bridge, Matching, SpotifyImport } from '../ipc';
 import { TrackWindow } from './trackWindow.svelte';
 
-/** A mirror of the Spotify import Rust runs. The imported songs stay in Rust. */
+/**
+ * A mirror of the Spotify import Rust runs, and of the matching that makes its
+ * songs playable. The imported songs stay in Rust.
+ */
 export class SpotifyStore {
   status = $state.raw<SpotifyImport | null>(null);
+  matching = $state.raw<Matching | null>(null);
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
 
@@ -21,6 +25,8 @@ export class SpotifyStore {
       // Listen first, so a step made while the answer is in flight still arrives.
       stops.push(await this.#bridge.onSpotifyImportChanged((status) => this.#apply(status)));
       this.#apply(await this.#bridge.getSpotifyImport());
+      stops.push(await this.#bridge.onMatchingChanged((status) => this.#applyMatching(status)));
+      this.#applyMatching(await this.#bridge.getMatching());
     } catch (error) {
       this.error = describeError(error);
     }
@@ -34,6 +40,10 @@ export class SpotifyStore {
 
   cancel(): Promise<void> {
     return this.#send(() => this.#bridge.cancelSpotifyImport());
+  }
+
+  resumeMatching(): Promise<void> {
+    return this.#send(() => this.#bridge.resumeMatching());
   }
 
   /** A new window onto the imported songs, of which there are `total`. */
@@ -50,6 +60,10 @@ export class SpotifyStore {
 
   #apply(status: SpotifyImport) {
     if (!this.status || status.revision > this.status.revision) this.status = status;
+  }
+
+  #applyMatching(status: Matching) {
+    if (!this.matching || status.revision > this.matching.revision) this.matching = status;
   }
 
   async #send(command: () => Promise<void>): Promise<void> {

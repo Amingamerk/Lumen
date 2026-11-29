@@ -1,5 +1,7 @@
 //! The import of the liked songs and the playlists: one paced pass over the
-//! pages through the Spotify gate, stored as it goes, and a session that is forgotten when no work is left.
+//! pages through the Spotify gate, stored as it goes, and a session that is
+//! forgotten when no work is left: neither a page to read nor a song to look up
+//! for matching (`lookup.rs`).
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -8,10 +10,10 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use super::Session;
 use super::page::{self, LikedPage, PageError};
 use super::playlists::{self, Contents, ListPage};
 use super::web::{self, AccessToken, ClientToken, PAGE_SIZE, Signed, TokenError};
+use super::{Session, isrc};
 use crate::library::{Library, LibraryError, QueuedPlaylist, SpotifyImport};
 use crate::secrets::{ChunkedSecret, SecretError, SecretStore};
 use crate::sources::youtube::{
@@ -55,6 +57,7 @@ pub enum ImportState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ImportStatus {
     /// Rises with every change, so an older one can be dropped.
     pub revision: u64,
@@ -68,6 +71,9 @@ pub struct ImportStatus {
     pub total: Option<usize>,
     /// How far the playlists have come, once all of them are known.
     pub playlists: Option<PlaylistProgress>,
+    /// A sign-in is stored with no import left to use it: matching may still
+    /// look songs up with it.
+    pub sign_in_kept: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -115,10 +121,16 @@ enum Failure {
     /// One playlist's own page failed; the requests before it did not.
     #[error("Spotify did not answer as expected")]
     BadPlaylist,
+    /// One song's own lookup failed; the requests before it did not.
+    #[error("Spotify did not answer as expected")]
+    BadSong,
     #[error("Spotify changed how its web player works, so Lumen needs an update")]
     Changed,
     #[error("Spotify asked for a check that Lumen cannot pass")]
     Challenge,
+    /// Spotify has no metadata for the song.
+    #[error("Spotify does not know the song")]
+    Missing,
     #[error("{0}")]
     Gate(GateError),
 }
@@ -164,15 +176,17 @@ enum Step {
     Page,
     /// A page of one playlist's songs, asked for with the access token.
     Playlist,
+    /// One song's metadata, asked for with the access token.
+    Lookup,
 }
 
 impl Step {
-    /// What a request that got its answer counts as. Only a page is progress: if
-    /// the token flow counted, it would wipe the failures and the backoff of the
-    /// pages between two tries.
+    /// What a request that got its answer counts as. Only a page or a looked up
+    /// song is progress: if the token flow counted, it would wipe the failures
+    /// and the backoff of the requests between two tries.
     fn success(self) -> Verdict {
         match self {
-            Self::Page | Self::Playlist => Verdict::Success,
+            Self::Page | Self::Playlist | Self::Lookup => Verdict::Success,
             Self::Open | Self::Token => Verdict::Neutral,
         }
     }
@@ -181,12 +195,33 @@ impl Step {
     fn refusal(self) -> Failure {
         match self {
             Self::Open => Failure::Challenge,
-            Self::Token | Self::Page | Self::Playlist => Failure::Refused,
+            Self::Token | Self::Page | Self::Playlist | Self::Lookup => Failure::Refused,
         }
     }
 }
 
-/// What one run has fetched, so it is not asked for again.
+/// Whose turn it is to use Spotify, with the tokens of the login in use.
+#[derive(Default)]
+struct Turn {
+    /// The generation the tokens belong to.
+    generation: u64,
+    tokens: Tokens,
+}
+
+impl Turn {
+    /// The tokens for `generation`: none are carried over from another login.
+    fn tokens(&mut self, generation: u64) -> &mut Tokens {
+        if self.generation != generation {
+            *self = Self {
+                generation,
+                tokens: Tokens::default(),
+            };
+        }
+        &mut self.tokens
+    }
+}
+
+/// What has been fetched, so it is not asked for again.
 #[derive(Default)]
 struct Tokens {
     version: Option<String>,
@@ -220,8 +255,9 @@ pub struct Spotify<S, T, C> {
     clock: C,
     gate: Gate<C>,
     library: Arc<Library>,
-    /// Held for a whole run, so there is one import and one session in use.
-    turn: tokio::sync::Mutex<()>,
+    /// Held for a whole run, and for each lookup, so there is one request
+    /// sequence and one session in use.
+    turn: tokio::sync::Mutex<Turn>,
     inner: Mutex<Inner>,
     announce: Announce,
     /// Told the local id of each playlist the import has written.
@@ -285,8 +321,9 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         LoginAttempt(inner.attempt)
     }
 
-    /// Stores the captured session and the import it is for. False when the
-    /// attempt is no longer the current one.
+    /// Stores the captured session and the import it is for. A login after one
+    /// expired in a lookup is for the lookups alone: it starts no import. False
+    /// when the attempt is no longer the current one.
     pub fn complete_login(
         &self,
         attempt: LoginAttempt,
@@ -296,16 +333,24 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         if attempt.0 != inner.attempt {
             return Ok(false);
         }
+        let for_lookups = self.stored().is_some_and(|session| session.expired)
+            && matches!(self.pending(), Ok(None))
+            && matches!(self.library.spotify_lookups_pending(), Ok(true));
         self.save(session)?;
-        if let Err(error) = self.library.begin_spotify_import() {
-            // No work is pending, so no session stays.
-            self.forget();
-            return Err(error.into());
-        }
+        let state = if for_lookups {
+            ImportState::Done
+        } else {
+            if let Err(error) = self.library.begin_spotify_import() {
+                // No work is pending, so no session stays.
+                self.forget();
+                return Err(error.into());
+            }
+            ImportState::Importing
+        };
         // Used up only now, so a failure above can still be reported.
         inner.attempt += 1;
         inner.generation += 1;
-        self.change(&mut inner, ImportState::Importing);
+        self.change(&mut inner, state);
         Ok(true)
     }
 
@@ -328,7 +373,16 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         match self.pending() {
             Ok(Some(_)) => {}
             Ok(None) => {
-                self.forget();
+                match self.library.spotify_lookups_pending() {
+                    Ok(false) => self.forget(),
+                    // Matching still needs it, or a new one.
+                    Ok(true) => {
+                        if self.stored().is_some_and(|session| session.expired) {
+                            self.change(&mut inner, ImportState::Expired);
+                        }
+                    }
+                    Err(error) => self.change(&mut inner, unreadable(&error)),
+                }
                 return false;
             }
             // There may be work left, so the session stays.
@@ -352,6 +406,25 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         self.gate.resume();
     }
 
+    /// Whether the gate is paused, so only the user goes on.
+    pub fn paused(&self) -> bool {
+        matches!(self.gate.view(), GateView::Paused { .. })
+    }
+
+    /// Whether a sign-in is stored, expired or not.
+    pub fn signed_in(&self) -> bool {
+        self.stored().is_some()
+    }
+
+    /// Forgets a sign-in that nothing is left to use for, and says so.
+    pub fn release_unused(&self) {
+        let mut inner = self.lock();
+        if self.release() {
+            let state = inner.state.clone();
+            self.change(&mut inner, state);
+        }
+    }
+
     /// Gives up on the import and forgets the session.
     pub fn cancel(&self) -> Result<(), ImportError> {
         let mut inner = self.lock();
@@ -370,7 +443,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     /// was going ends with it: how that run ended is the user's to answer.
     pub async fn run(&self) {
         let ended_before = self.lock().ended;
-        let _turn = self.turn.lock().await;
+        let mut turn = self.turn.lock().await;
         let generation = {
             let inner = self.lock();
             if inner.ended != ended_before && inner.ended_generation == inner.generation {
@@ -378,14 +451,18 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             }
             inner.generation
         };
-        self.import(generation).await;
+        let tokens = turn.tokens(generation);
+        self.import(generation, tokens).await;
         let mut inner = self.lock();
+        // After a run that failed, the next request starts the flow over.
+        if inner.state != ImportState::Done {
+            *tokens = Tokens::default();
+        }
         inner.ended += 1;
         inner.ended_generation = generation;
     }
 
-    async fn import(&self, generation: u64) {
-        let mut tokens = Tokens::default();
+    async fn import(&self, generation: u64, tokens: &mut Tokens) {
         loop {
             let import = match self.pending() {
                 Ok(Some(import)) => import,
@@ -414,7 +491,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                 Want::Entries(queued) => Some(queued.clone()),
                 Want::Liked(_) | Want::List(_) => None,
             };
-            let page = self.next_page(generation, &mut tokens, &session, want);
+            let page = self.next_page(generation, tokens, &session, want);
             match page.await {
                 Ok(page) => {
                     if !self.keep(generation, import, page) {
@@ -503,9 +580,8 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             }
         };
         if finished {
-            // Nothing is pending any more. Later import work, such as the ISRC
-            // lookups of matching, has to keep the session until it is done.
-            self.forget();
+            // Matching may still have songs to look up with this session.
+            self.release();
             self.change(&mut inner, ImportState::Done);
         } else {
             self.change(&mut inner, ImportState::Importing);
@@ -583,7 +659,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             self.change(&mut inner, unreadable(&error));
             return;
         }
-        self.forget();
+        self.release();
         self.change(&mut inner, ImportState::Done);
     }
 
@@ -629,8 +705,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         self.show(generation, state);
     }
 
-    /// The wanted page, after whatever of the token flow is still missing, in
-    /// the order the web player asks.
+    /// The wanted page.
     async fn next_page(
         &self,
         generation: u64,
@@ -638,57 +713,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         session: &Session,
         want: Want,
     ) -> Result<Got, Failure> {
-        let version = match &tokens.version {
-            Some(version) => version.clone(),
-            None => {
-                let request = web::player_page(session);
-                let version = self
-                    .get(generation, Step::Open, request, |body| {
-                        web::client_version(body).ok_or(Failure::Changed)
-                    })
-                    .await?;
-                tokens.version.insert(version).clone()
-            }
-        };
-        let usable_after = self.clock.wall_ms() + EXPIRY_MARGIN_MS;
-        let access = match tokens.access.take() {
-            Some(access) if access.expires_at_ms > usable_after => access,
-            _ => {
-                let server_secs = self
-                    .get(generation, Step::Open, web::server_time(session), |body| {
-                        web::parse_server_time(body).ok_or(Failure::Unexpected)
-                    })
-                    .await?;
-                let local_secs = self.clock.wall_ms() / 1_000;
-                let request = web::token(session, &version, local_secs, server_secs);
-                self.get(generation, Step::Token, request, |body| {
-                    Ok(web::parse_token(body)?)
-                })
-                .await?
-            }
-        };
-        let access = tokens.access.insert(access);
-        let now = self.clock.monotonic();
-        let client = match tokens.client.take() {
-            Some(client) if client.1 > now => client,
-            _ => {
-                let request = web::client_token(session, &version);
-                let token = self
-                    .post(generation, Step::Open, request, |body| {
-                        Ok(web::parse_client_token(body)?)
-                    })
-                    .await?;
-                let life = token.refresh_after_secs.min(MAX_CLIENT_TOKEN_SECS);
-                (token, now + Duration::from_secs(life))
-            }
-        };
-        let client = &tokens.client.insert(client).0;
-        let signed = Signed {
-            session,
-            version: &version,
-            access,
-            client,
-        };
+        let signed = self.authorize(generation, tokens, session).await?;
         match want {
             Want::Liked(offset) => {
                 let request = web::liked_songs(&signed, offset);
@@ -726,6 +751,66 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                 Ok(Got::Entries(queued, contents))
             }
         }
+    }
+
+    /// What a signed-in query carries, after whatever of the token flow is
+    /// still missing, in the order the web player asks.
+    async fn authorize<'a>(
+        &self,
+        generation: u64,
+        tokens: &'a mut Tokens,
+        session: &'a Session,
+    ) -> Result<Signed<'a>, Failure> {
+        let version = match tokens.version.take() {
+            Some(version) => version,
+            None => {
+                let request = web::player_page(session);
+                self.get(generation, Step::Open, request, |body| {
+                    web::client_version(body).ok_or(Failure::Changed)
+                })
+                .await?
+            }
+        };
+        let version = tokens.version.insert(version);
+        let usable_after = self.clock.wall_ms() + EXPIRY_MARGIN_MS;
+        let access = match tokens.access.take() {
+            Some(access) if access.expires_at_ms > usable_after => access,
+            _ => {
+                let server_secs = self
+                    .get(generation, Step::Open, web::server_time(session), |body| {
+                        web::parse_server_time(body).ok_or(Failure::Unexpected)
+                    })
+                    .await?;
+                let local_secs = self.clock.wall_ms() / 1_000;
+                let request = web::token(session, version, local_secs, server_secs);
+                self.get(generation, Step::Token, request, |body| {
+                    Ok(web::parse_token(body)?)
+                })
+                .await?
+            }
+        };
+        let access = tokens.access.insert(access);
+        let now = self.clock.monotonic();
+        let client = match tokens.client.take() {
+            Some(client) if client.1 > now => client,
+            _ => {
+                let request = web::client_token(session, version);
+                let token = self
+                    .post(generation, Step::Open, request, |body| {
+                        Ok(web::parse_client_token(body)?)
+                    })
+                    .await?;
+                let life = token.refresh_after_secs.min(MAX_CLIENT_TOKEN_SECS);
+                (token, now + Duration::from_secs(life))
+            }
+        };
+        let client = &tokens.client.insert(client).0;
+        Ok(Signed {
+            session,
+            version,
+            access,
+            client,
+        })
     }
 
     async fn get<R>(
@@ -787,6 +872,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                         let failure = step.refusal();
                         (failure.verdict(), Err(failure))
                     }
+                    404 if step == Step::Lookup => (Verdict::Neutral, Err(Failure::Missing)),
                     429 => {
                         let retry_after = reply.retry_after;
                         let verdict = Verdict::RateLimited { retry_after };
@@ -807,10 +893,29 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
 
     /// The stored session, if it can still be sent.
     fn session(&self) -> Option<Session> {
+        self.stored().filter(|session| !session.expired)
+    }
+
+    /// The stored session, expired or not.
+    fn stored(&self) -> Option<Session> {
         let secret = self.secrets.load().ok().flatten()?;
         // The serde error is dropped on purpose: it can quote the cookie.
-        let session: Session = serde_json::from_slice(&secret).ok()?;
-        (!session.expired).then_some(session)
+        serde_json::from_slice(&secret).ok()
+    }
+
+    /// Forgets the session if nothing is left to use it for: no page to read and
+    /// no song to look up. While the library cannot say, it stays. True when
+    /// there was one to forget.
+    fn release(&self) -> bool {
+        let unused = matches!(self.pending(), Ok(None))
+            && matches!(self.library.spotify_lookups_pending(), Ok(false));
+        if !unused {
+            return false;
+        }
+        let stored = self.stored().is_some();
+        // Also what cannot be read as a session any more.
+        self.forget();
+        stored
     }
 
     fn save(&self, session: &Session) -> Result<(), SecretError> {
@@ -846,6 +951,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     fn snapshot(&self, inner: &Inner) -> ImportStatus {
         let import = self.library.spotify_import().ok().flatten();
         ImportStatus {
+            sign_in_kept: matches!(self.pending(), Ok(None)) && self.signed_in(),
             revision: inner.revision,
             state: inner.state.clone(),
             imported: self.library.spotify_count().unwrap_or(0),
@@ -885,6 +991,10 @@ fn unreadable(error: &LibraryError) -> ImportState {
     let message = "Lumen could not read its library".to_owned();
     ImportState::Stopped { message }
 }
+
+mod lookup;
+
+pub use lookup::LookupError;
 
 #[cfg(test)]
 mod tests;

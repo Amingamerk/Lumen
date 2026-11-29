@@ -10,12 +10,12 @@ use tauri::{
 use tokio::sync::oneshot;
 
 use super::library::{self, LibraryHandle};
-use super::{IpcError, MAIN_WINDOW, lock, playlists};
+use super::{IpcError, MAIN_WINDOW, lock, matching, playlists};
 use crate::catalog::TrackSlice;
 use crate::secrets::WindowsStore;
 use crate::sources::spotify::{
-    CREDENTIAL_SERVICE, ImportStatus, LIST_CREDENTIAL_SERVICE, LoginAttempt, PageIdentity, Session,
-    Spotify, session_cookie,
+    CREDENTIAL_SERVICE, ImportState, ImportStatus, LIST_CREDENTIAL_SERVICE, LoginAttempt,
+    PageIdentity, Session, Spotify, session_cookie,
 };
 use crate::sources::youtube::{Cookie, HttpTransport, SystemClock};
 
@@ -66,6 +66,11 @@ pub struct SpotifyHandle {
 }
 
 impl SpotifyHandle {
+    /// The import service, if there is a library for it.
+    pub(super) fn shared(&self) -> Option<Arc<Service>> {
+        self.service.clone()
+    }
+
     fn service(&self) -> Result<&Arc<Service>, IpcError> {
         let problem = || "there is no library to import into".to_owned();
         self.service
@@ -89,6 +94,9 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
             library,
             gate_file,
             move |status| {
+                if status.state == ImportState::Done {
+                    matching::songs_arrived(&sink);
+                }
                 // A failure means the window is gone: nobody is left to tell.
                 let _ = sink.emit_to(MAIN_WINDOW, SPOTIFY_IMPORT_CHANGED, status);
             },
@@ -136,6 +144,7 @@ pub async fn import_from_spotify<R: Runtime>(
         // The user asking is what ends a pause.
         service.resume();
         tauri::async_runtime::spawn(async move { service.run().await });
+        matching::go_on(&app);
         return Ok(());
     }
     let _opening = lock(&handle.opening);
@@ -159,6 +168,8 @@ pub async fn cancel_spotify_import<R: Runtime>(
     let cancelled = handle.service()?.cancel();
     // The window goes even if cancelling failed: it can no longer sign in.
     close_login(&app)?;
+    // What waited for the sign-in goes on without it.
+    matching::go_on(&app);
     Ok(cancelled?)
 }
 
@@ -230,6 +241,8 @@ async fn watch_login<R: Runtime>(app: AppHandle<R>, service: Arc<Service>, attem
         let _ = close_login(&app);
     }
     if stored {
+        // A new sign-in is what an expired one waited for.
+        matching::go_on(&app);
         service.run().await;
     }
 }

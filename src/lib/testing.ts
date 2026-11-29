@@ -7,6 +7,7 @@ import type {
   HistoryChanged,
   LibrarySummary,
   LikesChanged,
+  Matching,
   NavigationState,
   PlayerPosition,
   PlayerState,
@@ -58,8 +59,15 @@ export function spotifyImport(
     read: 0,
     total: null,
     playlists: null,
+    signInKept: false,
     ...change,
   } as SpotifyImport;
+}
+
+export function matching(
+  change: Partial<Matching> & Pick<Matching, 'state'> = { state: 'idle' },
+): Matching {
+  return { revision: 0, matched: 0, total: 0, ...change } as Matching;
 }
 
 export function serviceStatus(overrides: Partial<ServiceStatus> = {}): ServiceStatus {
@@ -278,6 +286,7 @@ export function fakeBridge({ announce = true } = {}) {
   const playlistHandlers = new Set<(change: PlaylistsChanged) => void>();
   let libraryRevision = 0;
   const spotifyHandlers = new Set<(status: SpotifyImport) => void>();
+  const matchingHandlers = new Set<(status: Matching) => void>();
 
   function summaryOf(list: List): PlaylistSummary {
     const durationMs = list.entries.reduce((sum, row) => sum + row.durationMs, 0);
@@ -640,6 +649,23 @@ export function fakeBridge({ announce = true } = {}) {
       playlistHandlers.add(handler);
       return () => {
         playlistHandlers.delete(handler);
+      };
+    },
+    /** What `getMatching` answers. */
+    matching: matching(),
+    emitMatching(status: Matching) {
+      for (const handler of matchingHandlers) handler(status);
+    },
+    async getMatching(): Promise<Matching> {
+      bridge.calls.push('getMatching');
+      return bridge.matching;
+    },
+    resumeMatching: () => command('resumeMatching'),
+    async onMatchingChanged(handler: (status: Matching) => void) {
+      bridge.calls.push('onMatchingChanged');
+      matchingHandlers.add(handler);
+      return () => {
+        matchingHandlers.delete(handler);
       };
     },
     /** What `getSpotifyImport` answers. */
