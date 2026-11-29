@@ -5,6 +5,8 @@ use std::future::Future;
 
 use crate::catalog::{Results, SearchKind, SourceRef, Track};
 
+mod headers;
+pub mod soundcloud;
 pub mod spotify;
 pub mod youtube;
 
