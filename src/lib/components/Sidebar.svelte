@@ -14,6 +14,7 @@
   import AccountControl from './AccountControl.svelte';
   import BrandMark from './BrandMark.svelte';
   import SoundcloudControl from './SoundcloudControl.svelte';
+  import { SOURCE_BADGES, SOURCE_NAMES } from '../sources';
   import SourceBadge from './SourceBadge.svelte';
 
   interface Props {
@@ -150,13 +151,15 @@
           href="#playlist/{playlist.id}"
           draggable="false"
           title={playlist.name}
-          aria-label="{playlist.name}, playlist{playlist.fromSpotify ? ' from Spotify' : ''}"
+          aria-label="{playlist.name}, playlist{playlist.importedFrom
+            ? ` from ${SOURCE_NAMES[playlist.importedFrom]}`
+            : ''}"
           aria-current={route?.view === 'playlist' && route.id === playlist.id ? 'page' : undefined}
           onclick={(event) => open(event, { view: 'playlist', id: playlist.id })}
         >
           <span class="min-w-0 truncate">{playlist.name}</span>
-          {#if playlist.fromSpotify}
-            <SourceBadge source="spotify" badge="SP" />
+          {#if playlist.importedFrom}
+            <SourceBadge source={playlist.importedFrom} badge={SOURCE_BADGES[playlist.importedFrom]} />
           {/if}
         </a>
       </li>

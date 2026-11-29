@@ -428,7 +428,12 @@ progress event.
 (`web.rs`), the service that owns the session, the transport and a gate with a state of its own
 (`service.rs`), the only way a request goes out, with the search cache, reading a search reply (`search.rs`) and
 a song's stream replies (`stream.rs`), and
-the `Source` implementation (`source.rs`). `ipc/soundcloud.rs` owns the login window, the commands and the
+the `Source` implementation (`source.rs`). The import of the likes and the account's own playlists is
+`import.rs`, with its replies in `pages.rs` and its requests in `service/library.rs`; `library/soundcloud.rs`
+keeps the songs and the progress. It starts only when asked, reads one page at a time through the gate, stops on
+a 429, an expired session or an unknown reply, and goes on from there when asked again. A next page is followed
+only on the web API, for the same list. A playlist that is gone, or whose reply stays unreadable for three tries,
+is left out and its local copy stays. `ipc/soundcloud.rs` owns the login window, the commands and the
 status event; `ipc/login_window.rs` holds what reading any login window takes.
 
 `matching/` makes the imported songs playable: `score.rs` holds the weights and judges the candidates that

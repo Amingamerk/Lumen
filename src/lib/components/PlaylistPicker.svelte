@@ -21,7 +21,7 @@
   let { title, playlists, onchoose, oncreate, onclose }: Props = $props();
 
   /** An imported playlist is Spotify's: no song can be added to it here. */
-  const mine = $derived(playlists?.filter((playlist) => !playlist.fromSpotify));
+  const mine = $derived(playlists?.filter((playlist) => !playlist.importedFrom));
 
   let name = $state('');
   let dialog = $state<HTMLElement>();

@@ -16,6 +16,9 @@ const SEARCH_URL: &str = "https://api-v2.soundcloud.com/search/tracks";
 const TRACKS_URL: &str = "https://api-v2.soundcloud.com/tracks";
 /// How many songs one search asks for, which is also the most that are shown.
 pub const SEARCH_PAGE: usize = 50;
+const API_URL: &str = "https://api-v2.soundcloud.com";
+/// How many likes or playlists one page of an import asks for.
+const IMPORT_PAGE: usize = 50;
 /// Found in the challenges of DataDome, SoundCloud's bot protection.
 const BOT_CHECK_MARKERS: [&str; 2] = ["captcha", "datadome"];
 /// Longer than any real display name.
@@ -68,6 +71,45 @@ pub fn media(session: &Session, client_id: &str, address: &str) -> Request {
     // The address was built from a parsed one, with or without a query.
     let joint = if address.contains('?') { '&' } else { '?' };
     api(session, &format!("{address}{joint}client_id={client_id}"))
+}
+
+pub fn likes_path(user: u64) -> String {
+    format!("/users/{user}/track_likes")
+}
+
+pub fn playlists_path(user: u64) -> String {
+    format!("/users/{user}/playlists_without_albums")
+}
+
+/// A page of a list: the first one, or the one at `next`, an address already
+/// judged to be the web API's for that list.
+pub fn list_page(session: &Session, client_id: &str, path: &str, next: Option<&str>) -> Request {
+    match next {
+        Some(address) => media(session, client_id, address),
+        None => api(
+            session,
+            &format!(
+                "{API_URL}{path}?client_id={client_id}&limit={IMPORT_PAGE}&linked_partitioning=1"
+            ),
+        ),
+    }
+}
+
+/// One playlist, with the ids of its songs.
+pub fn playlist(session: &Session, client_id: &str, id: u64) -> Request {
+    api(
+        session,
+        &format!("{API_URL}/playlists/{id}?client_id={client_id}"),
+    )
+}
+
+/// Several songs at once. The ids are digits only.
+pub fn tracks(session: &Session, client_id: &str, ids: &[String]) -> Request {
+    let ids = ids.join("%2C");
+    api(
+        session,
+        &format!("{TRACKS_URL}?ids={ids}&client_id={client_id}"),
+    )
 }
 
 /// A call to the web API, as the web player makes it: the only requests that

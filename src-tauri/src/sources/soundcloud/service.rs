@@ -19,6 +19,10 @@ use crate::sources::youtube::{
     Response, SearchCache, ServiceError, Transport, TransportError, Verdict,
 };
 
+mod library;
+
+pub use library::{Got, Want};
+
 /// Waited before each request, on top of the gate's spacing: up to this much, at
 /// random.
 const JITTER_MS: u64 = 500;

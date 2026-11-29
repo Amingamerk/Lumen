@@ -18,6 +18,7 @@ mod playlists;
 mod review;
 mod schema;
 mod settings;
+mod soundcloud;
 mod spotify;
 mod streams;
 mod tracks;
@@ -29,6 +30,7 @@ pub use likes::LikeChange;
 pub use matches::{Match, MatchScores, SpotifyMeta, Waiting};
 pub use playlists::PlaylistSummary;
 pub use review::ReviewLimits;
+pub use soundcloud::{QueuedSoundcloudPlaylist, SoundcloudImport, SoundcloudPlaylist};
 pub use spotify::{QueuedPlaylist, SpotifyImport, SpotifyPlaylist};
 pub use streams::StoredStream;
 pub use writer::HistoryWriter;
@@ -49,7 +51,7 @@ pub enum LibraryError {
     Folder(#[from] std::io::Error),
     #[error("a playlist needs a name")]
     BlankName,
-    #[error("a playlist imported from Spotify cannot be changed here")]
+    #[error("an imported playlist cannot be changed here")]
     ReadOnly,
     #[error("that song is not one imported from Spotify with a match to change")]
     NotImported,

@@ -6,29 +6,33 @@
   import ReviewMatches from '../lib/components/ReviewMatches.svelte';
   import PlaylistCard from '../lib/components/PlaylistCard.svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';
+  import SoundcloudImport from '../lib/components/SoundcloudImport.svelte';
   import SpotifyImport from '../lib/components/SpotifyImport.svelte';
   import TrackTable from '../lib/components/TrackTable.svelte';
   import { countLabel } from '../lib/format';
   import type { LibraryPart, LibraryStore } from '../lib/stores/library.svelte';
   import type { QueuePlacement } from '../lib/ipc';
   import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
+  import type { SoundcloudImportStore } from '../lib/stores/soundcloudImport.svelte';
   import type { SpotifyStore } from '../lib/stores/spotify.svelte';
 
   interface Props {
     playlists: PlaylistsStore;
     library: LibraryStore;
     spotify: SpotifyStore;
+    soundcloudImport: SoundcloudImportStore;
     onopen: (id: string) => void;
     onqueue: (trackId: string, placement: QueuePlacement) => void;
   }
 
-  let { playlists, library, spotify, onopen, onqueue }: Props = $props();
+  let { playlists, library, spotify, soundcloudImport, onopen, onqueue }: Props = $props();
 
   const parts: { value: LibraryPart; label: string }[] = [
     { value: 'collections', label: 'Playlists' },
     { value: 'liked', label: 'Liked songs' },
     { value: 'recent', label: 'Recently played' },
     { value: 'spotify', label: 'Imported from Spotify' },
+    { value: 'soundcloud', label: 'Imported from SoundCloud' },
     { value: 'review', label: 'Review matches' },
   ];
 
@@ -80,6 +84,8 @@
       {spotify}
       onplay={(position, id) => void library.play({ kind: 'spotify' }, position, id)}
     />
+  {:else if library.part === 'soundcloud'}
+    <SoundcloudImport imports={soundcloudImport} {library} {playlists} {onqueue} />
   {:else if library.part === 'review'}
     <ReviewMatches {spotify} />
   {:else if library.part === 'liked'}

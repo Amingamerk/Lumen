@@ -127,9 +127,15 @@ fn said(text: Option<String>) -> Option<String> {
 }
 
 /// The larger form of a picture's address, if artwork may be fetched from it.
-fn picture(address: &str) -> Option<String> {
+pub(super) fn picture(address: &str) -> Option<String> {
     let larger = address.replace(SMALL_ART, LARGE_ART);
     allowed_address(&larger).map(|_| larger)
+}
+
+/// One song as the web API describes it in full. `None` for anything else.
+pub(super) fn song(item: Value) -> Option<Track> {
+    let item: Item = serde_json::from_value(item).ok()?;
+    (item.kind == "track").then(|| item.track()).flatten()
 }
 
 /// The songs of a reply, at most `limit`. `None` when it is not a search reply.

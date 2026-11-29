@@ -24,6 +24,7 @@ import type {
   SoundcloudStatus,
   HomeView,
   SourceFilter,
+  SoundcloudImport,
   SpotifyImport,
   TrackRow,
   TrackSlice,
@@ -36,6 +37,7 @@ import { PlayerStore } from './stores/player.svelte';
 import { PlaylistsStore } from './stores/playlists.svelte';
 import { QueueStore } from './stores/queue.svelte';
 import { SoundcloudStore } from './stores/soundcloud.svelte';
+import { SoundcloudImportStore } from './stores/soundcloudImport.svelte';
 import { SpotifyStore } from './stores/spotify.svelte';
 import { YoutubeStore } from './stores/youtube.svelte';
 
@@ -52,7 +54,14 @@ export function appStores(bridge: Bridge) {
     youtube: new YoutubeStore(bridge),
     soundcloud: new SoundcloudStore(bridge),
     spotify: new SpotifyStore(bridge),
+    soundcloudImport: new SoundcloudImportStore(bridge),
   };
+}
+
+export function soundcloudImport(
+  change: Partial<SoundcloudImport> & Pick<SoundcloudImport, 'state'> = { state: 'idle' },
+): SoundcloudImport {
+  return { revision: 0, imported: 0, read: 0, playlists: null, ...change } as SoundcloudImport;
 }
 
 export function spotifyImport(
@@ -233,7 +242,7 @@ interface List {
   id: string;
   name: string;
   entries: TrackRow[];
-  fromSpotify?: boolean;
+  importedFrom?: PlaylistSummary['importedFrom'];
 }
 
 /** Records what the UI asks for and, unless told not to, answers like Rust does. */
@@ -254,6 +263,7 @@ export function fakeBridge({ announce = true } = {}) {
   const playlistHandlers = new Set<(change: PlaylistsChanged) => void>();
   let libraryRevision = 0;
   const spotifyHandlers = new Set<(status: SpotifyImport) => void>();
+  const soundcloudImportHandlers = new Set<(status: SoundcloudImport) => void>();
   const matchingHandlers = new Set<(status: Matching) => void>();
 
   function summaryOf(list: List): PlaylistSummary {
@@ -265,7 +275,7 @@ export function fakeBridge({ announce = true } = {}) {
       trackCount: list.entries.length,
       durationMs,
       coverTrack,
-      fromSpotify: list.fromSpotify ?? false,
+      importedFrom: list.importedFrom ?? null,
     };
   }
 
@@ -675,6 +685,33 @@ export function fakeBridge({ announce = true } = {}) {
       return bridge.replacements;
     },
     replaceMatch: (trackId: string, video: string) => command('replaceMatch', trackId, video),
+    /** What `getSoundcloudImport` answers. */
+    soundcloudImported: soundcloudImport(),
+    /** The rows `getSoundcloudSlice` answers from. */
+    soundcloudSongs: [] as TrackRow[],
+    failSoundcloudImport: null as string | null,
+    emitSoundcloudImport(status: SoundcloudImport) {
+      for (const handler of soundcloudImportHandlers) handler(status);
+    },
+    async getSoundcloudImport(): Promise<SoundcloudImport> {
+      bridge.calls.push('getSoundcloudImport');
+      if (bridge.failSoundcloudImport) throw bridge.failSoundcloudImport;
+      return bridge.soundcloudImported;
+    },
+    async getSoundcloudSlice(offset: number, limit: number): Promise<TrackSlice> {
+      bridge.calls.push('getSoundcloudSlice');
+      const rows = bridge.soundcloudSongs;
+      return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
+    },
+    importFromSoundcloud: () => command('importFromSoundcloud'),
+    cancelSoundcloudImport: () => command('cancelSoundcloudImport'),
+    async onSoundcloudImportChanged(handler: (status: SoundcloudImport) => void) {
+      bridge.calls.push('onSoundcloudImportChanged');
+      soundcloudImportHandlers.add(handler);
+      return () => {
+        soundcloudImportHandlers.delete(handler);
+      };
+    },
     /** What `getSpotifyImport` answers. */
     spotify: spotifyImport(),
     /** The rows `getSpotifySlice` answers from. */

@@ -2,6 +2,7 @@
   import { countLabel } from '../format';
   import type { PlaylistSummary } from '../ipc';
   import CoverArt from './CoverArt.svelte';
+  import { SOURCE_BADGES, SOURCE_NAMES } from '../sources';
   import SourceBadge from './SourceBadge.svelte';
 
   interface Props {
@@ -23,8 +24,8 @@
   href="#playlist/{playlist.id}"
   draggable="false"
   title={playlist.name}
-  aria-label="{playlist.name}, playlist{playlist.fromSpotify
-    ? ' from Spotify'
+  aria-label="{playlist.name}, playlist{playlist.importedFrom
+    ? ` from ${SOURCE_NAMES[playlist.importedFrom]}`
     : ''}, {countLabel(playlist.trackCount, 'track', 'tracks')}"
   onclick={open}
 >
@@ -32,8 +33,8 @@
   <span class="card-title">{playlist.name}</span>
   <span class="card-meta">
     <span class="min-w-0 truncate">{countLabel(playlist.trackCount, 'track', 'tracks')}</span>
-    {#if playlist.fromSpotify}
-      <SourceBadge source="spotify" badge="SP" />
+    {#if playlist.importedFrom}
+      <SourceBadge source={playlist.importedFrom} badge={SOURCE_BADGES[playlist.importedFrom]} />
     {/if}
   </span>
 </a>

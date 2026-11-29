@@ -133,7 +133,7 @@ async fn a_playlist_keeps_its_own_cover() {
         .await;
 
     let playlist = &f.playlists()[0];
-    assert!(playlist.from_spotify);
+    assert!(playlist.imported_from.is_some());
     let cover = playlist.cover_track.expect("a cover");
     assert_eq!(
         f.library.artwork_url(cover).unwrap().as_deref(),
