@@ -35,7 +35,8 @@
   const AD_WORDS = /advertisement|reklame|annonce/i;
 
   const nowPlaying = () => {
-    const widget = find('now-playing-widget') || bar();
+    // The logged-in page has the v2 widget, with other names inside it.
+    const widget = find('now-playing-widget-v2') || find('now-playing-widget') || bar();
     const links = widget ? [...widget.querySelectorAll('a[href]')] : [];
     let trackId = null;
     let musicLink = false;
@@ -48,8 +49,14 @@
     return {
       track_id: trackId,
       music_link: musicLink,
-      title: text(widget && find('context-item-info-title', widget)),
-      artist: text(widget && find('context-item-info-subtitles', widget)),
+      title: text(
+        widget && (find('context-item-info-title', widget) || find('context-item-link', widget)),
+      ),
+      artist: text(
+        widget &&
+          (find('context-item-info-subtitles', widget) ||
+            find('now-playing-widget-v2-byline', widget)),
+      ),
     };
   };
 
@@ -138,6 +145,30 @@
       return [...new Set([...document.querySelectorAll('[data-testid]')].map((e) => e.dataset.testid))]
         .sort()
         .slice(0, 150);
+    },
+    // For a failed run: element names in the now-playing area and the counters of
+    // every media element. No addresses, text or audio data.
+    diagnostics() {
+      const widget = find('now-playing-widget-v2') || find('now-playing-widget');
+      return {
+        widget: widget
+          ? [...widget.querySelectorAll('[data-testid]')].map((e) => e.dataset.testid)
+          : null,
+        play_label_pressed: bar()
+          ? (find('control-button-playpause', bar())?.getAttribute('aria-label') ?? null)
+          : null,
+        media: [...new Set([...seen, ...document.querySelectorAll('audio, video')])].map((e) => ({
+          tag: e.tagName,
+          in_page: e.isConnected,
+          muted: e.muted,
+          paused: e.paused,
+          ended: e.ended,
+          current_time: e.currentTime,
+          ready_state: e.readyState,
+          decoded_bytes: e.webkitAudioDecodedByteCount || 0,
+          error_code: e.error?.code ?? null,
+        })),
+      };
     },
     // Asks the browser whether Widevine exists. No licence is requested.
     environment() {

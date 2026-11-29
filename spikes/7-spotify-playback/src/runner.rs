@@ -726,6 +726,11 @@ impl Run {
                 {
                     self.note(format!("elements on the page: {}", ids.join(" ")));
                 }
+                if let Ok(Some(found)) =
+                    webview::call::<serde_json::Value>(&self.window, "diagnostics()").await
+                {
+                    self.note(format!("player diagnostics: {found}"));
+                }
             }
         }
         // Closing the window ends all of its requests.
