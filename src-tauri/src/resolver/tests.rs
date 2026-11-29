@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -44,6 +45,18 @@ struct Fake {
     runs: Mutex<Vec<(Vec<OsString>, String)>>,
     /// Taken by the next run, which then waits for it.
     hold: Mutex<Option<oneshot::Receiver<()>>>,
+    /// Runs in progress now, and the most there were at once.
+    alive: AtomicUsize,
+    most_alive: AtomicUsize,
+}
+
+/// Counts one run for as long as its future lives.
+struct Alive<'a>(&'a AtomicUsize);
+
+impl Drop for Alive<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl YtDlp for Arc<Fake> {
@@ -55,6 +68,9 @@ impl YtDlp for Arc<Fake> {
         let flag = args.iter().position(|a| a == "--cookies").unwrap();
         let jar = std::fs::read_to_string(&args[flag + 1]).unwrap();
         self.runs.lock().unwrap().push((args, jar));
+        let alive = self.alive.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most_alive.fetch_max(alive, Ordering::SeqCst);
+        let _alive = Alive(&self.alive);
         let hold = self.hold.lock().unwrap().take();
         if let Some(hold) = hold {
             hold.await.unwrap();
@@ -360,6 +376,32 @@ async fn three_quick_choices_run_twice_at_most_and_only_the_last_is_wanted() {
     assert_eq!(runs.len(), 2);
     let last = runs[1].0.last().unwrap().to_str().unwrap();
     assert!(last.ends_with("ccccccccccc"));
+}
+
+/// A run is a yt-dlp and Deno process tree, which ends when its future does.
+/// A pre-resolve that is given up must be gone before the next run starts.
+#[tokio::test]
+async fn never_more_than_one_run_is_alive() {
+    let f = fixture(printing(answer(STREAM, None)));
+    let (_never_released, hold) = oneshot::channel();
+    *f.ytdlp.hold.lock().unwrap() = Some(hold);
+    let ask = |video: &'static str| {
+        let resolver = f.resolver.clone();
+        tokio::spawn(async move { resolver.resolve(&song(video), || true).await })
+    };
+    let given_up = ask("aaaaaaaaaaa");
+    settle().await;
+    let waiting = [ask("bbbbbbbbbbb"), ask("ccccccccccc")];
+    settle().await;
+    assert_eq!(f.runs(), 1);
+
+    given_up.abort();
+
+    for run in waiting {
+        assert!(run.await.unwrap().is_ok());
+    }
+    assert_eq!(f.runs(), 3);
+    assert_eq!(f.ytdlp.most_alive.load(Ordering::SeqCst), 1);
 }
 
 /// Printed by yt-dlp on successful runs too. It must not count as a 403.
