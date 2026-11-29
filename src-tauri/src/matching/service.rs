@@ -37,6 +37,8 @@ const SPOTIFY_EXPIRED: &str = "your Spotify sign-in expired";
 const LIBRARY_FAILED: &str = "Lumen could not use its library";
 const SOUNDCLOUD_OFFLINE: &str = "could not reach SoundCloud";
 const SOUNDCLOUD_UNEXPECTED: &str = "SoundCloud gave an unexpected answer";
+const SOUNDCLOUD_NO_CLIENT_ID: &str = "Lumen could not read SoundCloud's web player";
+const SOUNDCLOUD_UNSAVED: &str = "Lumen could not save the SoundCloud sign-in";
 
 /// Where matching stands. The wire shape is mirrored in `src/lib/ipc.ts`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -372,7 +374,14 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
             }
             // Cooling down, paused or signed out: the song keeps its search.
             Err(_) if self.soundcloud.ready_login().is_err() => return Ok(()),
-            Err(_) => return Err(Halt::SoundCloud(SOUNDCLOUD_OFFLINE)),
+            // Nothing here is about the song, so no try is counted.
+            Err(error) => {
+                return Err(Halt::SoundCloud(match error {
+                    ServiceError::NoClientId => SOUNDCLOUD_NO_CLIENT_ID,
+                    ServiceError::Unsaved => SOUNDCLOUD_UNSAVED,
+                    _ => SOUNDCLOUD_OFFLINE,
+                }));
+            }
         };
         let hits = playable_hits(found);
         // SoundCloud does not say whether a song is explicit.

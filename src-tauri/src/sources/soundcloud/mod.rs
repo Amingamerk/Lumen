@@ -52,22 +52,51 @@ pub(crate) mod testing {
         clock: &FakeClock,
         transport: T,
     ) -> Arc<SoundCloud<MemoryStore, T, FakeClock>> {
+        signed_in(dir, clock, transport, Some(CLIENT_ID)).0
+    }
+
+    /// Signed in, with the web player's id still to be looked up. The store is
+    /// the one the session is kept in.
+    pub fn without_client_id<T: Transport>(
+        dir: &TempDir,
+        clock: &FakeClock,
+        transport: T,
+    ) -> (Arc<SoundCloud<MemoryStore, T, FakeClock>>, MemoryStore) {
+        signed_in(dir, clock, transport, None)
+    }
+
+    fn signed_in<T: Transport>(
+        dir: &TempDir,
+        clock: &FakeClock,
+        transport: T,
+        client_id: Option<&str>,
+    ) -> (Arc<SoundCloud<MemoryStore, T, FakeClock>>, MemoryStore) {
         let store = MemoryStore::default();
         let stored = Session {
-            client_id: Some(CLIENT_ID.to_owned()),
+            client_id: client_id.map(str::to_owned),
             ..session(TOKEN)
         };
         let bytes = serde_json::to_vec(&stored).expect("a session");
         ChunkedSecret::new(store.clone())
             .save(&bytes)
             .expect("a memory store");
-        Arc::new(SoundCloud::new(
-            store,
+        let service = SoundCloud::new(
+            store.clone(),
             transport,
             clock.clone(),
             dir.path().join("soundcloud-gate.json"),
             |_| {},
-        ))
+        );
+        (Arc::new(service), store)
+    }
+
+    /// The two replies a look-up of the web player's id takes.
+    pub fn web_player() -> [Response; 2] {
+        let bundle = "https://a-v2.sndcdn.com/assets/0-fake.js";
+        [
+            ok(format!(r#"<script crossorigin src="{bundle}"></script>"#)),
+            ok(format!(r#"e={{client_id:"{CLIENT_ID}"}}"#)),
+        ]
     }
 
     pub fn ok(body: String) -> Response {
