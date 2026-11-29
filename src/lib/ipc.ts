@@ -296,6 +296,8 @@ export type SpotifyImport = {
   total: number | null;
   /** How far the playlists have come, once all of them are known. */
   playlists: { done: number; total: number } | null;
+  /** A sign-in is stored with no import left to use it: matching may still need it. */
+  signInKept: boolean;
 } & (
   | { state: 'idle' | 'importing' | 'paused' | 'expired' | 'done' }
   | { state: 'coolingDown'; untilMs: number }

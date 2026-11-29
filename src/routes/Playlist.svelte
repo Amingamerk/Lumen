@@ -3,7 +3,7 @@
   import MusicNotesIcon from 'phosphor-svelte/lib/MusicNotesIcon';
   import PencilSimpleIcon from 'phosphor-svelte/lib/PencilSimpleIcon';
   import TrashIcon from 'phosphor-svelte/lib/TrashIcon';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { placeholderArt } from '../lib/art';
   import CoverArt from '../lib/components/CoverArt.svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';
@@ -17,16 +17,29 @@
     playlists: PlaylistsStore;
     library: LibraryStore;
     id: string;
+    /** How many imported songs have a match. */
+    matched: number;
     onqueue: (trackId: string, placement: QueuePlacement) => void;
   }
 
-  let { playlists, library, id, onqueue }: Props = $props();
+  let { playlists, library, id, matched, onqueue }: Props = $props();
 
   const playlist = $derived(playlists.find(id));
   /** A new window whenever the playlist's name or entries change. */
   const tracks = $derived.by(() => {
     void playlists.version(id);
     return playlists.windowOf(id);
+  });
+
+  // A song that has been matched can be played, so the rows in view are asked
+  // for again. They stay until the answers come.
+  let shown: number | null = null;
+  $effect(() => {
+    const now = matched;
+    untrack(() => {
+      if (shown !== null && now !== shown) tracks.refresh();
+      shown = now;
+    });
   });
 
   let renaming = $state(false);

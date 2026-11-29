@@ -1,7 +1,8 @@
-//! The matching queue: one imported song at a time, in the list's order. Its
+//! The matching queue: one imported song at a time, the liked songs first. Its
 //! ISRC is looked up at Spotify, then YouTube Music is searched, each through
 //! that service's own gate, with a pause after every search. What is found (or
-//! not) is kept, so no song is asked about twice.
+//! not) is kept, so no song is asked about twice. One that keeps failing is
+//! passed over.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -20,9 +21,11 @@ use crate::sources::youtube::{
 /// Waited after every search, on top of the gate's spacing, plus up to half as
 /// much again at random. The user's own requests pass the same gate in between.
 const PAUSE: Duration = Duration::from_secs(2);
-/// The longest single wait for a cool-down to end, so a changed clock is
-/// noticed soon.
-const NAP: Duration = Duration::from_secs(60);
+/// The longest single wait for a cool-down to end, so a changed clock, or a
+/// sign-in that was forgotten, is noticed soon.
+const NAP: Duration = Duration::from_secs(5);
+/// A song whose requests have failed this often is passed over.
+const MAX_SONG_TRIES: usize = 3;
 
 // Fixed texts: they reach the UI.
 const SIGN_IN: &str = "Log in to YouTube Music to match your songs";
@@ -79,11 +82,30 @@ enum Block {
 /// Why a song could not be finished now.
 enum Halt {
     CoolDown {
+        cooling: Cooling,
         until_ms: u64,
     },
     /// A login came in between: the song is taken up again.
     Again,
+    /// A request for this very song got no usable answer. It counts towards
+    /// passing the song over.
+    Failed(Block, String),
     Stop(Block, String),
+}
+
+/// Whose cool-down matching waits out.
+#[derive(Debug, Clone, Copy)]
+enum Cooling {
+    Spotify,
+    YouTube,
+}
+
+/// What a song's ISRC search found without settling it. These compete with the
+/// title search, also after a wait or a resume.
+#[derive(Default)]
+struct Leftover {
+    spotify_id: String,
+    hits: Vec<SongHit>,
 }
 
 impl From<LibraryError> for Halt {
@@ -105,7 +127,7 @@ pub struct Matcher<S, T, C> {
     youtube: Arc<YouTube<S, T, C>>,
     clock: C,
     /// Held for a whole run, so one song is matched at a time.
-    turn: tokio::sync::Mutex<()>,
+    turn: tokio::sync::Mutex<Leftover>,
     inner: Mutex<Inner>,
     announce: Announce,
 }
@@ -141,7 +163,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
     /// Matches the songs that wait. Returns when none do, or when going on needs
     /// the user: a call after that sends nothing until [`Self::resume`].
     pub async fn run(&self) {
-        let _turn = self.turn.lock().await;
+        let mut leftover = self.turn.lock().await;
         {
             let mut inner = self.lock();
             if inner.blocked.is_some() {
@@ -150,16 +172,16 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
                 return self.change(&mut inner, state);
             }
         }
-        // The song whose ISRC search found no single hit, so a wait does not
-        // send that search again.
-        let mut isrc_missed = None;
         loop {
             let outcome = match self.library.next_to_match() {
                 Ok(Some(song)) => {
                     self.show(MatchState::Matching);
-                    self.match_song(&song, &mut isrc_missed).await
+                    let outcome = self.match_song(&song, &mut leftover).await;
+                    self.count_try(&song.spotify_id, outcome)
                 }
                 Ok(None) => {
+                    // Songs that went away may have left the sign-in unused.
+                    self.spotify.release_unused();
                     let (_, total) = self.progress();
                     return self.show(if total == 0 {
                         MatchState::Idle
@@ -175,12 +197,12 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
                     self.change(&mut self.lock(), MatchState::Matching);
                     self.pause().await;
                 }
-                Err(Halt::CoolDown { until_ms }) => {
+                Err(Halt::CoolDown { cooling, until_ms }) => {
                     self.show(MatchState::CoolingDown { until_ms });
-                    self.wait_until(until_ms).await;
+                    self.wait_until(cooling, until_ms).await;
                 }
                 Err(Halt::Again) => self.pause().await,
-                Err(Halt::Stop(block, message)) => {
+                Err(Halt::Failed(block, message) | Halt::Stop(block, message)) => {
                     let mut inner = self.lock();
                     inner.blocked = Some(block);
                     return self.change(&mut inner, MatchState::Waiting { message });
@@ -194,6 +216,15 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         self.lock().blocked = None;
     }
 
+    /// The Resume button: also ends a pause of the Spotify gate, if it is
+    /// paused. YouTube Music's gate has a button of its own.
+    pub fn user_resumes(&self) {
+        if self.spotify.paused() {
+            self.spotify.resume();
+        }
+        self.resume();
+    }
+
     /// Goes on if matching waited for YouTube Music and it can be asked now.
     /// True if there is a run to make.
     pub fn youtube_changed(&self) -> bool {
@@ -205,12 +236,22 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         true
     }
 
+    /// Counts a try that failed for the song itself, and passes the song over
+    /// after [`MAX_SONG_TRIES`] of them, so the queue moves on.
+    fn count_try(&self, spotify_id: &str, outcome: Result<(), Halt>) -> Result<(), Halt> {
+        let Err(Halt::Failed(block, message)) = outcome else {
+            return outcome;
+        };
+        if self.library.count_failed_match(spotify_id)? < MAX_SONG_TRIES {
+            return Err(Halt::Stop(block, message));
+        }
+        self.library.pass_over_matching(spotify_id)?;
+        self.spotify.release_unused();
+        Ok(())
+    }
+
     /// Finds what plays `song` and keeps it, or that nothing does.
-    async fn match_song(
-        &self,
-        song: &Waiting,
-        isrc_missed: &mut Option<String>,
-    ) -> Result<(), Halt> {
+    async fn match_song(&self, song: &Waiting, leftover: &mut Leftover) -> Result<(), Halt> {
         // Nothing is asked of either service while YouTube Music cannot be.
         self.youtube
             .ready()
@@ -224,22 +265,36 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         };
         let explicit = meta.as_ref().map(|meta| meta.explicit);
         let track = &song.track;
+        if leftover.spotify_id != id {
+            *leftover = Leftover {
+                spotify_id: id.to_owned(),
+                hits: Vec::new(),
+            };
+        }
         let isrc = meta.and_then(|meta| meta.isrc).or(track.isrc.clone());
         if let Some(isrc) = isrc
-            && isrc_missed.as_deref() != Some(id)
+            && !song.isrc_missed
         {
+            let hits = self.search(&isrc).await?;
             // One verified hit wins, whatever its title says.
-            if let [hit] = self.search(&isrc).await?.as_slice()
+            if let [hit] = hits.as_slice()
                 && hit.verified
             {
                 let scores = measure(&WEIGHTS, track, explicit, hit);
                 return self.keep(id, hit, scores);
             }
-            *isrc_missed = Some(id.to_owned());
+            self.library.keep_isrc_miss(id)?;
+            leftover.hits = hits;
             self.pause().await;
         }
         let query = format!("{} {}", track.title, track.artists.join(" "));
-        let hits = self.search(&query).await?;
+        let mut hits = self.search(&query).await?;
+        let video = |hit: &SongHit| hit.track.sources.first().map(|source| source.id.clone());
+        for unused in &leftover.hits {
+            if !hits.iter().any(|hit| video(hit) == video(unused)) {
+                hits.push(unused.clone());
+            }
+        }
         match best(&WEIGHTS, track, explicit, &hits) {
             Some((hit, scores)) => self.keep(id, hit, scores),
             None => Ok(self.library.give_up_matching(id)?),
@@ -248,7 +303,14 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
 
     async fn search(&self, query: &str) -> Result<Vec<SongHit>, Halt> {
         let found = self.youtube.song_hits(query).await;
-        found.map_err(|error| self.youtube_halt(error))
+        found.map_err(|error| {
+            // Counted also when this failure has just paused the gate.
+            let unanswered = error == ServiceError::Unexpected;
+            match self.youtube_halt(error) {
+                Halt::Stop(block, message) if unanswered => Halt::Failed(block, message),
+                halt => halt,
+            }
+        })
     }
 
     fn keep(&self, spotify_id: &str, hit: &SongHit, scores: MatchScores) -> Result<(), Halt> {
@@ -271,7 +333,10 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         let stop = |block, message: &str| Halt::Stop(block, message.to_owned());
         match self.youtube.status().gate {
             GateView::Paused { .. } => stop(Block::YouTube, YOUTUBE_PAUSED),
-            GateView::CoolingDown { until_ms } => Halt::CoolDown { until_ms },
+            GateView::CoolingDown { until_ms } => Halt::CoolDown {
+                cooling: Cooling::YouTube,
+                until_ms,
+            },
             GateView::Ready => match error {
                 ServiceError::Disconnected | ServiceError::Expired | ServiceError::Rejected => {
                     stop(Block::YouTube, SIGN_IN)
@@ -283,11 +348,13 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         }
     }
 
-    /// Sleeps until `until_ms`, in naps of [`NAP`] at most.
-    async fn wait_until(&self, until_ms: u64) {
+    /// Sleeps until `until_ms`, in naps of [`NAP`] at most. Spotify's cool-down
+    /// is left early once the sign-in is forgotten: nothing will be asked of it.
+    async fn wait_until(&self, cooling: Cooling, until_ms: u64) {
         loop {
             let left = until_ms.saturating_sub(self.clock.wall_ms());
-            if left == 0 {
+            let moot = matches!(cooling, Cooling::Spotify) && !self.spotify.signed_in();
+            if left == 0 || moot {
                 return;
             }
             self.clock.sleep(Duration::from_millis(left).min(NAP)).await;
@@ -340,10 +407,14 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
 fn spotify_halt(error: LookupError) -> Halt {
     let stop = |message: &str| Halt::Stop(Block::User, message.to_owned());
     match error {
-        LookupError::CoolingDown { until_ms } => Halt::CoolDown { until_ms },
+        LookupError::CoolingDown { until_ms } => Halt::CoolDown {
+            cooling: Cooling::Spotify,
+            until_ms,
+        },
         LookupError::Paused => stop(SPOTIFY_PAUSED),
         LookupError::Expired => stop(SPOTIFY_EXPIRED),
         LookupError::Superseded => Halt::Again,
+        LookupError::Unanswered(message) => Halt::Failed(Block::User, message),
         LookupError::Failed(message) => Halt::Stop(Block::User, message),
     }
 }

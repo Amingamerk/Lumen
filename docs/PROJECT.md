@@ -303,7 +303,8 @@ scoring.
 
 As built: one songs search is made per song (after the ISRC search, when that gives no single verified hit), so
 step 2 has no further search to skip. A length of 0 is unknown: the duration step is left out and the kept
-duration score is 0. "Verified" is YouTube Music's official-audio video type, which also settles ties. The
+duration score is 0. Hits of an ISRC search that settled nothing compete with the title search's. "Verified" is
+YouTube Music's official-audio video type, which ranks 5 ahead (a weight; not part of the kept score). The
 view-count bonus spreads 0-15 from the least to the most played of the eight, and is left out where a row gives
 no count Lumen can read (English and Danish are read). The explicit mark comes with the ISRC from track metadata.
 

@@ -71,7 +71,7 @@ impl SpotifyHandle {
         self.service.clone()
     }
 
-    pub(super) fn service(&self) -> Result<&Arc<Service>, IpcError> {
+    fn service(&self) -> Result<&Arc<Service>, IpcError> {
         let problem = || "there is no library to import into".to_owned();
         self.service
             .as_ref()

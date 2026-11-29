@@ -2,7 +2,7 @@
 //! how sure the match was. With it, what matching has learned of each imported
 //! song and which songs still wait.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 use super::{Library, LibraryError, tracks};
@@ -30,6 +30,8 @@ pub struct SpotifyMeta {
 pub struct Waiting {
     pub spotify_id: String,
     pub track: Track,
+    /// Its ISRC has been searched for, with no single hit.
+    pub isrc_missed: bool,
 }
 
 /// A song of one service, and the playable item that stands in for it.
@@ -43,14 +45,45 @@ pub struct Match {
 /// Joins a row of `track_sources s` to its match.
 const MATCH_OF_SOURCE: &str = "JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id";
 
-/// The imported songs (`l`, with their Spotify ref `s`) still waiting: neither
-/// matched nor given up on.
-const WAITING: &str = "FROM spotify_likes l
-    JOIN track_sources s ON s.track_id = l.track_id AND s.kind = 'spotify'
-    WHERE NOT EXISTS (
-        SELECT 1 FROM matches m WHERE m.from_kind = s.kind AND m.from_id = s.source_id
+/// Every place an imported song has, to order them by: the liked songs in their
+/// list's order, then those of the playlists, playlist by playlist. A song can
+/// have several.
+const PLACES: &str = "(
+    SELECT track_id, 0 AS part, -run AS first, position AS second, rowid AS third
+    FROM spotify_likes
+    UNION ALL
+    SELECT e.track_id, 1, p.rowid, e.position, 0
+    FROM playlist_entries e JOIN playlists p ON p.id = e.playlist_id
+)";
+
+/// The imported songs, each once: the liked ones, and those with a Spotify ref
+/// that a playlist holds.
+const IMPORTED: &str = "(
+    SELECT track_id FROM spotify_likes
+    UNION
+    SELECT e.track_id FROM playlist_entries e
+    JOIN track_sources p ON p.track_id = e.track_id AND p.kind = 'spotify'
+)";
+
+/// The places (`l`, with the song's Spotify ref `s`) of the songs still waiting:
+/// neither matched nor given up on.
+fn waiting() -> String {
+    format!(
+        "FROM {PLACES} l
+         JOIN track_sources s ON s.track_id = l.track_id AND s.kind = 'spotify'
+         WHERE NOT EXISTS (
+             SELECT 1 FROM matches m WHERE m.from_kind = s.kind AND m.from_id = s.source_id
+         )
+         AND s.source_id NOT IN (SELECT source_id FROM spotify_unmatched)"
     )
-    AND s.source_id NOT IN (SELECT source_id FROM spotify_unmatched)";
+}
+
+/// Lets the songs passed over for their failures have their tries again.
+pub(super) fn retry_passed_over(conn: &Connection) -> Result<(), LibraryError> {
+    conn.execute("DELETE FROM spotify_unmatched WHERE passed_over", [])?;
+    conn.execute("UPDATE spotify_tries SET failures = 0", [])?;
+    Ok(())
+}
 
 impl Library {
     /// Keeps `found`, replacing what was kept for the same song.
@@ -111,25 +144,67 @@ impl Library {
         }))
     }
 
-    /// The next song to match, in the order the imported list shows them.
+    /// The next song to match: the liked songs in the order their list shows
+    /// them, then the playlists'.
     pub fn next_to_match(&self) -> Result<Option<Waiting>, LibraryError> {
         let conn = self.conn();
-        let next: Option<(String, String)> = conn
+        let next: Option<(String, String, bool)> = conn
             .query_row(
                 &format!(
-                    "SELECT s.source_id, l.track_id {WAITING}
-                     ORDER BY l.run DESC, l.position, l.rowid LIMIT 1"
+                    "SELECT s.source_id, l.track_id, COALESCE(
+                        (SELECT isrc_missed FROM spotify_tries t WHERE t.source_id = s.source_id), 0)
+                     {}
+                     ORDER BY l.part, l.first, l.second, l.third LIMIT 1",
+                    waiting()
                 ),
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
-        let Some((spotify_id, id)) = next else {
+        let Some((spotify_id, id, isrc_missed)) = next else {
             return Ok(None);
         };
         // An id Lumen did not write would be the same one again and again.
         let id = Uuid::parse_str(&id).map_err(|e| LibraryError::Corrupt(e.to_string()))?;
-        Ok(tracks::find(&conn, id)?.map(|track| Waiting { spotify_id, track }))
+        Ok(tracks::find(&conn, id)?.map(|track| Waiting {
+            spotify_id,
+            track,
+            isrc_missed,
+        }))
+    }
+
+    /// Remembers that the song's ISRC search gave no single hit, so it is not
+    /// made again.
+    pub fn keep_isrc_miss(&self, spotify_id: &str) -> Result<(), LibraryError> {
+        self.conn().execute(
+            "INSERT INTO spotify_tries (source_id, isrc_missed) VALUES (?1, 1)
+             ON CONFLICT(source_id) DO UPDATE SET isrc_missed = 1",
+            [spotify_id],
+        )?;
+        Ok(())
+    }
+
+    /// Counts a request for the song that gave no usable answer, and gives how
+    /// many there have been.
+    pub fn count_failed_match(&self, spotify_id: &str) -> Result<usize, LibraryError> {
+        let failures: i64 = self.conn().query_row(
+            "INSERT INTO spotify_tries (source_id, failures) VALUES (?1, 1)
+             ON CONFLICT(source_id) DO UPDATE SET failures = failures + 1
+             RETURNING failures",
+            [spotify_id],
+            |row| row.get(0),
+        )?;
+        Ok(usize::try_from(failures).unwrap_or(0))
+    }
+
+    /// Gives up on the song until the next import, because asking about it keeps
+    /// failing.
+    pub fn pass_over_matching(&self, spotify_id: &str) -> Result<(), LibraryError> {
+        self.conn().execute(
+            "INSERT OR IGNORE INTO spotify_unmatched (source_id, passed_over) VALUES (?1, 1)",
+            [spotify_id],
+        )?;
+        Ok(())
     }
 
     /// Remembers that no match was found, so the song is not searched again.
@@ -147,9 +222,9 @@ impl Library {
             &format!(
                 "SELECT COUNT(*) FILTER (WHERE EXISTS (
                     SELECT 1 FROM track_sources s {MATCH_OF_SOURCE}
-                    WHERE s.track_id = l.track_id AND s.kind = 'spotify'
+                    WHERE s.track_id = i.track_id AND s.kind = 'spotify'
                  )), COUNT(*)
-                 FROM spotify_likes l"
+                 FROM {IMPORTED} i"
             ),
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
@@ -158,14 +233,15 @@ impl Library {
         Ok((count(matched), count(total)))
     }
 
-    /// The imported songs that have had their turn, in the list's order: the
+    /// The liked songs that have had their turn, in their list's order: the
     /// matched ones, and those given up on, which the player passes over.
     pub fn spotify_queue(&self) -> Result<Vec<Uuid>, LibraryError> {
         let conn = self.conn();
         let mut ask = conn.prepare(&format!(
             "SELECT track_id FROM spotify_likes
-             WHERE track_id NOT IN (SELECT l.track_id {WAITING})
-             ORDER BY run DESC, position, rowid"
+             WHERE track_id NOT IN (SELECT l.track_id {})
+             ORDER BY run DESC, position, rowid",
+            waiting()
         ))?;
         let ids: Vec<String> = ask
             .query_map([], |row| row.get(0))?
@@ -222,8 +298,9 @@ impl Library {
     pub fn spotify_lookups_pending(&self) -> Result<bool, LibraryError> {
         let pending = self.conn().query_row(
             &format!(
-                "SELECT EXISTS (SELECT 1 {WAITING}
-                    AND s.source_id NOT IN (SELECT source_id FROM spotify_isrc))"
+                "SELECT EXISTS (SELECT 1 {}
+                    AND s.source_id NOT IN (SELECT source_id FROM spotify_isrc))",
+                waiting()
             ),
             [],
             |row| row.get(0),
@@ -239,6 +316,7 @@ mod tests {
     use super::super::testing::{memory, reopen, song};
     use super::*;
     use crate::catalog::{SourceKind, Track};
+    use crate::library::{QueuedPlaylist, SpotifyPlaylist};
 
     fn found() -> Match {
         Match {
@@ -418,6 +496,95 @@ mod tests {
         matched(&library, 1, "video000001");
 
         assert!(!library.spotify_lookups_pending().unwrap());
+    }
+
+    /// Imports a playlist holding these songs, in this order.
+    fn with_playlist(library: &Library, songs: &[u128]) {
+        let import = library.spotify_import().unwrap().unwrap();
+        let queued = QueuedPlaylist {
+            playlist: SpotifyPlaylist {
+                spotify_id: "list".to_owned(),
+                name: "Night shift".to_owned(),
+                cover_url: None,
+            },
+            next_offset: songs.len(),
+        };
+        let entries: Vec<_> = songs.iter().map(|&n| imported(n)).enumerate().collect();
+        library
+            .store_spotify_list(&[(0, queued.playlist.clone())], import)
+            .unwrap();
+        library
+            .store_spotify_entries(&queued, &entries, true, import)
+            .unwrap();
+    }
+
+    #[test]
+    fn songs_of_imported_playlists_wait_after_the_liked_ones_and_count_once() {
+        let library = with_imported(1);
+        // Song 1 is liked too, and song 3 is there twice.
+        with_playlist(&library, &[3, 1, 2, 3]);
+        let next = |library: &Library| {
+            let waiting = library.next_to_match().unwrap();
+            waiting.map(|waiting| waiting.track.title)
+        };
+        assert_eq!(library.match_progress().unwrap(), (0, 3));
+        library
+            .keep_spotify_meta(&imported(1).sources[0].id, &SpotifyMeta::default())
+            .unwrap();
+        assert!(library.spotify_lookups_pending().unwrap());
+
+        for (n, title) in [(1, "Song 1"), (3, "Song 3"), (2, "Song 2")] {
+            assert_eq!(next(&library).as_deref(), Some(title));
+            matched(&library, n, &format!("video{n:06}"));
+        }
+
+        assert_eq!(next(&library), None);
+        assert_eq!(library.match_progress().unwrap(), (3, 3));
+        assert!(!library.spotify_lookups_pending().unwrap());
+        // The liked songs' queue holds the liked songs only.
+        assert_eq!(library.spotify_queue().unwrap(), [Uuid::from_u128(1)]);
+    }
+
+    #[test]
+    fn a_passed_over_song_waits_again_after_a_new_import() {
+        let library = with_imported(2);
+        let one = imported(1).sources[0].id.clone();
+        assert_eq!(library.count_failed_match(&one).unwrap(), 1);
+        assert_eq!(library.count_failed_match(&one).unwrap(), 2);
+
+        library.pass_over_matching(&one).unwrap();
+        library
+            .give_up_matching(&imported(2).sources[0].id)
+            .unwrap();
+
+        assert_eq!(library.next_to_match().unwrap(), None);
+        assert!(!library.spotify_lookups_pending().unwrap());
+        library.end_spotify_import().unwrap();
+        library.begin_spotify_import().unwrap();
+        // Only the one that failed: a song nothing matches stays given up.
+        let waiting = library.next_to_match().unwrap().unwrap();
+        assert_eq!(waiting.spotify_id, one);
+        assert_eq!(library.count_failed_match(&one).unwrap(), 1);
+        matched(&library, 1, "video000001");
+        assert_eq!(library.next_to_match().unwrap(), None);
+    }
+
+    #[test]
+    fn an_isrc_search_that_missed_is_remembered_after_a_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lumen.db");
+        let library = reopen(&path);
+        let import = library.begin_spotify_import().unwrap();
+        library
+            .store_spotify_page(&[(0, imported(1))], import)
+            .unwrap();
+        assert!(!library.next_to_match().unwrap().unwrap().isrc_missed);
+
+        library.keep_isrc_miss(&imported(1).sources[0].id).unwrap();
+        drop(library);
+
+        let waiting = reopen(&path).next_to_match().unwrap().unwrap();
+        assert!(waiting.isrc_missed);
     }
 
     #[test]

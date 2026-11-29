@@ -99,11 +99,9 @@ pub async fn get_matching(handle: State<'_, MatchingHandle>) -> Result<MatchStat
 /// The user asks matching to go on. This also ends a pause of the Spotify gate;
 /// YouTube Music's has a button of its own.
 #[tauri::command]
-pub async fn resume_matching<R: Runtime>(
-    app: AppHandle<R>,
-    spotify: State<'_, SpotifyHandle>,
-) -> Result<(), IpcError> {
-    spotify.service()?.resume();
-    go_on(&app);
+pub async fn resume_matching(handle: State<'_, MatchingHandle>) -> Result<(), IpcError> {
+    let service = handle.service()?;
+    service.user_resumes();
+    run(Arc::clone(service));
     Ok(())
 }

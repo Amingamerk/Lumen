@@ -127,6 +127,37 @@ describe('the Spotify import', () => {
     ]);
   });
 
+  it.each([
+    [{ state: 'idle' } as const, 'Import from Spotify'],
+    [{ state: 'done' } as const, 'Import from Spotify'],
+    [{ state: 'expired' } as const, 'Log in again'],
+    [{ state: 'stopped', message: 'the sign-in took too long' } as const, 'Try again'],
+  ])(
+    'offers to forget a sign-in kept for matching: %o',
+    async (state, action) => {
+      const bridge = await openImport(
+        withState({ ...state, imported: 1, revision: 1, signInKept: true }),
+      );
+
+      await fireEvent.click(await main().findByRole('button', { name: 'Forget Spotify sign-in' }));
+
+      expect(bridge.commands).toEqual([['cancelSpotifyImport']]);
+      // No import is left to cancel, and the other button stays.
+      expect(noButton('Cancel import')).toBeNull();
+      expect(button(action)).toBeTruthy();
+
+      bridge.emitSpotify(spotifyImport({ revision: 2, state: 'idle', imported: 1 }));
+      await waitFor(() => expect(noButton('Forget Spotify sign-in')).toBeNull());
+    },
+  );
+
+  it('offers nothing to forget when no sign-in is kept', async () => {
+    await openImport(withState({ state: 'done', imported: 1 }));
+    await main().findByText('Import finished');
+
+    expect(noButton('Forget Spotify sign-in')).toBeNull();
+  });
+
   it('keeps the list at its length while the next songs load', async () => {
     const bridge = withState({ revision: 1, state: 'importing', imported: 1, read: 1 });
     bridge.spotifySongs = [unmatched('Harbor Lights', 's1')];
@@ -241,6 +272,22 @@ describe('an imported playlist', () => {
     await main().findByRole('heading', { level: 1, name: 'Night shift' });
     return bridge;
   }
+
+  it('shows a song as playable once it is matched', async () => {
+    const bridge = imported();
+    const [first, ...rest] = bridge.lists[0].entries;
+    bridge.lists[0].entries = [{ ...first, unmatched: true }, ...rest];
+    await openIt(bridge);
+    expect(await main().findByText('Not matched yet')).toBeTruthy();
+
+    bridge.lists[0].entries = [{ ...first, unmatched: undefined }, ...rest];
+    bridge.emitMatching(matching({ revision: 1, state: 'matching', matched: 1, total: 2 }));
+
+    await waitFor(() => expect(main().queryByText('Not matched yet')).toBeNull());
+    expect(
+      main().getByRole('button', { name: new RegExp(`^Play ${first.title}`) }),
+    ).toBeTruthy();
+  });
 
   it('can be deleted, after asking, but not renamed or have songs removed', async () => {
     const bridge = await openIt();

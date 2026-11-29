@@ -98,7 +98,12 @@
     {#if start}
       <button type="button" class="chip" onclick={() => void spotify.start()}>{start}</button>
     {/if}
-    {#if status.state !== 'idle' && status.state !== 'done'}
+    {#if status.signInKept}
+      <!-- No import is left to cancel, only the sign-in to forget. -->
+      <button type="button" class="chip" onclick={() => void spotify.cancel()}>
+        Forget Spotify sign-in
+      </button>
+    {:else if status.state !== 'idle' && status.state !== 'done'}
       <button type="button" class="chip" onclick={() => void spotify.cancel()}>
         Cancel import
       </button>
@@ -140,7 +145,7 @@
   {:else if status.state === 'idle'}
     <EmptyState Icon={DownloadSimpleIcon} title="Nothing imported yet">
       Lumen reads your Spotify liked songs and playlists once, after you log in. It forgets the
-      sign-in when the import is done.
+      sign-in once the import is done and matching has looked up your songs.
     </EmptyState>
   {/if}
 {/if}

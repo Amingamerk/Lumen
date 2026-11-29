@@ -57,6 +57,7 @@ pub enum ImportState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ImportStatus {
     /// Rises with every change, so an older one can be dropped.
     pub revision: u64,
@@ -70,6 +71,9 @@ pub struct ImportStatus {
     pub total: Option<usize>,
     /// How far the playlists have come, once all of them are known.
     pub playlists: Option<PlaylistProgress>,
+    /// A sign-in is stored with no import left to use it: matching may still
+    /// look songs up with it.
+    pub sign_in_kept: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -314,8 +318,9 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         LoginAttempt(inner.attempt)
     }
 
-    /// Stores the captured session and the import it is for. False when the
-    /// attempt is no longer the current one.
+    /// Stores the captured session and the import it is for. A login after one
+    /// expired in a lookup is for the lookups alone: it starts no import. False
+    /// when the attempt is no longer the current one.
     pub fn complete_login(
         &self,
         attempt: LoginAttempt,
@@ -325,16 +330,24 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         if attempt.0 != inner.attempt {
             return Ok(false);
         }
+        let for_lookups = self.stored().is_some_and(|session| session.expired)
+            && matches!(self.pending(), Ok(None))
+            && matches!(self.library.spotify_lookups_pending(), Ok(true));
         self.save(session)?;
-        if let Err(error) = self.library.begin_spotify_import() {
-            // No work is pending, so no session stays.
-            self.forget();
-            return Err(error.into());
-        }
+        let state = if for_lookups {
+            ImportState::Done
+        } else {
+            if let Err(error) = self.library.begin_spotify_import() {
+                // No work is pending, so no session stays.
+                self.forget();
+                return Err(error.into());
+            }
+            ImportState::Importing
+        };
         // Used up only now, so a failure above can still be reported.
         inner.attempt += 1;
         inner.generation += 1;
-        self.change(&mut inner, ImportState::Importing);
+        self.change(&mut inner, state);
         Ok(true)
     }
 
@@ -388,6 +401,25 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     /// Ends a pause. Sends nothing and keeps a running cool-down.
     pub fn resume(&self) {
         self.gate.resume();
+    }
+
+    /// Whether the gate is paused, so only the user goes on.
+    pub fn paused(&self) -> bool {
+        matches!(self.gate.view(), GateView::Paused { .. })
+    }
+
+    /// Whether a sign-in is stored, expired or not.
+    pub fn signed_in(&self) -> bool {
+        self.stored().is_some()
+    }
+
+    /// Forgets a sign-in that nothing is left to use for, and says so.
+    pub fn release_unused(&self) {
+        let mut inner = self.lock();
+        if self.release() {
+            let state = inner.state.clone();
+            self.change(&mut inner, state);
+        }
     }
 
     /// Gives up on the import and forgets the session.
@@ -869,13 +901,16 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     }
 
     /// Forgets the session if nothing is left to use it for: no page to read and
-    /// no song to look up. While the library cannot say, it stays.
-    fn release(&self) {
-        if matches!(self.pending(), Ok(None))
-            && matches!(self.library.spotify_lookups_pending(), Ok(false))
-        {
+    /// no song to look up. While the library cannot say, it stays. True when
+    /// there was one to forget.
+    fn release(&self) -> bool {
+        let unused = self.stored().is_some()
+            && matches!(self.pending(), Ok(None))
+            && matches!(self.library.spotify_lookups_pending(), Ok(false));
+        if unused {
             self.forget();
         }
+        unused
     }
 
     fn save(&self, session: &Session) -> Result<(), SecretError> {
@@ -911,6 +946,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     fn snapshot(&self, inner: &Inner) -> ImportStatus {
         let import = self.library.spotify_import().ok().flatten();
         ImportStatus {
+            sign_in_kept: matches!(self.pending(), Ok(None)) && self.signed_in(),
             revision: inner.revision,
             state: inner.state.clone(),
             imported: self.library.spotify_count().unwrap_or(0),

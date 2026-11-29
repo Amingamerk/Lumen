@@ -132,17 +132,25 @@ const STEPS: &[&str] = &[
         PRIMARY KEY (spotify_id, position)
     ) STRICT;
     ",
-    // 7: What matching has learned of the imported songs: what Spotify's track
-    // metadata said of each one (a missing ISRC included), and which ones no
-    // match was found for. Neither is asked for again.
+    // 7: What matching has learned of the imported songs, so that nothing is
+    // asked twice: what Spotify's track metadata said of each one (a missing
+    // ISRC included), the ISRC searches that gave no single hit, the requests
+    // that failed, and the songs no match was found for. One passed over for
+    // its failures waits again after a new import.
     "
     CREATE TABLE spotify_isrc (
         source_id TEXT PRIMARY KEY NOT NULL,
         isrc TEXT,
         explicit INTEGER NOT NULL
     ) STRICT;
+    CREATE TABLE spotify_tries (
+        source_id TEXT PRIMARY KEY NOT NULL,
+        isrc_missed INTEGER NOT NULL DEFAULT 0,
+        failures INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
     CREATE TABLE spotify_unmatched (
-        source_id TEXT PRIMARY KEY NOT NULL
+        source_id TEXT PRIMARY KEY NOT NULL,
+        passed_over INTEGER NOT NULL DEFAULT 0
     ) STRICT;
     ",
 ];

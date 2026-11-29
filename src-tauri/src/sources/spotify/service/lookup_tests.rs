@@ -143,7 +143,7 @@ async fn lookups_that_keep_failing_pause_the_gate() {
         f.reply(500, "");
         let outcome = f.spotify.look_up(&id(1)).await;
         assert!(
-            matches!(outcome, Err(LookupError::Failed(_) | LookupError::Paused)),
+            matches!(outcome, Err(LookupError::Unanswered(_))),
             "{outcome:?}"
         );
         // The token flow is asked for again after a failure.
@@ -154,6 +154,55 @@ async fn lookups_that_keep_failing_pause_the_gate() {
     assert_eq!(f.spotify.look_up(&id(1)).await, Err(LookupError::Paused));
 
     assert_eq!(f.http.sent(), sent);
+}
+
+#[tokio::test]
+async fn a_new_sign_in_after_a_lookup_expired_is_only_saved() {
+    let f = imported().await;
+    f.reply(401, "");
+    assert_eq!(f.spotify.look_up(&id(1)).await, Err(LookupError::Expired));
+    let again = f.restarted();
+    assert!(!again.restore());
+    assert!(again.needs_login());
+    let sent = f.http.sent();
+
+    let attempt = again.begin_login();
+    assert!(again.complete_login(attempt, &session(COOKIE)).unwrap());
+    again.run().await;
+
+    // The import is finished: nothing of it is read again.
+    assert_eq!(f.http.sent(), sent);
+    assert_eq!(again.status().state, ImportState::Done);
+    assert!(f.library.spotify_import().unwrap().unwrap().finished);
+    assert!(f.stored_secret().contains(COOKIE));
+    f.token_flow();
+    f.ok(ISRC);
+    assert_eq!(again.look_up(&id(1)).await, Ok(found()));
+}
+
+#[tokio::test]
+async fn the_status_says_while_the_sign_in_is_kept_for_lookups() {
+    let f = fixture();
+    f.log_in();
+    // An unfinished import is what the sign-in is for.
+    assert!(!f.spotify.status().sign_in_kept);
+    f.token_flow();
+    f.page(2, &[1, 2]);
+    f.no_playlists();
+    f.spotify.run().await;
+    assert!(f.heard.lock().unwrap().last().unwrap().sign_in_kept);
+
+    f.ok(ISRC);
+    f.spotify.look_up(&id(1)).await.unwrap();
+    assert!(f.spotify.status().sign_in_kept);
+    f.ok(ISRC);
+    f.spotify.look_up(&id(2)).await.unwrap();
+
+    // Told as soon as it is gone.
+    let last = f.heard.lock().unwrap().last().cloned().unwrap();
+    assert!(!last.sign_in_kept);
+    assert_eq!(last.state, ImportState::Done);
+    assert!(f.secrets.keys().is_empty());
 }
 
 #[tokio::test]

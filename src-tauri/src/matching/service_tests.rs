@@ -118,6 +118,17 @@ fn status(status: u16) -> Result<Response, TransportError> {
 }
 
 impl Fixture {
+    /// The matching queue of the same app started again.
+    fn restarted_matcher(&self) -> Service {
+        Matcher::new(
+            Arc::clone(&self.library),
+            Arc::clone(&self.spotify),
+            Arc::clone(&self.youtube),
+            self.clock.clone(),
+            |_| {},
+        )
+    }
+
     fn sign_in(&self) {
         let session = Session::capture(music_page(), signed_in_cookies()).unwrap();
         let attempt = self.youtube.account().begin_login();
@@ -404,7 +415,7 @@ async fn a_failure_stops_matching_until_the_user_resumes() {
 
 #[tokio::test]
 async fn repeated_failures_pause_youtube_music_and_matching_with_it() {
-    let f = fixture(1);
+    let f = fixture(2);
     f.tokens();
     f.metadata(None);
     for _ in 0..3 {
@@ -419,7 +430,8 @@ async fn repeated_failures_pause_youtube_music_and_matching_with_it() {
     assert!(matches!(f.state(), MatchState::Waiting { .. }));
     // Resuming YouTube Music lets matching go on by itself.
     f.youtube.resume();
-    f.found("videosong01");
+    f.metadata(None);
+    f.found("videosong02");
     assert!(f.matcher.youtube_changed());
     f.matcher.run().await;
     assert_eq!(f.state(), MatchState::Done);
@@ -446,6 +458,150 @@ async fn an_expired_spotify_sign_in_waits_and_a_cancel_matches_by_title() {
 
     assert_eq!(f.queries(), [TEXT]);
     assert_eq!(f.state(), MatchState::Done);
+}
+
+#[tokio::test]
+async fn unused_isrc_hits_compete_with_the_title_search() {
+    let f = fixture(1);
+    f.tokens();
+    f.metadata(Some(ISRC));
+    // Two hits, so neither wins outright.
+    f.songs(&[
+        ("videoisrc01", "Paper Lanterns", "Ada Brook"),
+        ("videoisrc02", "Paper Lanterns", "Ada Brook"),
+    ]);
+    f.songs(&[("videoother1", "Harbor Night", "Nils Harbor")]);
+
+    f.matcher.run().await;
+
+    assert_eq!(f.video(1).as_deref(), Some("videoisrc01"));
+}
+
+#[tokio::test]
+async fn an_isrc_miss_is_not_searched_again_after_a_restart() {
+    let f = fixture(1);
+    f.tokens();
+    f.metadata(Some(ISRC));
+    f.songs(&[]);
+    f.youtube_http.answer(status(500));
+    f.matcher.run().await;
+
+    f.found("videosong01");
+    let again = f.restarted_matcher();
+    again.run().await;
+
+    assert_eq!(f.queries(), [ISRC, TEXT, TEXT]);
+    assert_eq!(f.video(1).as_deref(), Some("videosong01"));
+}
+
+#[tokio::test]
+async fn a_song_whose_search_keeps_failing_is_passed_over() {
+    let f = fixture(2);
+    f.tokens();
+    f.metadata(None);
+    for _ in 0..3 {
+        f.youtube_http.answer(status(500));
+        f.matcher.user_resumes();
+        f.matcher.run().await;
+    }
+    // The third failure also paused YouTube Music.
+    let MatchState::Waiting { message } = f.state() else {
+        panic!("{:?}", f.state());
+    };
+    assert!(message.contains("YouTube Music"), "{message}");
+
+    f.youtube.resume();
+    f.metadata(None);
+    f.found("videosong02");
+    assert!(f.matcher.youtube_changed());
+    f.matcher.run().await;
+
+    assert_eq!(f.youtube_http.sent(), 4);
+    assert_eq!(
+        (f.video(1), f.video(2).as_deref()),
+        (None, Some("videosong02"))
+    );
+    assert_eq!(f.state(), MatchState::Done);
+    // Nothing is left to look up, so the sign-in goes.
+    assert!(!f.spotify.status().sign_in_kept);
+}
+
+#[tokio::test]
+async fn a_song_whose_lookup_keeps_failing_is_passed_over() {
+    let f = fixture(2);
+    for _ in 0..3 {
+        f.tokens();
+        f.spotify_http.answer(status(500));
+        f.matcher.user_resumes();
+        f.matcher.run().await;
+    }
+    // A resume left the count of the gate that was not paused alone, so the
+    // third failure paused it.
+    let MatchState::Waiting { message } = f.state() else {
+        panic!("{:?}", f.state());
+    };
+    assert!(message.contains("Spotify"), "{message}");
+    assert_eq!((f.spotify_http.sent(), f.youtube_http.sent()), (15, 0));
+
+    f.tokens();
+    f.metadata(None);
+    f.found("videosong02");
+    f.matcher.user_resumes();
+    f.matcher.run().await;
+
+    assert_eq!(
+        (f.video(1), f.video(2).as_deref()),
+        (None, Some("videosong02"))
+    );
+    assert_eq!(f.state(), MatchState::Done);
+}
+
+#[tokio::test]
+async fn a_song_is_not_passed_over_for_being_offline() {
+    let f = fixture(1);
+    f.tokens();
+    f.metadata(None);
+    for _ in 0..4 {
+        f.youtube_http.answer(Err(TransportError::Connect));
+        f.matcher.user_resumes();
+        f.matcher.run().await;
+    }
+
+    f.found("videosong01");
+    f.matcher.user_resumes();
+    f.matcher.run().await;
+
+    assert_eq!(f.video(1).as_deref(), Some("videosong01"));
+}
+
+#[tokio::test]
+async fn forgetting_the_spotify_sign_in_ends_the_wait_for_its_cool_down() {
+    let f = fixture(1);
+    f.tokens();
+    f.spotify_http.answer(Ok(Response {
+        status: 429,
+        retry_after: Some("600".to_owned()),
+        ..Response::default()
+    }));
+    f.found("videosong01");
+    let spotify = Arc::clone(&f.spotify);
+    let matcher = Matcher::new(
+        Arc::clone(&f.library),
+        Arc::clone(&f.spotify),
+        Arc::clone(&f.youtube),
+        f.clock.clone(),
+        move |status| {
+            if matches!(status.state, MatchState::CoolingDown { .. }) {
+                spotify.cancel().unwrap();
+            }
+        },
+    );
+
+    matcher.run().await;
+
+    assert_eq!(f.video(1).as_deref(), Some("videosong01"));
+    let waited = f.clock.slept().iter().sum::<Duration>();
+    assert!(waited < Duration::from_secs(60), "{waited:?}");
 }
 
 #[tokio::test]

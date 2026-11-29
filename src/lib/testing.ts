@@ -59,6 +59,7 @@ export function spotifyImport(
     read: 0,
     total: null,
     playlists: null,
+    signInKept: false,
     ...change,
   } as SpotifyImport;
 }

@@ -29,6 +29,8 @@ pub struct Weights {
     pub pool: usize,
     /// What the most viewed of them gets on top of the least viewed.
     pub view_bonus: f64,
+    /// How far ahead official audio ranks. It is not part of the kept score.
+    pub official_audio: f64,
 }
 
 pub const WEIGHTS: Weights = Weights {
@@ -47,6 +49,7 @@ pub const WEIGHTS: Weights = Weights {
     ],
     pool: 8,
     view_bonus: 15.0,
+    official_audio: 5.0,
 };
 
 /// The scores of `found` as a stand-in for `wanted`, or `None` if it is cut.
@@ -101,7 +104,7 @@ pub fn measure(
 
 /// The candidate to play instead of `wanted`, with the scores to keep: the best
 /// few that survive the cuts, each lifted by how much it is played. Official
-/// audio, then the better fit, decides between equals.
+/// audio ranks ahead by its weight; the search's order decides between equals.
 pub fn best<'a>(
     weights: &Weights,
     wanted: &Track,
@@ -112,11 +115,16 @@ pub fn best<'a>(
         .iter()
         .filter_map(|hit| Some((hit, score(weights, wanted, explicit, hit)?)))
         .collect();
+    let rank = |(hit, scores): &(&SongHit, MatchScores)| {
+        let official = if hit.verified {
+            weights.official_audio
+        } else {
+            0.0
+        };
+        scores.overall + official
+    };
     // A stable sort: the search's own order settles what is left.
-    pool.sort_by(|a, b| {
-        let by_score = b.1.overall.total_cmp(&a.1.overall);
-        by_score.then(b.0.verified.cmp(&a.0.verified))
-    });
+    pool.sort_by(|a, b| rank(b).total_cmp(&rank(a)));
     pool.truncate(weights.pool);
     let plays = pool.iter().filter_map(|(hit, _)| hit.plays);
     let (least, most) = (plays.clone().min(), plays.max());
@@ -129,8 +137,11 @@ pub fn best<'a>(
         }
     }
     pool.into_iter().reduce(|best, next| {
-        let better = (next.1.overall, next.0.verified) > (best.1.overall, best.0.verified);
-        if better { next } else { best }
+        if rank(&next) > rank(&best) {
+            next
+        } else {
+            best
+        }
     })
 }
 

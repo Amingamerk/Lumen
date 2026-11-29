@@ -240,6 +240,25 @@ fn official_audio_is_preferred_between_equals() {
 }
 
 #[test]
+fn official_audio_outweighs_a_slightly_closer_upload() {
+    let of = wanted("abcdefghijklmnopqrst", "Ada", 200);
+    let mut upload = candidate("upload", "abcdefghijklmnopqrst", "Ada", 200);
+    upload.verified = false;
+    // A title of 95, so 2.5 less overall.
+    let official = candidate("official", "abcdefghijklmnopqrsx", "Ada", 200);
+    let both = [upload.clone(), official];
+
+    let (hit, scores) = best(&WEIGHTS, &of, None, &both).unwrap();
+
+    assert_eq!(hit.track.sources[0].id, "official");
+    // The preference ranks; the kept score says how well it fits.
+    assert_eq!(scores.overall, 97.5);
+    // One that fits much worse does not win by being official.
+    let far = candidate("official", "abcdefghijklmnopxxxx", "Ada", 200);
+    assert_eq!(picked(&of, &[upload, far]).as_deref(), Some("upload"));
+}
+
+#[test]
 fn nothing_that_survives_the_cuts_means_no_match() {
     let of = wanted("Paper Lanterns", "Ada Brook", 200);
     let other = candidate("a", "Harbor Night", "Nils", 200);

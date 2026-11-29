@@ -670,13 +670,14 @@ fn the_status_has_the_shape_the_ui_expects() {
         read: 3,
         total: Some(5),
         playlists: Some(PlaylistProgress { done: 1, total: 2 }),
+        sign_in_kept: true,
     };
 
     assert_eq!(
         serde_json::to_value(status(ImportState::CoolingDown { until_ms: 9 })).unwrap(),
         serde_json::json!({
             "revision": 2, "state": "coolingDown", "untilMs": 9, "imported": 1, "read": 3, "total": 5,
-            "playlists": {"done": 1, "total": 2}
+            "playlists": {"done": 1, "total": 2}, "signInKept": true
         })
     );
     let stopped = ImportState::Stopped {
