@@ -52,6 +52,29 @@ export interface TrackSlice {
   tracks: TrackRow[];
 }
 
+/** The YouTube Music song a review row, or a replacement search, offers. */
+export interface Candidate {
+  video: string;
+  /** Empty for a match kept before Lumen noted what the song was called. */
+  title: string;
+  artists: string[];
+  /** 0 when it is not known. */
+  durationMs: number;
+}
+
+/** An imported song to look at: its doubtful match, or none when nothing matched it. */
+export interface ReviewRow {
+  track: TrackRow;
+  candidate: Candidate | null;
+}
+
+/** Some consecutive rows of the review list: doubtful matches first. */
+export interface ReviewSlice {
+  total: number;
+  offset: number;
+  tracks: ReviewRow[];
+}
+
 /** The shelves on Home, one row of cards for each shelf. A shelf with nothing is empty. */
 export interface HomeView {
   /** Songs played, the latest first, each once. */
@@ -425,6 +448,15 @@ export interface Bridge {
   /** Goes on with matching after it stopped. The outcome arrives as events. */
   resumeMatching(): Promise<void>;
   onMatchingChanged(handler: (status: Matching) => void): Promise<() => void>;
+  getReviewSlice(offset: number, limit: number): Promise<ReviewSlice>;
+  /** Plays the candidate shown for the song, by itself: the queue is emptied. */
+  playMatch(trackId: string, video: string): Promise<void>;
+  /** Takes the candidate shown for the song as the right one. */
+  acceptMatch(trackId: string, video: string): Promise<void>;
+  /** The YouTube Music songs for a query, to replace a match with. */
+  searchReplacements(query: string): Promise<Candidate[]>;
+  /** Takes one of the songs the last search offered. */
+  replaceMatch(trackId: string, video: string): Promise<void>;
 }
 
 /** Must match NAVIGATION_CHANGED in src-tauri/src/ipc/mod.rs. */
@@ -528,4 +560,10 @@ export const tauriBridge: Bridge = {
   resumeMatching: () => invoke('resume_matching'),
   onMatchingChanged: (handler) =>
     listen<Matching>(MATCHING_CHANGED, (event) => handler(event.payload)),
+  getReviewSlice: (offset, limit) =>
+    invoke<ReviewSlice>('get_review_slice', { offset, limit }),
+  playMatch: (trackId, video) => invoke('play_match', { trackId, video }),
+  acceptMatch: (trackId, video) => invoke('accept_match', { trackId, video }),
+  searchReplacements: (query) => invoke<Candidate[]>('search_replacements', { query }),
+  replaceMatch: (trackId, video) => invoke('replace_match', { trackId, video }),
 };

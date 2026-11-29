@@ -153,6 +153,14 @@ const STEPS: &[&str] = &[
         passed_over INTEGER NOT NULL DEFAULT 0
     ) STRICT;
     ",
+    // 8: What a match's row said, so it can be shown for review, and which
+    // matches the user has settled: matching never changes those.
+    "
+    ALTER TABLE matches ADD COLUMN to_title TEXT;
+    ALTER TABLE matches ADD COLUMN to_artists TEXT;
+    ALTER TABLE matches ADD COLUMN to_duration_ms INTEGER;
+    ALTER TABLE matches ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;
+    ",
 ];
 
 /// The version a fresh database ends at.
@@ -185,6 +193,43 @@ pub fn migrate(conn: &mut Connection) -> Result<(), LibraryError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_version_7_match_survives_version_8_and_is_listed_for_review() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lumen.db");
+        let track = "00000000-0000-0000-0000-000000000001";
+        let old = Connection::open(&path).unwrap();
+        for step in &STEPS[..7] {
+            old.execute_batch(step).unwrap();
+        }
+        old.execute_batch(&format!(
+            "PRAGMA user_version = 7;
+             INSERT INTO tracks (id, title, artists, duration_ms) VALUES ('{track}', 'T', '[]', 1);
+             INSERT INTO track_sources VALUES ('spotify', 's', '{track}');
+             INSERT INTO spotify_likes VALUES ('{track}', 1, 0);
+             INSERT INTO matches VALUES ('spotify', 's', 'youtube', 'v', 100, 100, 50, 100);"
+        ))
+        .unwrap();
+        drop(old);
+
+        let library = crate::library::testing::reopen(&path);
+
+        let limits = crate::matching::review_limits(&crate::matching::WEIGHTS);
+        let review = library.review_slice(limits, 0, 10).unwrap();
+        let candidate = review.tracks[0].candidate.clone().unwrap();
+        assert_eq!((review.total, candidate.video.as_str()), (1, "v"));
+        drop(library);
+        let new: (bool, Option<String>, Option<String>, Option<u32>) = Connection::open(&path)
+            .unwrap()
+            .query_row(
+                "SELECT manual, to_title, to_artists, to_duration_ms FROM matches",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(new, (false, None, None, None));
+    }
 
     #[test]
     fn version_5_playlists_and_an_unfinished_import_survive_version_6() {

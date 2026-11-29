@@ -15,6 +15,7 @@ mod home;
 mod likes;
 mod matches;
 mod playlists;
+mod review;
 mod schema;
 mod settings;
 mod spotify;
@@ -27,6 +28,7 @@ pub use home::HomeView;
 pub use likes::LikeChange;
 pub use matches::{Match, MatchScores, SpotifyMeta, Waiting};
 pub use playlists::PlaylistSummary;
+pub use review::ReviewLimits;
 pub use spotify::{QueuedPlaylist, SpotifyImport, SpotifyPlaylist};
 pub use streams::StoredStream;
 pub use writer::HistoryWriter;
@@ -49,6 +51,8 @@ pub enum LibraryError {
     BlankName,
     #[error("a playlist imported from Spotify cannot be changed here")]
     ReadOnly,
+    #[error("that song is not one imported from Spotify with a match to change")]
+    NotImported,
     #[error("there is no playlist with the id “{id}”")]
     NoPlaylist { id: String },
 }

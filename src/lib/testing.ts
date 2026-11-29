@@ -3,6 +3,7 @@ import type {
   AccountStatus,
   AppSnapshot,
   Bridge,
+  Candidate,
   CollectionSummary,
   HistoryChanged,
   LibrarySummary,
@@ -15,6 +16,8 @@ import type {
   PlaylistsChanged,
   PlaylistSummary,
   QueueSlice,
+  ReviewRow,
+  ReviewSlice,
   Route,
   SearchKind,
   SearchView,
@@ -668,6 +671,22 @@ export function fakeBridge({ announce = true } = {}) {
         matchingHandlers.delete(handler);
       };
     },
+    /** The rows `getReviewSlice` answers from. */
+    review: [] as ReviewRow[],
+    /** What `searchReplacements` answers. */
+    replacements: [] as Candidate[],
+    async getReviewSlice(offset: number, limit: number): Promise<ReviewSlice> {
+      bridge.calls.push('getReviewSlice');
+      const rows = bridge.review;
+      return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
+    },
+    playMatch: (trackId: string, video: string) => command('playMatch', trackId, video),
+    acceptMatch: (trackId: string, video: string) => command('acceptMatch', trackId, video),
+    async searchReplacements(query: string): Promise<Candidate[]> {
+      await command('searchReplacements', query);
+      return bridge.replacements;
+    },
+    replaceMatch: (trackId: string, video: string) => command('replaceMatch', trackId, video),
     /** What `getSpotifyImport` answers. */
     spotify: spotifyImport(),
     /** The rows `getSpotifySlice` answers from. */

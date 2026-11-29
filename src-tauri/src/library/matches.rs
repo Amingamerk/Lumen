@@ -58,7 +58,7 @@ const PLACES: &str = "(
 
 /// The imported songs, each once: the liked ones, and those with a Spotify ref
 /// that a playlist holds.
-const IMPORTED: &str = "(
+pub(super) const IMPORTED: &str = "(
     SELECT track_id FROM spotify_likes
     UNION
     SELECT e.track_id FROM playlist_entries e
@@ -78,6 +78,47 @@ fn waiting() -> String {
     )
 }
 
+/// Writes a match by the matching queue: one the user settled stays.
+pub(super) fn keep(
+    conn: &Connection,
+    found: &Match,
+    item: Option<&Track>,
+) -> Result<(), LibraryError> {
+    let artists = item.map(|item| serde_json::to_string(&item.artists).unwrap_or_default());
+    conn.execute(
+        "INSERT INTO matches
+            (from_kind, from_id, to_kind, to_id,
+             artist_score, title_score, duration_score, overall_score,
+             to_title, to_artists, to_duration_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT(from_kind, from_id) DO UPDATE SET
+            to_kind = excluded.to_kind,
+            to_id = excluded.to_id,
+            artist_score = excluded.artist_score,
+            title_score = excluded.title_score,
+            duration_score = excluded.duration_score,
+            overall_score = excluded.overall_score,
+            to_title = excluded.to_title,
+            to_artists = excluded.to_artists,
+            to_duration_ms = excluded.to_duration_ms
+         WHERE manual = 0",
+        params![
+            tracks::kind_name(found.from.kind),
+            found.from.id,
+            tracks::kind_name(found.to.kind),
+            found.to.id,
+            found.scores.artist,
+            found.scores.title,
+            found.scores.duration,
+            found.scores.overall,
+            item.map(|item| &item.title),
+            artists,
+            item.map(|item| item.duration_ms),
+        ],
+    )?;
+    Ok(())
+}
+
 /// Lets the songs passed over for their failures have their tries again.
 pub(super) fn retry_passed_over(conn: &Connection) -> Result<(), LibraryError> {
     conn.execute("DELETE FROM spotify_unmatched WHERE passed_over", [])?;
@@ -86,25 +127,16 @@ pub(super) fn retry_passed_over(conn: &Connection) -> Result<(), LibraryError> {
 }
 
 impl Library {
-    /// Keeps `found`, replacing what was kept for the same song.
+    /// Keeps `found`, replacing what was kept for the same song, unless the user
+    /// has settled that one.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn keep_match(&self, found: &Match) -> Result<(), LibraryError> {
-        self.conn().execute(
-            "INSERT OR REPLACE INTO matches
-                (from_kind, from_id, to_kind, to_id,
-                 artist_score, title_score, duration_score, overall_score)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                tracks::kind_name(found.from.kind),
-                found.from.id,
-                tracks::kind_name(found.to.kind),
-                found.to.id,
-                found.scores.artist,
-                found.scores.title,
-                found.scores.duration,
-                found.scores.overall,
-            ],
-        )?;
-        Ok(())
+        keep(&self.conn(), found, None)
+    }
+
+    /// As [`Self::keep_match`], with what the found item's row said.
+    pub fn keep_found(&self, found: &Match, item: &Track) -> Result<(), LibraryError> {
+        keep(&self.conn(), found, Some(item))
     }
 
     /// What is kept for `from`.

@@ -198,6 +198,34 @@ impl From<&Track> for TrackRow {
     }
 }
 
+/// The YouTube Music song a review row offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Candidate {
+    pub video: String,
+    /// Empty for a match kept before Lumen noted what the song was called.
+    pub title: String,
+    pub artists: Vec<String>,
+    /// 0 when it is not known.
+    pub duration_ms: u32,
+}
+
+/// An imported song to look at: its doubtful match, or none when nothing
+/// matched it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReviewRow {
+    pub track: TrackRow,
+    pub candidate: Option<Candidate>,
+}
+
+/// Some consecutive rows of the review list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReviewSlice {
+    pub total: usize,
+    pub offset: usize,
+    pub tracks: Vec<ReviewRow>,
+}
+
 /// Every Track, playlist and album Lumen knows about.
 #[derive(Debug)]
 pub struct Catalog {

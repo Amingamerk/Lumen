@@ -69,6 +69,10 @@ mod tests {
                  ALTER TABLE playlists DROP COLUMN cover_url;
                  DROP TABLE IF EXISTS spotify_isrc; DROP TABLE IF EXISTS spotify_unmatched;
                  DROP TABLE IF EXISTS spotify_tries;
+                 ALTER TABLE matches DROP COLUMN to_title;
+                 ALTER TABLE matches DROP COLUMN to_artists;
+                 ALTER TABLE matches DROP COLUMN to_duration_ms;
+                 ALTER TABLE matches DROP COLUMN manual;
                  PRAGMA user_version = 3;",
             )
             .unwrap();

@@ -1040,6 +1040,14 @@
     outline-offset: 2px;
   }
 
+  /* A song to review: what it is and what was found for it, then what to do. */
+  .review-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
   .chip:disabled {
     cursor: default;
     opacity: 0.5;

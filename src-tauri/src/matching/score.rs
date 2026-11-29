@@ -3,7 +3,7 @@
 //! nothing of any service.
 
 use crate::catalog::Track;
-use crate::library::MatchScores;
+use crate::library::{MatchScores, ReviewLimits};
 use crate::sources::youtube::SongHit;
 
 /// The numbers matching goes by. Every threshold and penalty is here.
@@ -31,6 +31,10 @@ pub struct Weights {
     pub view_bonus: f64,
     /// How far ahead official audio ranks. It is not part of the kept score.
     pub official_audio: f64,
+    /// A match further off in length than this is for the user to look at,
+    pub review_seconds: f64,
+    /// and so is one whose kept overall score is below this.
+    pub review_overall: f64,
 }
 
 pub const WEIGHTS: Weights = Weights {
@@ -50,7 +54,18 @@ pub const WEIGHTS: Weights = Weights {
     pool: 8,
     view_bonus: 15.0,
     official_audio: 5.0,
+    review_seconds: 3.0,
+    review_overall: 80.0,
 };
+
+/// Which kept matches are doubtful.
+pub fn review_limits(weights: &Weights) -> ReviewLimits {
+    ReviewLimits {
+        // The score a song exactly that far off gets, so that one passes.
+        min_duration: 100.0 * (-weights.duration_decay * weights.review_seconds).exp(),
+        min_overall: weights.review_overall,
+    }
+}
 
 /// The scores of `found` as a stand-in for `wanted`, or `None` if it is cut.
 pub fn score(

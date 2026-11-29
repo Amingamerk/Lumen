@@ -4,7 +4,7 @@ import type { Bridge, LibrarySummary, PlayList, TrackRow, TrackSlice } from '../
 import { TrackWindow } from './trackWindow.svelte';
 
 /** The tabs of the Library page. */
-export type LibraryPart = 'collections' | 'liked' | 'recent' | 'spotify';
+export type LibraryPart = 'collections' | 'liked' | 'recent' | 'spotify' | 'review';
 
 /**
  * A mirror of the liked songs and the history Rust keeps. Which songs are liked

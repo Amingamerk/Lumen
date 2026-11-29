@@ -3,6 +3,7 @@
   import HeartIcon from 'phosphor-svelte/lib/HeartIcon';
   import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircleIcon';
   import ClockCounterClockwiseIcon from 'phosphor-svelte/lib/ClockCounterClockwiseIcon';
+  import ReviewMatches from '../lib/components/ReviewMatches.svelte';
   import PlaylistCard from '../lib/components/PlaylistCard.svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';
   import SpotifyImport from '../lib/components/SpotifyImport.svelte';
@@ -28,6 +29,7 @@
     { value: 'liked', label: 'Liked songs' },
     { value: 'recent', label: 'Recently played' },
     { value: 'spotify', label: 'Imported from Spotify' },
+    { value: 'review', label: 'Review matches' },
   ];
 
   const summary = $derived(library.summary);
@@ -78,6 +80,8 @@
       {spotify}
       onplay={(position, id) => void library.play({ kind: 'spotify' }, position, id)}
     />
+  {:else if library.part === 'review'}
+    <ReviewMatches {spotify} />
   {:else if library.part === 'liked'}
     {#if summary?.likedCount}
       <section class="mt-6" aria-labelledby="library-liked">
