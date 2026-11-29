@@ -13,6 +13,7 @@ pub const HOME_URL: &str = "https://soundcloud.com/";
 const ORIGIN: &str = "https://soundcloud.com";
 const ME_URL: &str = "https://api-v2.soundcloud.com/me";
 const SEARCH_URL: &str = "https://api-v2.soundcloud.com/search/tracks";
+const TRACKS_URL: &str = "https://api-v2.soundcloud.com/tracks";
 /// How many songs one search asks for, which is also the most that are shown.
 pub const SEARCH_PAGE: usize = 50;
 /// Found in the challenges of DataDome, SoundCloud's bot protection.
@@ -54,6 +55,19 @@ pub fn search(session: &Session, client_id: &str, query: &str) -> Request {
     )
     .expect("a constant address is valid");
     api(session, url.as_str())
+}
+
+/// One track, with the forms its audio comes in.
+pub fn track(session: &Session, client_id: &str, id: u64) -> Request {
+    api(session, &format!("{TRACKS_URL}/{id}?client_id={client_id}"))
+}
+
+/// Where one form of a track's audio is. `address` must already have been judged
+/// to be one of the web API's: the token goes with it.
+pub fn media(session: &Session, client_id: &str, address: &str) -> Request {
+    // The address was built from a parsed one, with or without a query.
+    let joint = if address.contains('?') { '&' } else { '?' };
+    api(session, &format!("{address}{joint}client_id={client_id}"))
 }
 
 /// A call to the web API, as the web player makes it: the only requests that

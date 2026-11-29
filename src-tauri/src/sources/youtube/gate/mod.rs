@@ -171,6 +171,11 @@ impl<C: GateClock> Gate<C> {
         }
     }
 
+    /// Counts a failure that no run of the gate's saw.
+    pub fn count_failure(&self) {
+        self.apply(&Verdict::Failure);
+    }
+
     pub fn pause(&self, reason: PauseReason) {
         self.change(|state| state.pause(reason));
     }
