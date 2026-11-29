@@ -62,6 +62,10 @@ const MAX_PLAYLIST_TRIES: usize = 3;
 /// Empty replies for several songs that a song asked alone proves wrong, after
 /// which a run stops.
 const MAX_WRONG_REPLIES: usize = 3;
+/// Songs in a row that turn out removed when asked alone, after which a run
+/// stops; the next run goes on. Keeps a server that answers everything with
+/// nothing from drawing one request a second for a whole library.
+const MAX_GONE_IN_A_ROW: usize = 20;
 
 const UNSAVED: &str = "Lumen could not save the songs in its library";
 
@@ -181,7 +185,11 @@ where
         // reply for them together.
         let mut alone = 0;
         let mut wrong_replies = 0;
+        let mut gone_in_a_row = 0;
         while !import.finished {
+            if gone_in_a_row == MAX_GONE_IN_A_ROW {
+                return Err(why(StreamFault::Unexpected));
+            }
             if wrong_replies == MAX_WRONG_REPLIES {
                 return Err(why(StreamFault::Unexpected));
             }
@@ -199,8 +207,10 @@ where
                             // It is there, so the empty reply was wrong.
                             alone = 0;
                             wrong_replies += 1;
+                            gone_in_a_row = 0;
                         } else {
                             alone -= 1;
+                            gone_in_a_row += 1;
                         }
                     }
                     self.store(generation, &import, &want, playlist, got)?

@@ -547,3 +547,25 @@ async fn a_known_song_soundcloud_no_longer_gives_is_marked_as_removed() {
         ]
     );
 }
+
+#[tokio::test]
+async fn many_removed_songs_in_a_row_stop_the_run_until_the_next_one() {
+    let f = Fixture::new();
+    let ids: Vec<u64> = (1..=25).collect();
+    for &id in &ids {
+        f.known(id);
+    }
+    f.me();
+    f.likes(&[], None);
+    f.lists(&[9]);
+    f.playlist(9, 1, &ids);
+    for _ in 0..=MAX_GONE_IN_A_ROW {
+        f.songs(&[]);
+    }
+
+    f.import.run().await;
+
+    // One request for them together, then at most MAX_GONE_IN_A_ROW alone.
+    f.stopped("did not answer as expected");
+    assert_eq!(f.asked().len(), 1 + MAX_GONE_IN_A_ROW);
+}
