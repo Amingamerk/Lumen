@@ -2,6 +2,8 @@
 //! web player uses, and the one gate every request passes. All of it is
 //! unofficial and stays in this module.
 
+mod import;
+mod pages;
 mod scrape;
 mod search;
 mod service;
@@ -10,6 +12,7 @@ mod source;
 mod stream;
 mod web;
 
+pub use import::{Import, ImportState, ImportStatus};
 pub use service::{LoginAttempt, SoundCloud, Status, StreamFault};
 pub use session::{PageIdentity, Session, token_cookie};
 pub use stream::Stream;
