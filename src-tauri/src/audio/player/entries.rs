@@ -7,6 +7,11 @@ use crate::catalog::{SourceKind, Track};
 /// Where the Queue's Tracks are found by id: the library, in the app.
 pub trait TrackLookup: Send + Sync {
     fn track(&self, id: Uuid) -> Option<Track>;
+
+    /// Whether matching has yet to have its turn with the song.
+    fn waiting(&self, _: Uuid) -> bool {
+        false
+    }
 }
 
 /// Knows no Track.
@@ -146,6 +151,8 @@ impl<E: Engine> Player<E> {
         // when the Recommender keeps adding songs.
         let limit = self.queue.history().len() + 1 + self.queue.upcoming().len() + MAX_SKIPS;
         let mut passed = 0;
+        // Songs passed over in this call, told in one notice.
+        let mut skips = 0;
         loop {
             let Some(entry) = self.queue.current().copied() else {
                 return;
@@ -161,12 +168,6 @@ impl<E: Engine> Player<E> {
                 || TrackRow::untagged("A missing song".to_owned()),
                 TrackRow::from,
             );
-            let message = match &track {
-                Some(track) => format!("No match for “{}” on YouTube Music.", track.title),
-                None => {
-                    "Lumen skipped “A missing song”: it is not in the library any more.".to_owned()
-                }
-            };
             self.stop_engine();
             self.direct = Some(Direct {
                 key: entry.key,
@@ -182,9 +183,25 @@ impl<E: Engine> Player<E> {
                 self.plan_replacement();
                 return;
             }
+            let waiting = track.is_some() && self.tracks.waiting(entry.track);
+            let message = match &track {
+                Some(track) if waiting => format!("“{}” is not matched yet.", track.title),
+                Some(track) => format!("No match for “{}” on YouTube Music.", track.title),
+                None => {
+                    "Lumen skipped “A missing song”: it is not in the library any more.".to_owned()
+                }
+            };
+            skips += 1;
+            let notice = match &track {
+                Some(track) if skips > 1 => format!(
+                    "Lumen skipped {skips} songs it cannot play, the last “{}”.",
+                    track.title
+                ),
+                _ => message.clone(),
+            };
             let skipped = Box::new(Skipped {
                 key: entry.key,
-                message: message.clone(),
+                message: notice,
             });
             if back && self.queue.retreat() {
                 self.skipped = Some(skipped);

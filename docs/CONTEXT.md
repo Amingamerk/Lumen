@@ -63,7 +63,9 @@ list, by Track id, and plays from that row. Only the current entry is resolved, 
 cannot be resolved is skipped with a **Notice** (after five skips in a row, or when the account is why, playback
 stops with the error instead). A song with nothing to play from (unmatched) is skipped with a Notice and, as
 that sends no request, does not count towards the five: at most one round of the Queue is passed over this way,
-and **Previous** passes such songs over backwards. A live YouTube Music result empties it and plays by itself. When Next or the end of a track passes the last entry, the **Recommender** appends an **autoplay**
+and **Previous** passes such songs over backwards. A song matching has not reached yet is told as "not matched
+yet", and several songs passed over at once make one Notice. Play on a Queue that stopped on such a song reads
+it again. A live YouTube Music result empties it and plays by itself. When Next or the end of a track passes the last entry, the **Recommender** appends an **autoplay**
 pick and keeps a few upcoming. The history is the entries before the current one. The whole Queue stays in
 Rust; the UI asks for the upcoming or history rows it shows, a window at a time.
 
@@ -191,7 +193,7 @@ until Milestone 7.
 ### Review list
 The imported songs to look at, shown under **Review matches** in the Library: first the **doubtful** Matches
 (more than 3 s off in duration, or an overall score below 80), then the songs matching gave up on. A Match can be
-played, accepted, or replaced by a song from a YouTube Music search. An accepted or replaced Match is a
+played (by itself, which empties the Queue), accepted, or replaced by a song from a YouTube Music search. An accepted or replaced Match is a
 **correction**: it leaves the list, survives restarts and later imports, and matching never changes it.
 
 ### Session

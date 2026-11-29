@@ -28,13 +28,42 @@
   // Matching announces every song it settles, and every correction.
   const revision = $derived(spotify.matching?.revision ?? 0);
   let shown: number | null = null;
+  // Rows do not move under the pointer: a change waits until it has left. What
+  // the user does here shows at once.
+  let pointed = false;
+  let outdated = false;
+
+  function reload() {
+    outdated = false;
+    rows.refresh();
+  }
+
+  function release() {
+    pointed = false;
+    if (outdated) reload();
+  }
+
   $effect(() => {
     const now = revision;
     untrack(() => {
-      if (shown !== null && now !== shown) rows.refresh();
+      if (shown !== null && now !== shown) {
+        // With nothing listed there is nothing to hold still.
+        if (pointed && rows.total !== 0) outdated = true;
+        else reload();
+      }
       shown = now;
     });
   });
+
+  async function accept(trackId: string, video: string) {
+    await spotify.acceptMatch(trackId, video);
+    reload();
+  }
+
+  async function replace(trackId: string, video: string) {
+    await spotify.replaceMatch(trackId, video);
+    reload();
+  }
 
   // The first page also says how long the list is.
   $effect(() => {
@@ -86,70 +115,77 @@
         {countLabel(total, 'song', 'songs')}
       </span>
     </h2>
-    <VirtualRows
-      items={positions}
-      rowHeight={ROW_HEIGHT}
-      labelledby="library-review"
-      key={String}
-      rowClass="review-row"
-      onrange={(start, end) => rows.show(start, end)}
+    <div
+      role="group"
+      aria-labelledby="library-review"
+      onpointerenter={() => (pointed = true)}
+      onpointerleave={release}
     >
-      {#snippet row(position)}
-        {@const item = rows.row(position)}
-        {#if item}
-          {@const { track, candidate } = item}
-          <div class="min-w-0" class:text-ink-faint={!candidate}>
-            <p class="truncate text-[15px] font-semibold">
-              {track.title}
-              <span class="text-ink-faint text-[13px] font-normal">
-                {joined(track.artists.join(', '), length(track.durationMs))}
-              </span>
-            </p>
-            <p class="text-ink-soft truncate text-[13px]">
+      <VirtualRows
+        items={positions}
+        rowHeight={ROW_HEIGHT}
+        labelledby="library-review"
+        key={String}
+        rowClass="review-row"
+        onrange={(start, end) => rows.show(start, end)}
+      >
+        {#snippet row(position)}
+          {@const item = rows.row(position)}
+          {#if item}
+            {@const { track, candidate } = item}
+            <div class="min-w-0" class:text-ink-faint={!candidate}>
+              <p class="truncate text-[15px] font-semibold">
+                {track.title}
+                <span class="text-ink-faint text-[13px] font-normal">
+                  {joined(track.artists.join(', '), length(track.durationMs))}
+                </span>
+              </p>
+              <p class="text-ink-soft truncate text-[13px]">
+                {#if candidate}
+                  Matched to
+                  <span class="text-ink">{candidate.title || 'a YouTube Music song'}</span>
+                  {about(item)}
+                {:else}
+                  No match on YouTube Music
+                {/if}
+              </p>
+            </div>
+            <div class="flex flex-none gap-2">
               {#if candidate}
-                Matched to
-                <span class="text-ink">{candidate.title || 'a YouTube Music song'}</span>
-                {about(item)}
-              {:else}
-                No match on YouTube Music
+                <button
+                  type="button"
+                  class="chip"
+                  aria-label="Play the match for {track.title}"
+                  onclick={(event) => act(event, () => void spotify.playMatch(track.id, candidate.video))}
+                >
+                  Play
+                </button>
+                <button
+                  type="button"
+                  class="chip"
+                  aria-label="Accept the match for {track.title}"
+                  onclick={(event) => act(event, () => void accept(track.id, candidate.video))}
+                >
+                  Accept
+                </button>
               {/if}
-            </p>
-          </div>
-          <div class="flex flex-none gap-2">
-            {#if candidate}
               <button
                 type="button"
                 class="chip"
-                aria-label="Play the match for {track.title}"
-                onclick={(event) => act(event, () => void spotify.playMatch(track.id))}
+                aria-label={candidate
+                  ? `Replace the match for ${track.title}`
+                  : `Find a song for ${track.title}`}
+                onclick={(event) => act(event, () => (replacing = item))}
               >
-                Play
+                {candidate ? 'Replace' : 'Find a song'}
               </button>
-              <button
-                type="button"
-                class="chip"
-                aria-label="Accept the match for {track.title}"
-                onclick={(event) => act(event, () => void spotify.acceptMatch(track.id))}
-              >
-                Accept
-              </button>
-            {/if}
-            <button
-              type="button"
-              class="chip"
-              aria-label={candidate
-                ? `Replace the match for ${track.title}`
-                : `Find a song for ${track.title}`}
-              onclick={(event) => act(event, () => (replacing = item))}
-            >
-              {candidate ? 'Replace' : 'Find a song'}
-            </button>
-          </div>
-        {:else}
-          <span class="sr-only">Loading…</span>
-        {/if}
-      {/snippet}
-    </VirtualRows>
+            </div>
+          {:else}
+            <span class="sr-only">Loading…</span>
+          {/if}
+        {/snippet}
+      </VirtualRows>
+    </div>
   </section>
 {/if}
 
@@ -159,7 +195,7 @@
     {title}
     query={[title, ...artists].join(' ')}
     onsearch={(query) => spotify.searchReplacements(query)}
-    onuse={(video) => spotify.replaceMatch(id, video)}
+    onuse={(video) => replace(id, video)}
     onclose={() => (replacing = null)}
   />
 {/if}

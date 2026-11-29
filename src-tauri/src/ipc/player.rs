@@ -89,6 +89,10 @@ impl TrackLookup for LibraryTracks {
     fn track(&self, id: Uuid) -> Option<Track> {
         self.0.track(id).ok().flatten()
     }
+
+    fn waiting(&self, id: Uuid) -> bool {
+        self.0.spotify_waiting(id).unwrap_or(false)
+    }
 }
 
 /// A song waiting for its stream. It outlives the command that chose it.

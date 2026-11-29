@@ -72,8 +72,8 @@ describe('the review list', () => {
     await fireEvent.click(button('Accept the match for Harbor Lights'));
 
     expect(bridge.commands).toEqual([
-      ['playMatch', 's1'],
-      ['acceptMatch', 's1'],
+      ['playMatch', 's1', 'video000001'],
+      ['acceptMatch', 's1', 'video000001'],
     ]);
   });
 
@@ -86,6 +86,35 @@ describe('the review list', () => {
 
     expect(await main().findByText('Lamplighter')).toBeTruthy();
     await waitFor(() => expect(main().queryByText('Harbor Lights')).toBeNull());
+  });
+
+  it('holds the rows still while the pointer is over them', async () => {
+    const bridge = await openReview([doubtful()]);
+    const title = await main().findByText('Harbor Lights');
+    const list = main().getByRole('group', { name: /Review matches/ });
+
+    await fireEvent.pointerEnter(list);
+    bridge.review = [missing()];
+    bridge.emitMatching(matching({ revision: 1, state: 'done' }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(title.isConnected).toBe(true);
+    expect(main().queryByText('Lamplighter')).toBeNull();
+
+    await fireEvent.pointerLeave(list);
+
+    expect(await main().findByText('Lamplighter')).toBeTruthy();
+  });
+
+  it('reads the list again after an accept, also under the pointer', async () => {
+    const bridge = await openReview([doubtful()]);
+    await main().findByText('Harbor Lights');
+    await fireEvent.pointerEnter(main().getByRole('group', { name: /Review matches/ }));
+    bridge.review = [missing()];
+
+    await fireEvent.click(button('Accept the match for Harbor Lights'));
+
+    expect(await main().findByText('Lamplighter')).toBeTruthy();
   });
 
   it('replaces a match with a song from a search', async () => {

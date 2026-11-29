@@ -53,13 +53,49 @@ fn spotify_ids(conn: &Connection, track: Uuid) -> Result<Vec<String>, LibraryErr
 }
 
 impl Library {
-    /// Takes the match of the song as the right one.
-    pub fn accept_match(&self, track: Uuid) -> Result<(), LibraryError> {
-        let accepted = self.conn().execute(
-            "UPDATE matches SET manual = 1 WHERE from_kind = 'spotify' AND from_id IN (
-                SELECT source_id FROM track_sources WHERE track_id = ?1 AND kind = 'spotify'
+    /// Whether matching has yet to have its turn with the song.
+    pub fn spotify_waiting(&self, track: Uuid) -> Result<bool, LibraryError> {
+        let waiting = self.conn().query_row(
+            "SELECT EXISTS (
+                SELECT 1 FROM track_sources s
+                WHERE s.track_id = ?1 AND s.kind = 'spotify'
+                AND s.source_id NOT IN (SELECT source_id FROM spotify_unmatched)
+             ) AND NOT EXISTS (
+                SELECT 1 FROM track_sources s
+                JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id
+                WHERE s.track_id = ?1
              )",
             [track.to_string()],
+            |row| row.get(0),
+        )?;
+        Ok(waiting)
+    }
+
+    /// Whether `video` is what a match of the imported song plays.
+    pub fn is_match(&self, track: Uuid, video: &str) -> Result<bool, LibraryError> {
+        let matched = self.conn().query_row(
+            "SELECT EXISTS (
+                SELECT 1 FROM track_sources s
+                JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id
+                WHERE s.track_id = ?1 AND s.kind = 'spotify'
+                AND m.to_kind = 'youtube' AND m.to_id = ?2
+             )",
+            params![track.to_string(), video],
+            |row| row.get(0),
+        )?;
+        Ok(matched)
+    }
+
+    /// Takes the match with `video`, the one shown for the song, as the right
+    /// one.
+    pub fn accept_match(&self, track: Uuid, video: &str) -> Result<(), LibraryError> {
+        let accepted = self.conn().execute(
+            "UPDATE matches SET manual = 1
+             WHERE from_kind = 'spotify' AND to_kind = 'youtube' AND to_id = ?2
+             AND from_id IN (
+                SELECT source_id FROM track_sources WHERE track_id = ?1 AND kind = 'spotify'
+             )",
+            params![track.to_string(), video],
         )?;
         match accepted {
             0 => Err(LibraryError::NotImported),

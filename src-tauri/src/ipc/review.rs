@@ -44,6 +44,15 @@ fn replace(library: &Library, found: &[Track], track: Uuid, video: &str) -> Resu
     Ok(library.correct_match(track, item)?)
 }
 
+/// The candidate a review row shows, and the row to play it under.
+fn shown(library: &Library, track: Uuid, video: &str) -> Result<(String, TrackRow), IpcError> {
+    if !library.is_match(track, video)? {
+        return Err(IpcError::NotOffered);
+    }
+    let found = library.track(track)?.ok_or(IpcError::NotOffered)?;
+    Ok((video.to_owned(), TrackRow::from(&found)))
+}
+
 /// Says that what plays some songs has changed.
 fn changed<R: Runtime>(app: &AppHandle<R>, player: &PlayerHandle) -> Result<(), IpcError> {
     player.matches_changed(app)?;
@@ -66,20 +75,18 @@ pub async fn get_review_slice(
     .await
 }
 
-/// Plays what the song is matched to, on its own.
+/// Plays the candidate a review row shows. Like a live search result, it plays
+/// by itself and empties the Queue.
 #[tauri::command]
 pub async fn play_match<R: Runtime>(
     app: AppHandle<R>,
     library: State<'_, LibraryHandle>,
     player: State<'_, PlayerHandle>,
     track_id: Uuid,
+    video: String,
 ) -> Result<(), IpcError> {
     let handle = library.inner().clone();
-    let track = blocking(move || Ok(handle.library()?.track(track_id)?)).await?;
-    let (video, row) = track
-        .as_ref()
-        .and_then(|track| Some((video_of(track)?.to_owned(), TrackRow::from(track))))
-        .ok_or(IpcError::NotOffered)?;
+    let (video, row) = blocking(move || shown(handle.library()?, track_id, &video)).await?;
     playback::play_stream(&app, &player, video, row)
 }
 
@@ -89,9 +96,10 @@ pub async fn accept_match<R: Runtime>(
     library: State<'_, LibraryHandle>,
     player: State<'_, PlayerHandle>,
     track_id: Uuid,
+    video: String,
 ) -> Result<(), IpcError> {
     let handle = library.inner().clone();
-    blocking(move || Ok(handle.library()?.accept_match(track_id)?)).await?;
+    blocking(move || Ok(handle.library()?.accept_match(track_id, &video)?)).await?;
     changed(&app, &player)
 }
 
@@ -160,6 +168,24 @@ mod tests {
                 duration_ms: 200_000,
             }]
         );
+    }
+
+    #[test]
+    fn the_candidate_shown_is_what_plays_also_beside_an_own_video() {
+        let (library, _) = memory();
+        let both = Track {
+            sources: vec![imported().sources.remove(0), song(1).sources.remove(0)],
+            ..imported()
+        };
+        let id = library.keep(&both).unwrap();
+        let import = library.begin_spotify_import().unwrap();
+        library.store_spotify_page(&[(0, both)], import).unwrap();
+        library.correct_match(id, &song(2)).unwrap();
+
+        let (video, row) = shown(&library, id, "video000002").unwrap();
+
+        assert_eq!((video.as_str(), row.id), ("video000002", id));
+        assert!(shown(&library, id, "video000001").is_err());
     }
 
     #[test]

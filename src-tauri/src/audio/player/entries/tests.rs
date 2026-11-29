@@ -701,3 +701,70 @@ fn a_changed_match_is_read_again_also_when_a_read_is_on_its_way() {
 
     assert!(rig.player.due_lookup().is_some());
 }
+
+#[test]
+fn play_after_stopping_on_an_unmatched_song_says_so_again() {
+    let mut rig = rig(1);
+    unmatched(&rig, 1);
+    rig.player.play_list(FakeTracks::ids(1), 0).unwrap();
+
+    let state = rig.player.toggle_play().unwrap();
+
+    assert_eq!(state.status, PlaybackStatus::Error);
+}
+
+#[test]
+fn play_after_a_correction_asks_for_the_new_video() {
+    let mut rig = rig(1);
+    unmatched(&rig, 1);
+    rig.player.play_list(FakeTracks::ids(1), 0).unwrap();
+    rig.tracks.add(FakeTracks::track(1));
+
+    let state = rig.player.toggle_play().unwrap();
+
+    assert_eq!(state.status, PlaybackStatus::Loading);
+    assert_eq!(rig.due().unwrap().1, "v1");
+}
+
+/// Matching has not had its turn with any song.
+struct StillMatching(FakeTracks);
+
+impl TrackLookup for StillMatching {
+    fn track(&self, id: Uuid) -> Option<Track> {
+        self.0.track(id)
+    }
+
+    fn waiting(&self, _: Uuid) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_song_still_waiting_for_matching_is_not_said_to_have_no_match() {
+    let mut rig = rig(2);
+    unmatched(&rig, 1);
+    rig.player
+        .set_tracks(Box::new(StillMatching(rig.tracks.clone())));
+
+    let state = rig.player.play_list(FakeTracks::ids(2), 0).unwrap();
+
+    assert_eq!(
+        state.skipped.unwrap().message,
+        "“Track 1” is not matched yet."
+    );
+}
+
+#[test]
+fn several_skipped_songs_are_told_in_one_notice() {
+    let mut rig = rig(4);
+    for n in 1..=3 {
+        unmatched(&rig, n);
+    }
+
+    let state = rig.player.play_list(FakeTracks::ids(4), 0).unwrap();
+
+    assert_eq!(
+        state.skipped.unwrap().message,
+        "Lumen skipped 3 songs it cannot play, the last “Track 3”."
+    );
+}

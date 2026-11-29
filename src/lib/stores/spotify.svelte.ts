@@ -70,12 +70,12 @@ export class SpotifyStore {
     });
   }
 
-  playMatch(trackId: string): Promise<void> {
-    return this.#send(() => this.#bridge.playMatch(trackId));
+  playMatch(trackId: string, video: string): Promise<void> {
+    return this.#send(() => this.#bridge.playMatch(trackId, video));
   }
 
-  acceptMatch(trackId: string): Promise<void> {
-    return this.#send(() => this.#bridge.acceptMatch(trackId));
+  acceptMatch(trackId: string, video: string): Promise<void> {
+    return this.#send(() => this.#bridge.acceptMatch(trackId, video));
   }
 
   /** Rejects with why the search could not be made, for the one asking to show. */

@@ -236,6 +236,13 @@ impl<E: Engine> Player<E> {
     /// Asks again for the stream of the queued song that gave up, going on where
     /// it stopped.
     pub(super) fn retry_entry(&mut self) {
+        // With nothing to ask for, the entry is read again: a match may have
+        // been made since.
+        if self.direct.as_ref().is_some_and(|d| d.video.is_none()) {
+            self.skipped = None;
+            self.start_entry();
+            return;
+        }
         if let Some(direct) = &mut self.direct {
             direct.recovery.attempts = 0;
             direct.recovery.expired = false;

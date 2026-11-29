@@ -156,7 +156,9 @@ fn an_accepted_match_leaves_the_list_for_good() {
     import(&library, 1);
     matched(&library, 1, "video000001", 10_000);
 
-    library.accept_match(Uuid::from_u128(1)).unwrap();
+    library
+        .accept_match(Uuid::from_u128(1), "video000001")
+        .unwrap();
     matched(&library, 1, "video000009", 10_000);
     drop(library);
     let library = reopen(&path);
@@ -210,4 +212,77 @@ fn correcting_a_song_the_library_does_not_hold_is_refused() {
     let refused = library.correct_match(Uuid::from_u128(9), &item(9, "chosen00009", 0));
 
     assert!(matches!(refused, Err(LibraryError::NotImported)));
+}
+
+#[test]
+fn a_replaced_match_is_not_undone_by_the_old_video_coming_back() {
+    let library = with_imported(1);
+    matched(&library, 1, "video000001", 10_000);
+    // What the player holds while the old video is current.
+    let playing = library.track(Uuid::from_u128(1)).unwrap().unwrap();
+    let held = Track {
+        sources: vec![playing.sources.last().unwrap().clone()],
+        ..playing
+    };
+    library
+        .correct_match(held.id, &item(1, "chosen00001", 0))
+        .unwrap();
+
+    assert_eq!(library.keep(&held).unwrap(), held.id);
+    library.like(&held).unwrap();
+    library.begin_play(1, &held, 1_000).unwrap();
+
+    assert_eq!(plays(&library, 1), ["chosen00001"]);
+}
+
+#[test]
+fn accepting_takes_the_shown_video_only() {
+    let library = with_imported(1);
+    let two = SourceRef {
+        kind: SourceKind::Spotify,
+        id: "second".to_owned(),
+    };
+    let both = Track {
+        sources: vec![imported(1).sources.remove(0), two.clone()],
+        ..imported(1)
+    };
+    library.keep(&both).unwrap();
+    matched(&library, 1, "video000001", 10_000);
+    let other = Match {
+        from: two,
+        to: item(1, "video000002", 0).sources.remove(0),
+        scores: MatchScores {
+            artist: 75.0,
+            title: 75.0,
+            duration: 100.0,
+            overall: 75.0,
+        },
+    };
+    library
+        .keep_found(&other, &item(1, "video000002", 0))
+        .unwrap();
+
+    library
+        .accept_match(Uuid::from_u128(1), "video000001")
+        .unwrap();
+
+    assert_eq!(
+        listed(&library),
+        [("Song 1".to_owned(), false, Some("video000002".to_owned()))]
+    );
+    let gone = library.accept_match(Uuid::from_u128(1), "video000009");
+    assert!(matches!(gone, Err(LibraryError::NotImported)));
+}
+
+#[test]
+fn only_a_song_without_a_match_or_a_verdict_is_waiting() {
+    let library = with_imported(3);
+    matched(&library, 1, "video000001", 0);
+    library
+        .give_up_matching(&imported(2).sources[0].id)
+        .unwrap();
+
+    let waits = |n| library.spotify_waiting(Uuid::from_u128(n)).unwrap();
+
+    assert_eq!((waits(1), waits(2), waits(3)), (false, false, true));
 }

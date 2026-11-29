@@ -208,6 +208,14 @@ async fn an_isrc_hit_wins() {
     assert_eq!(found.scores.artist, 100.0);
     assert_eq!(found.scores.duration, 100.0);
     assert_eq!(f.state(), MatchState::Done);
+    // What its row said is kept for review: here every match is asked for.
+    let limits = crate::library::ReviewLimits {
+        min_duration: 0.0,
+        min_overall: 101.0,
+    };
+    let review = f.library.review_slice(limits, 0, 10).unwrap();
+    let candidate = review.tracks[0].candidate.clone().unwrap();
+    assert_eq!(candidate.title, "Lanternes de papier");
 }
 
 #[tokio::test]

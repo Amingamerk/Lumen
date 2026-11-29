@@ -680,8 +680,8 @@ export function fakeBridge({ announce = true } = {}) {
       const rows = bridge.review;
       return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
     },
-    playMatch: (trackId: string) => command('playMatch', trackId),
-    acceptMatch: (trackId: string) => command('acceptMatch', trackId),
+    playMatch: (trackId: string, video: string) => command('playMatch', trackId, video),
+    acceptMatch: (trackId: string, video: string) => command('acceptMatch', trackId, video),
     async searchReplacements(query: string): Promise<Candidate[]> {
       await command('searchReplacements', query);
       return bridge.replacements;
