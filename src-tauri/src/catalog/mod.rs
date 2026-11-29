@@ -43,6 +43,33 @@ pub struct SourceRef {
     pub id: String,
 }
 
+impl SourceRef {
+    pub fn youtube(video: &str) -> Self {
+        Self {
+            kind: SourceKind::YouTube,
+            id: video.to_owned(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn soundcloud(id: &str) -> Self {
+        Self {
+            kind: SourceKind::SoundCloud,
+            id: id.to_owned(),
+        }
+    }
+}
+
+impl Track {
+    /// What the song plays from: its YouTube Music video, else its SoundCloud
+    /// track. A song only Spotify knows has nothing.
+    pub fn playable_source(&self) -> Option<&SourceRef> {
+        [SourceKind::YouTube, SourceKind::SoundCloud]
+            .into_iter()
+            .find_map(|kind| self.sources.iter().find(|source| source.kind == kind))
+    }
+}
+
 /// One song as Lumen knows it. It holds no Stream URL.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Track {

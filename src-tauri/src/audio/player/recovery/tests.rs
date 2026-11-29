@@ -44,7 +44,10 @@ fn resolving() -> (Rig, u32) {
     let catalog = Arc::<crate::catalog::Catalog>::default();
     let recommender = Box::new(StaticRecommender::new(Arc::clone(&catalog)));
     let mut player = Player::new(engine.clone(), catalog, recommender).with_clock(clock.clone());
-    let (key, _) = player.begin_stream(VIDEO.to_owned(), TrackRow::untagged("Paper".to_owned()));
+    let (key, _) = player.begin_stream(
+        SourceRef::youtube(VIDEO),
+        TrackRow::untagged("Paper".to_owned()),
+    );
     let rig = Rig {
         player,
         engine,
@@ -139,9 +142,9 @@ fn a_mid_track_failure_reconnects_and_resumes_where_it_was() {
     assert_eq!(state.status, PlaybackStatus::Reconnecting);
     assert_eq!((state.position_ms, state.duration_ms), (42_000, 200_000));
     assert_eq!(state.error, None);
-    assert_eq!(rig.player.take_dropped(), Some(VIDEO.to_owned()));
+    assert_eq!(rig.player.take_dropped(), Some(SourceRef::youtube(VIDEO)));
     let fetch = rig.due_after(secs(2));
-    assert_eq!(fetch.video, VIDEO);
+    assert_eq!(fetch.source.id, VIDEO);
     let state = rig.player.finish_fetch(fetch.ticket, Ok(stream())).unwrap();
     assert_eq!(state.status, PlaybackStatus::Reconnecting);
     assert_eq!(rig.loads(), [Duration::ZERO, secs(42)]);
@@ -281,7 +284,7 @@ fn two_attempts_then_an_error_that_counts_once() {
     rig.fail();
     rig.recover(secs(10));
     rig.at(secs(40));
-    assert!(!rig.player.take_gave_up());
+    assert_eq!(rig.player.take_gave_up(), None);
 
     let state = rig.fail();
 
@@ -291,8 +294,8 @@ fn two_attempts_then_an_error_that_counts_once() {
         Some("Lumen could not play “Paper”.")
     );
     assert_eq!(state.position_ms, 40_000);
-    assert!(rig.player.take_gave_up());
-    assert!(!rig.player.take_gave_up());
+    assert!(rig.player.take_gave_up().is_some());
+    assert_eq!(rig.player.take_gave_up(), None);
     rig.clock.advance(secs(3_600));
     assert_eq!(rig.player.due_fetch(), None);
     assert_eq!(rig.player.recovery_wake(), None);
@@ -321,7 +324,7 @@ fn resolves_that_fail_use_up_the_attempts() {
         state.error.as_deref(),
         Some("Lumen could not play “Paper”: no answer.")
     );
-    assert!(rig.player.take_gave_up());
+    assert!(rig.player.take_gave_up().is_some());
 }
 
 #[test]
@@ -337,7 +340,7 @@ fn an_answer_not_worth_asking_again_stops_at_once() {
 
     assert_eq!(state.status, PlaybackStatus::Error);
     // The resolve itself has told the gate what it had to.
-    assert!(!rig.player.take_gave_up());
+    assert_eq!(rig.player.take_gave_up(), None);
     assert_eq!(rig.player.recovery_wake(), None);
 }
 
@@ -436,7 +439,7 @@ fn choosing_another_track_cancels_the_recovery() {
     let fetch = rig.due_after(secs(2));
 
     let (key, _) = rig.player.begin_stream(
-        "aaaaaaaaaaa".to_owned(),
+        SourceRef::youtube("aaaaaaaaaaa"),
         TrackRow::untagged("New".to_owned()),
     );
 
@@ -465,7 +468,7 @@ fn an_abandoned_recovery_says_why() {
         Some("Lumen could not play “Paper”: YouTube is paused.")
     );
     assert_eq!(rig.player.finish_fetch(fetch.ticket, Ok(stream())), None);
-    assert!(!rig.player.take_gave_up());
+    assert_eq!(rig.player.take_gave_up(), None);
     assert_eq!(rig.player.abandon_fetch("again"), None);
 }
 
@@ -490,7 +493,7 @@ fn resuming_an_expired_stream_resolves_a_new_one_first() {
     assert_eq!(state.position_ms, 42_000);
     assert!(!rig.engine.fake().playing);
     assert_eq!(rig.loads().len(), 1);
-    assert_eq!(rig.player.take_dropped(), Some(VIDEO.to_owned()));
+    assert_eq!(rig.player.take_dropped(), Some(SourceRef::youtube(VIDEO)));
     let fetch = rig.player.due_fetch().expect("at once");
     rig.player.finish_fetch(fetch.ticket, Ok(stream())).unwrap();
     assert_eq!(rig.loads(), [Duration::ZERO, secs(42)]);
@@ -615,7 +618,7 @@ fn a_retry_starts_a_new_playback_where_the_old_one_stopped() {
 
     let (video, key, state) = rig.player.retry_stream().unwrap();
 
-    assert_eq!(video, VIDEO);
+    assert_eq!(video.id, VIDEO);
     assert_eq!(
         (state.status, state.position_ms),
         (PlaybackStatus::Loading, 20_000)

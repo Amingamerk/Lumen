@@ -11,13 +11,16 @@ use std::time::Duration;
 use tauri::{AppHandle, Runtime};
 use tokio::sync::Notify;
 
-use super::playback::{AppResolver, youtube_ref};
+use super::playback::AppResolver;
 use super::player::AppPlayer;
+use super::soundcloud::Client;
 use super::youtube::Service;
 use super::{EventSink, lock};
 use crate::audio::{Fetch, Lookup, NoStream, PlayerState};
+use crate::catalog::SourceKind;
 use crate::resolver::{ResolveError, Resolver};
 use crate::secrets::SecretStore;
+use crate::sources::soundcloud::SoundCloud;
 use crate::sources::youtube::{GateClock, GateView, Transport, YouTube};
 
 /// What the watcher does next.
@@ -44,6 +47,7 @@ pub async fn watch<R: Runtime>(
     app: AppHandle<R>,
     player: Arc<Mutex<AppPlayer>>,
     youtube: Arc<Service>,
+    soundcloud: Arc<Client>,
     resolver: Arc<AppResolver>,
     wake: Arc<Notify>,
 ) {
@@ -55,33 +59,64 @@ pub async fn watch<R: Runtime>(
             fetch(&player, resolver.as_ref(), &app, request).await;
         });
     };
-    look_after(&player, &youtube, resolver.as_ref(), &app, &wake, start).await;
+    let services = Services {
+        youtube: youtube.as_ref(),
+        soundcloud: soundcloud.as_ref(),
+    };
+    look_after(&player, services, resolver.as_ref(), &app, &wake, start).await;
 }
 
+/// The accounts the streams come from.
+struct Services<'a, S, T, G, Ss, St, Sg> {
+    youtube: &'a YouTube<S, T, G>,
+    soundcloud: &'a SoundCloud<Ss, St, Sg>,
+}
+
+impl<S, T, G, Ss, St, Sg> Clone for Services<'_, S, T, G, Ss, St, Sg> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S, T, G, Ss, St, Sg> Copy for Services<'_, S, T, G, Ss, St, Sg> {}
+
 /// The watcher's loop. `start` runs a fetch for the current song.
-async fn look_after<S: SecretStore, T: Transport, G: GateClock>(
+async fn look_after<S, T, G, Ss, St, Sg>(
     player: &Mutex<AppPlayer>,
-    youtube: &YouTube<S, T, G>,
+    services: Services<'_, S, T, G, Ss, St, Sg>,
     resolver: &impl Resolver,
     sink: &impl EventSink,
     wake: &Notify,
     mut start: impl FnMut(Fetch),
-) {
+) where
+    S: SecretStore,
+    T: Transport,
+    G: GateClock,
+    Ss: SecretStore,
+    St: Transport,
+    Sg: GateClock + Clone,
+{
+    let Services {
+        youtube,
+        soundcloud,
+    } = services;
     // A cool-down or an expired session shows here.
     let mut statuses = youtube.watch();
+    let mut changes = soundcloud.watch();
     // The resolve ahead runs in here, one at a time, so that it can be dropped,
     // which ends its run.
     let mut ahead: Option<(u32, Work<Option<PlayerState>>)> = None;
     let mut looking: Option<Work<()>> = None;
     let mut handing: Option<Work<()>> = None;
-    let mut account = youtube.account().generation();
+    let logins = || (youtube.account().generation(), soundcloud.generation());
+    let mut account = logins();
     loop {
-        let generation = youtube.account().generation();
+        let generation = logins();
         if std::mem::replace(&mut account, generation) != generation {
             // What was found ahead belonged to the other session.
             lock(player).stop_ahead();
         }
-        let next = step(player, youtube, resolver, sink);
+        let next = step(player, services, resolver, sink);
         ahead = ahead.filter(|(ticket, _)| lock(player).awaits_ahead(*ticket));
         match next {
             Next::Fetch(request) => start(request),
@@ -97,6 +132,11 @@ async fn look_after<S: SecretStore, T: Transport, G: GateClock>(
             Next::Sleep(wait) => tokio::select! {
                 () = wake.notified() => {}
                 changed = statuses.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                }
+                changed = changes.changed() => {
                     if changed.is_err() {
                         return;
                     }
@@ -123,49 +163,68 @@ async fn finished<T>(work: Option<&mut Work<'_, T>>) -> T {
 
 /// One look at the player: finds a stall, tells the gate of a recovery that gave
 /// up, cancels one that may no longer send, and says what to do next.
-fn step<S: SecretStore, T: Transport, G: GateClock>(
+fn step<S, T, G, Ss, St, Sg>(
     player: &Mutex<AppPlayer>,
-    youtube: &YouTube<S, T, G>,
+    services: Services<'_, S, T, G, Ss, St, Sg>,
     resolver: &impl Resolver,
     sink: &impl EventSink,
-) -> Next {
-    // The player's lock is never held while YouTube's state is asked or changed.
+) -> Next
+where
+    S: SecretStore,
+    T: Transport,
+    G: GateClock,
+    Ss: SecretStore,
+    St: Transport,
+    Sg: GateClock + Clone,
+{
+    let Services {
+        youtube,
+        soundcloud,
+    } = services;
+    // The player's lock is never held while a service's state is asked or changed.
     let stalled = lock(player).check_stall();
     announce(stalled, sink);
     let gave_up = lock(player).take_gave_up();
-    if gave_up {
-        youtube.count_failure();
+    match gave_up {
+        Some(SourceKind::SoundCloud) => soundcloud.count_failure(),
+        Some(_) => youtube.count_failure(),
+        None => {}
     }
-    let pending = lock(player).fetch_pending();
-    if pending && let Err(blocked) = youtube.ready() {
-        let abandoned = lock(player).abandon_fetch(&blocked.to_string());
+    let pending = lock(player).pending_service();
+    let blocked = pending.and_then(|service| match service {
+        SourceKind::SoundCloud => soundcloud.ready_login().err().map(|e| e.to_string()),
+        _ => youtube.ready().err().map(|e| e.to_string()),
+    });
+    if let Some(why) = blocked {
+        let abandoned = lock(player).abandon_fetch(&why);
         announce(abandoned, sink);
     }
     let dropped = lock(player).take_dropped();
-    if let Some(video) = dropped {
-        resolver.forget(&youtube_ref(&video));
+    if let Some(source) = dropped {
+        resolver.forget(&source);
     }
-    // Nothing is resolved ahead while the gate is closed.
-    let open = youtube.status().gate == GateView::Ready;
+    // Nothing is resolved ahead of a service that may not be asked.
+    let mut shut = Vec::new();
+    if youtube.status().gate != GateView::Ready {
+        shut.push(SourceKind::YouTube);
+    }
+    if soundcloud.ready_login().is_err() {
+        shut.push(SourceKind::SoundCloud);
+    }
     let mut player = lock(player);
-    if open {
-        player.review_ahead();
-    } else {
-        player.stop_ahead();
-    }
+    player.shut_services(&shut);
+    player.review_ahead();
     if let Some(request) = player.due_fetch() {
         return Next::Fetch(request);
     }
-    if open {
-        if let Some(request) = player.due_next() {
-            return Next::HandOver(request);
-        }
-        if let Some(lookup) = player.due_lookup() {
-            return Next::LookUp(lookup);
-        }
-        if let Some(request) = player.due_ahead() {
-            return Next::Ahead(request);
-        }
+    if let Some(request) = player.due_next() {
+        return Next::HandOver(request);
+    }
+    if let Some(lookup) = player.due_lookup() {
+        return Next::LookUp(lookup);
+    }
+    if let Some(request) = player.due_ahead() {
+        return Next::Ahead(request);
     }
     Next::Sleep(player.recovery_wake())
 }
@@ -186,7 +245,7 @@ async fn resolve_ahead(
     request: Fetch,
 ) -> Option<PlayerState> {
     let wanted = || lock(player).may_run_ahead(request.ticket);
-    let outcome = resolver.resolve(&youtube_ref(&request.video), wanted).await;
+    let outcome = resolver.resolve(&request.source, wanted).await;
     let outcome = outcome.map(|stream| stream.expires_at).map_err(no_stream);
     lock(player).finish_ahead(request.ticket, outcome)
 }
@@ -196,7 +255,7 @@ async fn resolve_ahead(
 /// song is loaded at its turn.
 async fn hand_over(player: &Mutex<AppPlayer>, resolver: &impl Resolver, request: Fetch) {
     let wanted = || lock(player).awaits_next(request.ticket);
-    let outcome = resolver.resolve(&youtube_ref(&request.video), wanted).await;
+    let outcome = resolver.resolve(&request.source, wanted).await;
     let media = outcome.ok().map(|stream| stream.media());
     lock(player).finish_next(request.ticket, media);
 }
@@ -211,7 +270,7 @@ async fn fetch(
 ) {
     let wanted = || lock(player).awaits_fetch(request.ticket);
     let outcome = resolver
-        .resolve(&youtube_ref(&request.video), wanted)
+        .resolve(&request.source, wanted)
         .await
         .map(|stream| stream.media())
         .map_err(no_stream);
@@ -239,6 +298,8 @@ fn announce(state: Option<PlayerState>, sink: &impl EventSink) {
 mod ahead_tests;
 #[cfg(test)]
 mod handover_tests;
+#[cfg(test)]
+mod mixed_tests;
 #[cfg(test)]
 mod queue_tests;
 #[cfg(test)]

@@ -29,7 +29,7 @@ struct Place {
 #[derive(Debug)]
 struct Held {
     place: Place,
-    video: String,
+    source: SourceRef,
     media: Media,
 }
 
@@ -55,14 +55,14 @@ impl<E: Engine> Player<E> {
     /// The next entry's stream to ask for, once the current song is in its
     /// last seconds. The resolve ahead found it, so asking runs nothing.
     pub fn due_next(&mut self) -> Option<Fetch> {
-        let (place, video, wait) = self.next_to_hand()?;
+        let (place, source, wait) = self.next_to_hand()?;
         if !wait.is_zero() {
             return None;
         }
         self.tickets = self.tickets.wrapping_add(1);
         let ticket = self.tickets;
         self.handover.asked = Some((ticket, place));
-        Some(Fetch { ticket, video })
+        Some(Fetch { ticket, source })
     }
 
     /// Whether the answer to the request `ticket` is still wanted.
@@ -84,12 +84,12 @@ impl<E: Engine> Player<E> {
         if !self.still_next(place) {
             return;
         }
-        let video = self.ahead.video(place.entry).cloned().flatten();
-        match (video, media) {
-            (Some(video), Some(media)) if self.engine.set_next(Some(&media)) => {
+        let source = self.ahead.source(place.entry).cloned().flatten();
+        match (source, media) {
+            (Some(source), Some(media)) if self.engine.set_next(Some(&media)) => {
                 self.handover.held = Some(Held {
                     place,
-                    video,
+                    source,
                     media,
                 });
             }
@@ -150,7 +150,7 @@ impl<E: Engine> Player<E> {
             key: entry.key,
             queued: true,
             media: Some(held.media),
-            video: Some(held.video),
+            source: Some(held.source),
             row: TrackRow::from(&track),
             recovery: Recovery::default(),
         });
@@ -160,10 +160,10 @@ impl<E: Engine> Player<E> {
         true
     }
 
-    /// The place to hand a stream over for, its video, and how long until the
+    /// The place to hand a stream over for, its song, and how long until the
     /// current song's last seconds. Only while a queued song plays and nothing
     /// is asked for or held yet.
-    fn next_to_hand(&self) -> Option<(Place, String, Duration)> {
+    fn next_to_hand(&self) -> Option<(Place, SourceRef, Duration)> {
         if !self.playing || self.handover.asked.is_some() || self.handover.held.is_some() {
             return None;
         }
@@ -177,11 +177,11 @@ impl<E: Engine> Player<E> {
         if self.phase != Phase::Open || self.handover.refused == Some(place) {
             return None;
         }
-        let video = self.ahead.video(entry)?.clone()?;
-        if !self.ahead.ready(&video, self.clock.wall_ms()) {
+        let source = self.ahead.source(entry)?.clone()?;
+        if self.shut.contains(&source.kind) || !self.ahead.ready(&source, self.clock.wall_ms()) {
             return None;
         }
-        Some((place, video, self.until_last_seconds()?))
+        Some((place, source, self.until_last_seconds()?))
     }
 
     /// Whether `place` is still what plays next, in the last seconds of the

@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::catalog::{
     Catalog, CollectionDetail, Hit, HitRow, Library, Results, SearchKind, SearchStatus, SearchView,
-    SourceFilter, SourceKind, TopView, Track, TrackRow, TrackSlice,
+    SourceFilter, SourceRef, TopView, Track, TrackRow, TrackSlice,
 };
 use crate::sources::youtube::{GateError, Parsed, ServiceError, search_key};
 
@@ -82,8 +82,8 @@ pub enum StateError {
     UnknownCollection { id: String },
     #[error("the last search did not find the track {id}")]
     NotInSearch { id: Uuid },
-    #[error("SoundCloud songs cannot be played yet")]
-    SoundCloudPlayback,
+    #[error("this song has nothing to play from")]
+    NothingToPlay,
 }
 
 fn unknown_collection(id: &str) -> StateError {
@@ -432,16 +432,13 @@ impl AppState {
             .ok_or_else(|| unknown_collection(playlist_id))
     }
 
-    /// The video and row to play when `track_id` is chosen among the live
-    /// results.
-    pub fn search_pick(&self, track_id: Uuid) -> Result<(String, TrackRow), StateError> {
+    /// What to resolve and the row to show when `track_id` is chosen among the
+    /// live results.
+    pub fn search_pick(&self, track_id: Uuid) -> Result<(SourceRef, TrackRow), StateError> {
         let missing = StateError::NotInSearch { id: track_id };
         let track = self.found_track(track_id).ok_or(missing)?;
-        let youtube = track.sources.iter().find(|s| s.kind == SourceKind::YouTube);
-        match youtube {
-            Some(youtube) => Ok((youtube.id.clone(), TrackRow::from(track))),
-            None => Err(StateError::SoundCloudPlayback),
-        }
+        let source = track.playable_source().ok_or(StateError::NothingToPlay)?;
+        Ok((source.clone(), TrackRow::from(track)))
     }
 
     fn found_track(&self, id: Uuid) -> Option<&Track> {
@@ -664,7 +661,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::catalog::{LONG_PLAYLIST_ID, SourceRef};
+    use crate::catalog::{LONG_PLAYLIST_ID, SourceKind, SourceRef};
 
     fn playlist_route(id: &str) -> Route {
         Route::Playlist { id: id.to_owned() }
@@ -1427,7 +1424,10 @@ mod tests {
 
             assert_eq!(
                 state.search_pick(song("Live").id),
-                Ok(("fakeVideo01".to_owned(), TrackRow::from(&song("Live"))))
+                Ok((
+                    SourceRef::youtube("fakeVideo01"),
+                    TrackRow::from(&song("Live"))
+                ))
             );
             let id = Uuid::from_u128(999);
             assert_eq!(state.search_pick(id), Err(StateError::NotInSearch { id }));
@@ -1435,16 +1435,14 @@ mod tests {
     }
 
     #[test]
-    fn a_soundcloud_result_cannot_be_played_yet() {
+    fn a_soundcloud_result_is_picked_with_its_track() {
         let mut state = AppState::default();
         let submitted = state.submit_search("rain", SourceFilter::SoundCloud);
         let ticket = only(submitted.tickets);
         state.finish_search(&ticket, clouds(&["Rain"])).unwrap();
 
-        assert_eq!(
-            state.search_pick(Uuid::from_u128(100)),
-            Err(StateError::SoundCloudPlayback)
-        );
+        let (source, _) = state.search_pick(Uuid::from_u128(100)).unwrap();
+        assert_eq!(source.kind, SourceKind::SoundCloud);
     }
 
     #[test]

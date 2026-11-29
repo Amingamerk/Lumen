@@ -6,6 +6,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
+use tokio::sync::watch;
 
 use super::scrape::{self, Found};
 use super::session::Profile;
@@ -277,6 +278,8 @@ pub struct SoundCloud<S, T, C> {
     turn: tokio::sync::Mutex<()>,
     inner: Mutex<Inner>,
     announce: Announce,
+    /// Rises with every change, for whoever waits on one.
+    changes: watch::Sender<u64>,
 }
 
 impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
@@ -296,7 +299,18 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             turn: Default::default(),
             inner: Default::default(),
             announce: Box::new(announce),
+            changes: watch::Sender::new(0),
         }
+    }
+
+    /// Told of every change, as when a cool-down ends.
+    pub fn watch(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    /// Names the sign-in: it differs after a login or a disconnect.
+    pub fn generation(&self) -> u64 {
+        self.lock().generation
     }
 
     pub fn status(&self) -> Status {
@@ -816,6 +830,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
     fn changed(&self, inner: &mut Inner) {
         inner.revision += 1;
         (self.announce)(self.snapshot(inner));
+        self.changes.send_replace(inner.revision);
     }
 
     fn snapshot(&self, inner: &Inner) -> Status {
