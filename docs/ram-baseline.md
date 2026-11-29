@@ -2,6 +2,31 @@
 
 Measured with [`scripts/measure-ram.ps1`](../scripts/measure-ram.ps1) (summed `WorkingSetPrivate` across the app and every descendant process). MB means 1,048,576 bytes.
 
+## Milestone 7 (SoundCloud sign-in, search, playback, import, fallback for unmatched Spotify songs)
+
+Measured 2026-11-30 on a release build of `dev` at `7635bc2` (all of Milestone 7: #149 to #153, #158, #159, #164,
+#167), signed in to YouTube Music and SoundCloud, with [`scripts/ram-run.ps1`](../scripts/ram-run.ps1) (`--list`,
+Windows UI Automation, 3 launches; the seek guard of #171 applied). MB means 1,048,576 bytes.
+
+### Summary and verdict
+
+**Every budget scenario passes the 200 MB cap on 3-run medians, and idle and playing stay near the soft
+targets (100 / 150 MB).**
+
+| Scenario | Run 1 | Run 2 | Run 3 | Median | Limit | Verdict |
+|---|---|---|---|---|---|---|
+| Idle, Home | 101.6 MB | 102.5 MB | 104.2 MB | **102.5 MB** | 200 MB | pass |
+| 5,000-row playlist open | 101.5 MB | 104.7 MB | 105.9 MB | **104.7 MB** | 200 MB | pass |
+| Search + resolve, sampled peak | 359.9 MB | 364.3 MB | 370.2 MB | **364.3 MB** | transient | accepted exception (#78) |
+| Playing, 5,000-row playlist open | 118.2 MB | 130.5 MB | 132.0 MB | **130.5 MB** | 200 MB | pass |
+| Playing, sampled peak over 30 s | 119.7 MB | 133.2 MB | 134.7 MB | **133.2 MB** | 200 MB | pass |
+| CPU, playing, minimized | 0.3 % | 0.3 % | 0.3 % | **0.3 %** | 2 % | pass |
+| Idle after playback ended | 115.0 MB | 132.0 MB | 131.1 MB | **131.1 MB** | 200 MB | pass |
+
+Compared with Milestone 5: idle +5.0 MB, 5,000-row list +2.0 MB, playing +8.7 MB, idle after playback +7.7 MB. Each
+launch played its song within 12 to 13 s of the pick (UI Automation polling included) and left no process behind.
+The run measures YouTube Music playback; the Milestone 7 acceptance script played SoundCloud songs in the same build.
+
 ## Milestone 5 (Spotify import, matching on YouTube Music, match review)
 
 Measured 2026-11-29 on a release build of `dev` at `a6dddc3` (all of Milestone 5) plus the `--list` change of

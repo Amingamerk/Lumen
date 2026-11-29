@@ -2,7 +2,7 @@
 <script lang="ts">
   import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
   import { releasePointerFocus } from '../focus';
-  import { formatDuration } from '../format';
+  import { formatDuration, UNPLAYABLE } from '../format';
   import type { QueuePlacement, TrackRow } from '../ipc';
   import CoverArt from './CoverArt.svelte';
   import LikeButton from './LikeButton.svelte';
@@ -43,10 +43,11 @@
     <div class="size-10">
       <CoverArt title={track.album ?? track.title} trackId={track.hasArt ? track.id : null} />
     </div>
-    <div class="min-w-0">
+    <div class="min-w-0" data-unplayable={track.unplayable}>
       <p class="track-title truncate text-[15px] font-semibold" title={track.title}>{track.title}</p>
       <p class="track-meta text-ink-faint truncate text-[13px]">
-        {[artists, track.album, track.durationMs > 0 ? formatDuration(track.durationMs) : ''].filter(Boolean).join(' · ')}
+        {#if track.unplayable}<span class="font-semibold">{UNPLAYABLE[track.unplayable]}</span> ·
+        {/if}{[artists, track.album, track.durationMs > 0 ? formatDuration(track.durationMs) : ''].filter(Boolean).join(' · ')}
       </p>
     </div>
     <div class="track-sources flex justify-end gap-1">
@@ -55,13 +56,13 @@
       {/each}
     </div>
     <div class="track-end">
-      {#if liked && onlike}
+      {#if liked && onlike && !track.unplayable}
         <LikeButton liked={liked(track.id)} title={track.title} ontoggle={() => onlike(track.id)} />
       {/if}
-      {#if onqueue}
+      {#if onqueue && !track.unplayable}
         <QueueButtons title={track.title} onqueue={(placement) => onqueue(track.id, placement)} />
       {/if}
-      {#if onadd}
+      {#if onadd && !track.unplayable}
         <button
           type="button"
           class="row-action"
@@ -75,15 +76,17 @@
         </button>
       {/if}
     </div>
-    <!-- Lies over the whole row. -->
-    <button
-      type="button"
-      class="row-play"
-      aria-label="Play {track.title} by {artists}"
-      onclick={(event) => {
-        releasePointerFocus(event);
-        onplay(track.id);
-      }}
-    ></button>
+    {#if !track.unplayable}
+      <!-- Lies over the whole row. -->
+      <button
+        type="button"
+        class="row-play"
+        aria-label="Play {track.title} by {artists}"
+        onclick={(event) => {
+          releasePointerFocus(event);
+          onplay(track.id);
+        }}
+      ></button>
+    {/if}
   {/snippet}
 </VirtualRows>

@@ -38,8 +38,8 @@ impl<C: GateClock> PlayerClock for C {
 pub struct Fetch {
     /// Names this request: an answer to another one is stale.
     pub ticket: u32,
-    /// The YouTube video to resolve.
-    pub video: String,
+    /// The song to resolve.
+    pub source: SourceRef,
 }
 
 /// Why a fetch gave no stream.
@@ -118,7 +118,7 @@ impl<E: Engine> Player<E> {
         }
         let now = self.clock.monotonic();
         let direct = self.direct.as_mut()?;
-        let video = direct.video.clone()?;
+        let source = direct.source.clone()?;
         let planned = direct.recovery.planned.as_mut()?;
         if planned.started || now < planned.due {
             return None;
@@ -128,7 +128,7 @@ impl<E: Engine> Player<E> {
         if planned.attempt {
             direct.recovery.attempts += 1;
         }
-        Some(Fetch { ticket, video })
+        Some(Fetch { ticket, source })
     }
 
     /// Whether the answer to the fetch `ticket` is still wanted.
@@ -140,6 +140,13 @@ impl<E: Engine> Player<E> {
     /// Whether a fetch is planned or in progress.
     pub fn fetch_pending(&self) -> bool {
         self.planned().is_some()
+    }
+
+    /// Whose stream that fetch asks for.
+    pub fn pending_service(&self) -> Option<SourceKind> {
+        self.planned()?;
+        let source = self.direct.as_ref()?.source.as_ref()?;
+        Some(source.kind)
     }
 
     /// Takes the answer to the fetch `ticket`. A stale one changes nothing.
@@ -208,29 +215,29 @@ impl<E: Engine> Player<E> {
         wait.into_iter().chain(self.next_wait()).min()
     }
 
-    /// Whether both attempts have just been used up. Said once.
-    pub fn take_gave_up(&mut self) -> bool {
-        std::mem::take(&mut self.gave_up)
+    /// Whose stream has just used up both attempts. Said once.
+    pub fn take_gave_up(&mut self) -> Option<SourceKind> {
+        self.gave_up.take()
     }
 
-    /// The video whose stream was just let go of, so that it is not used again.
+    /// The song whose stream was just let go of, so that it is not used again.
     /// Said once.
-    pub fn take_dropped(&mut self) -> Option<String> {
+    pub fn take_dropped(&mut self) -> Option<SourceRef> {
         self.dropped.take()
     }
 
     /// Asks again for the stream that failed, as a new playback that goes on
     /// where the old one stopped. Answers as [`Self::begin_stream`] does.
-    pub fn retry_stream(&mut self) -> Option<(String, u32, PlayerState)> {
-        let (video, row) = self.failed_stream()?;
+    pub fn retry_stream(&mut self) -> Option<(SourceRef, u32, PlayerState)> {
+        let (source, row) = self.failed_stream()?;
         let recovery = &self.direct.as_ref()?.recovery;
         let (resume_at, duration) = (recovery.resume_at, recovery.duration);
-        let (key, _) = self.begin_stream(video.clone(), row);
+        let (key, _) = self.begin_stream(source.clone(), row);
         let recovery = &mut self.direct.as_mut()?.recovery;
         recovery.resume_at = resume_at;
         recovery.duration = duration;
         let state = self.commit();
-        Some((video, key, state))
+        Some((source, key, state))
     }
 
     /// Asks again for the stream of the queued song that gave up, going on where
@@ -238,7 +245,7 @@ impl<E: Engine> Player<E> {
     pub(super) fn retry_entry(&mut self) {
         // With nothing to ask for, the entry is read again: a match may have
         // been made since.
-        if self.direct.as_ref().is_some_and(|d| d.video.is_none()) {
+        if self.direct.as_ref().is_some_and(|d| d.source.is_none()) {
             self.skipped = None;
             self.start_entry();
             return;
@@ -256,7 +263,7 @@ impl<E: Engine> Player<E> {
     /// again.
     pub(super) fn recoverable(&self) -> bool {
         self.direct.as_ref().is_some_and(|direct| {
-            direct.video.is_some() && matches!(direct.media, Some(Media::Stream { .. }))
+            direct.source.is_some() && matches!(direct.media, Some(Media::Stream { .. }))
         })
     }
 
@@ -384,7 +391,7 @@ impl<E: Engine> Player<E> {
 
     /// Whether the current song is the one being resolved ahead.
     pub(super) fn resolving_current(&self) -> bool {
-        let current = self.direct.as_ref().and_then(|d| d.video.as_deref());
+        let current = self.direct.as_ref().and_then(|d| d.source.as_ref());
         current.is_some() && current == self.ahead.resolving()
     }
 
@@ -409,9 +416,9 @@ impl<E: Engine> Player<E> {
             }
             direct.recovery.planned = None;
             direct.recovery.reconnecting = false;
-            self.dropped = direct.video.clone();
-            if let Some(video) = &direct.video {
-                self.ahead.forget(video);
+            self.dropped = direct.source.clone();
+            if let Some(source) = &direct.source {
+                self.ahead.forget(source);
             }
         }
     }
@@ -433,7 +440,7 @@ impl<E: Engine> Player<E> {
                 self.plan(due, true);
             }
             None => {
-                self.gave_up = true;
+                self.gave_up = direct.source.as_ref().map(|source| source.kind);
                 self.stop_recovering(reason);
             }
         }

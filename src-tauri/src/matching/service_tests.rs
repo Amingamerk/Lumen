@@ -5,6 +5,8 @@ use crate::catalog::{SourceKind, SourceRef, Track};
 use crate::library::testing::{library_at, song};
 use crate::library::{Match, MatchScores};
 use crate::secrets::fake::MemoryStore;
+use crate::sources::soundcloud::SoundCloud;
+use crate::sources::soundcloud::testing as soundcloud_fake;
 use crate::sources::spotify::testing as spotify_fake;
 use crate::sources::youtube::testing::{
     FakeClock, FakeTransport, TempDir, music_page, signed_in_cookies, song_reply,
@@ -22,9 +24,11 @@ struct Fixture {
     clock: FakeClock,
     spotify_http: FakeTransport,
     youtube_http: FakeTransport,
+    soundcloud_http: FakeTransport,
     library: Arc<Library>,
     spotify: Arc<Spotify<MemoryStore, FakeTransport, FakeClock>>,
     youtube: Arc<YouTube<MemoryStore, FakeTransport, FakeClock>>,
+    soundcloud: Arc<SoundCloud<MemoryStore, FakeTransport, FakeClock>>,
     heard: Heard,
     matcher: Service,
 }
@@ -49,6 +53,14 @@ fn fixture(songs: u32) -> Fixture {
     fixture
 }
 
+/// As [`fixture`], with SoundCloud connected too.
+fn with_soundcloud(songs: u32) -> Fixture {
+    let mut f = fixture(songs);
+    f.soundcloud = soundcloud_fake::connected(&f._dir, &f.clock, f.soundcloud_http.clone());
+    f.matcher = f.restarted_matcher();
+    f
+}
+
 /// As [`fixture`], without a YouTube Music session.
 fn signed_out(songs: u32) -> Fixture {
     let dir = TempDir::new();
@@ -70,6 +82,14 @@ fn signed_out(songs: u32) -> Fixture {
         dir.path().join("youtube-gate.json"),
         |_| {},
     ));
+    let soundcloud_http = FakeTransport::default();
+    let soundcloud = Arc::new(SoundCloud::new(
+        MemoryStore::default(),
+        soundcloud_http.clone(),
+        clock.clone(),
+        dir.path().join("soundcloud-signed-out-gate.json"),
+        |_| {},
+    ));
     let attempt = spotify.begin_login();
     let session = spotify_fake::session("fake-sp-dc");
     assert!(spotify.complete_login(attempt, &session).unwrap());
@@ -86,6 +106,7 @@ fn signed_out(songs: u32) -> Fixture {
         Arc::clone(&library),
         Arc::clone(&spotify),
         Arc::clone(&youtube),
+        Arc::clone(&soundcloud),
         clock.clone(),
         move |status| sink.lock().unwrap().push(status),
     );
@@ -94,9 +115,11 @@ fn signed_out(songs: u32) -> Fixture {
         clock,
         spotify_http,
         youtube_http,
+        soundcloud_http,
         library,
         spotify,
         youtube,
+        soundcloud,
         heard,
         matcher,
     }
@@ -124,6 +147,7 @@ impl Fixture {
             Arc::clone(&self.library),
             Arc::clone(&self.spotify),
             Arc::clone(&self.youtube),
+            Arc::clone(&self.soundcloud),
             self.clock.clone(),
             |_| {},
         )
@@ -609,6 +633,7 @@ async fn forgetting_the_spotify_sign_in_ends_the_wait_for_its_cool_down() {
         Arc::clone(&f.library),
         Arc::clone(&f.spotify),
         Arc::clone(&f.youtube),
+        Arc::clone(&f.soundcloud),
         f.clock.clone(),
         move |status| {
             if matches!(status.state, MatchState::CoolingDown { .. }) {
@@ -663,6 +688,296 @@ async fn a_long_cool_down_is_announced_once() {
     assert_eq!(f.youtube_http.sent(), 2);
 }
 
+/// YouTube Music has only another song for the one imported.
+fn nothing_on_youtube(f: &Fixture) {
+    f.tokens();
+    f.metadata(None);
+    f.songs(&[("videoother1", "Harbor Night", "Nils Harbor")]);
+}
+
+/// A SoundCloud search reply with song 42, `off_ms` longer than the imported.
+fn on_soundcloud(f: &Fixture, off_ms: u32) {
+    let mut song = soundcloud_fake::search_track(42, "Paper Lanterns");
+    song["full_duration"] = (200_000 + off_ms).into();
+    let body = soundcloud_fake::search_reply(vec![song]);
+    f.soundcloud_http.answer(ok(body));
+}
+
+fn review(f: &Fixture) -> Vec<(bool, Option<String>)> {
+    let limits = crate::matching::review_limits(&crate::matching::WEIGHTS);
+    let slice = f.library.review_slice(limits, 0, 10).unwrap();
+    slice
+        .tracks
+        .into_iter()
+        .map(|row| {
+            let id = row.candidate.map(|candidate| candidate.video);
+            (row.track.unmatched, id)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn an_unmatched_song_takes_a_good_soundcloud_hit() {
+    let f = with_soundcloud(1);
+    nothing_on_youtube(&f);
+    on_soundcloud(&f, 0);
+
+    f.matcher.run().await;
+
+    let found = f.matched(1).expect("a match");
+    assert_eq!(
+        (found.to.kind, found.to.id.as_str()),
+        (SourceKind::SoundCloud, "42")
+    );
+    assert_eq!(review(&f), []);
+    assert_eq!(f.soundcloud_http.sent(), 1);
+    let status = f.matcher.status();
+    assert_eq!((status.state, status.matched), (MatchState::Done, 1));
+}
+
+#[tokio::test]
+async fn a_soundcloud_hit_more_than_3_s_off_is_queued_for_review() {
+    let f = with_soundcloud(1);
+    nothing_on_youtube(&f);
+    on_soundcloud(&f, 5_000);
+
+    f.matcher.run().await;
+
+    assert_eq!(f.video(1).as_deref(), Some("42"));
+    assert_eq!(review(&f), [(false, Some("42".to_owned()))]);
+}
+
+#[tokio::test]
+async fn soundcloud_is_not_asked_for_a_song_youtube_music_has() {
+    let f = with_soundcloud(1);
+    f.tokens();
+    f.metadata(None);
+    f.found("videosong01");
+
+    f.matcher.run().await;
+
+    assert_eq!(f.soundcloud_http.sent(), 0);
+}
+
+#[tokio::test]
+async fn a_song_given_up_earlier_gets_one_soundcloud_search() {
+    let f = with_soundcloud(1);
+    f.library
+        .give_up_matching(&imported(1).sources[0].id)
+        .unwrap();
+    f.soundcloud_http
+        .answer(ok(soundcloud_fake::search_reply(vec![])));
+
+    f.matcher.run().await;
+    f.restarted_matcher().run().await;
+
+    assert_eq!(f.soundcloud_http.sent(), 1);
+    assert_eq!(f.youtube_http.sent(), 0);
+    assert_eq!(review(&f), [(true, None)]);
+    assert!(!f.matcher.soundcloud_changed());
+}
+
+#[tokio::test]
+async fn without_a_soundcloud_account_the_search_waits_for_a_login() {
+    let f = fixture(1);
+    nothing_on_youtube(&f);
+
+    f.matcher.run().await;
+
+    assert_eq!(f.soundcloud_http.sent(), 0);
+    assert_eq!(f.state(), MatchState::Done);
+    assert!(!f.matcher.soundcloud_changed());
+
+    let attempt = f.soundcloud.begin_login();
+    let session = soundcloud_fake::session(soundcloud_fake::TOKEN);
+    assert!(f.soundcloud.complete_login(attempt, &session).unwrap());
+
+    assert!(f.matcher.soundcloud_changed());
+}
+
+#[tokio::test]
+async fn a_soundcloud_hit_that_cannot_be_played_is_not_taken() {
+    let f = with_soundcloud(1);
+    nothing_on_youtube(&f);
+    let mut blocked = soundcloud_fake::search_track(42, "Paper Lanterns");
+    blocked["policy"] = "BLOCK".into();
+    f.soundcloud_http
+        .answer(ok(soundcloud_fake::search_reply(vec![blocked])));
+
+    f.matcher.run().await;
+
+    assert_eq!(f.video(1), None);
+    assert_eq!(review(&f), [(true, None)]);
+}
+
+#[tokio::test]
+async fn a_failing_soundcloud_search_lets_youtube_go_on_and_ends_after_three_tries() {
+    let f = with_soundcloud(2);
+    nothing_on_youtube(&f);
+    f.soundcloud_http.answer(status(500));
+    f.metadata(None);
+    f.found("videosong02");
+
+    f.matcher.run().await;
+
+    assert_eq!(f.video(2).as_deref(), Some("videosong02"));
+    assert_eq!(f.soundcloud_http.sent(), 1);
+    assert!(matches!(f.state(), MatchState::Waiting { .. }));
+    assert!(!f.matcher.soundcloud_changed());
+
+    for _ in 0..3 {
+        f.soundcloud_http.answer(status(500));
+        f.soundcloud.resume();
+        f.matcher.resume();
+        f.matcher.run().await;
+    }
+
+    assert_eq!(f.soundcloud_http.sent(), 3);
+    assert_eq!(f.state(), MatchState::Done);
+}
+
+/// Runs the SoundCloud search more often than a song may fail, and gives what
+/// matching says it waits for.
+async fn tried_too_often(f: &Fixture, mut answer: impl FnMut()) -> MatchState {
+    nothing_on_youtube(f);
+    for _ in 0..=MAX_SONG_TRIES {
+        answer();
+        f.soundcloud.resume();
+        f.matcher.resume();
+        f.matcher.run().await;
+        assert_eq!(f.library.next_to_match().unwrap(), None);
+        assert!(f.library.next_soundcloud_search().unwrap().is_some());
+    }
+    f.state()
+}
+
+fn waits(message: &str) -> MatchState {
+    MatchState::Waiting {
+        message: message.to_owned(),
+    }
+}
+
+/// SoundCloud answers properly again: the song is still searched, and matched.
+/// `unread` says that the web player's id has to be looked up first.
+async fn is_matched_after_all(f: &Fixture, unread: bool) {
+    if unread {
+        for reply in soundcloud_fake::web_player() {
+            f.soundcloud_http.answer(Ok(reply));
+        }
+    }
+    on_soundcloud(f, 0);
+    f.soundcloud.resume();
+    f.matcher.resume();
+
+    f.matcher.run().await;
+
+    assert_eq!(f.video(1).as_deref(), Some("42"));
+    assert_eq!(f.state(), MatchState::Done);
+}
+
+/// As [`with_soundcloud`], with the web player's id still to be looked up.
+fn without_client_id() -> (Fixture, MemoryStore) {
+    let mut f = fixture(1);
+    let (soundcloud, store) =
+        soundcloud_fake::without_client_id(&f._dir, &f.clock, f.soundcloud_http.clone());
+    f.soundcloud = soundcloud;
+    f.matcher = f.restarted_matcher();
+    (f, store)
+}
+
+#[tokio::test]
+async fn a_missing_client_id_does_not_count_against_the_song() {
+    // No script on the home page, a failing home page, a script without an id.
+    for replies in [
+        vec![ok("<html></html>")],
+        vec![status(500)],
+        vec![
+            Ok(soundcloud_fake::web_player()[0].clone()),
+            ok("nothing here"),
+        ],
+    ] {
+        let (f, _) = without_client_id();
+
+        let state = tried_too_often(&f, || {
+            for reply in replies.clone() {
+                f.soundcloud_http.answer(reply);
+            }
+        })
+        .await;
+
+        assert_eq!(state, waits(SOUNDCLOUD_NO_CLIENT_ID), "{replies:?}");
+        is_matched_after_all(&f, true).await;
+    }
+}
+
+#[tokio::test]
+async fn a_client_id_that_cannot_be_renewed_does_not_count_against_the_song() {
+    let f = with_soundcloud(1);
+
+    // The search is refused, and then the web player cannot be read.
+    let state = tried_too_often(&f, || {
+        f.soundcloud_http.answer(status(401));
+        f.soundcloud_http.answer(status(500));
+    })
+    .await;
+
+    assert_eq!(state, waits(SOUNDCLOUD_NO_CLIENT_ID));
+    // The old id is still stored.
+    is_matched_after_all(&f, false).await;
+}
+
+#[tokio::test]
+async fn an_unsaved_session_does_not_count_against_the_song() {
+    let (f, store) = without_client_id();
+    *store.changes_left.lock().unwrap() = Some(0);
+
+    let state = tried_too_often(&f, || {
+        for reply in soundcloud_fake::web_player() {
+            f.soundcloud_http.answer(Ok(reply));
+        }
+    })
+    .await;
+
+    assert_eq!(state, waits(SOUNDCLOUD_UNSAVED));
+    *store.changes_left.lock().unwrap() = None;
+    is_matched_after_all(&f, true).await;
+}
+
+#[tokio::test]
+async fn a_search_reply_that_cannot_be_read_ends_the_search_after_three_tries() {
+    let f = with_soundcloud(1);
+    nothing_on_youtube(&f);
+
+    for _ in 0..MAX_SONG_TRIES {
+        f.soundcloud_http.answer(ok("<html></html>"));
+        f.soundcloud.resume();
+        f.matcher.resume();
+        f.matcher.run().await;
+    }
+
+    assert_eq!(f.library.next_soundcloud_search().unwrap(), None);
+    assert_eq!(f.state(), MatchState::Done);
+}
+
+#[tokio::test]
+async fn a_soundcloud_cool_down_does_not_stop_matching() {
+    let f = with_soundcloud(2);
+    nothing_on_youtube(&f);
+    f.soundcloud_http.answer(Ok(Response {
+        status: 429,
+        retry_after: Some("600".to_owned()),
+        ..Response::default()
+    }));
+    f.metadata(None);
+    f.found("videosong02");
+
+    f.matcher.run().await;
+
+    assert_eq!(f.video(2).as_deref(), Some("videosong02"));
+    assert_eq!(f.soundcloud_http.sent(), 1);
+    assert_eq!(f.state(), MatchState::Done);
+}
+
 #[test]
 fn the_status_has_the_shape_the_ui_expects() {
     let status = MatchStatus {
@@ -679,4 +994,19 @@ fn the_status_has_the_shape_the_ui_expects() {
             "matched": 312, "total": 2000
         })
     );
+}
+
+#[tokio::test]
+async fn youtube_music_coming_back_keeps_a_held_soundcloud_search_held() {
+    let f = with_soundcloud(1);
+    nothing_on_youtube(&f);
+    f.soundcloud_http.answer(status(500));
+    f.matcher.run().await;
+    assert!(!f.matcher.soundcloud_changed());
+
+    f.matcher.lock().blocked = Some(Block::YouTube);
+    assert!(f.matcher.youtube_changed());
+
+    // Only Resume matching asks SoundCloud again.
+    assert!(!f.matcher.soundcloud_changed());
 }

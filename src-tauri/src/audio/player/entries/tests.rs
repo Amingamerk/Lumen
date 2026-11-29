@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::audio::{EngineError, FakeEngine, FakeTracks};
-use crate::catalog::{Catalog, SourceKind, SourceRef, Track};
+use crate::catalog::{Catalog, SourceKind, SourceRef, Track, Unplayable};
 use crate::library::EndReason;
 use crate::sources::youtube::testing::FakeClock;
 
@@ -76,7 +76,7 @@ fn title(state: &PlayerState) -> &str {
 impl Rig {
     /// The video the watcher is asked to resolve, if one is due.
     fn due(&mut self) -> Option<(u32, String)> {
-        self.player.due_fetch().map(|f| (f.ticket, f.video))
+        self.player.due_fetch().map(|f| (f.ticket, f.source.id))
     }
 
     /// The due fetch resolves, and the engine opens the stream.
@@ -279,6 +279,34 @@ fn unmatched(rig: &Rig, n: u128) {
 }
 
 #[test]
+fn a_soundcloud_song_asks_for_its_own_stream() {
+    let mut rig = rig(2);
+    let mut song = FakeTracks::track(1);
+    song.sources = vec![SourceRef::soundcloud("1")];
+    rig.tracks.add(song);
+
+    let state = rig.player.play_list(FakeTracks::ids(2), 0).unwrap();
+
+    assert_eq!(title(&state), "Track 1");
+    assert_eq!(state.skipped, None);
+    let fetch = rig.player.due_fetch().unwrap();
+    assert_eq!(fetch.source, SourceRef::soundcloud("1"));
+}
+
+#[test]
+fn a_song_both_services_know_plays_from_youtube_music() {
+    let mut rig = rig(1);
+    let mut song = FakeTracks::track(1);
+    song.sources.insert(0, SourceRef::soundcloud("1"));
+    rig.tracks.add(song);
+
+    rig.player.play_list(FakeTracks::ids(1), 0).unwrap();
+
+    let fetch = rig.player.due_fetch().unwrap();
+    assert_eq!(fetch.source, SourceRef::youtube("v1"));
+}
+
+#[test]
 fn an_unmatched_song_is_skipped_with_a_notice_and_without_a_request() {
     let mut rig = rig(3);
     unmatched(&rig, 1);
@@ -286,10 +314,7 @@ fn an_unmatched_song_is_skipped_with_a_notice_and_without_a_request() {
     let state = rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
 
     assert_eq!(title(&state), "Track 2");
-    assert_eq!(
-        state.skipped.unwrap().message,
-        "No match for “Track 1” on YouTube Music."
-    );
+    assert_eq!(state.skipped.unwrap().message, "No match for “Track 1”.");
     assert_eq!(rig.due().unwrap().1, "v2");
 }
 
@@ -337,10 +362,7 @@ fn a_queue_ending_in_unmatched_songs_stops_and_says_why() {
 
     assert_eq!(title(&state), "Track 3");
     assert_eq!(state.status, PlaybackStatus::Error);
-    assert_eq!(
-        state.error.as_deref(),
-        Some("No match for “Track 3” on YouTube Music.")
-    );
+    assert_eq!(state.error.as_deref(), Some("No match for “Track 3”."));
     // The error is the word about it: no earlier skip speaks over it.
     assert_eq!(state.skipped, None);
     assert_eq!(rig.due(), None);
@@ -583,7 +605,7 @@ fn queueing_with_nothing_playing_starts_that_song() {
 fn queueing_while_a_standalone_song_plays_keeps_it_playing_and_queues_behind_it() {
     let mut rig = rig(3);
     let row = TrackRow::from(&FakeTracks::track(1));
-    let (key, _) = rig.player.begin_stream("v1".to_owned(), row);
+    let (key, _) = rig.player.begin_stream(SourceRef::youtube("v1"), row);
     rig.player.finish_stream(key, Ok(stream("v1")));
     rig.player.on_engine_event(EngineEvent::Loaded);
     let loads = rig.engine.fake().loads.len();
@@ -767,4 +789,94 @@ fn several_skipped_songs_are_told_in_one_notice() {
         state.skipped.unwrap().message,
         "Lumen skipped 3 songs it cannot play, the last “Track 3”."
     );
+}
+
+/// The library, where SoundCloud will not stream the SoundCloud songs.
+struct Barred(FakeTracks);
+
+impl TrackLookup for Barred {
+    fn track(&self, id: Uuid) -> Option<Track> {
+        self.0.track(id)
+    }
+
+    fn unplayable(&self, track: &Track) -> Option<Unplayable> {
+        let source = track.playable_source()?;
+        (source.kind == SourceKind::SoundCloud).then_some(Unplayable::Gone)
+    }
+}
+
+/// A queue of `count` songs of which those in `barred` cannot be streamed.
+fn barred_rig(count: u128, barred: impl IntoIterator<Item = u128>) -> Rig {
+    let mut rig = rig(count);
+    for n in barred {
+        let mut song = FakeTracks::track(n);
+        song.sources = vec![SourceRef::soundcloud(&n.to_string())];
+        rig.tracks.add(song);
+    }
+    rig.player.set_tracks(Box::new(Barred(rig.tracks.clone())));
+    rig
+}
+
+#[test]
+fn a_song_soundcloud_will_not_stream_is_passed_over_without_a_notice_or_a_request() {
+    let mut rig = barred_rig(3, [1]);
+
+    let state = rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
+
+    assert_eq!(title(&state), "Track 2");
+    assert_eq!(state.skipped, None);
+    assert_eq!(rig.due().unwrap().1, "v2");
+}
+
+#[test]
+fn more_barred_songs_than_the_skips_allowed_do_not_stop_the_queue() {
+    let mut rig = barred_rig(12, 2..12);
+    rig.player.play_list(FakeTracks::ids(12), 0).unwrap();
+    rig.open();
+
+    let state = rig.end();
+
+    assert_eq!(title(&state), "Track 12");
+    assert_eq!(state.status, PlaybackStatus::Loading);
+    assert_eq!(state.skipped, None);
+    assert_eq!(rig.due().unwrap().1, "v12");
+}
+
+#[test]
+fn a_barred_song_is_not_counted_in_the_notice_about_the_others() {
+    let mut rig = barred_rig(3, [2]);
+    unmatched(&rig, 1);
+
+    let state = rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
+
+    assert_eq!(title(&state), "Track 3");
+    assert_eq!(state.skipped.unwrap().message, "No match for “Track 1”.");
+}
+
+#[test]
+fn a_queue_that_ends_on_a_barred_song_says_why() {
+    let mut rig = barred_rig(1, [1]);
+
+    let state = rig.player.play_list(FakeTracks::ids(1), 0).unwrap();
+
+    assert_eq!(state.status, PlaybackStatus::Error);
+    assert_eq!(
+        state.error.as_deref(),
+        Some("“Track 1” is no longer on SoundCloud.")
+    );
+    assert_eq!(rig.due(), None);
+}
+
+#[test]
+fn the_queue_marks_a_barred_song_and_never_looks_ahead_for_it() {
+    let mut rig = barred_rig(3, [2]);
+    rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
+
+    let upcoming = rig.player.queue_slice(0, 10).items;
+    let found = rig.player.due_lookup().expect("a lookup is due").run();
+
+    let marks: Vec<_> = upcoming.iter().map(|item| item.track.unplayable).collect();
+    assert_eq!(marks, [Some(Unplayable::Gone), None]);
+    let sources: Vec<_> = found.into_iter().map(|(_, source)| source).collect();
+    assert_eq!(sources, [None, Some(SourceRef::youtube("v3"))]);
 }

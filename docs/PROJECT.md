@@ -16,7 +16,8 @@ but uses a fraction of the memory of a browser tab or an Electron app.
 - Good "radio" / recommendations based on what I play, not tied to one service.
 
 ### Non-goals (for now)
-- No playing Spotify audio directly (needs Spotify's own player; `librespot` breaks their terms and needs Premium).
+- No playing Spotify audio outside Spotify's own web player (`librespot` breaks their terms and needs Premium).
+  Since 2026-11-29 Spotify tracks may play in that web player, hidden in a WebView2 window ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
 - No mobile version, no web version, no multi-user accounts, no social features.
 - Not a downloader. Caching is only for smooth playback.
 - Personal use, not a commercial product, no redistribution of audio. Use own name, colors and logo:
@@ -90,12 +91,23 @@ parses the whole player script each time, and the playing app plus `yt-dlp` alon
 playing with the 5,000-row playlist open, 124.3 MB idle after playback; the search + resolve peak is 365.8 MB
 (accepted transient). Full table: [ram-baseline.md](ram-baseline.md).
 
+**Spotify playback exception (2026-11-29, [ADR 0004](adr/0004-spotify-playback-web-player.md)):** while the hidden Spotify web player window is open the
+hard cap is **550 MB** in total (spike #79: 372 MB for the web player alone while playing, about 500 MB with
+Lumen, not measured together). The window opens only for a Spotify track that is playing or next and is destroyed
+as soon as there is none; then the 200 MB cap applies again.
+
+**Measured at the end of Milestone 7 (2026-11-30, release build, 3-run medians):** 102.5 MB idle on Home, 130.5 MB
+playing with the 5,000-row playlist open, 131.1 MB idle after playback; the search + resolve peak is 364.3 MB
+(accepted transient). Full table: [ram-baseline.md](ram-baseline.md).
+
 Measure at the end of every milestone. If a feature breaks the budget, fix it before moving on.
 
 ### Rules that keep it light
 1. **All heavy work lives in Rust**: networking, stream resolving, audio, database, recommendations,
    image resizing. The webview only renders.
-2. **Audio plays in Rust (libmpv)**, never via an HTML `<audio>` element.
+2. **Audio plays in Rust (libmpv)**, never via an HTML `<audio>` element of Lumen's own. Only exception: Spotify
+   tracks play inside Spotify's web player ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
+   **Lumen never plays ads** (hard rule): Spotify ads in the web player are muted at once and skipped.
 3. **Lightweight frontend**: Svelte 5, no large component libraries.
 4. **Virtualized lists** for anything that can be long (playlists, search results, library). Keep the full
    5,000 rows in Rust and send only the visible slice to a windowed list.
@@ -148,7 +160,8 @@ Lumen has no developer apps and no API keys. Each service is connected by loggin
    - **SoundCloud:** the OAuth token from the web login, plus the scraped `client_id`. Likes are read from
      `/users/{id}/track_likes`.
    - **Spotify:** the web player access token obtained from the `sp_dc` cookie (TOTP), plus a `client-token`.
-     Library pages come from Pathfinder `fetchLibraryTracks`. Metadata only.
+     Library pages come from Pathfinder `fetchLibraryTracks`. Playback (Milestone 9) uses a separate account
+     signed in to the hidden web player window; the two sessions are never mixed ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
 4. On 401/403 the session is marked expired and the app asks me to log in again. No silent retry loops.
 
 Measured in Milestone 0 (2026-11-26, see [ADR 0002](adr/0002-in-app-login-no-api-keys.md)):
@@ -157,7 +170,9 @@ Measured in Milestone 0 (2026-11-26, see [ADR 0002](adr/0002-in-app-login-no-api
   followed by an authenticated `browse` call and an authenticated yt-dlp resolve (HTTP 206). The fallback
   (import cookies from a browser I am already logged in to) was not needed and was only tested offline.
 - **SoundCloud:** email/password sign-in worked and likes were read via `/users/{id}/track_likes`. The Google
-  social sign-in popup did not open in the default WebView2 window.
+  social sign-in popup did not open in the default WebView2 window, so Lumen says to use email and password.
+  The login window refuses every popup, and when the page asks for one its title says the same.
+  The login window is InPrivate, so Credential Manager holds the only copy of the session.
 - **Spotify:** TOTP version 61 + `client-token` + Pathfinder `fetchLibraryTracks` worked, with ISRC in none of
   the 10 sampled tracks. `spclient` track metadata returned ISRC for 10 of 10. REST `/v1/me/tracks` returned
   HTTP 429 twice and triggered the 36 s cool-down pause.
@@ -175,7 +190,8 @@ ordinary user's client and stay quiet.
 - **One user, one session per service.** One logged-in session each, no parallel logins, no account sharing,
   one device identity. One accepted exception: signed in, `yt-dlp` keeps its default clients, and two of them
   send their own User-Agent while extracting; the stream download uses the login one
-  ([ADR 0003](adr/0003-ytdlp-client-set.md)).
+  ([ADR 0003](adr/0003-ytdlp-client-set.md)). A second one: Spotify has a library session and, on a separate
+  account, a playback session for the web player ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
 - **Honest, consistent web-client behavior.** Send the headers a real web client sends (user agent, client
   name/version, language), taken from the same WebView2 build that did the login, and keep them stable.
   Keep yt-dlp updated, since it tracks current client versions.
@@ -201,7 +217,9 @@ ordinary user's client and stay quiet.
 
 Personal use / terms of service: YouTube, SoundCloud and Spotify all forbid this kind of access. This is a real
 risk to my own accounts (warnings, rate blocks, in the worst case a ban). Use accounts I can afford to lose.
-Spotify audio is never played or downloaded.
+Spotify audio is never downloaded or recorded; it plays only inside Spotify's own web player on a
+separate account. Its licence requests are paced by the Spotify safety gate (to start: at most 7 track starts per
+rolling 30 minutes, at least 90 s apart, stop at the first 429 or refused licence) ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
 
 ## 4. Architecture
 
@@ -274,6 +292,14 @@ Both traits use native `async fn` and are used through generics, so tests swap i
   least 10 minutes left, only for the same login, and only if it still points at `googlevideo.com`. A new login,
   a disconnect and a failed load clear it. The URL is stored unencrypted and holds no cookie or other header
   of the login; it is never logged or sent to the UI. A library that fails costs the saving, never playback.
+- A SoundCloud song is resolved through its web API, without `yt-dlp`: the track's transcodings, then the
+  address of one of them (progressive first, else HLS; never DRM or a preview), both through the SoundCloud gate
+  and with the token sent to `api-v2.soundcloud.com` only. The audio URL is accepted from `sndcdn.com` and
+  `soundcloud.cloud` over HTTPS. It is kept in memory only, for the sign-in that resolved it, and used again with
+  at least 1 minute left (these URLs are short-lived); one that names no expiry is trusted for 5 minutes. The
+  replies are unofficial: anything unexpected fails with a fixed text and no URL is made up.
+- A song both services know plays from YouTube Music. A service that may not be asked (signed out, cooling
+  down or paused) stops only its own songs and resolves ahead; the other service carries on.
 - Store each URL's expiry. **Pre-resolve the next 1-2 tracks** in the queue before the current one ends so
   there are no gaps. **Re-resolve on HTTP 403 or a stall**, mpv will not do this on its own.
 - Recovery of the current track: a load or playback error, 10 s without progress while playing, or an end
@@ -329,7 +355,15 @@ no count Lumen can read (English and Danish are read). The explicit mark comes w
 
 As built: "below the confidence threshold" is a kept overall score under 80 (a weight, as is the 3 s). The review
 list also holds the songs nothing matched. A replacement search is one songs search through the YouTube Music
-gate, answered from the search cache when it can be. SoundCloud is not tried until Milestone 7.
+gate, answered from the search cache when it can be.
+
+SoundCloud, as built: when no song waits for YouTube Music, each song it found nothing for (also one given up on
+earlier, but not one passed over for failed requests) gets one songs search through the SoundCloud gate, with the
+same query, scoring, cuts and review rules; the explicit mark and the view-count bonus do not apply. Blocked,
+preview and DRM-only songs are left out. It is skipped without a connected account, while the gate is cooling down
+or paused, and starts when the account can be asked. An answered search is never made again. One that gets no usable
+reply waits for **Resume matching** and is dropped after three tries. Being offline, timing out, not finding the web
+player's client id and not saving the session wait the same way but are not counted. A correction by hand always wins.
 
 ### Recommendations ("Radio" and "Home")
 Score and mix candidates from several signals:
@@ -414,12 +448,29 @@ or of an unknown kind) is passed over, and one whose page fails three times is t
 or an item of an unknown shape writes nothing. `ipc/spotify.rs` owns the login window, the commands and the
 progress event.
 
+`sources/soundcloud/` holds the SoundCloud account: the captured session (`session.rs`), finding the public
+`client_id` in the web player's bundles (`scrape.rs`), the web client's requests and what their replies mean
+(`web.rs`), the service that owns the session, the transport and a gate with a state of its own
+(`service.rs`), the only way a request goes out, with the search cache, reading a search reply (`search.rs`) and
+a song's stream replies (`stream.rs`), and
+the `Source` implementation (`source.rs`). The import of the likes and the account's own playlists is
+`import.rs`, with its replies in `pages.rs` and its requests in `service/library.rs`; `library/soundcloud.rs`
+keeps the songs, the progress and what SoundCloud last said about streaming each song (`soundcloud_playability`;
+a playlist's song is asked for unless that said it can be played, or the running import has asked for it already,
+`soundcloud_asked`). A stream that resolves and a search that shows a song as playable take its mark off. It starts only when asked, reads one page at a time through the gate, stops on
+a 429, an expired session or an unknown reply, and goes on from there when asked again. A next page is followed
+only on the web API, for the same list. A song that a reply for songs by id leaves out is gone. An empty reply to
+several ids marks nothing: those songs are then asked for one at a time, until one of them is there, which sends
+the rest back to being asked together; the third such wrong reply stops the run. A playlist that is gone, or whose
+reply stays unreadable for three tries, is left out and its local copy stays. `ipc/soundcloud.rs` owns the login
+window, the commands and the status event; `ipc/login_window.rs` holds what reading any login window takes.
+
 `matching/` makes the imported songs playable: `score.rs` holds the weights and judges the candidates that
 `sources/youtube/search/songs.rs` finds, and `service.rs` is the background queue. `library/matches.rs` keeps the
 matches, the looked-up ISRCs, the tries and the songs given up on; `ipc/matching.rs` owns its commands and
 progress event.
 
-`resolver/` holds the `Resolver` trait and its first backend, `YtDlpResolver`, which runs the bundled yt-dlp and
+`resolver/` holds the `Resolver` trait, the `SoundCloudResolver` (`soundcloud.rs`) and `YtDlpResolver`, which runs the bundled yt-dlp and
 Deno for one video at a time through that gate: the arguments (`args.rs`), the temporary cookie jar (`jar.rs`),
 the process tree (`process.rs`), reading the answer (`stream.rs`), the in-memory stream cache and the streams kept
 in the library (`kept.rs`, over `library/streams.rs`). `ipc/` connects these to the UI (`account.rs`, `search.rs`, `playback.rs`, `recovery.rs`),
@@ -450,6 +501,9 @@ and `audio/` holds the engine and the player, including stream recovery.
    Last of the sources because it is the shakiest (scraped `client_id` + web login token).
    Runs before Milestone 6 (decided 2026-11-29): recommendations then draw on every source, and the
    SoundCloud fallback for unmatched Spotify songs exists before recommendations pick songs.
+9. **Spotify playback** - Spotify tracks play in Spotify's web player in a hidden WebView2 window on a separate
+   account, paced by the safety gate, with matching as the fallback. Runs after 7 and before 6 (decided 2026-11-29): every
+   source plays before recommendations ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
 6. **Recommendations** - radio from any track, Home screen rows, skip/like signals.
 8. **Polish** - artwork-color gradients, animations, settings page, mini-player, Discord status,
    installer, auto-update of yt-dlp.
@@ -467,7 +521,8 @@ Each milestone ends with: it builds, it works in the real app, and RAM is within
 - Session data is stored with `keyring` (Windows Credential Manager), never committed.
 
 ### Spotify notes
-- Spotify is accessed through the web player token, metadata only (liked songs, playlists, followed artists).
+- Spotify's library is read through the web player token (liked songs, playlists, followed artists). Playback
+  goes through the web player itself on a separate account (Milestone 9, [ADR 0004](adr/0004-spotify-playback-web-player.md)).
   The token flow is unofficial and has changed before (TOTP, 2025). Only liked songs were read in Milestone 0.
 - List the library through Pathfinder `fetchLibraryTracks`, not REST `/v1/me/tracks` (HTTP 429 with a web
   player token).
@@ -485,7 +540,8 @@ Each milestone ends with: it builds, it works in the real app, and RAM is within
 | RAM budget exceeded (WebView2, sidecars) | Hard cap 200 MB idle and playing since 2026-11-28, with 100 / 150 MB soft targets ([ram-baseline.md](ram-baseline.md)). Open risks: transient yt-dlp / Deno resolve peaks (about 350 to 380 MB after #78, serialized, still over the cap), idle after playback above 100 MB, and login windows (destroy on capture, re-measure). Virtual lists, thumbnails only, lean mpv settings |
 | SoundCloud `client_id` rotates, new official API credentials need a paid plan | Scrape and re-scrape automatically on 401/403 (once, then retry once), add retry on the stream-URL step; SoundCloud is last in the order |
 | SoundCloud Google sign-in popup does not open in WebView2 | Email/password sign-in works; Milestone 7 handles OAuth popups or guides to email/password |
-| Spotify web token flow changes again (TOTP, `client-token`, Pathfinder query hash) | Worked on 2026-11-26 (TOTP v61). Metadata only so playback never depends on it; isolate in one module; manual re-login |
+| Spotify web token flow changes again (TOTP, `client-token`, Pathfinder query hash) | Worked on 2026-11-26 (TOTP v61). Import does not depend on playback; isolate in one module; manual re-login |
+| Spotify web player playback (Milestone 9): page changes, skipped ads raising the ban risk, account warnings, about 500 MB while playing | Separate account, licence pacing, stop at the first 429; window destroyed when no Spotify track is playing or next; matching as the fallback ([ADR 0004](adr/0004-spotify-playback-web-player.md)) |
 | Spotify rate limits (REST `/v1/me/tracks` answered 429) | Use Pathfinder, fetch ISRCs lazily and paced, honor 429 with a cool-down |
 | Account flagged or banned for unofficial access | Section 3c: one session per service, low rates, backoff, caching, resolve only current + next 1-2, pause on 429/captcha. Not a guarantee |
 | Session cookies leaked or expired | Credential Manager only, re-login on 401/403, never log tokens |

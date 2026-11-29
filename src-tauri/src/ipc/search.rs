@@ -5,11 +5,13 @@ use std::sync::Arc;
 use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::account::AccountHandle;
+use super::soundcloud::SoundCloudHandle;
 use super::{EventSink, IpcError, SharedState, lock};
-use crate::catalog::{Results, SearchKind, SearchView, SourceFilter};
+use crate::catalog::{Results, SearchKind, SearchView, SourceFilter, SourceKind};
+use crate::library::Library;
 use crate::sources::youtube::{Parsed, ServiceError};
 use crate::sources::{Source, SourceError};
-use crate::state::Ticket;
+use crate::state::{Cached, Service, Ticket};
 
 /// Sent when the search view changes. Mirrored in `src/lib/ipc.ts`.
 pub const SEARCH_CHANGED: &str = "search-changed";
@@ -23,57 +25,104 @@ fn begin(
     sink: &impl EventSink,
     query: &str,
     filter: SourceFilter,
-) -> Result<Option<Ticket>, IpcError> {
+) -> Result<Vec<Ticket>, IpcError> {
     // The lock is released before the event goes out. The revision keeps order.
     let submitted = lock(state).submit_search(query, filter);
     if let Some(view) = submitted.view {
         sink.search_changed(&view)?;
     }
-    Ok(submitted.ticket)
+    Ok(submitted.tickets)
 }
 
-/// Enter on the Search view: the only thing that sends a search. The answer to
-/// the command is the events.
+/// Enter on the Search view: the only thing besides a type chip that sends a
+/// search. The answer to the command is the events.
 #[tauri::command]
 pub async fn submit_search<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, SharedState>,
     account: State<'_, AccountHandle>,
+    soundcloud: State<'_, SoundCloudHandle>,
     query: String,
     filter: SourceFilter,
 ) -> Result<(), IpcError> {
-    let Some(ticket) = begin(&state, &app, &query, filter)? else {
-        return Ok(());
-    };
-    answer(&app, &state, &account, &ticket).await
+    let tickets = begin(&state, &app, &query, filter)?;
+    answer(&app, &state, &account, &soundcloud, &tickets).await
 }
 
-/// Asks YouTube Music for the ticket's search and announces what it found.
+/// Asks each ticket's service, all at once, and announces what each found as it
+/// arrives.
 async fn answer<R: Runtime>(
     app: &AppHandle<R>,
     state: &SharedState,
     account: &AccountHandle,
-    ticket: &Ticket,
+    soundcloud: &SoundCloudHandle,
+    tickets: &[Ticket],
 ) -> Result<(), IpcError> {
-    let youtube = Arc::clone(account.youtube());
-    match search_with(&*youtube, state, ticket).await {
-        Some(view) => app.search_changed(&view),
+    let ticket_of = |service| tickets.iter().find(|ticket| ticket.service == service);
+    let youtube = async {
+        let Some(ticket) = ticket_of(Service::YouTube) else {
+            return Ok(());
+        };
+        let source = Arc::clone(account.youtube());
+        announce(app, search_with(&*source, state, ticket, None).await)
+    };
+    let cloud = async {
+        let Some(ticket) = ticket_of(Service::SoundCloud) else {
+            return Ok(());
+        };
+        let source = Arc::clone(soundcloud.service());
+        let library = super::library::open_shared(app);
+        let view = search_with(&*source, state, ticket, library).await;
+        // A cool-down the search ran into ends with an announcement.
+        tauri::async_runtime::spawn(async move { source.watch_cooldown().await });
+        announce(app, view)
+    };
+    let (youtube, cloud) = tokio::join!(youtube, cloud);
+    youtube.and(cloud)
+}
+
+fn announce(sink: &impl EventSink, view: Option<SearchView>) -> Result<(), IpcError> {
+    match view {
+        Some(view) => sink.search_changed(&view),
         None => Ok(()),
     }
 }
 
 /// Asks `source` for the ticket's query and chip and takes up the answer.
-/// Nothing is shown for a search that a newer one has replaced.
+/// Nothing is shown for a search that a newer one has replaced. The songs it
+/// calls playable lose the marks `library` holds on them.
 async fn search_with(
     source: &impl Source,
     state: &SharedState,
     ticket: &Ticket,
+    library: Option<Arc<Library>>,
 ) -> Option<SearchView> {
-    let wanted = || lock(state).is_newest_search(ticket.number);
+    let wanted = || lock(state).is_newest_search(ticket);
     let outcome = source
         .search(&ticket.query, ticket.kind, SEARCH_LIMIT, wanted)
         .await;
-    lock(state).finish_search(ticket.number, found(outcome))
+    if let (Some(library), Ok(results)) = (library, &outcome) {
+        clear_marks(library, results).await;
+    }
+    lock(state).finish_search(ticket, found(outcome))
+}
+
+/// Takes the marks off the SoundCloud songs of a reply that can be played. A
+/// library that fails costs that and nothing else.
+async fn clear_marks(library: Arc<Library>, results: &Results) {
+    let playable: Vec<String> = results
+        .songs
+        .iter()
+        .filter(|track| !results.unplayable.contains(&track.id))
+        .flat_map(|track| &track.sources)
+        .filter(|source| source.kind == SourceKind::SoundCloud)
+        .map(|source| source.id.clone())
+        .collect();
+    if playable.is_empty() {
+        return;
+    }
+    let work = move || library.clear_soundcloud_marks(&playable);
+    let _ = tauri::async_runtime::spawn_blocking(work).await;
 }
 
 /// What the search state takes: nothing found is an answer, a source that
@@ -87,54 +136,61 @@ fn found(outcome: Result<Results, SourceError>) -> Result<Parsed, ServiceError> 
     }
 }
 
-/// A source chip change. Sends nothing to YouTube.
+/// What both caches hold for `query` under this type chip. Read without the
+/// app's lock: an account change takes that lock too.
+fn cached(
+    account: &AccountHandle,
+    soundcloud: &SoundCloudHandle,
+    query: &str,
+    kind: SearchKind,
+) -> Cached {
+    Cached {
+        youtube: account.youtube().cached_results(query, kind),
+        soundcloud: soundcloud.service().cached_results(query),
+    }
+}
+
+/// A source chip change. Sends nothing to any service.
 #[tauri::command]
 pub async fn set_search_filter<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, SharedState>,
     account: State<'_, AccountHandle>,
+    soundcloud: State<'_, SoundCloudHandle>,
     filter: SourceFilter,
 ) -> Result<(), IpcError> {
     let query = lock(&state).submitted_query();
-    // Read without the app's lock: an account change takes that lock too.
-    let cached = {
-        let kind = lock(&state).search_kind();
-        account.youtube().cached_results(&query, kind)
-    };
+    let kind = lock(&state).search_kind();
+    let cached = cached(&account, &soundcloud, &query, kind);
     let view = lock(&state).set_search_filter(filter, &query, cached);
     app.search_changed(&view)
 }
 
 /// A type chip change. What the chip already found shows at once; otherwise
-/// Rust asks YouTube Music once, through the gate. The webview only names the
-/// chip.
+/// Rust asks each service the chip concerns once, through its gate. The webview
+/// only names the chip.
 #[tauri::command]
 pub async fn set_search_kind<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, SharedState>,
     account: State<'_, AccountHandle>,
+    soundcloud: State<'_, SoundCloudHandle>,
     kind: SearchKind,
 ) -> Result<(), IpcError> {
     let query = lock(&state).submitted_query();
-    // Read without the app's lock: an account change takes that lock too.
-    let cached = account.youtube().cached_results(&query, kind);
+    let cached = cached(&account, &soundcloud, &query, kind);
     let submitted = lock(&state).set_search_kind(kind, &query, cached);
     if let Some(view) = submitted.view {
         app.search_changed(&view)?;
     }
-    match submitted.ticket {
-        Some(ticket) => answer(&app, &state, &account, &ticket).await,
-        None => Ok(()),
-    }
+    answer(&app, &state, &account, &soundcloud, &submitted.tickets).await
 }
 
-/// Empties the live results after the account has changed.
-pub fn account_changed<R: Runtime>(app: &AppHandle<R>) {
-    let view = lock(app.state::<SharedState>().inner()).forget_live_search();
-    if let Some(view) = view {
-        // A failure means the window is gone: nobody is left to tell.
-        let _ = app.search_changed(&view);
-    }
+/// Drops a service's live results after its account has changed.
+pub fn account_changed<R: Runtime>(app: &AppHandle<R>, service: Service) {
+    let view = lock(app.state::<SharedState>().inner()).forget_live_search(service);
+    // A failure means the window is gone: nobody is left to tell.
+    let _ = app.search_changed(&view);
 }
 
 #[cfg(test)]
@@ -142,17 +198,23 @@ mod tests {
     use super::super::tests::RecordingSink;
     use super::*;
     use crate::catalog::SearchStatus;
-    use crate::library::testing::song;
+    use crate::library::testing::{mark_soundcloud, memory, song};
     use crate::sources::testing::FakeSource;
+
+    /// The ticket of a search that only YouTube Music is asked.
+    fn ticket(state: &SharedState, query: &str) -> Ticket {
+        let mut submitted = lock(state).submit_search(query, SourceFilter::YouTube);
+        submitted.tickets.remove(0)
+    }
 
     #[test]
     fn a_submit_announces_that_it_is_loading() {
         let state = SharedState::default();
         let sink = RecordingSink::default();
 
-        let ticket = begin(&state, &sink, "paper", SourceFilter::All).unwrap();
+        let tickets = begin(&state, &sink, "paper", SourceFilter::All).unwrap();
 
-        assert!(ticket.is_some());
+        assert_eq!(tickets.len(), 2);
         let announced = sink.searches.borrow();
         assert_eq!(announced.len(), 1);
         assert_eq!(announced[0].status, SearchStatus::Loading);
@@ -166,21 +228,17 @@ mod tests {
 
         let again = begin(&state, &sink, "paper", SourceFilter::All).unwrap();
 
-        assert_eq!(again, None);
+        assert_eq!(again, []);
         assert_eq!(sink.searches.borrow().len(), 1);
     }
 
     #[tokio::test]
     async fn a_source_that_found_songs_shows_them() {
         let state = SharedState::default();
-        let ticket = lock(&state)
-            .submit_search("paper", SourceFilter::All)
-            .ticket;
+        let ticket = ticket(&state, "paper");
         let source = FakeSource::answering(Ok(Results::of_songs(vec![song(1), song(2)])));
 
-        let view = search_with(&source, &state, &ticket.unwrap())
-            .await
-            .unwrap();
+        let view = search_with(&source, &state, &ticket, None).await.unwrap();
 
         assert_eq!(view.status, SearchStatus::Results);
         assert_eq!(view.tracks.len(), 2);
@@ -188,14 +246,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_song_the_search_reports_as_whole_loses_its_mark() {
+        let library = Arc::new(memory().0);
+        let whole = mark_soundcloud(&library, 1);
+        let barred = mark_soundcloud(&library, 2);
+        let state = SharedState::default();
+        let submitted = lock(&state).submit_search("paper", SourceFilter::SoundCloud);
+        let source = FakeSource::answering(Ok(Results {
+            unplayable: vec![barred.id],
+            ..Results::of_songs(vec![whole.clone(), barred.clone()])
+        }));
+
+        search_with(
+            &source,
+            &state,
+            &submitted.tickets[0],
+            Some(Arc::clone(&library)),
+        )
+        .await;
+
+        assert_eq!(library.unplayable(&whole).unwrap(), None);
+        assert!(library.unplayable(&barred).unwrap().is_some());
+    }
+
+    #[tokio::test]
     async fn a_source_with_no_songs_says_so() {
         let state = SharedState::default();
-        let ticket = lock(&state).submit_search("zzz", SourceFilter::All).ticket;
+        let ticket = ticket(&state, "zzz");
         let source = FakeSource::answering(Ok(Results::default()));
 
-        let view = search_with(&source, &state, &ticket.unwrap())
-            .await
-            .unwrap();
+        let view = search_with(&source, &state, &ticket, None).await.unwrap();
 
         assert_eq!(view.status, SearchStatus::NoResults);
     }
@@ -203,15 +283,40 @@ mod tests {
     #[tokio::test]
     async fn a_refusal_blocks_the_search() {
         let state = SharedState::default();
-        let ticket = lock(&state)
-            .submit_search("paper", SourceFilter::All)
-            .ticket;
+        let ticket = ticket(&state, "paper");
         let source = FakeSource::answering(Err(ServiceError::RateLimited.into()));
 
-        let view = search_with(&source, &state, &ticket.unwrap())
+        let view = search_with(&source, &state, &ticket, None).await.unwrap();
+
+        assert_eq!(view.status, SearchStatus::Blocked);
+    }
+
+    #[tokio::test]
+    async fn all_keeps_youtube_results_when_soundcloud_fails() {
+        let state = SharedState::default();
+        let submitted = lock(&state).submit_search("paper", SourceFilter::All);
+        let youtube = FakeSource::answering(Ok(Results::of_songs(vec![song(1)])));
+        let soundcloud = FakeSource::answering(Err(ServiceError::Offline.into()));
+
+        search_with(&youtube, &state, &submitted.tickets[0], None).await;
+        let view = search_with(&soundcloud, &state, &submitted.tickets[1], None)
             .await
             .unwrap();
 
-        assert_eq!(view.status, SearchStatus::Blocked);
+        assert_eq!(view.status, SearchStatus::Results);
+        assert_eq!(view.tracks.len(), 1);
+        assert_eq!(view.soundcloud, SearchStatus::Offline);
+        let asked = [("paper".to_owned(), SearchKind::Songs)];
+        assert_eq!(soundcloud.searched(), asked);
+    }
+
+    #[tokio::test]
+    async fn a_replaced_search_shows_nothing() {
+        let state = SharedState::default();
+        let old = ticket(&state, "old");
+        ticket(&state, "new");
+        let source = FakeSource::answering(Ok(Results::of_songs(vec![song(1)])));
+
+        assert_eq!(search_with(&source, &state, &old, None).await, None);
     }
 }

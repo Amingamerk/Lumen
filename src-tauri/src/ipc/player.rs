@@ -12,16 +12,16 @@ use uuid::Uuid;
 use super::account::AccountHandle;
 use super::library::{LibraryHandle, blocking, find_track};
 use super::playback::{AppResolver, play_stream, resolve_in_background};
+use super::soundcloud::SoundCloudHandle;
 use super::{EventSink, IpcError, SharedState, lock, recovery};
 use crate::audio::{
     Engine, EngineEvent, Media, MpvEngine, MpvEvents, MpvShutdown, Placement, PlaybackStatus,
     Player, PlayerError, PlayerEvent, PlayerState, QueueSlice, TrackLookup, file_media,
 };
-use crate::catalog::{Catalog, Track, TrackRow};
+use crate::catalog::{Catalog, SourceRef, Track, TrackRow, Unplayable};
 use crate::library::{Library, PlayLog};
 use crate::queue::Repeat;
 use crate::recs::StaticRecommender;
-use crate::state::SearchPick;
 
 /// Events sent to the UI. Mirrored in `src/lib/ipc.ts`.
 pub const PLAYER_CHANGED: &str = "player-changed";
@@ -93,6 +93,10 @@ impl TrackLookup for LibraryTracks {
     fn waiting(&self, id: Uuid) -> bool {
         self.0.spotify_waiting(id).unwrap_or(false)
     }
+
+    fn unplayable(&self, track: &Track) -> Option<Unplayable> {
+        self.0.unplayable(track).ok().flatten()
+    }
 }
 
 /// A song waiting for its stream. It outlives the command that chose it.
@@ -143,11 +147,11 @@ impl PlayerHandle {
     pub fn begin_stream(
         &self,
         sink: &impl EventSink,
-        video: String,
+        source: SourceRef,
         row: TrackRow,
     ) -> Result<Pending, IpcError> {
         // The lock is released before the event goes out. The revision keeps order.
-        let (key, state) = lock(&self.player).begin_stream(video, row);
+        let (key, state) = lock(&self.player).begin_stream(source, row);
         sink.player_changed(&state)?;
         Ok(Pending {
             player: Arc::clone(&self.player),
@@ -164,7 +168,7 @@ impl PlayerHandle {
 
     /// Plays or pauses. A stream that failed is asked for again instead, and
     /// returned for the caller to resolve.
-    pub fn toggle(&self, sink: &impl EventSink) -> Result<Option<(String, Pending)>, IpcError> {
+    pub fn toggle(&self, sink: &impl EventSink) -> Result<Option<(SourceRef, Pending)>, IpcError> {
         self.toggle_if(sink, |_| true)
     }
 
@@ -174,7 +178,7 @@ impl PlayerHandle {
         &self,
         sink: &impl EventSink,
         wanted: impl FnOnce(PlaybackStatus) -> bool,
-    ) -> Result<Option<(String, Pending)>, IpcError> {
+    ) -> Result<Option<(SourceRef, Pending)>, IpcError> {
         // The lock is released before the event goes out. The revision keeps order.
         let (retried, changed) = {
             let mut player = lock(&self.player);
@@ -182,16 +186,16 @@ impl PlayerHandle {
                 return Ok(None);
             }
             match player.retry_stream() {
-                Some((video, key, state)) => (Some((video, key)), Some(state)),
+                Some((source, key, state)) => (Some((source, key)), Some(state)),
                 None => (None, player.toggle_play()),
             }
         };
         if let Some(state) = changed {
             sink.player_changed(&state)?;
         }
-        Ok(retried.map(|(video, key)| {
+        Ok(retried.map(|(source, key)| {
             let player = Arc::clone(&self.player);
-            (video, Pending { player, key })
+            (source, Pending { player, key })
         }))
     }
 
@@ -318,6 +322,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
         app.clone(),
         Arc::clone(&player),
         Arc::clone(app.state::<AccountHandle>().youtube()),
+        Arc::clone(app.state::<SoundCloudHandle>().service()),
         Arc::clone(app.state::<Arc<AppResolver>>().inner()),
         wake,
     ));
@@ -416,13 +421,8 @@ pub fn play_search_result<R: Runtime>(
     track_id: Uuid,
 ) -> Result<(), IpcError> {
     // The app's lock is released before the player's is taken.
-    let pick = lock(&state).search_pick(track_id)?;
-    match pick {
-        SearchPick::Samples { tracks, start } => {
-            command(&player, &app, |p| p.play_tracks(tracks, start).map(Some))
-        }
-        SearchPick::Live { video, row } => play_stream(&app, &player, video, row),
-    }
+    let (source, row) = lock(&state).search_pick(track_id)?;
+    play_stream(&app, &player, source, row)
 }
 
 #[tauri::command]
@@ -430,8 +430,8 @@ pub fn toggle_play<R: Runtime>(
     app: AppHandle<R>,
     player: State<'_, PlayerHandle>,
 ) -> Result<(), IpcError> {
-    if let Some((video, pending)) = player.toggle(&app)? {
-        resolve_in_background(&app, pending, video);
+    if let Some((source, pending)) = player.toggle(&app)? {
+        resolve_in_background(&app, pending, source);
     }
     Ok(())
 }
@@ -884,6 +884,7 @@ mod tests {
             duration_ms: 201_000,
             has_art: true,
             unmatched: false,
+            unplayable: None,
             sources: vec![SourceTag {
                 source: SourceKind::YouTube,
                 badge: "YT",

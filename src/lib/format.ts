@@ -1,3 +1,13 @@
+import type { Unplayable } from './ipc';
+
+/** What a row says about a song that cannot be played. */
+export const UNPLAYABLE: Record<Unplayable, string> = {
+  preview: 'Preview only',
+  blocked: 'Not available here',
+  refused: 'Cannot be played',
+  gone: 'No longer on SoundCloud',
+};
+
 /** A track length as `3:21`, or `1:02:03` from an hour up. */
 export function formatDuration(ms: number): string {
   const total = Math.floor(ms / 1000);

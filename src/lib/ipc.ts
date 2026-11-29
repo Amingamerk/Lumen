@@ -18,8 +18,9 @@ export interface PlaylistSummary {
   durationMs: number;
   /** What the cover is asked for under: the playlist's own picture, else a song's. */
   coverTrack: string | null;
-  /** Imported from Spotify: read-only here, apart from deleting it. */
-  fromSpotify: boolean;
+  /** The service it was imported from. Such a playlist is read-only here, apart
+   * from deleting it. */
+  importedFrom: SourceKind | null;
 }
 
 /** A playlist or album as a card or a page header shows it. */
@@ -31,6 +32,9 @@ export interface CollectionSummary extends SourceTag {
   subtitle: string;
 }
 
+/** Why a service will not stream a song: `refused` covers DRM and the rest. */
+export type Unplayable = 'preview' | 'blocked' | 'refused' | 'gone';
+
 export interface TrackRow {
   id: string;
   title: string;
@@ -41,6 +45,8 @@ export interface TrackRow {
   hasArt: boolean;
   /** Set for a song that only Spotify has: it cannot be played until it is matched. */
   unmatched?: boolean;
+  /** Why no service lets Lumen play the song, if none does. */
+  unplayable?: Unplayable;
   sources: SourceTag[];
 }
 
@@ -52,8 +58,10 @@ export interface TrackSlice {
   tracks: TrackRow[];
 }
 
-/** The YouTube Music song a review row, or a replacement search, offers. */
+/** The song a review row, or a replacement search, offers. */
 export interface Candidate {
+  /** The service that has the song. */
+  source: SourceKind;
   video: string;
   /** Empty for a match kept before Lumen noted what the song was called. */
   title: string;
@@ -128,12 +136,14 @@ export interface SearchView {
   /** The type chip. */
   kind: SearchKind;
   status: SearchStatus;
+  /** Where each service stands; `idle` when it is not part of this search. */
+  youtube: SearchStatus;
+  soundcloud: SearchStatus;
   top: TopView | null;
   tracks: TrackRow[];
   albums: HitRow[];
   artists: HitRow[];
   playlists: HitRow[];
-  collections: CollectionSummary[];
 }
 
 export type Route =
@@ -216,7 +226,8 @@ export type PlayList =
   | { kind: 'playlist'; id: string }
   | { kind: 'liked' }
   | { kind: 'recent' }
-  | { kind: 'spotify' };
+  | { kind: 'spotify' }
+  | { kind: 'soundcloud' };
 
 /** Where a queued song goes: right after the playing one, or after what is queued. */
 export type QueuePlacement = 'next' | 'last';
@@ -266,6 +277,23 @@ export interface ServiceStatus {
   check: SessionCheck;
 }
 
+// The SoundCloud account. Mirrors
+// src-tauri/src/sources/soundcloud/service.rs. The webview never learns more
+// about the session than this.
+
+export interface SoundcloudStatus {
+  /** Rises with every change, so an older answer can be dropped. */
+  revision: number;
+  account: AccountStatus;
+  /** Who is signed in, once SoundCloud has said. */
+  name: string | null;
+  /** Whether the sign-in is being checked. */
+  checking: boolean;
+  /** Why the latest check or sign-in failed. */
+  problem: string | null;
+  gate: GateView;
+}
+
 // Likes and history. Mirrors src-tauri/src/ipc/library.rs.
 
 /** A song was liked or unliked. */
@@ -304,6 +332,23 @@ export interface PlaylistsChanged {
   /** The playlist whose name or entries changed, if one did. */
   changed: string | null;
 }
+
+// The SoundCloud import. Mirrors src-tauri/src/sources/soundcloud/import.rs.
+
+/** Where the import of the SoundCloud likes and playlists stands. */
+export type SoundcloudImport = {
+  /** Rises with every change, so an older one can be dropped. */
+  revision: number;
+  /** How many songs the imported list holds. */
+  imported: number;
+  /** How many likes the latest import has read. */
+  read: number;
+  /** How far the playlists have come, once all of them are known. */
+  playlists: { done: number; total: number } | null;
+} & (
+  | { state: 'idle' | 'importing' | 'paused' | 'done' }
+  | { state: 'stopped'; message: string }
+);
 
 // The Spotify import. Mirrors src-tauri/src/sources/spotify/service.rs.
 
@@ -432,6 +477,26 @@ export interface Bridge {
   resumeYoutube(): Promise<void>;
   onYoutubeStatusChanged(handler: (status: ServiceStatus) => void): Promise<() => void>;
 
+  getSoundcloudStatus(): Promise<SoundcloudStatus>;
+  /** Opens the SoundCloud login window, or focuses it. The outcome arrives as events. */
+  connectSoundcloud(): Promise<void>;
+  /** Forgets the SoundCloud sign-in. */
+  disconnectSoundcloud(): Promise<void>;
+  /** Asks SoundCloud once more who is signed in. */
+  checkSoundcloud(): Promise<void>;
+  /** Ends a pause. Sends nothing to SoundCloud. */
+  resumeSoundcloud(): Promise<void>;
+  onSoundcloudChanged(handler: (status: SoundcloudStatus) => void): Promise<() => void>;
+
+  getSoundcloudImport(): Promise<SoundcloudImport>;
+  /** Up to `limit` imported liked songs from `offset`, in SoundCloud's order. */
+  getSoundcloudSlice(offset: number, limit: number): Promise<TrackSlice>;
+  /** Starts an import, or goes on with the unfinished one. */
+  importFromSoundcloud(): Promise<void>;
+  /** Gives up on the import. The sign-in stays. */
+  cancelSoundcloudImport(): Promise<void>;
+  onSoundcloudImportChanged(handler: (status: SoundcloudImport) => void): Promise<() => void>;
+
   getSpotifyImport(): Promise<SpotifyImport>;
   /** Up to `limit` imported songs from `offset`, in Spotify's order. */
   getSpotifySlice(offset: number, limit: number): Promise<TrackSlice>;
@@ -476,6 +541,10 @@ const SIGN_IN_FAILED = 'sign-in-failed';
 const SEARCH_CHANGED = 'search-changed';
 /** Must match the name in src-tauri/src/ipc/youtube.rs. */
 const YOUTUBE_STATUS_CHANGED = 'youtube-status-changed';
+/** Must match the name in src-tauri/src/ipc/soundcloud.rs. */
+const SOUNDCLOUD_CHANGED = 'soundcloud-changed';
+/** Must match the name in src-tauri/src/ipc/soundcloud.rs. */
+const SOUNDCLOUD_IMPORT_CHANGED = 'soundcloud-import-changed';
 /** Must match the name in src-tauri/src/ipc/spotify.rs. */
 const SPOTIFY_IMPORT_CHANGED = 'spotify-import-changed';
 /** Must match the name in src-tauri/src/ipc/matching.rs. */
@@ -549,6 +618,20 @@ export const tauriBridge: Bridge = {
   resumeYoutube: () => invoke('resume_youtube'),
   onYoutubeStatusChanged: (handler) =>
     listen<ServiceStatus>(YOUTUBE_STATUS_CHANGED, (event) => handler(event.payload)),
+  getSoundcloudStatus: () => invoke<SoundcloudStatus>('get_soundcloud_status'),
+  connectSoundcloud: () => invoke('connect_soundcloud'),
+  disconnectSoundcloud: () => invoke('disconnect_soundcloud'),
+  checkSoundcloud: () => invoke('check_soundcloud'),
+  resumeSoundcloud: () => invoke('resume_soundcloud'),
+  onSoundcloudChanged: (handler) =>
+    listen<SoundcloudStatus>(SOUNDCLOUD_CHANGED, (event) => handler(event.payload)),
+  getSoundcloudImport: () => invoke<SoundcloudImport>('get_soundcloud_import'),
+  getSoundcloudSlice: (offset, limit) =>
+    invoke<TrackSlice>('get_soundcloud_slice', { offset, limit }),
+  importFromSoundcloud: () => invoke('import_from_soundcloud'),
+  cancelSoundcloudImport: () => invoke('cancel_soundcloud_import'),
+  onSoundcloudImportChanged: (handler) =>
+    listen<SoundcloudImport>(SOUNDCLOUD_IMPORT_CHANGED, (event) => handler(event.payload)),
   getSpotifyImport: () => invoke<SpotifyImport>('get_spotify_import'),
   getSpotifySlice: (offset, limit) =>
     invoke<TrackSlice>('get_spotify_slice', { offset, limit }),

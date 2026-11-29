@@ -81,7 +81,7 @@ describe('the Spotify import', () => {
 
   it('marks an imported playlist in the sidebar and the library', async () => {
     const bridge = fakeBridge();
-    bridge.lists[0].fromSpotify = true;
+    bridge.lists[0].importedFrom = 'spotify';
     render(App, { props: appStores(bridge) });
 
     const link = await sidebar().findByRole('link', { name: 'Night shift, playlist from Spotify' });
@@ -260,7 +260,7 @@ describe('the Spotify import', () => {
 describe('an imported playlist', () => {
   const imported = () => {
     const bridge = fakeBridge();
-    bridge.lists[0].fromSpotify = true;
+    bridge.lists[0].importedFrom = 'spotify';
     return bridge;
   };
 

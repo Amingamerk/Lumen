@@ -7,17 +7,16 @@ use tauri::{
     AppHandle, Emitter, Manager, Runtime, State, Url, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
 };
-use tokio::sync::oneshot;
 
 use super::library::{self, LibraryHandle};
-use super::{IpcError, MAIN_WINDOW, lock, matching, playlists};
+use super::{IpcError, MAIN_WINDOW, lock, login_window, matching, playlists};
 use crate::catalog::TrackSlice;
 use crate::secrets::WindowsStore;
 use crate::sources::spotify::{
     CREDENTIAL_SERVICE, ImportState, ImportStatus, LIST_CREDENTIAL_SERVICE, LoginAttempt,
     PageIdentity, Session, Spotify, session_cookie,
 };
-use crate::sources::youtube::{Cookie, HttpTransport, SystemClock};
+use crate::sources::youtube::{HttpTransport, SystemClock};
 
 /// Sent on every step of an import. Mirrored in `src/lib/ipc.ts`.
 pub const SPOTIFY_IMPORT_CHANGED: &str = "spotify-import-changed";
@@ -35,7 +34,6 @@ const COOKIE_URL: &str = "https://open.spotify.com/";
 /// Evaluated in the login page. The origin comes back with the values, so they
 /// are known to belong to it.
 const IDENTITY_SCRIPT: &str = "[location.origin, navigator.userAgent, navigator.languages]";
-const SCRIPT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often the login window's cookie jar is read. Local, no network. Reading
 /// it closes the window before the heavy web player has loaded.
 const COOKIE_CHECK: Duration = Duration::from_secs(1);
@@ -186,10 +184,7 @@ pub async fn get_spotify_slice(
 
 /// Closes the login window, if one is open.
 pub fn close_login<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    match app.get_webview_window(LOGIN_WINDOW) {
-        Some(window) => window.destroy(),
-        None => Ok(()),
-    }
+    login_window::close(app, LOGIN_WINDOW)
 }
 
 /// Spotify in an InPrivate window of its own: nothing of the login stays in the
@@ -200,14 +195,9 @@ fn open_login<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .title("Log in to Spotify")
         .inner_size(520.0, 760.0)
         .incognito(true)
-        .on_navigation(allows_navigation)
+        .on_navigation(login_window::allows_navigation)
         .build()?;
     Ok(())
-}
-
-/// Social sign-ins leave spotify.com and come back, so any HTTPS page may load.
-fn allows_navigation(url: &Url) -> bool {
-    url.scheme() == "https" || url.as_str() == "about:blank"
 }
 
 /// Waits for the session cookie, stores the session, destroys the window and
@@ -236,8 +226,7 @@ async fn watch_login<R: Runtime>(app: AppHandle<R>, service: Arc<Service>, attem
         None => (service.fail_login(attempt, TIMED_OUT), false),
     };
     if ours {
-        // Destroyed, not closed: the page gets no say, and the memory comes
-        // back. If that fails, the user can still close the window by hand.
+        // If this fails, the user can still close the window by hand.
         let _ = close_login(&app);
     }
     if stored {
@@ -249,35 +238,11 @@ async fn watch_login<R: Runtime>(app: AppHandle<R>, service: Arc<Service>, attem
 
 /// The session in the login window, once sign-in is complete.
 async fn look<R: Runtime>(window: WebviewWindow<R>) -> Option<Session> {
-    let url = Url::parse(COOKIE_URL).ok()?;
-    let reader = window.clone();
-    // Reading cookies on the main thread deadlocks on Windows.
-    let cookies = tauri::async_runtime::spawn_blocking(move || reader.cookies_for_url(url))
-        .await
-        .ok()?
-        .ok()?;
-    let cookies: Vec<Cookie> = cookies.iter().map(Cookie::from).collect();
+    let cookies = login_window::cookies(window.clone(), COOKIE_URL).await?;
     session_cookie(&cookies)?;
-    Session::capture(page_identity(&window).await?, &cookies)
-}
-
-/// Asked of the page itself, as for YouTube Music.
-async fn page_identity<R: Runtime>(window: &WebviewWindow<R>) -> Option<PageIdentity> {
-    let (sender, receiver) = oneshot::channel();
-    let sender = Mutex::new(Some(sender));
-    window
-        .eval_with_callback(IDENTITY_SCRIPT, move |result| {
-            if let Some(sender) = lock(&sender).take() {
-                // Nobody listens once the wait below has timed out.
-                let _ = sender.send(result);
-            }
-        })
-        .ok()?;
-    let result = tokio::time::timeout(SCRIPT_TIMEOUT, receiver)
-        .await
-        .ok()?
-        .ok()?;
-    page_identity_from(&result)
+    // Asked of the page itself, as for YouTube Music.
+    let identity = login_window::evaluate(&window, IDENTITY_SCRIPT).await?;
+    Session::capture(page_identity_from(&identity)?, &cookies)
 }
 
 /// Decodes the JSON that evaluating [`IDENTITY_SCRIPT`] hands back.
@@ -301,16 +266,11 @@ mod tests {
     }
 
     #[test]
-    fn the_login_window_stays_on_https() {
-        let allowed = |url: &str| allows_navigation(&Url::parse(url).unwrap());
-
-        assert!(allowed(LOGIN_URL));
-        assert!(allowed("https://accounts.google.com/o/oauth2/auth"));
-        assert!(allowed("about:blank"));
-        assert!(!allowed("http://accounts.spotify.com/login"));
-        assert!(!allowed("spotify:track:1"));
-        assert!(!allowed("file:///C:/secret"));
+    fn the_login_window_is_not_the_main_one_and_may_load_its_page() {
         assert_ne!(LOGIN_WINDOW, MAIN_WINDOW);
+        assert!(login_window::allows_navigation(
+            &Url::parse(LOGIN_URL).unwrap()
+        ));
     }
 
     #[test]

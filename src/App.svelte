@@ -16,6 +16,8 @@
   import { PlayerStore } from './lib/stores/player.svelte';
   import { PlaylistsStore } from './lib/stores/playlists.svelte';
   import { QueueStore } from './lib/stores/queue.svelte';
+  import { SoundcloudStore } from './lib/stores/soundcloud.svelte';
+  import { SoundcloudImportStore } from './lib/stores/soundcloudImport.svelte';
   import { SpotifyStore } from './lib/stores/spotify.svelte';
   import { YoutubeStore } from './lib/stores/youtube.svelte';
   import Home from './routes/Home.svelte';
@@ -32,7 +34,9 @@
     queue?: QueueStore;
     account?: AccountStore;
     youtube?: YoutubeStore;
+    soundcloud?: SoundcloudStore;
     spotify?: SpotifyStore;
+    soundcloudImport?: SoundcloudImportStore;
   }
 
   let {
@@ -44,7 +48,9 @@
     queue = new QueueStore(tauriBridge),
     account = new AccountStore(tauriBridge),
     youtube = new YoutubeStore(tauriBridge),
+    soundcloud = new SoundcloudStore(tauriBridge),
     spotify = new SpotifyStore(tauriBridge),
+    soundcloudImport = new SoundcloudImportStore(tauriBridge),
   }: Props = $props();
 
   const route = $derived(store.navigation?.route);
@@ -58,7 +64,8 @@
       playlists.error ??
       queue.error ??
       account.error ??
-      youtube.error,
+      youtube.error ??
+      soundcloud.error,
   );
 
   /** Rust decides whether the playlist exists. */
@@ -126,7 +133,9 @@
       player.connect(),
       account.connect(),
       youtube.connect(),
+      soundcloud.connect(),
       spotify.connect(),
+      soundcloudImport.connect(),
     ];
     return () => {
       for (const connection of connections) void connection.then((disconnect) => disconnect());
@@ -149,6 +158,11 @@
     onsignin={() => void account.signIn()}
     ondisconnect={() => void account.disconnect()}
     onresume={() => void youtube.resume()}
+    soundcloud={soundcloud.status}
+    onsoundcloudlogin={() => void soundcloud.logIn()}
+    onsoundclouddisconnect={() => void soundcloud.disconnect()}
+    onsoundcloudcheck={() => void soundcloud.check()}
+    onsoundcloudresume={() => void soundcloud.resume()}
   />
 
   <MainFrame view={route?.view} {pageKey}>
@@ -180,15 +194,25 @@
         {playlists}
         account={account.status}
         youtube={youtube.status}
+        soundcloud={soundcloud.status}
         onsignin={() => void account.signIn()}
         onresume={() => void youtube.resume()}
+        onsoundcloudlogin={() => void soundcloud.logIn()}
+        onsoundcloudresume={() => void soundcloud.resume()}
         onplay={(trackId) => void player.playSearchResult(trackId)}
         onqueue={queueTrack}
         focusWanted={searchFocusWanted}
         onfocused={() => (searchFocusWanted = false)}
       />
     {:else if route?.view === 'library'}
-      <Library {playlists} {library} {spotify} onopen={openPlaylist} onqueue={queueTrack} />
+      <Library
+          {playlists}
+          {library}
+          {spotify}
+          {soundcloudImport}
+          onopen={openPlaylist}
+          onqueue={queueTrack}
+        />
     {:else if route?.view === 'playlist'}
       {@const id = route.id}
       <Playlist

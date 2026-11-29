@@ -7,6 +7,7 @@ pub mod art;
 #[cfg(debug_assertions)]
 mod break_url;
 pub mod library;
+mod login_window;
 pub mod matching;
 pub mod media;
 pub mod playback;
@@ -15,6 +16,7 @@ pub mod playlists;
 mod recovery;
 pub mod review;
 pub mod search;
+pub mod soundcloud;
 pub mod spotify;
 pub mod youtube;
 

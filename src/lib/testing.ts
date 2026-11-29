@@ -4,7 +4,6 @@ import type {
   AppSnapshot,
   Bridge,
   Candidate,
-  CollectionSummary,
   HistoryChanged,
   LibrarySummary,
   LikesChanged,
@@ -22,8 +21,10 @@ import type {
   SearchKind,
   SearchView,
   ServiceStatus,
+  SoundcloudStatus,
   HomeView,
   SourceFilter,
+  SoundcloudImport,
   SpotifyImport,
   TrackRow,
   TrackSlice,
@@ -35,6 +36,8 @@ import { LibraryStore } from './stores/library.svelte';
 import { PlayerStore } from './stores/player.svelte';
 import { PlaylistsStore } from './stores/playlists.svelte';
 import { QueueStore } from './stores/queue.svelte';
+import { SoundcloudStore } from './stores/soundcloud.svelte';
+import { SoundcloudImportStore } from './stores/soundcloudImport.svelte';
 import { SpotifyStore } from './stores/spotify.svelte';
 import { YoutubeStore } from './stores/youtube.svelte';
 
@@ -49,8 +52,16 @@ export function appStores(bridge: Bridge) {
     queue: new QueueStore(bridge),
     account: new AccountStore(bridge),
     youtube: new YoutubeStore(bridge),
+    soundcloud: new SoundcloudStore(bridge),
     spotify: new SpotifyStore(bridge),
+    soundcloudImport: new SoundcloudImportStore(bridge),
   };
+}
+
+export function soundcloudImport(
+  change: Partial<SoundcloudImport> & Pick<SoundcloudImport, 'state'> = { state: 'idle' },
+): SoundcloudImport {
+  return { revision: 0, imported: 0, read: 0, playlists: null, ...change } as SoundcloudImport;
 }
 
 export function spotifyImport(
@@ -75,6 +86,18 @@ export function matching(
 
 export function serviceStatus(overrides: Partial<ServiceStatus> = {}): ServiceStatus {
   return { revision: 1, gate: { state: 'ready' }, check: 'unchecked', ...overrides };
+}
+
+export function soundcloudStatus(overrides: Partial<SoundcloudStatus> = {}): SoundcloudStatus {
+  return {
+    revision: 1,
+    account: 'disconnected',
+    name: null,
+    checking: false,
+    problem: null,
+    gate: { state: 'ready' },
+    ...overrides,
+  };
 }
 
 export function playerState(overrides: Partial<PlayerState> = {}): PlayerState {
@@ -134,56 +157,6 @@ export function snapshot(): AppSnapshot {
   };
 }
 
-/** Cards for the shelves and search results the fake shows. */
-function sampleCollections(): { playlists: CollectionSummary[]; albums: CollectionSummary[] } {
-  return {
-    playlists: [
-      {
-        id: 'night-shift',
-        kind: 'playlist',
-        title: 'Night shift',
-        subtitle: 'Slow songs for after midnight',
-        source: 'youtube',
-        badge: 'YT',
-      },
-      {
-        id: 'tunnel-mixes',
-        kind: 'playlist',
-        title: 'Tunnel mixes',
-        subtitle: 'Long, low and echoing',
-        source: 'soundcloud',
-        badge: 'SC',
-      },
-      {
-        id: 'liked-on-spotify',
-        kind: 'playlist',
-        title: 'Liked on Spotify',
-        subtitle: 'Your liked songs, imported',
-        source: 'spotify',
-        badge: 'SP',
-      },
-    ],
-    albums: [
-      {
-        id: 'low-tide',
-        kind: 'album',
-        title: 'Low Tide',
-        subtitle: 'Mira Sol',
-        source: 'youtube',
-        badge: 'YT',
-      },
-    ],
-  };
-}
-
-function collection(id: string): CollectionSummary {
-  const { playlists, albums } = sampleCollections();
-  const found = [...playlists, ...albums].find((item) => item.id === id);
-  // Rust rejects with a plain string.
-  if (!found) throw `no playlist or album has the id “${id}”`;
-  return found;
-}
-
 export function tracks(): TrackRow[] {
   return [
     {
@@ -236,13 +209,13 @@ export function searchView(
     filter,
     kind: 'all',
     status: 'results',
+    youtube: overrides.status ?? 'results',
+    soundcloud: 'idle',
     top: null,
     tracks: tracks(),
     albums: [],
     artists: [],
     playlists: [],
-    // Only the sample catalog has any.
-    collections: filter === 'soundcloud' ? [collection('low-tide')] : [],
     ...overrides,
   };
 }
@@ -269,7 +242,7 @@ interface List {
   id: string;
   name: string;
   entries: TrackRow[];
-  fromSpotify?: boolean;
+  importedFrom?: PlaylistSummary['importedFrom'];
 }
 
 /** Records what the UI asks for and, unless told not to, answers like Rust does. */
@@ -284,11 +257,13 @@ export function fakeBridge({ announce = true } = {}) {
   const accountHandlers = new Set<(status: AccountStatus) => void>();
   const signInFailureHandlers = new Set<(reason: string) => void>();
   const youtubeHandlers = new Set<(status: ServiceStatus) => void>();
+  const soundcloudHandlers = new Set<(status: SoundcloudStatus) => void>();
   const likesHandlers = new Set<(change: LikesChanged) => void>();
   const historyHandlers = new Set<(change: HistoryChanged) => void>();
   const playlistHandlers = new Set<(change: PlaylistsChanged) => void>();
   let libraryRevision = 0;
   const spotifyHandlers = new Set<(status: SpotifyImport) => void>();
+  const soundcloudImportHandlers = new Set<(status: SoundcloudImport) => void>();
   const matchingHandlers = new Set<(status: Matching) => void>();
 
   function summaryOf(list: List): PlaylistSummary {
@@ -300,7 +275,7 @@ export function fakeBridge({ announce = true } = {}) {
       trackCount: list.entries.length,
       durationMs,
       coverTrack,
-      fromSpotify: list.fromSpotify ?? false,
+      importedFrom: list.importedFrom ?? null,
     };
   }
 
@@ -543,6 +518,29 @@ export function fakeBridge({ announce = true } = {}) {
         youtubeHandlers.delete(handler);
       };
     },
+    /** What `getSoundcloudStatus` answers. */
+    soundcloud: soundcloudStatus({ revision: 0 }),
+    get soundcloudListeners() {
+      return soundcloudHandlers.size;
+    },
+    emitSoundcloud(status: SoundcloudStatus) {
+      for (const handler of soundcloudHandlers) handler(status);
+    },
+    async getSoundcloudStatus(): Promise<SoundcloudStatus> {
+      bridge.calls.push('getSoundcloudStatus');
+      return bridge.soundcloud;
+    },
+    connectSoundcloud: () => command('connectSoundcloud'),
+    disconnectSoundcloud: () => command('disconnectSoundcloud'),
+    checkSoundcloud: () => command('checkSoundcloud'),
+    resumeSoundcloud: () => command('resumeSoundcloud'),
+    async onSoundcloudChanged(handler: (status: SoundcloudStatus) => void) {
+      bridge.calls.push('onSoundcloudChanged');
+      soundcloudHandlers.add(handler);
+      return () => {
+        soundcloudHandlers.delete(handler);
+      };
+    },
     requested: [] as Route[],
     /** What was submitted with Enter or "Try again". */
     searches: [] as { query: string; filter: SourceFilter }[],
@@ -687,6 +685,33 @@ export function fakeBridge({ announce = true } = {}) {
       return bridge.replacements;
     },
     replaceMatch: (trackId: string, video: string) => command('replaceMatch', trackId, video),
+    /** What `getSoundcloudImport` answers. */
+    soundcloudImported: soundcloudImport(),
+    /** The rows `getSoundcloudSlice` answers from. */
+    soundcloudSongs: [] as TrackRow[],
+    failSoundcloudImport: null as string | null,
+    emitSoundcloudImport(status: SoundcloudImport) {
+      for (const handler of soundcloudImportHandlers) handler(status);
+    },
+    async getSoundcloudImport(): Promise<SoundcloudImport> {
+      bridge.calls.push('getSoundcloudImport');
+      if (bridge.failSoundcloudImport) throw bridge.failSoundcloudImport;
+      return bridge.soundcloudImported;
+    },
+    async getSoundcloudSlice(offset: number, limit: number): Promise<TrackSlice> {
+      bridge.calls.push('getSoundcloudSlice');
+      const rows = bridge.soundcloudSongs;
+      return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
+    },
+    importFromSoundcloud: () => command('importFromSoundcloud'),
+    cancelSoundcloudImport: () => command('cancelSoundcloudImport'),
+    async onSoundcloudImportChanged(handler: (status: SoundcloudImport) => void) {
+      bridge.calls.push('onSoundcloudImportChanged');
+      soundcloudImportHandlers.add(handler);
+      return () => {
+        soundcloudImportHandlers.delete(handler);
+      };
+    },
     /** What `getSpotifyImport` answers. */
     spotify: spotifyImport(),
     /** The rows `getSpotifySlice` answers from. */

@@ -25,9 +25,9 @@ A playlist is an ordered list of Tracks that someone put together; an album is a
 **Collection** is the word for either one: both are shown as cards. Albums and the sample playlists exist
 only as test fixtures. What the user sees are **local playlists**: made, renamed and deleted by the user,
 stored in the library, listed in the sidebar and in the Library view, and opened on the playlist route.
-An **imported playlist** is a local playlist copied from Spotify, marked as such, with Spotify's name, cover
-and order. A re-import writes it again in place. It is read-only: it can be deleted, but not renamed, and its
-songs cannot be added to or removed. One removed on Spotify stays.
+An **imported playlist** is a local playlist copied from Spotify or SoundCloud, marked as such, with that
+service's name, cover and order. A re-import writes it again in place. It is read-only: it can be deleted, but not renamed, and its
+songs cannot be added to or removed. One removed on the service stays.
 
 A playlist holds **entries**, each a place in the list that points to a Track. The same Track added twice is two
 entries, and removing one moves the later ones up. Deleting a playlist removes its entries and nothing else: the
@@ -45,16 +45,22 @@ One horizontal row of Collection cards on Home.
 A query plus a source chip (`All`, `YouTube` or `SoundCloud`) and a type chip (`All`, `Songs`, `Albums`, `Artists`
 or `Playlists`). Rust does the searching and remembers the last query and chips.
 
-- With `All` or `YouTube`, YouTube Music is searched live. Only Enter and a type chip send a search, and only
-  for a query that is not blank; changing the source chip sends nothing. One search makes at most one request
-  through the Account-safety gate, and what it found is kept in memory for an hour (50 queries and chips at
-  most), for that one Session. A type chip that was already answered shows its answer without a request.
+- `All` searches YouTube Music and SoundCloud, `YouTube` and `SoundCloud` one of them. Only Enter and a type
+  chip send a search, and only for a query that is not blank; changing the source chip sends nothing. One search
+  makes at most one YouTube Music request through its gate and one SoundCloud search through its gate (which
+  first looks up the `client_id` if none is stored). What each found is kept in memory for an hour (50 searches at
+  most each), for that one Session. A search that was already answered shows its answer without a request. A
+  replaced search sends nothing more.
+- Each service answers on its own: what arrives shows at once, and one that fails or may not be asked never hides
+  the other's results. Their songs take turns in one list, each row with its source badge.
 - The `All` type chip finds a **top result** (the best match, with up to 3 quick-play songs), songs, albums,
   artists and playlists. The other type chips ask for one type only. Albums, artists and playlists are listed with
-  their pictures; opening their pages comes later. Unknown shelves in a reply are skipped.
-- With `SoundCloud`, nothing is searched: the page says SoundCloud arrives later (Milestone 7). The sample
-  catalog is searched only by tests: every word must appear in a Track's title, artists or album, a
-  playlist's name, or an album's title or artists. A blank query matches everything.
+  their pictures; opening their pages comes later. Unknown shelves in a reply are skipped. All but songs come from
+  YouTube Music.
+- SoundCloud finds songs only (the first 50), so it is asked under the `All` and `Songs` type chips, and under its
+  own source chip, which hides the type chips. A song that is blocked, DRM-protected or only a preview is listed
+  as one that cannot be played. The others play and queue like any song; a song both services know plays from
+  YouTube Music.
 
 ### Queue
 The ordered list of what plays. Starting a Collection or a catalog search result replaces it with all of their
@@ -127,12 +133,18 @@ Milestone 6. Library import also belongs to the source module. A Source never pr
 no `Source` implementation: it only imports.
 
 ### Resolver
-The audio role: `SourceRef` -> `StreamInfo`. `yt-dlp` with Deno is the first backend
-([ADR 0001](adr/0001-ytdlp-primary-resolver.md)). Only `YouTube` and `SoundCloud` refs can be resolved.
-The `Resolver` trait (`resolve`, `forget`, `forget_all`) makes backends swappable; `YtDlpResolver` is the first.
-A Spotify ref is never resolved: it is "unsupported" and nothing runs.
+The audio role: `SourceRef` -> `StreamInfo`. Only `YouTube` and `SoundCloud` refs can be resolved. The
+`Resolver` trait (`resolve`, `forget`, `forget_all`) makes backends swappable, and each ref goes to the backend
+of its service: `YtDlpResolver` (`yt-dlp` with Deno, [ADR 0001](adr/0001-ytdlp-primary-resolver.md)) for
+`YouTube`, `SoundCloudResolver` for `SoundCloud`. A Spotify ref is never resolved: it is "unsupported" and
+nothing runs.
 
-A resolve is one `yt-dlp` run through the Account-safety gate. Its `StreamInfo` is cached in memory and kept in
+A SoundCloud resolve runs no `yt-dlp`: it asks the web API for the track and then for one transcoding's address,
+each through the SoundCloud gate. A whole progressive stream is preferred, else HLS; encrypted (DRM) streams and
+previews are never used. Its `StreamInfo` is kept in memory only, for the sign-in that resolved it, and used again
+while the URL has at least 1 minute left. A URL that names no expiry is trusted for 5 minutes.
+
+A YouTube resolve is one `yt-dlp` run through the Account-safety gate. Its `StreamInfo` is cached in memory and kept in
 the library for the login that resolved it, and used again, even after a restart, while the URL has at least
 10 minutes left. A new login, a disconnect and a failed load drop it. A selection that has been replaced before
 its turn runs nothing.
@@ -150,6 +162,19 @@ is needed to play it:
 
 The current and next 1-2 queue entries are resolved (only the current one until queued playback of real audio
 in Milestone 4). HTTP 403, an expired URL or a stall means resolve again; mpv does not do it.
+
+### SoundCloud import
+"Import from SoundCloud" in the Library reads the likes and then the playlists the account itself made, once, when
+asked. The liked songs go into **Imported from SoundCloud**, a list of its own in SoundCloud's order. Each playlist
+becomes an imported playlist once all its songs are read; a song that is gone is left out unless the library
+already knows it. A song SoundCloud will not stream is **unplayable**: its row is switched off and says why
+(`Preview only`, `Not available here`, `Cannot be played` or `No longer on SoundCloud`), and the Queue passes over
+it without a notice or a request. The mark goes once SoundCloud says the song can be played: it resolves to a
+stream, or a search or a Match's search shows it as playable. A new import hears again about the likes and about
+every playlist song not known to be playable, and asks for each by id once. An import is `idle`,
+`importing`, `paused` (an earlier run left it unfinished), `stopped` (a 429, an expired sign-in or a failed
+request; nothing is retried until asked) or `done`. It goes on where it stopped. **Cancel import** keeps the songs
+already read and the sign-in.
 
 ### Spotify import
 "Import from Spotify" in the Library reads the liked songs and then the playlists the user owns or follows, once,
@@ -189,13 +214,19 @@ over until the next import (being offline, signed out or slowed down does not co
 Matching is `idle`, `matching`, `coolingDown` (it goes on by itself), `waiting` (YouTube Music signed out or
 paused, which it takes up again by itself once that service can be asked; or a failed request, a Spotify pause or
 an expired Spotify sign-in, which wait for the user) or `done`. It starts when an import finishes and when Lumen
-starts. **Resume matching** ends a Spotify pause only if there is one. Without a stored Spotify Session it matches by title, artists and length alone. SoundCloud is not tried
-until Milestone 7.
+starts. **Resume matching** ends a Spotify pause only if there is one. Without a stored Spotify Session it matches by title, artists and length alone.
+
+When no song waits for YouTube Music, each song it had nothing for gets one SoundCloud search with the same
+scoring, if an account is connected and its gate is ready; it takes that up again by itself once the account can be
+asked. A SoundCloud search without a usable answer leaves matching `waiting` for the user and is dropped after
+three tries, without stopping the YouTube Music matching. Being offline or timing out also waits, but is not
+counted as a try.
 
 ### Review list
 The imported songs to look at, shown under **Review matches** in the Library: first the **doubtful** Matches
 (more than 3 s off in duration, or an overall score below 80), then the songs matching gave up on. A Match can be
-played (by itself, which empties the Queue), accepted, or replaced by a song from a YouTube Music search. An accepted or replaced Match is a
+played (by itself, which empties the Queue), accepted, or replaced by a song from a YouTube Music search. A
+candidate from SoundCloud says so. An accepted or replaced Match is a
 **correction**: it leaves the list, survives restarts and later imports, and matching never changes it.
 
 ### Session
@@ -204,6 +235,15 @@ that must stay consistent with that login (`User-Agent`, language) and an expire
 Credential Manager. Rejected credentials (401, 403, logged-out or anonymous replies) mark it expired and
 require a new login. A SoundCloud 401/403 first gets one `client_id` re-scrape and one retry. A 403 on a
 Stream URL does not expire the Session.
+
+For SoundCloud, the Session is the web login's `oauth_token`, the User-Agent and language of the login page, the web
+player's public `client_id` and who is signed in. A new login, or **Check again**, finds the `client_id` if none is
+kept (the home page, then its script bundles from last to first, at most 20) and asks who is signed in; starting
+Lumen asks nothing. A 401 or 403 looks the `client_id` up once and asks once more, and a second refusal expires the
+Session. A refused transcoding address, asked right after the track answered, gets no re-scrape: the other form is
+asked, and if neither is given the song is unplayable. If that second look-up itself fails, the Session stays and
+the reason is shown. A redirect is followed only for a public page and only to a SoundCloud host; the token never
+follows one.
 
 For YouTube Music, a Session with no unexpired cookie to sign a request with is also expired, and nothing is
 sent. A late reply for a Session that has been replaced changes nothing. If the expired flag cannot be saved,
@@ -221,8 +261,8 @@ jitter, `429` / `Retry-After` cool-down, pause on captcha or repeated errors, an
 Session. A `yt-dlp` run passes the gate as one unit; the requests inside it are not paced by Lumen. Rules:
 PROJECT.md section 3c.
 
-YouTube and Spotify each have a gate, with the same rules and a state file of their own
-(`youtube-gate.json`, `spotify-gate.json`). A gate is ready, cooling down or paused:
+YouTube, Spotify and SoundCloud each have a gate, with the same rules and a state file of their own
+(`youtube-gate.json`, `spotify-gate.json`, `soundcloud-gate.json`). A gate is ready, cooling down or paused:
 
 - One run at a time, at least 1 s after the previous run ended, and 5 s between two `yt-dlp` runs.
 - A `429` cools down for 60 s, doubling to 1 h while no request succeeds, or for the `Retry-After` time if that
@@ -236,6 +276,8 @@ YouTube and Spotify each have a gate, with the same rules and a state file of th
   gate's file while Lumen is closed is the only override.
 - For Spotify, only a page of songs or one song's metadata counts as a success, so the token flow between two
   tries wipes no failure or backoff. A 401 or 403 on a request without the cookie or access token counts as a bot check.
+- For SoundCloud, each request also waits up to 0.5 s at random, only a signed-in reply counts as a success,
+  a 401 or 403 that names a captcha counts as a bot check, and so does any 401 or 403 on the home page.
 
 ## Boundaries
 

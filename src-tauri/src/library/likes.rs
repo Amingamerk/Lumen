@@ -5,7 +5,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::{Library, LibraryError, tracks};
-use crate::catalog::{MAX_SLICE, Track, TrackRow, TrackSlice};
+use crate::catalog::{MAX_SLICE, Track, TrackSlice};
 
 /// What a like or unlike came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -100,8 +100,7 @@ impl Library {
         let rows = ids
             .iter()
             .filter_map(|id| Uuid::parse_str(id).ok())
-            .filter_map(|id| tracks::find(&conn, id).transpose())
-            .map(|track| track.map(|track| TrackRow::from(&track)))
+            .filter_map(|id| tracks::find_row(&conn, id).transpose())
             .collect::<Result<_, _>>()?;
         Ok(TrackSlice {
             total: count_likes(&conn)?,

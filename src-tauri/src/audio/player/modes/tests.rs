@@ -64,7 +64,7 @@ impl Rig {
     fn open(&mut self) -> PlayerState {
         if let Some(fetch) = self.player.due_fetch() {
             let media = Media::Stream {
-                url: format!("https://a.googlevideo.com/{}", fetch.video),
+                url: format!("https://a.googlevideo.com/{}", fetch.source.id),
                 headers: Vec::new(),
                 expires_at: Some(NOW_S + 21_600),
             };
@@ -255,7 +255,7 @@ fn repeat_one_resolves_again_when_the_stream_has_expired() {
     rig.end();
 
     let fetch = rig.player.due_fetch().expect("a fresh stream is asked for");
-    assert_eq!(fetch.video, "v1");
+    assert_eq!(fetch.source.id, "v1");
     assert_eq!(rig.engine.fake().loads.len(), 1);
 }
 

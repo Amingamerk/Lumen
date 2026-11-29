@@ -15,12 +15,11 @@ mod transport;
 
 pub use account::{Account, AccountStatus, Generation, LoginAttempt};
 pub use cookies::Cookie;
-#[cfg(test)]
-pub use gate::PauseReason;
-// The gate and the network seam serve Spotify too, which has its own state file.
-pub use gate::{Gate, GateClock, GateError, GateView, Kind, SystemClock, Verdict};
+// The gate and the network seam serve Spotify and SoundCloud too, each with a
+// state file of its own.
+pub use gate::{Gate, GateClock, GateError, GateView, Kind, PauseReason, SystemClock, Verdict};
 pub use http::HttpTransport;
-pub use search::{Parsed, SongHit, key as search_key};
+pub use search::{Cache as SearchCache, Parsed, SongHit, key as search_key};
 #[cfg(test)]
 pub use service::Check;
 pub use service::{ServiceError, ServiceStatus, YouTube};

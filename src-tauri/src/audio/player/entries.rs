@@ -2,7 +2,7 @@
 //! resolved on its own turn, and one that cannot be played is passed over.
 
 use super::*;
-use crate::catalog::{SourceKind, Track};
+use crate::catalog::{Track, Unplayable};
 
 /// Where the Queue's Tracks are found by id: the library, in the app.
 pub trait TrackLookup: Send + Sync {
@@ -11,6 +11,11 @@ pub trait TrackLookup: Send + Sync {
     /// Whether matching has yet to have its turn with the song.
     fn waiting(&self, _: Uuid) -> bool {
         false
+    }
+
+    /// Why the service `track` plays from will not stream it, if it will not.
+    fn unplayable(&self, _: &Track) -> Option<Unplayable> {
+        None
     }
 }
 
@@ -163,35 +168,43 @@ impl<E: Engine> Player<E> {
                 return;
             }
             let track = self.tracks.track(entry.track);
-            let video = track.as_ref().and_then(youtube_video);
+            let barred = track.as_ref().and_then(|t| self.tracks.unplayable(t));
+            let source = track.as_ref().and_then(Track::playable_source);
+            let source = source.filter(|_| barred.is_none()).cloned();
             let row = track.as_ref().map_or_else(
                 || TrackRow::untagged("A missing song".to_owned()),
-                TrackRow::from,
+                |track| TrackRow {
+                    unplayable: barred,
+                    ..TrackRow::from(track)
+                },
             );
             self.stop_engine();
             self.direct = Some(Direct {
                 key: entry.key,
                 queued: true,
                 media: None,
-                video: video.clone(),
+                source: source.clone(),
                 row,
                 recovery: Recovery::default(),
             });
             self.phase = Phase::Loading;
             self.set_playing(true);
-            if video.is_some() {
+            if source.is_some() {
                 self.plan_replacement();
                 return;
             }
             let waiting = track.is_some() && self.tracks.waiting(entry.track);
             let message = match &track {
+                Some(track) if barred.is_some() => barred_message(&track.title, barred),
                 Some(track) if waiting => format!("“{}” is not matched yet.", track.title),
-                Some(track) => format!("No match for “{}” on YouTube Music.", track.title),
+                Some(track) => format!("No match for “{}”.", track.title),
                 None => {
                     "Lumen skipped “A missing song”: it is not in the library any more.".to_owned()
                 }
             };
-            skips += 1;
+            // A barred song shows that on its row, so passing over it needs no
+            // notice.
+            skips += usize::from(barred.is_none());
             let notice = match &track {
                 Some(track) if skips > 1 => format!(
                     "Lumen skipped {skips} songs it cannot play, the last “{}”.",
@@ -199,20 +212,24 @@ impl<E: Engine> Player<E> {
                 ),
                 _ => message.clone(),
             };
-            let skipped = Box::new(Skipped {
-                key: entry.key,
-                message: notice,
+            let skipped = barred.is_none().then(|| {
+                Box::new(Skipped {
+                    key: entry.key,
+                    message: notice,
+                })
             });
+            // Without a notice of its own, an earlier one stays.
             if back && self.queue.retreat() {
-                self.skipped = Some(skipped);
+                self.skipped = skipped.or_else(|| self.skipped.take());
                 continue;
             }
             back = false;
             passed += 1;
             let entries = self.queue.history().len() + 1 + self.queue.upcoming().len();
             let round = self.queue.repeat() == Repeat::All && passed >= entries;
+            let earlier = self.skipped.take();
             if !round && passed < limit && self.advance() {
-                self.skipped = Some(skipped);
+                self.skipped = skipped.or(earlier);
                 continue;
             }
             self.set_playing(false);
@@ -246,13 +263,20 @@ impl<E: Engine> Player<E> {
     }
 }
 
-/// The YouTube video a Track plays from.
-pub(super) fn youtube_video(track: &Track) -> Option<String> {
-    track
-        .sources
-        .iter()
-        .find(|source| source.kind == SourceKind::YouTube)
-        .map(|source| source.id.clone())
+/// What playback says when it stops on a song its service will not stream.
+fn barred_message(title: &str, why: Option<Unplayable>) -> String {
+    match why {
+        Some(Unplayable::Preview) => {
+            format!("SoundCloud only lets Lumen play a preview of “{title}”.")
+        }
+        Some(Unplayable::Blocked) => {
+            format!("“{title}” is not available here on SoundCloud.")
+        }
+        Some(Unplayable::Gone) => format!("“{title}” is no longer on SoundCloud."),
+        Some(Unplayable::Refused) | None => {
+            format!("SoundCloud does not let Lumen play “{title}”.")
+        }
+    }
 }
 
 #[cfg(test)]

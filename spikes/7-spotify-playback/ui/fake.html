@@ -1,0 +1,106 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Fake player</title>
+  </head>
+  <body>
+    <!-- A stand-in for the web player, to dry-run the test sequence without an
+         account or network. Silent audio, the same element names. -->
+    <button data-testid="upgrade-button">Upgrade</button>
+    <div data-testid="action-bar-row"></div>
+    <footer data-testid="now-playing-bar">
+      <div data-testid="now-playing-widget"></div>
+      <button data-testid="control-button-playpause">play</button>
+      <button data-testid="control-button-skip-forward">next</button>
+      <span data-testid="playback-position">0:00</span>
+      <div data-testid="playback-progressbar">
+        <input type="range" min="0" max="0" value="0" />
+      </div>
+      <span data-testid="playback-duration">0:00</span>
+    </footer>
+    <script>
+      const TRACK_SECS = 20;
+      const AD_SECS = 6;
+      const $ = (id) => document.querySelector(`[data-testid="${id}"]`);
+      const range = document.querySelector('input[type="range"]');
+      const audio = new Audio(); // never added to the document, like the real one
+
+      function silence(secs) {
+        const rate = 8000;
+        const bytes = new Uint8Array(44 + rate * secs).fill(128);
+        const view = new DataView(bytes.buffer);
+        const tag = (at, s) => [...s].forEach((c, i) => (bytes[at + i] = c.charCodeAt(0)));
+        tag(0, 'RIFF');
+        view.setUint32(4, 36 + rate * secs, true);
+        tag(8, 'WAVEfmt ');
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true);
+        view.setUint32(24, rate, true);
+        view.setUint32(28, rate, true);
+        view.setUint16(32, 1, true);
+        view.setUint16(34, 8, true);
+        tag(36, 'data');
+        view.setUint32(40, rate * secs, true);
+        return URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+      }
+
+      const format = (secs) => `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, '0')}`;
+      let started = 0;
+      let pending = null;
+      let ad = false;
+
+      function show(title, id, secs) {
+        const widget = $('now-playing-widget');
+        widget.innerHTML = ad
+          ? `<span data-testid="context-item-info-title">${title}</span><span data-testid="context-item-info-ad-subtitle">Sponsor</span>`
+          : `<a href="/track/${id}"><span data-testid="context-item-info-title">${title}</span></a><span data-testid="context-item-info-subtitles">Fake artist</span>`;
+        $('control-button-skip-forward').disabled = ad;
+        range.disabled = ad;
+        range.max = String(secs * 1000);
+        $('playback-duration').textContent = format(secs);
+        audio.src = silence(secs);
+        audio.play();
+      }
+
+      // Every third start is preceded by an ad, as a free account hears them.
+      function start(id) {
+        started += 1;
+        if (started % 3 === 0) {
+          pending = id;
+          ad = true;
+          show('Advertisement', '', AD_SECS);
+          return;
+        }
+        ad = false;
+        show(`Fake ${id.slice(0, 6)}`, id, TRACK_SECS);
+      }
+      const autoplay = () => start(`auto${String(started).padStart(18, '0')}`);
+
+      audio.addEventListener('ended', () => {
+        if (!ad) return autoplay();
+        ad = false;
+        show(`Fake ${pending.slice(0, 6)}`, pending, TRACK_SECS);
+      });
+      audio.addEventListener('timeupdate', () => {
+        $('playback-position').textContent = format(audio.currentTime);
+        range.value = String(audio.currentTime * 1000);
+      });
+      range.addEventListener('change', () => (audio.currentTime = Number(range.value) / 1000));
+      $('control-button-playpause').addEventListener('click', () =>
+        audio.paused ? audio.play() : audio.pause(),
+      );
+      $('control-button-skip-forward').addEventListener('click', autoplay);
+
+      function route() {
+        const id = location.pathname.match(/\/track\/(\w{22})/)?.[1];
+        const row = $('action-bar-row');
+        row.innerHTML = id ? '<button data-testid="play-button">Play</button>' : '';
+        row.querySelector('button')?.addEventListener('click', () => start(id));
+      }
+      addEventListener('popstate', route);
+      route();
+    </script>
+  </body>
+</html>

@@ -18,6 +18,7 @@ mod playlists;
 mod review;
 mod schema;
 mod settings;
+mod soundcloud;
 mod spotify;
 mod streams;
 mod tracks;
@@ -29,6 +30,9 @@ pub use likes::LikeChange;
 pub use matches::{Match, MatchScores, SpotifyMeta, Waiting};
 pub use playlists::PlaylistSummary;
 pub use review::ReviewLimits;
+pub use soundcloud::{
+    QueuedSoundcloudPlaylist, SoundcloudImport, SoundcloudPlaylist, SoundcloudSong,
+};
 pub use spotify::{QueuedPlaylist, SpotifyImport, SpotifyPlaylist};
 pub use streams::StoredStream;
 pub use writer::HistoryWriter;
@@ -49,7 +53,7 @@ pub enum LibraryError {
     Folder(#[from] std::io::Error),
     #[error("a playlist needs a name")]
     BlankName,
-    #[error("a playlist imported from Spotify cannot be changed here")]
+    #[error("an imported playlist cannot be changed here")]
     ReadOnly,
     #[error("that song is not one imported from Spotify with a match to change")]
     NotImported,
@@ -169,7 +173,7 @@ pub(crate) mod testing {
     use uuid::Uuid;
 
     use super::*;
-    use crate::catalog::{SourceKind, SourceRef};
+    use crate::catalog::{Playability, SourceKind, SourceRef, Unplayable};
     use crate::sources::youtube::testing::FakeClock;
 
     pub const START_MS: u64 = 1_700_000_000_000;
@@ -189,6 +193,28 @@ pub(crate) mod testing {
                 id: format!("video{n:06}"),
             }],
         }
+    }
+
+    /// The SoundCloud song `n`, kept as one an import heard Lumen may only
+    /// preview.
+    pub fn mark_soundcloud(library: &Library, n: u128) -> Track {
+        let track = Track {
+            sources: vec![SourceRef {
+                kind: SourceKind::SoundCloud,
+                id: n.to_string(),
+            }],
+            ..song(n)
+        };
+        let barred = SoundcloudSong {
+            track: track.clone(),
+            playability: Playability::No(Unplayable::Preview),
+        };
+        let started = library.begin_soundcloud_import(7).unwrap();
+        library
+            .store_soundcloud_likes(&[(0, barred)], &started)
+            .unwrap();
+        library.end_soundcloud_import().unwrap();
+        track
     }
 
     pub fn library_at(path: &Path) -> (Library, FakeClock) {

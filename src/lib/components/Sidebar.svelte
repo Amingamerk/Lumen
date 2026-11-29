@@ -4,9 +4,17 @@
   import MagnifyingGlassIcon from 'phosphor-svelte/lib/MagnifyingGlassIcon';
   import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
   import { tick } from 'svelte';
-  import type { AccountStatus, PlaylistSummary, Route, ServiceStatus } from '../ipc';
+  import type {
+    AccountStatus,
+    PlaylistSummary,
+    Route,
+    ServiceStatus,
+    SoundcloudStatus,
+  } from '../ipc';
   import AccountControl from './AccountControl.svelte';
   import BrandMark from './BrandMark.svelte';
+  import SoundcloudControl from './SoundcloudControl.svelte';
+  import { SOURCE_BADGES, SOURCE_NAMES } from '../sources';
   import SourceBadge from './SourceBadge.svelte';
 
   interface Props {
@@ -23,6 +31,12 @@
     onsignin: () => void;
     ondisconnect: () => void;
     onresume: () => void;
+    /** `null` until Rust has said. */
+    soundcloud: SoundcloudStatus | null;
+    onsoundcloudlogin: () => void;
+    onsoundclouddisconnect: () => void;
+    onsoundcloudcheck: () => void;
+    onsoundcloudresume: () => void;
   }
 
   let {
@@ -35,6 +49,11 @@
     onsignin,
     ondisconnect,
     onresume,
+    soundcloud,
+    onsoundcloudlogin,
+    onsoundclouddisconnect,
+    onsoundcloudcheck,
+    onsoundcloudresume,
   }: Props = $props();
 
   const destinations = [
@@ -76,7 +95,7 @@
   }
 </script>
 
-<nav class="sidebar surface" aria-label="Main">
+<nav class="sidebar surface scroller" aria-label="Main">
   <div class="brand">
     <BrandMark />
   </div>
@@ -100,7 +119,7 @@
   </ul>
 
   <h2 id="playlists-title" class="section-title">Playlists</h2>
-  <ul class="scroller min-h-0 flex-1" aria-labelledby="playlists-title">
+  <ul class="scroller playlist-nav" aria-labelledby="playlists-title">
     <li>
       {#if naming}
         <form class="px-1 py-1" onsubmit={finishNaming}>
@@ -132,13 +151,15 @@
           href="#playlist/{playlist.id}"
           draggable="false"
           title={playlist.name}
-          aria-label="{playlist.name}, playlist{playlist.fromSpotify ? ' from Spotify' : ''}"
+          aria-label="{playlist.name}, playlist{playlist.importedFrom
+            ? ` from ${SOURCE_NAMES[playlist.importedFrom]}`
+            : ''}"
           aria-current={route?.view === 'playlist' && route.id === playlist.id ? 'page' : undefined}
           onclick={(event) => open(event, { view: 'playlist', id: playlist.id })}
         >
           <span class="min-w-0 truncate">{playlist.name}</span>
-          {#if playlist.fromSpotify}
-            <SourceBadge source="spotify" badge="SP" />
+          {#if playlist.importedFrom}
+            <SourceBadge source={playlist.importedFrom} badge={SOURCE_BADGES[playlist.importedFrom]} />
           {/if}
         </a>
       </li>
@@ -152,5 +173,14 @@
 
   {#if account}
     <AccountControl status={account} {youtube} {onsignin} {ondisconnect} {onresume} />
+  {/if}
+  {#if soundcloud}
+    <SoundcloudControl
+      status={soundcloud}
+      onlogin={onsoundcloudlogin}
+      ondisconnect={onsoundclouddisconnect}
+      oncheck={onsoundcloudcheck}
+      onresume={onsoundcloudresume}
+    />
   {/if}
 </nav>

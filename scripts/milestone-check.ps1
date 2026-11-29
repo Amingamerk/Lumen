@@ -20,6 +20,11 @@ which is then filled with imported Spotify songs (milestone-check-db.mjs, needs 
 --keep-list. It sends no Spotify request, one more search for a replacement, and resolves streams for at most those
 4 songs.
 
+Milestone 7 (-Milestone 7, the checks are in milestone-check-m7.ps1): SoundCloud on a --list library, which keeps a
+SoundCloud sign-in of its own: connect it once by hand in a lumen.exe --list run, else the checks are skipped. One
+SoundCloud search, one YouTube Music search and one search by matching, and streams for at most 3 songs. It reopens
+the library with --keep-list after adding rows (milestone-check-db.mjs, needs Node 24). Playback is muted.
+
 Exit code 0 when no check failed, else 1.
 
 .PARAMETER ExePath
@@ -32,10 +37,11 @@ Where log.txt and summary.md go. Default: src-tauri/target/milestone-check/<time
 Search text. Default 'lofi hip hop'.
 
 .PARAMETER Only
-Run just this check (1 to 9, or 1 to 7 for Milestone 5), after the same setup. Default 0: all of them.
+Run just this check (1 to 9, 1 to 7 for Milestone 5, 1 to 5 for Milestone 7), after the same setup.
+Default 0: all of them.
 
 .PARAMETER Milestone
-4 (default) or 5.
+4 (default), 5 or 7.
 
 .EXAMPLE
 pwsh -File scripts/milestone-check.ps1
@@ -45,6 +51,9 @@ pwsh -File scripts/milestone-check.ps1 -Only 3
 
 .EXAMPLE
 pwsh -File scripts/milestone-check.ps1 -Milestone 5
+
+.EXAMPLE
+pwsh -File scripts/milestone-check.ps1 -Milestone 7
 #>
 [CmdletBinding()]
 param(
@@ -52,7 +61,7 @@ param(
     [string]$OutDir,
     [string]$Query = 'lofi hip hop',
     [ValidateRange(0, 9)][int]$Only = 0,
-    [ValidateSet(4, 5)][int]$Milestone = 4
+    [ValidateSet(4, 5, 7)][int]$Milestone = 4
 )
 
 function Resolve-CheckOptions([string]$RepoRoot, [string]$ExePath, [string]$OutDir) {
@@ -116,6 +125,7 @@ function Test-Selected([int]$Number, [int]$Only) { -not $Only -or $Number -eq $O
 
 function Test-Only([int]$Milestone, [int]$Only) {
     if ($Milestone -eq 5 -and $Only -gt 7) { throw 'Milestone 5 has checks 1 to 7' }
+    if ($Milestone -eq 7 -and $Only -gt 5) { throw 'Milestone 7 has checks 1 to 5' }
 }
 
 # Runs -Send, which presses a key that should turn the list -Before into -After, and watches -Read for it. A posted
@@ -395,6 +405,26 @@ function Invoke-Check([int]$Number, [string]$Name, [scriptblock]$Body) {
     }
 }
 
+# Puts the song of -Row, which is on show, into the playlist as its entry -Row; the first one makes the playlist.
+function Add-ToPlaylist([int]$Row) {
+    Press-Named "Add $(Title $Row) to a playlist"
+    if ($Row -eq 1) {
+        (Get-Pattern (Get-Named 'Name of a new playlist' 'Edit') 'Value').SetValue($Playlist)
+        Start-Sleep -Milliseconds 300
+        Press-Named 'Make and add'
+    } else {
+        # The picker's button reads as the name and how many songs it holds.
+        $held = if ($Row -eq 2) { '1 track' } else { "$($Row - 1) tracks" }
+        $dialog = @{}
+        $null = Wait-Until {
+            $dialog.choice = @(Find-All $app 'Button' | Where-Object { $_.Current.Name -cmatch "^$Playlist\s*$held$" })[0]
+            $dialog.choice
+        } 15 "the playlist picker does not offer '$Playlist' with $held"
+        Press $dialog.choice
+    }
+    $null = Wait-Until { -not (Find-Named 'Name of a new playlist' 'Edit') } 10 'the playlist picker stayed open'
+}
+
 # One search, then the first songs of the result go into a new playlist.
 function Initialize-Playlist([int]$Count = $SongCount) {
     Press-Named 'Home' 'Hyperlink'
@@ -410,24 +440,7 @@ function Initialize-Playlist([int]$Count = $SongCount) {
     $names = @(Find-All $app 'Button' | ForEach-Object { $_.Current.Name })
     Log "search done, $(@($names | Where-Object { $_ -cmatch '^Add .+ to a playlist$' }).Count) song rows shown"
     $script:songs = @(Select-Songs $names -Count $Count)
-    foreach ($row in 1..$Count) {
-        Press-Named "Add $(Title $row) to a playlist"
-        if ($row -eq 1) {
-            (Get-Pattern (Get-Named 'Name of a new playlist' 'Edit') 'Value').SetValue($Playlist)
-            Start-Sleep -Milliseconds 300
-            Press-Named 'Make and add'
-        } else {
-            # The picker's button reads as the name and how many songs it holds.
-            $held = if ($row -eq 2) { '1 track' } else { "$($row - 1) tracks" }
-            $dialog = @{}
-            $null = Wait-Until {
-                $dialog.choice = @(Find-All $app 'Button' | Where-Object { $_.Current.Name -cmatch "^$Playlist\s*$held$" })[0]
-                $dialog.choice
-            } 15 "the playlist picker does not offer '$Playlist' with $held"
-            Press $dialog.choice
-        }
-        $null = Wait-Until { -not (Find-Named 'Name of a new playlist' 'Edit') } 10 'the playlist picker stayed open'
-    }
+    foreach ($row in 1..$Count) { Add-ToPlaylist $row }
     Open-Playlist
     $want = @(1..$Count | ForEach-Object { PlayName $_ })
     $got = @(Find-All $app 'Button' | ForEach-Object { $_.Current.Name } | Where-Object { $_ -cin $want })
@@ -448,9 +461,11 @@ function Complete-Run {
     exit (Get-ExitCode $script:rows)
 }
 
-if ($Milestone -eq 5) {
+if ($Milestone -ne 4) {
+    # Milestone 7 uses the library helpers of Milestone 5.
     . (Join-Path $PSScriptRoot 'milestone-check-m5.ps1')
-    try { Invoke-Milestone5 }
+    if ($Milestone -eq 7) { . (Join-Path $PSScriptRoot 'milestone-check-m7.ps1') }
+    try { & "Invoke-Milestone$Milestone" }
     catch { Add-Row (New-CheckRow 0 'Setup' 'FAIL' $_.Exception.Message) }
     finally { Complete-Run }
 }

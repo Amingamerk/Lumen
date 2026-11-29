@@ -75,6 +75,8 @@ pub struct Results {
     pub albums: Vec<Hit>,
     pub artists: Vec<Hit>,
     pub playlists: Vec<Hit>,
+    /// The songs here that no service lets Lumen play.
+    pub unplayable: Vec<Uuid>,
 }
 
 impl Results {

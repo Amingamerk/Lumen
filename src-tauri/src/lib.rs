@@ -41,6 +41,7 @@ pub fn run() -> Result<(), tauri::Error> {
                 // If this fails, the user can still close it by hand.
                 let _ = ipc::account::close_login(window.app_handle());
                 let _ = ipc::spotify::close_login(window.app_handle());
+                let _ = ipc::soundcloud::close_login(window.app_handle());
             }
         })
         .register_asynchronous_uri_scheme_protocol(ipc::art::SCHEME, |ctx, request, responder| {
@@ -59,6 +60,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::youtube::start(app.handle())?;
             ipc::library::start(app.handle(), list, keep)?;
             ipc::spotify::start(app.handle(), list)?;
+            ipc::soundcloud::start(app.handle(), list)?;
             ipc::matching::start(app.handle());
             app.manage(ipc::review::ReviewHandle::default());
             ipc::playback::start(app.handle())?;
@@ -121,6 +123,15 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::spotify::import_from_spotify,
             ipc::spotify::cancel_spotify_import,
             ipc::spotify::get_spotify_slice,
+            ipc::soundcloud::get_soundcloud_status,
+            ipc::soundcloud::connect_soundcloud,
+            ipc::soundcloud::disconnect_soundcloud,
+            ipc::soundcloud::check_soundcloud,
+            ipc::soundcloud::resume_soundcloud,
+            ipc::soundcloud::get_soundcloud_import,
+            ipc::soundcloud::import_from_soundcloud,
+            ipc::soundcloud::cancel_soundcloud_import,
+            ipc::soundcloud::get_soundcloud_slice,
             ipc::matching::get_matching,
             ipc::matching::resume_matching,
             ipc::review::get_review_slice,

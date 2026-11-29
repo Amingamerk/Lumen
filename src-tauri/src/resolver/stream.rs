@@ -11,6 +11,7 @@ use super::ResolveError;
 use super::process::ProcessOutput;
 use crate::audio::Media;
 use crate::library::StoredStream;
+use crate::sources::soundcloud;
 
 /// Longest `available_at` wait that is accepted.
 pub const MAX_WAIT_MS: u64 = 60_000;
@@ -60,6 +61,16 @@ impl StreamInfo {
             available_at: stored.available_at,
             expires_at: Some(stored.expires_at),
         })
+    }
+
+    /// A SoundCloud stream, which its own parser has judged.
+    pub(super) fn from_soundcloud(stream: soundcloud::Stream) -> Self {
+        Self {
+            url: stream.url,
+            headers: stream.headers,
+            available_at: None,
+            expires_at: Some(stream.expires_at),
+        }
     }
 
     /// A stream for the tests of modules that take a [`Resolver`](super::Resolver).

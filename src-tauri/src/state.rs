@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::catalog::{
-    Catalog, CollectionDetail, HitRow, Library, Results, SearchKind, SearchStatus, SearchView,
-    SourceFilter, SourceKind, TopView, Track, TrackRow, TrackSlice,
+    Catalog, CollectionDetail, Hit, HitRow, Library, Results, SearchKind, SearchStatus, SearchView,
+    SourceFilter, SourceRef, TopView, Track, TrackRow, TrackSlice, Unplayable,
 };
 use crate::sources::youtube::{GateError, Parsed, ServiceError, search_key};
 
@@ -82,25 +82,51 @@ pub enum StateError {
     UnknownCollection { id: String },
     #[error("the last search did not find the track {id}")]
     NotInSearch { id: Uuid },
-}
-
-/// What choosing a search result plays.
-#[derive(Debug, PartialEq, Eq)]
-pub enum SearchPick {
-    /// The sample results, queued, starting at the chosen one.
-    Samples { tracks: Vec<Uuid>, start: usize },
-    /// One live YouTube Music song.
-    Live { video: String, row: TrackRow },
+    #[error("this song has nothing to play from")]
+    NothingToPlay,
 }
 
 fn unknown_collection(id: &str) -> StateError {
     StateError::UnknownCollection { id: id.to_owned() }
 }
 
-/// A search that has to be asked of YouTube Music.
+/// A service the live search asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Service {
+    YouTube,
+    SoundCloud,
+}
+
+const SERVICES: [Service; 2] = [Service::YouTube, Service::SoundCloud];
+
+impl Service {
+    /// Whether a search under these chips has a share from this service.
+    /// SoundCloud finds songs only; under its own chip the type chips are away.
+    fn is_part_of(self, filter: SourceFilter, kind: SearchKind) -> bool {
+        match self {
+            Self::YouTube => filter != SourceFilter::SoundCloud,
+            Self::SoundCloud => match filter {
+                SourceFilter::All => matches!(kind, SearchKind::All | SearchKind::Songs),
+                SourceFilter::YouTube => false,
+                SourceFilter::SoundCloud => true,
+            },
+        }
+    }
+
+    /// The type chip as this service is asked it.
+    fn kind(self, chosen: SearchKind) -> SearchKind {
+        match self {
+            Self::YouTube => chosen,
+            Self::SoundCloud => SearchKind::Songs,
+        }
+    }
+}
+
+/// A search that has to be asked of one service.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
-    /// Only the newest ticket is still wanted.
+    pub service: Service,
+    /// Only the service's newest ticket is still wanted.
     pub number: u64,
     pub query: String,
     pub kind: SearchKind,
@@ -111,7 +137,75 @@ pub struct Ticket {
 pub struct Submitted {
     /// What to show now, if anything changed.
     pub view: Option<SearchView>,
-    pub ticket: Option<Ticket>,
+    /// One for each service that has to be asked.
+    pub tickets: Vec<Ticket>,
+}
+
+/// What each service's cache holds for the submitted query. An error says why
+/// the service may not be asked.
+#[derive(Debug)]
+pub struct Cached {
+    pub youtube: Result<Option<Parsed>, ServiceError>,
+    pub soundcloud: Result<Option<Parsed>, ServiceError>,
+}
+
+impl Cached {
+    fn take(&mut self, service: Service) -> Result<Option<Parsed>, ServiceError> {
+        let taken = match service {
+            Service::YouTube => &mut self.youtube,
+            Service::SoundCloud => &mut self.soundcloud,
+        };
+        std::mem::replace(taken, Ok(None))
+    }
+}
+
+/// One service's share of the live search.
+#[derive(Debug, Default)]
+struct Share {
+    /// The number of the newest search of this service.
+    number: u64,
+    /// The query in flight, as the cache keys it.
+    pending: Option<String>,
+    status: SearchStatus,
+    /// What was found, kept whole: the services' own ids stay here.
+    found: Results,
+}
+
+impl Share {
+    /// Takes up what the cache says about the query keyed `key`.
+    fn show(&mut self, cached: Result<Option<Parsed>, ServiceError>, key: &str) {
+        self.found = Results::default();
+        self.status = match cached {
+            Ok(Some(found)) => self.keep(found),
+            Ok(None) if self.pending.as_deref() == Some(key) => SearchStatus::Loading,
+            Ok(None) => SearchStatus::Idle,
+            Err(_) => SearchStatus::Blocked,
+        };
+    }
+
+    fn keep(&mut self, found: Parsed) -> SearchStatus {
+        match found {
+            Parsed::Found(found) => {
+                self.found = *found;
+                SearchStatus::Results
+            }
+            Parsed::NoResults => {
+                self.found = Results::default();
+                SearchStatus::NoResults
+            }
+        }
+    }
+
+    fn rows(&self) -> impl Iterator<Item = TrackRow> {
+        self.found.songs.iter().map(|track| TrackRow {
+            unplayable: self
+                .found
+                .unplayable
+                .contains(&track.id)
+                .then_some(Unplayable::Refused),
+            ..TrackRow::from(track)
+        })
+    }
 }
 
 /// What was last submitted and chosen on the Search view, and what the live
@@ -123,13 +217,98 @@ struct SearchState {
     /// The type chip.
     kind: SearchKind,
     revision: u64,
-    /// The number of the newest live search.
+    /// The number of the newest live search of any service.
     newest: u64,
-    /// The query in flight, as the cache keys it.
-    pending: Option<String>,
-    status: SearchStatus,
-    /// What the live search found, kept whole: the songs' video ids stay here.
-    found: Results,
+    youtube: Share,
+    soundcloud: Share,
+}
+
+impl SearchState {
+    fn share(&self, service: Service) -> &Share {
+        match service {
+            Service::YouTube => &self.youtube,
+            Service::SoundCloud => &self.soundcloud,
+        }
+    }
+
+    fn share_mut(&mut self, service: Service) -> &mut Share {
+        match service {
+            Service::YouTube => &mut self.youtube,
+            Service::SoundCloud => &mut self.soundcloud,
+        }
+    }
+
+    /// The share the chips show, if the service is part of them.
+    fn shown(&self, service: Service) -> Option<&Share> {
+        let part = service.is_part_of(self.filter, self.kind);
+        part.then(|| self.share(service))
+    }
+
+    /// The submitted query as this service's cache keys it.
+    fn key(&self, service: Service) -> String {
+        search_key(&self.query, service.kind(self.kind))
+    }
+
+    /// Drops what the service found or is being asked: its tickets count no
+    /// more.
+    fn reset(&mut self, service: Service) {
+        self.newest += 1;
+        let number = self.newest;
+        *self.share_mut(service) = Share {
+            number,
+            ..Share::default()
+        };
+    }
+
+    /// Marks the service's share as in flight and gives the ticket for it.
+    fn ask(&mut self, service: Service) -> Ticket {
+        let key = self.key(service);
+        let share = self.share_mut(service);
+        share.pending = Some(key);
+        share.status = SearchStatus::Loading;
+        Ticket {
+            service,
+            number: share.number,
+            query: self.query.clone(),
+            kind: service.kind(self.kind),
+        }
+    }
+}
+
+/// The one status of a search: songs from either service count at once, then
+/// whatever is still on its way, then an answer of nothing, then the first
+/// service's reason.
+fn combined(shares: [Option<SearchStatus>; 2]) -> SearchStatus {
+    let shown: Vec<SearchStatus> = shares.into_iter().flatten().collect();
+    [
+        SearchStatus::Results,
+        SearchStatus::Loading,
+        SearchStatus::NoResults,
+    ]
+    .into_iter()
+    .find(|status| shown.contains(status))
+    .or_else(|| {
+        shown
+            .into_iter()
+            .find(|status| *status != SearchStatus::Idle)
+    })
+    .unwrap_or_default()
+}
+
+/// The two lists taken in turns, so both services show from the top.
+fn in_turns(
+    mut first: impl Iterator<Item = TrackRow>,
+    mut second: impl Iterator<Item = TrackRow>,
+) -> Vec<TrackRow> {
+    let mut rows = Vec::new();
+    loop {
+        let before = rows.len();
+        rows.extend(first.next());
+        rows.extend(second.next());
+        if rows.len() == before {
+            return rows;
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -257,90 +436,95 @@ impl AppState {
             .ok_or_else(|| unknown_collection(playlist_id))
     }
 
-    /// What choosing `track_id` among the remembered search's results plays.
-    pub fn search_pick(&self, track_id: Uuid) -> Result<SearchPick, StateError> {
+    /// What to resolve and the row to show when `track_id` is chosen among the
+    /// live results.
+    pub fn search_pick(&self, track_id: Uuid) -> Result<(SourceRef, TrackRow), StateError> {
         let missing = StateError::NotInSearch { id: track_id };
-        if self.search.filter != SourceFilter::SoundCloud {
-            let track = self.search.found.track(track_id);
-            let video = track.and_then(|t| {
-                let youtube = t.sources.iter().find(|s| s.kind == SourceKind::YouTube);
-                Some((youtube?.id.clone(), TrackRow::from(t)))
-            });
-            return match video {
-                Some((video, row)) => Ok(SearchPick::Live { video, row }),
-                None => Err(missing),
-            };
-        }
-        let tracks: Vec<Uuid> = self.search_view().tracks.iter().map(|t| t.id).collect();
-        let start = tracks
-            .iter()
-            .position(|id| *id == track_id)
-            .ok_or(missing)?;
-        Ok(SearchPick::Samples { tracks, start })
+        let track = self.found_track(track_id).ok_or(missing)?;
+        let source = track.playable_source().ok_or(StateError::NothingToPlay)?;
+        Ok((source.clone(), TrackRow::from(track)))
     }
 
-    /// The Track with this id, from the live results on show or the catalog.
+    fn found_track(&self, id: Uuid) -> Option<&Track> {
+        let search = &self.search;
+        SERVICES
+            .iter()
+            .find_map(|&service| search.share(service).found.track(id))
+    }
+
+    /// The Track with this id, from the live results or the catalog.
     pub fn known_track(&self, id: Uuid) -> Option<Track> {
-        let live = self.search.found.track(id);
+        let live = self.found_track(id);
         live.or_else(|| self.catalog.track(id)).cloned()
     }
 
     /// Where the picture of a song or hit among the live results lives.
     pub fn result_artwork(&self, id: Uuid) -> Option<String> {
-        self.search.found.artwork(id).map(str::to_owned)
+        SERVICES
+            .iter()
+            .find_map(|&service| self.search.share(service).found.artwork(id))
+            .map(str::to_owned)
     }
 
-    /// Enter on the Search view. A ticket means YouTube Music has to be asked.
-    /// The SoundCloud chip searches the sample catalog instead.
+    /// Enter on the Search view. A ticket means that service has to be asked.
     pub fn submit_search(&mut self, query: &str, filter: SourceFilter) -> Submitted {
-        let live = filter != SourceFilter::SoundCloud;
         let search = &mut self.search;
-        let key = search_key(query, search.kind);
+        let kind = search.kind;
+        let same_filter = search.filter == filter;
         search.filter = filter;
-        // Enter again on the query in flight changes nothing.
-        if live && search.pending.as_ref() == Some(&key) {
+        let in_flight = |search: &SearchState, service: Service| {
+            let key = search_key(query, service.kind(kind));
+            search.share(service).pending == Some(key)
+        };
+        // Enter again on a query in flight changes nothing.
+        if same_filter
+            && SERVICES
+                .iter()
+                .any(|&s| s.is_part_of(filter, kind) && in_flight(search, s))
+        {
             return Submitted::default();
         }
         search.query = query.to_owned();
-        search.newest += 1;
-        search.found = Results::default();
-        let asks = live && !query.trim().is_empty();
-        search.pending = asks.then_some(key);
-        search.status = if asks {
-            SearchStatus::Loading
-        } else {
-            SearchStatus::Idle
-        };
-        let ticket = asks.then(|| Ticket {
-            number: search.newest,
-            query: search.query.clone(),
-            kind: search.kind,
-        });
+        let blank = query.trim().is_empty();
+        let mut tickets = Vec::new();
+        for service in SERVICES {
+            // The same query already on its way is left to arrive.
+            if in_flight(search, service) {
+                continue;
+            }
+            search.reset(service);
+            if !blank && service.is_part_of(filter, kind) {
+                tickets.push(search.ask(service));
+            }
+        }
         Submitted {
             view: Some(self.next_search_view()),
-            ticket,
+            tickets,
         }
     }
 
-    /// Whether the search with this number is still the newest.
-    pub fn is_newest_search(&self, number: u64) -> bool {
-        number == self.search.newest
+    /// Whether this ticket is still its service's newest.
+    pub fn is_newest_search(&self, ticket: &Ticket) -> bool {
+        self.search.share(ticket.service).number == ticket.number
     }
 
-    /// Takes the answer to a ticket. Only the newest one is shown.
+    /// Takes the answer to a ticket. Only the newest one counts.
     pub fn finish_search(
         &mut self,
-        number: u64,
+        ticket: &Ticket,
         outcome: Result<Parsed, ServiceError>,
     ) -> Option<SearchView> {
-        if !self.is_newest_search(number) {
+        if !self.is_newest_search(ticket) {
             return None;
         }
-        self.search.pending = None;
-        let status = match outcome {
-            Ok(found) => self.keep(found),
+        let share = self.search.share_mut(ticket.service);
+        share.pending = None;
+        share.status = match outcome {
+            Ok(found) => share.keep(found),
             Err(ServiceError::Offline) => SearchStatus::Offline,
-            Err(ServiceError::Unexpected) => SearchStatus::Unexpected,
+            Err(ServiceError::Unexpected | ServiceError::NoClientId | ServiceError::Unsaved) => {
+                SearchStatus::Unexpected
+            }
             Err(ServiceError::Gate(GateError::Superseded)) => SearchStatus::Idle,
             Err(
                 ServiceError::Disconnected
@@ -351,9 +535,7 @@ impl AppState {
                 | ServiceError::Blocked,
             ) => SearchStatus::Blocked,
         };
-        self.search.status = status;
-        // The sample chip does not show it; coming back reads the cache.
-        (self.search.filter != SourceFilter::SoundCloud).then(|| self.next_search_view())
+        Some(self.next_search_view())
     }
 
     /// The type chip.
@@ -366,139 +548,117 @@ impl AppState {
         self.search.query.clone()
     }
 
-    /// Switches the chip. `cached` is what the cache holds for `query`; nothing
-    /// is ever sent.
+    /// Switches the source chip. `cached` is what the caches hold for `query`;
+    /// nothing is ever sent.
     pub fn set_search_filter(
         &mut self,
         filter: SourceFilter,
         query: &str,
-        cached: Result<Option<Parsed>, ServiceError>,
+        mut cached: Cached,
     ) -> SearchView {
-        self.search.filter = filter;
-        if filter != SourceFilter::SoundCloud {
-            // Another search may have been submitted since the cache was read.
-            let cached = if query == self.search.query {
-                cached
-            } else {
-                Ok(None)
-            };
-            self.search.found = Results::default();
-            self.search.status = match cached {
-                Ok(Some(found)) => self.keep(found),
-                Ok(None) if self.search.pending == Some(self.pending_key()) => {
-                    SearchStatus::Loading
-                }
-                Ok(None) => SearchStatus::Idle,
-                Err(_) => SearchStatus::Blocked,
-            };
+        let search = &mut self.search;
+        search.filter = filter;
+        // Another search may have been submitted since the caches were read.
+        let current = query == search.query;
+        for service in SERVICES {
+            if service.is_part_of(filter, search.kind) {
+                let key = search.key(service);
+                let found = cached.take(service);
+                let found = if current { found } else { Ok(None) };
+                search.share_mut(service).show(found, &key);
+            }
         }
         self.next_search_view()
     }
 
     /// The chip's type is the one now asked for. What is cached shows at once;
-    /// anything else is searched for, one request, through a ticket. `cached` is
-    /// what the cache holds for `query` under this chip. The sample chip keeps
-    /// what it shows.
+    /// anything else is searched for, one request to each service the type
+    /// concerns, through a ticket. `cached` is what the caches hold for `query`
+    /// under this chip. The SoundCloud chip keeps what it shows.
     pub fn set_search_kind(
         &mut self,
         kind: SearchKind,
         query: &str,
-        cached: Result<Option<Parsed>, ServiceError>,
+        mut cached: Cached,
     ) -> Submitted {
-        self.search.kind = kind;
-        if self.search.filter == SourceFilter::SoundCloud {
-            return Submitted {
-                view: Some(self.next_search_view()),
-                ticket: None,
-            };
-        }
-        // Another search may have been submitted since the cache was read.
-        let cached = if query == self.search.query {
-            cached
-        } else {
-            Ok(None)
-        };
-        // Whatever was in flight is for another chip.
-        self.search.newest += 1;
-        self.search.pending = None;
-        self.search.found = Results::default();
-        let blank = self.search.query.trim().is_empty();
-        let mut ticket = None;
-        self.search.status = match cached {
-            Ok(Some(found)) => self.keep(found),
-            Ok(None) if blank => SearchStatus::Idle,
-            Ok(None) => {
-                self.search.pending = Some(self.pending_key());
-                ticket = Some(Ticket {
-                    number: self.search.newest,
-                    query: self.search.query.clone(),
-                    kind: self.search.kind,
-                });
-                SearchStatus::Loading
+        let search = &mut self.search;
+        search.kind = kind;
+        let mut tickets = Vec::new();
+        if search.filter != SourceFilter::SoundCloud {
+            // Another search may have been submitted since the caches were read.
+            let current = query == search.query;
+            let blank = search.query.trim().is_empty();
+            for service in SERVICES {
+                let found = cached.take(service);
+                let found = if current { found } else { Ok(None) };
+                if !service.is_part_of(search.filter, kind) {
+                    // Whatever this service was being asked is not wanted now.
+                    if search.share(service).pending.is_some() {
+                        search.reset(service);
+                    }
+                    continue;
+                }
+                let key = search.key(service);
+                let on_its_way = search.share(service).pending.as_ref() == Some(&key);
+                if matches!(found, Ok(None)) && on_its_way {
+                    search.share_mut(service).show(found, &key);
+                    continue;
+                }
+                search.reset(service);
+                if matches!(found, Ok(None)) && !blank {
+                    tickets.push(search.ask(service));
+                } else {
+                    search.share_mut(service).show(found, &key);
+                }
             }
-            Err(_) => SearchStatus::Blocked,
-        };
+        }
         Submitted {
             view: Some(self.next_search_view()),
-            ticket,
+            tickets,
         }
     }
 
-    /// The submitted query and chip as the cache keys them.
-    fn pending_key(&self) -> String {
-        search_key(&self.search.query, self.search.kind)
+    /// The service's account changed, so what its searches found is gone.
+    pub fn forget_live_search(&mut self, service: Service) -> SearchView {
+        self.search.reset(service);
+        self.next_search_view()
     }
 
-    /// The account changed, so what its searches found is gone.
-    pub fn forget_live_search(&mut self) -> Option<SearchView> {
-        self.search.newest += 1;
-        self.search.pending = None;
-        self.search.status = SearchStatus::Idle;
-        self.search.found = Results::default();
-        (self.search.filter != SourceFilter::SoundCloud).then(|| self.next_search_view())
-    }
-
-    /// The submitted search as the chosen chip shows it.
+    /// The submitted search as the chosen chips show it.
     pub fn search_view(&self) -> SearchView {
         let search = &self.search;
-        if search.filter == SourceFilter::SoundCloud {
-            return SearchView {
-                revision: search.revision,
-                kind: search.kind,
-                ..self.catalog.search(&search.query, search.filter)
-            };
-        }
+        let youtube = search.shown(Service::YouTube);
+        let soundcloud = search.shown(Service::SoundCloud);
+        let statuses = [youtube, soundcloud].map(|share| share.map(|share| share.status));
+        let found = youtube.map(|share| &share.found);
+        let hits = |list: fn(&Results) -> &Vec<Hit>| {
+            let hits = found.map(list).into_iter().flatten();
+            hits.map(HitRow::from).collect()
+        };
         SearchView {
             revision: search.revision,
             query: search.query.clone(),
             filter: search.filter,
             kind: search.kind,
-            status: search.status,
-            top: search.found.top.as_ref().map(TopView::from),
-            tracks: search.found.songs.iter().map(TrackRow::from).collect(),
-            albums: search.found.albums.iter().map(HitRow::from).collect(),
-            artists: search.found.artists.iter().map(HitRow::from).collect(),
-            playlists: search.found.playlists.iter().map(HitRow::from).collect(),
-            collections: Vec::new(),
+            status: combined(statuses),
+            youtube: statuses[0].unwrap_or_default(),
+            soundcloud: statuses[1].unwrap_or_default(),
+            top: found
+                .and_then(|found| found.top.as_ref())
+                .map(TopView::from),
+            tracks: in_turns(
+                youtube.into_iter().flat_map(Share::rows),
+                soundcloud.into_iter().flat_map(Share::rows),
+            ),
+            albums: hits(|found| &found.albums),
+            artists: hits(|found| &found.artists),
+            playlists: hits(|found| &found.playlists),
         }
     }
 
     fn next_search_view(&mut self) -> SearchView {
         self.search.revision += 1;
         self.search_view()
-    }
-
-    fn keep(&mut self, found: Parsed) -> SearchStatus {
-        match found {
-            Parsed::Found(found) => {
-                self.search.found = *found;
-                SearchStatus::Results
-            }
-            Parsed::NoResults => {
-                self.search.found = Results::default();
-                SearchStatus::NoResults
-            }
-        }
     }
 }
 
@@ -507,7 +667,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::catalog::{LONG_PLAYLIST_ID, SourceRef};
+    use crate::catalog::{LONG_PLAYLIST_ID, SourceKind, SourceRef};
 
     fn playlist_route(id: &str) -> Route {
         Route::Playlist { id: id.to_owned() }
@@ -761,56 +921,36 @@ mod tests {
     }
 
     #[test]
-    fn a_search_result_queues_the_remembered_results() {
-        let mut state = AppState::default();
-        state.submit_search("", SourceFilter::SoundCloud);
-        let found: Vec<Uuid> = state.search_view().tracks.iter().map(|t| t.id).collect();
-        assert!(found.len() > 1);
-
-        assert_eq!(
-            state.search_pick(found[1]),
-            Ok(SearchPick::Samples {
-                tracks: found.clone(),
-                start: 1
-            })
-        );
-    }
-
-    #[test]
     fn a_track_outside_the_search_is_rejected() {
         let mut state = AppState::default();
-        state.submit_search("night", SourceFilter::SoundCloud);
+        state.submit_search("night", SourceFilter::All);
         let id = Uuid::from_u128(999_999);
 
         assert_eq!(state.search_pick(id), Err(StateError::NotInSearch { id }));
     }
 
-    fn song(title: &str) -> Track {
+    fn song_from(kind: SourceKind, n: u128, title: &str) -> Track {
         Track {
-            id: Uuid::from_u128(7),
+            id: Uuid::from_u128(n),
             title: title.to_owned(),
             artists: vec!["Ada Brook".to_owned()],
             album: None,
             duration_ms: 1_000,
-            artwork_url: Some("https://art.invalid/a.jpg".to_owned()),
+            artwork_url: Some(format!("https://art.invalid/{n}.jpg")),
             isrc: None,
             sources: vec![SourceRef {
-                kind: SourceKind::YouTube,
+                kind,
                 id: "fakeVideo01".to_owned(),
             }],
         }
     }
 
-    #[test]
-    fn a_live_result_or_a_catalog_track_is_known_by_its_id() {
-        let mut state = AppState::default();
-        let ticket = submit(&mut state, "paper");
-        state.finish_search(ticket.number, songs("Live")).unwrap();
-        let sample = state.catalog().recommendable()[0].clone();
+    fn song(title: &str) -> Track {
+        song_from(SourceKind::YouTube, 7, title)
+    }
 
-        assert_eq!(state.known_track(song("Live").id), Some(song("Live")));
-        assert_eq!(state.known_track(sample.id), Some(sample));
-        assert_eq!(state.known_track(Uuid::from_u128(999_999)), None);
+    fn cloud(n: u128, title: &str) -> Track {
+        song_from(SourceKind::SoundCloud, n, title)
     }
 
     fn songs(title: &str) -> Result<Parsed, ServiceError> {
@@ -819,14 +959,197 @@ mod tests {
         )]))))
     }
 
+    /// SoundCloud songs with the ids 100, 101 and so on.
+    fn clouds(titles: &[&str]) -> Result<Parsed, ServiceError> {
+        let songs = (100..).zip(titles).map(|(n, title)| cloud(n, title));
+        Ok(Parsed::Found(Box::new(Results::of_songs(songs.collect()))))
+    }
+
+    fn nothing_cached() -> Cached {
+        cached_youtube(Ok(None))
+    }
+
+    fn cached_youtube(youtube: Result<Option<Parsed>, ServiceError>) -> Cached {
+        Cached {
+            youtube,
+            soundcloud: Ok(None),
+        }
+    }
+
+    fn only(mut tickets: Vec<Ticket>) -> Ticket {
+        assert_eq!(tickets.len(), 1, "{tickets:?}");
+        tickets.remove(0)
+    }
+
+    /// The ticket of a search that only YouTube Music is asked.
     fn submit(state: &mut AppState, query: &str) -> Ticket {
-        let submitted = state.submit_search(query, SourceFilter::All);
-        submitted.ticket.expect("a ticket")
+        only(state.submit_search(query, SourceFilter::YouTube).tickets)
+    }
+
+    /// The two tickets of a search of both services.
+    fn submit_both(state: &mut AppState, query: &str) -> (Ticket, Ticket) {
+        let tickets = state.submit_search(query, SourceFilter::All).tickets;
+        match <[Ticket; 2]>::try_from(tickets) {
+            Ok([youtube, soundcloud]) => (youtube, soundcloud),
+            Err(tickets) => panic!("expected two tickets, got {tickets:?}"),
+        }
     }
 
     fn shown(view: &SearchView) -> (SearchStatus, Vec<&str>) {
         let titles = view.tracks.iter().map(|t| t.title.as_str()).collect();
         (view.status, titles)
+    }
+
+    #[test]
+    fn a_live_result_or_a_catalog_track_is_known_by_its_id() {
+        let mut state = AppState::default();
+        let (youtube, soundcloud) = submit_both(&mut state, "paper");
+        state.finish_search(&youtube, songs("Live")).unwrap();
+        state.finish_search(&soundcloud, clouds(&["Rain"])).unwrap();
+        let sample = state.catalog().recommendable()[0].clone();
+
+        assert_eq!(state.known_track(song("Live").id), Some(song("Live")));
+        assert_eq!(
+            state.known_track(cloud(100, "Rain").id),
+            Some(cloud(100, "Rain"))
+        );
+        assert_eq!(state.known_track(sample.id), Some(sample));
+        assert_eq!(state.known_track(Uuid::from_u128(999_999)), None);
+    }
+
+    #[test]
+    fn the_all_chip_asks_both_services_and_each_chip_its_own() {
+        use Service::{SoundCloud, YouTube};
+
+        for (filter, asked) in [
+            (SourceFilter::All, vec![YouTube, SoundCloud]),
+            (SourceFilter::YouTube, vec![YouTube]),
+            (SourceFilter::SoundCloud, vec![SoundCloud]),
+        ] {
+            let mut state = AppState::default();
+
+            let tickets = state.submit_search("paper", filter).tickets;
+
+            let services: Vec<Service> = tickets.iter().map(|t| t.service).collect();
+            assert_eq!(services, asked, "{filter:?}");
+        }
+    }
+
+    #[test]
+    fn soundcloud_is_asked_for_songs_only() {
+        let mut state = AppState::default();
+        state.set_search_kind(SearchKind::Albums, "", nothing_cached());
+
+        let all = state.submit_search("paper", SourceFilter::All).tickets;
+        assert_eq!(only(all).service, Service::YouTube);
+
+        // Its own chip hides the type chips, so songs it is.
+        let own = state.submit_search("other", SourceFilter::SoundCloud);
+        let own = only(own.tickets);
+        assert_eq!(
+            (own.service, own.kind),
+            (Service::SoundCloud, SearchKind::Songs)
+        );
+    }
+
+    #[test]
+    fn songs_of_both_services_take_turns_in_either_order_of_arrival() {
+        for youtube_first in [true, false] {
+            let mut state = AppState::default();
+            let (youtube, soundcloud) = submit_both(&mut state, "paper");
+            let mut answers = [
+                (youtube, songs("Tube")),
+                (soundcloud, clouds(&["Rain", "Snow"])),
+            ];
+            if !youtube_first {
+                answers.reverse();
+            }
+
+            let [first, second] = answers;
+            let half = state.finish_search(&first.0, first.1).unwrap();
+            let done = state.finish_search(&second.0, second.1).unwrap();
+
+            // What has arrived shows at once.
+            assert_eq!(half.status, SearchStatus::Results);
+            assert_eq!(
+                shown(&done),
+                (SearchStatus::Results, vec!["Tube", "Rain", "Snow"])
+            );
+        }
+    }
+
+    #[test]
+    fn one_service_failing_still_shows_the_others_results() {
+        let mut state = AppState::default();
+        let (youtube, soundcloud) = submit_both(&mut state, "paper");
+        state.finish_search(&youtube, songs("Tube")).unwrap();
+
+        let view = state
+            .finish_search(&soundcloud, Err(ServiceError::Offline))
+            .unwrap();
+
+        assert_eq!(shown(&view), (SearchStatus::Results, vec!["Tube"]));
+        assert_eq!(view.youtube, SearchStatus::Results);
+        assert_eq!(view.soundcloud, SearchStatus::Offline);
+
+        let (youtube, soundcloud) = submit_both(&mut state, "rain");
+        state.finish_search(&soundcloud, clouds(&["Rain"])).unwrap();
+        let view = state
+            .finish_search(&youtube, Err(ServiceError::Disconnected))
+            .unwrap();
+        assert_eq!(shown(&view), (SearchStatus::Results, vec!["Rain"]));
+        assert_eq!(view.youtube, SearchStatus::Blocked);
+    }
+
+    #[test]
+    fn two_shares_make_one_status() {
+        use SearchStatus::{Blocked, Loading, NoResults, Offline, Unexpected};
+        use ServiceError as E;
+        let none = || Ok(Parsed::NoResults);
+        let superseded = || Err(E::Gate(GateError::Superseded));
+
+        for (youtube, soundcloud, status) in [
+            (Some(none()), None, Loading),
+            (Some(Err(E::Offline)), None, Loading),
+            (Some(none()), Some(Err(E::Offline)), NoResults),
+            (Some(Err(E::Disconnected)), Some(none()), NoResults),
+            (Some(Err(E::Offline)), Some(Err(E::Unexpected)), Offline),
+            (Some(Err(E::Disconnected)), Some(Err(E::Offline)), Blocked),
+            (Some(superseded()), Some(Err(E::Unexpected)), Unexpected),
+        ] {
+            let mut state = AppState::default();
+            let (first, second) = submit_both(&mut state, "paper");
+            if let Some(outcome) = youtube {
+                state.finish_search(&first, outcome).unwrap();
+            }
+            if let Some(outcome) = soundcloud {
+                state.finish_search(&second, outcome).unwrap();
+            }
+
+            assert_eq!(state.search_view().status, status);
+        }
+    }
+
+    #[test]
+    fn songs_that_cannot_be_played_are_marked() {
+        let mut state = AppState::default();
+        let submitted = state.submit_search("rain", SourceFilter::SoundCloud);
+        let ticket = only(submitted.tickets);
+        let found = Results {
+            songs: vec![cloud(100, "Rain"), cloud(101, "Preview")],
+            unplayable: vec![cloud(101, "Preview").id],
+            ..Results::default()
+        };
+
+        let view = state
+            .finish_search(&ticket, Ok(Parsed::Found(Box::new(found))))
+            .unwrap();
+
+        let marks: Vec<_> = view.tracks.iter().map(|t| t.unplayable).collect();
+        assert_eq!(marks, [None, Some(Unplayable::Refused)]);
+        let wire = serde_json::to_value(&view.tracks).unwrap();
+        assert_eq!(wire[0].get("unplayable"), None);
+        assert_eq!(wire[1]["unplayable"], json!("refused"));
     }
 
     #[test]
@@ -839,16 +1162,13 @@ mod tests {
         let loading = submitted.view.expect("a view");
         assert_eq!(shown(&loading), (SearchStatus::Loading, vec![]));
         assert_eq!(loading.query, " Paper ");
-        let ticket = submitted.ticket.expect("a ticket");
+        let ticket = only(submitted.tickets);
         assert_eq!(ticket.query, " Paper ");
-        assert!(state.is_newest_search(ticket.number));
+        assert!(state.is_newest_search(&ticket));
 
-        let done = state
-            .finish_search(ticket.number, songs("Lanterns"))
-            .unwrap();
+        let done = state.finish_search(&ticket, songs("Lanterns")).unwrap();
 
         assert_eq!(shown(&done), (SearchStatus::Results, vec!["Lanterns"]));
-        assert!(done.collections.is_empty());
         assert!(done.revision > loading.revision);
         assert_eq!(state.search_view(), done);
     }
@@ -856,29 +1176,44 @@ mod tests {
     #[test]
     fn a_blank_submit_is_idle_asks_nothing_and_supersedes() {
         let mut state = AppState::default();
-        let ticket = submit(&mut state, "paper");
+        let (youtube, soundcloud) = submit_both(&mut state, "paper");
 
         let blank = state.submit_search("  ", SourceFilter::All);
 
-        assert_eq!(blank.ticket, None);
+        assert_eq!(blank.tickets, []);
         assert_eq!(blank.view.unwrap().status, SearchStatus::Idle);
-        assert!(!state.is_newest_search(ticket.number));
-        assert_eq!(state.finish_search(ticket.number, songs("Late")), None);
+        for ticket in [youtube, soundcloud] {
+            assert!(!state.is_newest_search(&ticket));
+            assert_eq!(state.finish_search(&ticket, songs("Late")), None);
+        }
         assert_eq!(shown(&state.search_view()), (SearchStatus::Idle, vec![]));
     }
 
     #[test]
     fn the_query_already_pending_is_not_asked_again() {
         let mut state = AppState::default();
-        let ticket = submit(&mut state, "paper");
+        let (youtube, soundcloud) = submit_both(&mut state, "paper");
+        state.finish_search(&youtube, songs("Live")).unwrap();
 
+        // One answer is still on its way.
         let again = state.submit_search(" PAPER ", SourceFilter::All);
 
-        assert_eq!(again.ticket, None);
-        assert!(state.is_newest_search(ticket.number));
-        // Once it is answered, Enter asks again.
-        state.finish_search(ticket.number, Err(ServiceError::Offline));
-        submit(&mut state, "paper");
+        assert_eq!(again, Submitted::default());
+        assert!(state.is_newest_search(&soundcloud));
+        // Once both are answered, Enter asks again.
+        state.finish_search(&soundcloud, Err(ServiceError::Offline));
+        submit_both(&mut state, "paper");
+    }
+
+    #[test]
+    fn another_source_chip_with_the_same_query_keeps_what_is_on_its_way() {
+        let mut state = AppState::default();
+        let youtube = submit(&mut state, "paper");
+
+        let all = state.submit_search("paper", SourceFilter::All);
+
+        assert_eq!(only(all.tickets).service, Service::SoundCloud);
+        assert!(state.is_newest_search(&youtube));
     }
 
     #[test]
@@ -887,9 +1222,9 @@ mod tests {
             let mut state = AppState::default();
             let old = submit(&mut state, "old");
             let new = submit(&mut state, "new");
-            state.finish_search(new.number, songs("New")).unwrap();
+            state.finish_search(&new, songs("New")).unwrap();
 
-            assert_eq!(state.finish_search(old.number, late), None);
+            assert_eq!(state.finish_search(&old, late), None);
 
             assert_eq!(
                 shown(&state.search_view()),
@@ -919,41 +1254,42 @@ mod tests {
             let mut state = AppState::default();
             let ticket = submit(&mut state, "paper");
 
-            let view = state.finish_search(ticket.number, outcome).unwrap();
+            let view = state.finish_search(&ticket, outcome).unwrap();
 
-            assert_eq!(view.status, status);
+            assert_eq!((view.status, view.youtube), (status, status));
+            assert_eq!(view.soundcloud, Idle);
         }
     }
 
     #[test]
-    fn a_chip_change_shows_only_what_is_cached() {
+    fn a_source_chip_change_shows_only_what_is_cached() {
         let mut state = AppState::default();
         let ticket = submit(&mut state, "night");
-        state.finish_search(ticket.number, songs("Live")).unwrap();
+        state.finish_search(&ticket, songs("Live")).unwrap();
 
-        let sample = state.set_search_filter(SourceFilter::SoundCloud, "night", Ok(None));
-        assert!(
-            sample
-                .tracks
-                .iter()
-                .all(|t| t.sources.iter().any(|s| s.badge == "SC"))
-        );
-        assert!(!sample.tracks.is_empty());
+        let cached = Cached {
+            youtube: songs("Kept").map(Some),
+            soundcloud: clouds(&["Rain"]).map(Some),
+        };
+        let sound = state.set_search_filter(SourceFilter::SoundCloud, "night", cached);
+        assert_eq!(shown(&sound), (SearchStatus::Results, vec!["Rain"]));
 
-        let cached =
-            state.set_search_filter(SourceFilter::YouTube, "night", songs("Kept").map(Some));
-        assert_eq!(shown(&cached), (SearchStatus::Results, vec!["Kept"]));
-        assert!(cached.revision > sample.revision);
+        let kept = cached_youtube(songs("Kept").map(Some));
+        let tube = state.set_search_filter(SourceFilter::YouTube, "night", kept);
+        assert_eq!(shown(&tube), (SearchStatus::Results, vec!["Kept"]));
+        assert!(tube.revision > sound.revision);
 
-        for (cached, status) in [
+        for (found, status) in [
             (Ok(None), SearchStatus::Idle),
             (Err(ServiceError::Expired), SearchStatus::Blocked),
         ] {
-            let view = state.set_search_filter(SourceFilter::All, "night", cached);
+            let found = cached_youtube(found);
+            let view = state.set_search_filter(SourceFilter::YouTube, "night", found);
             assert_eq!(shown(&view), (status, vec![]));
         }
         // An answer for a query that is no longer the submitted one is ignored.
-        let stale = state.set_search_filter(SourceFilter::All, "old", songs("Old").map(Some));
+        let old = cached_youtube(songs("Old").map(Some));
+        let stale = state.set_search_filter(SourceFilter::YouTube, "old", old);
         assert_eq!(shown(&stale), (SearchStatus::Idle, vec![]));
     }
 
@@ -975,23 +1311,22 @@ mod tests {
     #[test]
     fn a_type_chip_asks_for_its_own_search_once() {
         let mut state = AppState::default();
-        let all = submit(&mut state, "ada");
-        state.finish_search(all.number, songs("Live")).unwrap();
+        let (all, soundcloud) = submit_both(&mut state, "ada");
+        state.finish_search(&all, songs("Live")).unwrap();
 
-        let submitted = state.set_search_kind(SearchKind::Albums, "ada", Ok(None));
+        let submitted = state.set_search_kind(SearchKind::Albums, "ada", nothing_cached());
 
-        let ticket = submitted.ticket.expect("a ticket for the chip");
+        let ticket = only(submitted.tickets);
         assert_eq!(ticket.kind, SearchKind::Albums);
         assert_eq!(ticket.query, "ada");
         let loading = submitted.view.unwrap();
         assert_eq!(shown(&loading), (SearchStatus::Loading, vec![]));
         assert_eq!(loading.kind, SearchKind::Albums);
-        // The first search is no longer wanted.
-        assert!(!state.is_newest_search(all.number));
+        // The earlier searches are no longer wanted.
+        assert!(!state.is_newest_search(&all));
+        assert!(!state.is_newest_search(&soundcloud));
 
-        let done = state
-            .finish_search(ticket.number, Ok(found_hits()))
-            .unwrap();
+        let done = state.finish_search(&ticket, Ok(found_hits())).unwrap();
 
         assert_eq!(done.status, SearchStatus::Results);
         assert_eq!(done.albums.len(), 1);
@@ -1002,7 +1337,19 @@ mod tests {
         assert!(wire.contains(r#""kind":"albums""#), "{wire}");
         // Enter on the same query asks for the chip that is chosen.
         let again = state.submit_search("ada", SourceFilter::All);
-        assert_eq!(again.ticket.unwrap().kind, SearchKind::Albums);
+        assert_eq!(only(again.tickets).kind, SearchKind::Albums);
+    }
+
+    #[test]
+    fn the_songs_chip_keeps_soundclouds_search_on_its_way() {
+        let mut state = AppState::default();
+        let (_, soundcloud) = submit_both(&mut state, "ada");
+
+        let submitted = state.set_search_kind(SearchKind::Songs, "ada", nothing_cached());
+
+        assert_eq!(only(submitted.tickets).service, Service::YouTube);
+        assert!(state.is_newest_search(&soundcloud));
+        assert_eq!(submitted.view.unwrap().soundcloud, SearchStatus::Loading);
     }
 
     #[test]
@@ -1010,33 +1357,36 @@ mod tests {
         let mut state = AppState::default();
         submit(&mut state, "ada");
 
-        let submitted = state.set_search_kind(SearchKind::Albums, "ada", Ok(Some(found_hits())));
+        let found = cached_youtube(Ok(Some(found_hits())));
+        let submitted = state.set_search_kind(SearchKind::Albums, "ada", found);
 
-        assert_eq!(submitted.ticket, None);
+        assert_eq!(submitted.tickets, []);
         assert_eq!(submitted.view.unwrap().albums.len(), 1);
     }
 
     #[test]
     fn a_type_chip_without_a_query_or_a_way_to_ask_asks_nothing() {
         let mut state = AppState::default();
-        let blank = state.set_search_kind(SearchKind::Artists, "", Ok(None));
-        assert_eq!(blank.ticket, None);
+        state.submit_search("", SourceFilter::YouTube);
+        let blank = state.set_search_kind(SearchKind::Artists, "", nothing_cached());
+        assert_eq!(blank.tickets, []);
         assert_eq!(blank.view.unwrap().status, SearchStatus::Idle);
 
         submit(&mut state, "ada");
-        let blocked = state.set_search_kind(SearchKind::Songs, "ada", Err(ServiceError::Expired));
-        assert_eq!(blocked.ticket, None);
+        let expired = cached_youtube(Err(ServiceError::Expired));
+        let blocked = state.set_search_kind(SearchKind::Songs, "ada", expired);
+        assert_eq!(blocked.tickets, []);
         assert_eq!(blocked.view.unwrap().status, SearchStatus::Blocked);
 
         state.submit_search("ada", SourceFilter::SoundCloud);
-        let sample = state.set_search_kind(SearchKind::Albums, "ada", Ok(None));
-        assert_eq!(sample.ticket, None);
+        let own = state.set_search_kind(SearchKind::Albums, "ada", nothing_cached());
+        assert_eq!(own.tickets, []);
     }
 
     #[test]
-    fn a_hit_and_a_top_song_have_pictures_by_id() {
+    fn a_hit_and_a_song_of_either_service_have_pictures_by_id() {
         let mut state = AppState::default();
-        let ticket = submit(&mut state, "ada");
+        let (youtube, soundcloud) = submit_both(&mut state, "ada");
         let mut found = Results::of_songs(vec![song("Live")]);
         found.albums = match found_hits() {
             Parsed::Found(f) => f.albums,
@@ -1047,18 +1397,15 @@ mod tests {
             songs: vec![],
         });
         state
-            .finish_search(ticket.number, Ok(Parsed::Found(Box::new(found))))
+            .finish_search(&youtube, Ok(Parsed::Found(Box::new(found))))
             .unwrap();
+        state.finish_search(&soundcloud, clouds(&["Rain"])).unwrap();
 
-        assert_eq!(
-            state.result_artwork(Uuid::from_u128(42)).as_deref(),
-            Some("https://art.invalid/a.jpg")
-        );
-        assert_eq!(
-            state.result_artwork(song("Live").id).as_deref(),
-            Some("https://art.invalid/a.jpg")
-        );
-        assert_eq!(state.result_artwork(Uuid::from_u128(1)), None);
+        let picture = |n| state.result_artwork(Uuid::from_u128(n));
+        assert_eq!(picture(42).as_deref(), Some("https://art.invalid/a.jpg"));
+        assert_eq!(picture(7).as_deref(), Some("https://art.invalid/7.jpg"));
+        assert_eq!(picture(100).as_deref(), Some("https://art.invalid/100.jpg"));
+        assert_eq!(picture(1), None);
     }
 
     #[test]
@@ -1066,47 +1413,27 @@ mod tests {
         let mut state = AppState::default();
         let ticket = submit(&mut state, "night");
 
-        state.set_search_filter(SourceFilter::SoundCloud, "night", Ok(None));
-        // Its answer is not for this chip.
-        let mut elsewhere = AppState::default();
-        let other = submit(&mut elsewhere, "night");
-        elsewhere.set_search_filter(SourceFilter::SoundCloud, "night", Ok(None));
-        assert_eq!(elsewhere.finish_search(other.number, songs("Live")), None);
-
-        let back = state.set_search_filter(SourceFilter::YouTube, "night", Ok(None));
+        let away = state.set_search_filter(SourceFilter::SoundCloud, "night", nothing_cached());
+        assert_eq!(away.status, SearchStatus::Idle);
+        let back = state.set_search_filter(SourceFilter::YouTube, "night", nothing_cached());
 
         assert_eq!(back.status, SearchStatus::Loading);
-        assert!(state.is_newest_search(ticket.number));
-    }
-
-    #[test]
-    fn the_soundcloud_chip_searches_the_sample_catalog_and_asks_nothing() {
-        let mut state = AppState::default();
-        let live = submit(&mut state, "paper");
-
-        let submitted = state.submit_search("", SourceFilter::SoundCloud);
-
-        assert_eq!(submitted.ticket, None);
-        let view = submitted.view.unwrap();
-        assert!(!view.tracks.is_empty());
-        assert!(!state.is_newest_search(live.number));
-        let first = view.tracks[0].id;
-        assert!(state.search_pick(first).is_ok());
+        assert!(state.is_newest_search(&ticket));
     }
 
     #[test]
     fn a_live_result_is_picked_with_its_video() {
         for filter in [SourceFilter::All, SourceFilter::YouTube] {
             let mut state = AppState::default();
-            let ticket = state.submit_search("paper", filter).ticket.unwrap();
-            state.finish_search(ticket.number, songs("Live")).unwrap();
+            let tickets = state.submit_search("paper", filter).tickets;
+            state.finish_search(&tickets[0], songs("Live")).unwrap();
 
             assert_eq!(
                 state.search_pick(song("Live").id),
-                Ok(SearchPick::Live {
-                    video: "fakeVideo01".to_owned(),
-                    row: TrackRow::from(&song("Live")),
-                })
+                Ok((
+                    SourceRef::youtube("fakeVideo01"),
+                    TrackRow::from(&song("Live"))
+                ))
             );
             let id = Uuid::from_u128(999);
             assert_eq!(state.search_pick(id), Err(StateError::NotInSearch { id }));
@@ -1114,28 +1441,44 @@ mod tests {
     }
 
     #[test]
-    fn an_account_change_clears_the_results_and_supersedes() {
+    fn a_soundcloud_result_is_picked_with_its_track() {
         let mut state = AppState::default();
-        let ticket = submit(&mut state, "paper");
-        state.finish_search(ticket.number, songs("Live")).unwrap();
+        let submitted = state.submit_search("rain", SourceFilter::SoundCloud);
+        let ticket = only(submitted.tickets);
+        state.finish_search(&ticket, clouds(&["Rain"])).unwrap();
 
-        let cleared = state.forget_live_search().unwrap();
+        let (source, _) = state.search_pick(Uuid::from_u128(100)).unwrap();
+        assert_eq!(source.kind, SourceKind::SoundCloud);
+    }
 
-        assert_eq!(shown(&cleared), (SearchStatus::Idle, vec![]));
+    #[test]
+    fn an_account_change_clears_that_services_results_and_supersedes() {
+        let mut state = AppState::default();
+        let (youtube, soundcloud) = submit_both(&mut state, "paper");
+        state.finish_search(&youtube, songs("Live")).unwrap();
+        state.finish_search(&soundcloud, clouds(&["Rain"])).unwrap();
+
+        let cleared = state.forget_live_search(Service::YouTube);
+
+        assert_eq!(shown(&cleared), (SearchStatus::Results, vec!["Rain"]));
         assert_eq!(cleared.query, "paper");
+        let cleared = state.forget_live_search(Service::SoundCloud);
+        assert_eq!(shown(&cleared), (SearchStatus::Idle, vec![]));
 
-        let waiting = submit(&mut state, "paper");
-        state.forget_live_search();
-        assert_eq!(state.finish_search(waiting.number, songs("Late")), None);
+        let (youtube, soundcloud) = submit_both(&mut state, "paper");
+        state.forget_live_search(Service::YouTube);
+        assert_eq!(state.finish_search(&youtube, songs("Late")), None);
+        assert!(state.is_newest_search(&soundcloud));
         // The same query may be asked of the new account.
-        submit(&mut state, "paper");
+        state.finish_search(&soundcloud, Ok(Parsed::NoResults));
+        submit_both(&mut state, "paper");
     }
 
     #[test]
     fn live_songs_reach_the_ui_without_an_address() {
         let mut state = AppState::default();
         let ticket = submit(&mut state, "paper");
-        let view = state.finish_search(ticket.number, songs("Live")).unwrap();
+        let view = state.finish_search(&ticket, songs("Live")).unwrap();
 
         let wire = serde_json::to_string(&view).unwrap();
 

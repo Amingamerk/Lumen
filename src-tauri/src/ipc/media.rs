@@ -15,6 +15,7 @@ use super::playback::resolve_in_background;
 use super::player::{Pending, PlayerHandle};
 use super::{EventSink, IpcError, MAIN_WINDOW, art};
 use crate::audio::{PlayerPosition, PlayerState};
+use crate::catalog::SourceRef;
 use crate::media::{Command, Key, Overlay, Smtc, command_for, keep_icon, name_process};
 
 /// What the overlay's thread is told.
@@ -148,7 +149,7 @@ fn pressed<R: Runtime>(app: &AppHandle<R>, key: Key) {
         return;
     };
     match press(&player, app, key) {
-        Ok(Some((video, pending))) => resolve_in_background(app, pending, video),
+        Ok(Some((source, pending))) => resolve_in_background(app, pending, source),
         Ok(None) => {}
         Err(error) => eprintln!("lumen: a media key failed: {error}"),
     }
@@ -160,7 +161,7 @@ pub fn press(
     player: &PlayerHandle,
     sink: &impl EventSink,
     key: Key,
-) -> Result<Option<(String, Pending)>, IpcError> {
+) -> Result<Option<(SourceRef, Pending)>, IpcError> {
     match key {
         Key::Next => player.next(sink)?,
         Key::Previous => player.previous(sink)?,

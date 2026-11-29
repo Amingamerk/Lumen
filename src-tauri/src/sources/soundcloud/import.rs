@@ -1,0 +1,425 @@
+//! The import of the likes and playlists: started by the user, one request at a
+//! time through the gate, stopped by anything that goes wrong, and taken up
+//! again where it was when the user asks.
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use serde::Serialize;
+
+use super::service::{Got, Want};
+use super::{SoundCloud, StreamFault};
+use crate::library::{Library, LibraryError, QueuedSoundcloudPlaylist, SoundcloudImport};
+use crate::secrets::SecretStore;
+use crate::sources::youtube::{GateClock, Transport};
+
+/// Where the import stands.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ImportState {
+    Idle,
+    Importing,
+    /// An earlier run left it unfinished.
+    Paused,
+    /// A fixed text says why.
+    Stopped {
+        message: String,
+    },
+    Done,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct PlaylistProgress {
+    pub done: usize,
+    pub total: usize,
+}
+
+/// All the UI may know. The wire shape is mirrored in `src/lib/ipc.ts`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportStatus {
+    /// Rises with every change, so an older one can be dropped.
+    pub revision: u64,
+    #[serde(flatten)]
+    pub state: ImportState,
+    /// How many songs the imported list holds.
+    pub imported: usize,
+    /// How many likes the latest import has read.
+    pub read: usize,
+    /// How far the playlists have come, once all of them are known.
+    pub playlists: Option<PlaylistProgress>,
+}
+
+/// Songs asked for by id in one request, as many as the web API takes.
+const SONGS_PER_REQUEST: usize = 50;
+/// Pages of one list after which it is taken to have no end.
+const MAX_PAGES: usize = 500;
+/// Unreadable replies after which a playlist is left out.
+const MAX_PLAYLIST_TRIES: usize = 3;
+/// Empty replies for several songs that a song asked alone proves wrong, after
+/// which a run stops.
+const MAX_WRONG_REPLIES: usize = 3;
+/// Songs in a row that turn out removed when asked alone, after which a run
+/// stops; the next run goes on. Keeps a server that answers everything with
+/// nothing from drawing one request a second for a whole library.
+const MAX_GONE_IN_A_ROW: usize = 20;
+
+const UNSAVED: &str = "Lumen could not save the songs in its library";
+
+type Announce = Box<dyn Fn(ImportStatus) + Send + Sync>;
+type Wrote = Box<dyn Fn(&str) + Send + Sync>;
+
+pub struct Import<S, T, C> {
+    account: Arc<SoundCloud<S, T, C>>,
+    library: Arc<Library>,
+    announce: Announce,
+    wrote_playlist: Wrote,
+    inner: Mutex<Inner>,
+}
+
+struct Inner {
+    revision: u64,
+    /// Rises when a run starts or is given up, so an older one stores nothing.
+    generation: u64,
+    running: bool,
+    state: ImportState,
+}
+
+impl<S, T, C> Import<S, T, C>
+where
+    S: SecretStore + Send + Sync,
+    T: Transport,
+    C: GateClock + Clone,
+{
+    /// Sends nothing.
+    pub fn new(
+        account: Arc<SoundCloud<S, T, C>>,
+        library: Arc<Library>,
+        announce: impl Fn(ImportStatus) + Send + Sync + 'static,
+    ) -> Self {
+        let unfinished = matches!(
+            library.soundcloud_import(),
+            Ok(Some(SoundcloudImport {
+                finished: false,
+                ..
+            }))
+        );
+        Self {
+            account,
+            library,
+            announce: Box::new(announce),
+            wrote_playlist: Box::new(|_| {}),
+            inner: Mutex::new(Inner {
+                revision: 0,
+                generation: 0,
+                running: false,
+                state: if unfinished {
+                    ImportState::Paused
+                } else {
+                    ImportState::Idle
+                },
+            }),
+        }
+    }
+
+    /// Told the id of every playlist the import writes.
+    pub fn on_playlist(mut self, wrote: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        self.wrote_playlist = Box::new(wrote);
+        self
+    }
+
+    pub fn status(&self) -> ImportStatus {
+        self.snapshot(&self.lock())
+    }
+
+    /// Takes up the unfinished import, or starts a new one, and runs it until it
+    /// is done or something stops it. Does nothing while one runs.
+    pub async fn run(&self) {
+        let generation = {
+            let mut inner = self.lock();
+            if inner.running {
+                return;
+            }
+            inner.running = true;
+            inner.generation += 1;
+            self.change(&mut inner, ImportState::Importing);
+            inner.generation
+        };
+        let outcome = self.drive(generation).await;
+        let mut inner = self.lock();
+        // Given up meanwhile.
+        if inner.generation != generation {
+            return;
+        }
+        inner.running = false;
+        let state = match outcome {
+            Ok(()) => ImportState::Done,
+            Err(message) => ImportState::Stopped { message },
+        };
+        self.change(&mut inner, state);
+    }
+
+    /// Gives up on the import. What it put in the library stays.
+    pub fn cancel(&self) {
+        let mut inner = self.lock();
+        inner.generation += 1;
+        inner.running = false;
+        let state = match self.library.end_soundcloud_import() {
+            Ok(()) => ImportState::Idle,
+            Err(error) => ImportState::Stopped {
+                message: unsaved(&error),
+            },
+        };
+        self.change(&mut inner, state);
+    }
+
+    /// Reads until nothing is left. The error is the text to show.
+    async fn drive(&self, generation: u64) -> Result<(), String> {
+        let wanted = || self.lock().generation == generation;
+        let (login, user) = self.account.account(wanted).await.map_err(why)?;
+        let mut import = self.keep(generation, |library| library.begin_soundcloud_import(user))?;
+        // How many songs are still to be asked for one at a time, after an empty
+        // reply for them together.
+        let mut alone = 0;
+        let mut wrong_replies = 0;
+        let mut gone_in_a_row = 0;
+        while !import.finished {
+            if gone_in_a_row == MAX_GONE_IN_A_ROW {
+                return Err(why(StreamFault::Unexpected));
+            }
+            if wrong_replies == MAX_WRONG_REPLIES {
+                return Err(why(StreamFault::Unexpected));
+            }
+            let songs = if alone > 0 { 1 } else { SONGS_PER_REQUEST };
+            let next = self.want(&import, songs).map_err(|e| unsaved(&e))?;
+            let Some((want, playlist)) = next else {
+                return self.keep(generation, Library::end_soundcloud_import);
+            };
+            import = match self.account.read(login, &want, wanted).await {
+                Ok(got) => {
+                    if let Got::Songs(reply) = &got
+                        && alone > 0
+                    {
+                        if reply.gone.is_empty() {
+                            // It is there, so the empty reply was wrong.
+                            alone = 0;
+                            wrong_replies += 1;
+                            gone_in_a_row = 0;
+                        } else {
+                            alone -= 1;
+                            gone_in_a_row += 1;
+                        }
+                    }
+                    self.store(generation, &import, &want, playlist, got)?
+                }
+                // All of them may be gone: each asked alone tells.
+                Err(StreamFault::NoSongs) => {
+                    if let Want::Songs(asked) = &want {
+                        alone = asked.len();
+                    }
+                    import
+                }
+                Err(fault) => {
+                    let Some(queued) = playlist else {
+                        return Err(why(fault));
+                    };
+                    // Only a playlist left out lets the run go on.
+                    alone = 0;
+                    self.skip(generation, &import, &queued, fault)?
+                }
+            };
+        }
+        Ok(())
+    }
+
+    /// What the import still has to read, and the playlist it is for. Asks for
+    /// up to `songs` songs at once.
+    fn want(
+        &self,
+        import: &SoundcloudImport,
+        songs: usize,
+    ) -> Result<Option<(Want, Option<QueuedSoundcloudPlaylist>)>, LibraryError> {
+        let (user, next) = (import.user_id, import.next_page.clone());
+        if !import.liked_done {
+            return Ok(Some((Want::Likes { user, next }, None)));
+        }
+        if !import.list_done {
+            return Ok(Some((Want::Playlists { user, next }, None)));
+        }
+        let Some(queued) = self.library.next_soundcloud_playlist()? else {
+            return Ok(None);
+        };
+        let id = &queued.playlist.soundcloud_id;
+        let want = if queued.opened {
+            Want::Songs(self.library.missing_soundcloud_songs(id, songs)?)
+        } else {
+            // The list gave it as a number.
+            Want::Playlist(id.parse().unwrap_or_default())
+        };
+        Ok(Some((want, Some(queued))))
+    }
+
+    /// Stores a reply and the progress after it.
+    fn store(
+        &self,
+        generation: u64,
+        import: &SoundcloudImport,
+        want: &Want,
+        playlist: Option<QueuedSoundcloudPlaylist>,
+        got: Got,
+    ) -> Result<SoundcloudImport, String> {
+        let id = playlist.map(|queued| queued.playlist.soundcloud_id);
+        match (got, want, id) {
+            (Got::Likes(page), ..) => {
+                let after = turned(import, page.next)?;
+                let songs: Vec<_> = (import.read..).zip(page.songs).collect();
+                let after = SoundcloudImport {
+                    read: import.read + songs.len(),
+                    liked_done: after.next_page.is_none(),
+                    // The list of playlists starts its own pages.
+                    pages: after.next_page.as_ref().map_or(0, |_| after.pages),
+                    ..after
+                };
+                self.keep(generation, |library| {
+                    library.store_soundcloud_likes(&songs, &after)
+                })
+            }
+            (Got::Playlists(page), ..) => {
+                let after = turned(import, page.next)?;
+                let after = SoundcloudImport {
+                    list_done: after.next_page.is_none(),
+                    ..after
+                };
+                let found: Vec<_> = (import.found..).zip(page.playlists).collect();
+                self.keep(generation, |library| {
+                    library.store_soundcloud_list(&found, &after)
+                })
+            }
+            (Got::Playlist(contents), _, Some(id)) => self.wrote(generation, |library| {
+                library.open_soundcloud_playlist(&id, &contents.ids, &contents.songs, import)
+            }),
+            (Got::Songs(got), Want::Songs(asked), Some(id)) => self.wrote(generation, |library| {
+                library.fill_soundcloud_playlist(&id, asked, &got.songs, &got.gone, import)
+            }),
+            _ => Err(why(StreamFault::Unexpected)),
+        }
+    }
+
+    /// Leaves out a playlist that is not there, or whose replies stay
+    /// unreadable. Anything else stops the import.
+    fn skip(
+        &self,
+        generation: u64,
+        import: &SoundcloudImport,
+        queued: &QueuedSoundcloudPlaylist,
+        fault: StreamFault,
+    ) -> Result<SoundcloudImport, String> {
+        let id = &queued.playlist.soundcloud_id;
+        let drop = match fault {
+            StreamFault::Barred(_) => true,
+            StreamFault::Unexpected => {
+                let tries =
+                    self.keep(generation, |library| library.fail_soundcloud_playlist(id))?;
+                tries >= MAX_PLAYLIST_TRIES
+            }
+            _ => false,
+        };
+        if !drop {
+            return Err(why(fault));
+        }
+        self.keep(generation, |library| {
+            library.drop_soundcloud_playlist(id, import)
+        })
+    }
+
+    /// Changes the library, unless the run has been given up.
+    fn keep<R>(
+        &self,
+        generation: u64,
+        change: impl FnOnce(&Library) -> Result<R, LibraryError>,
+    ) -> Result<R, String> {
+        let mut inner = self.lock();
+        if inner.generation != generation {
+            return Err(why(StreamFault::Superseded));
+        }
+        let kept = change(&self.library).map_err(|error| unsaved(&error))?;
+        self.change(&mut inner, ImportState::Importing);
+        Ok(kept)
+    }
+
+    /// Like [`Self::keep`], for a change that may complete a playlist.
+    fn wrote(
+        &self,
+        generation: u64,
+        change: impl FnOnce(&Library) -> Result<(SoundcloudImport, Option<String>), LibraryError>,
+    ) -> Result<SoundcloudImport, String> {
+        let (after, wrote) = self.keep(generation, change)?;
+        if let Some(id) = wrote {
+            (self.wrote_playlist)(&id);
+        }
+        Ok(after)
+    }
+
+    /// Announced under the lock, so events leave in the order of their revisions.
+    fn change(&self, inner: &mut Inner, state: ImportState) {
+        inner.state = state;
+        inner.revision += 1;
+        (self.announce)(self.snapshot(inner));
+    }
+
+    fn snapshot(&self, inner: &Inner) -> ImportStatus {
+        let import = self.library.soundcloud_import().ok().flatten();
+        let read = import.as_ref().map_or(0, |import| import.read);
+        ImportStatus {
+            revision: inner.revision,
+            state: inner.state.clone(),
+            imported: self.library.soundcloud_count().unwrap_or(0),
+            read,
+            playlists: import.filter(|import| import.list_done).map(|import| {
+                let queued = self.library.soundcloud_queued().unwrap_or(0);
+                PlaylistProgress {
+                    done: import.found.saturating_sub(queued),
+                    total: import.found,
+                }
+            }),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The progress after a page that names `next`. A list that does not move on, or
+/// has no end, stops the import.
+fn turned(import: &SoundcloudImport, next: Option<String>) -> Result<SoundcloudImport, String> {
+    let pages = import.pages + 1;
+    if next.is_some() && (next == import.next_page || pages >= MAX_PAGES) {
+        return Err(why(StreamFault::Unexpected));
+    }
+    Ok(SoundcloudImport {
+        next_page: next,
+        pages,
+        ..import.clone()
+    })
+}
+
+/// The fixed text for why a request gave nothing.
+fn why(fault: StreamFault) -> String {
+    match fault {
+        // While the run is current, only a new sign-in replaces its requests.
+        StreamFault::Superseded => "the SoundCloud sign-in changed".to_owned(),
+        other => other.to_string(),
+    }
+}
+
+fn unsaved(error: &LibraryError) -> String {
+    eprintln!("lumen: could not store the SoundCloud import: {error}");
+    UNSAVED.to_owned()
+}
+
+#[cfg(test)]
+mod tests;

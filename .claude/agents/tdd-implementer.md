@@ -27,7 +27,7 @@ You implement a single Lumen ticket. Read CLAUDE.md if it is not already in your
 
 ## Before you report done
 
-Run, each under a time limit with trimmed output: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test -q`, then `pnpm run lint`, `pnpm run check`, `pnpm run test`. Report the exact commands and their pass/fail lines, including any that fail. If the ticket is a RAM-risky ticket (adds a dependency, a process, a cache, artwork or list handling, or changes audio buffering), run `scripts/ram-run.ps1 -Runs 1` on a release build and put the numbers in the PR; otherwise skip RAM (it is measured at the end of the milestone).
+Run, each under a time limit with trimmed output: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test -q`, then `pnpm run lint`, `pnpm run check`, `pnpm run test`. Report the exact commands and their pass/fail lines, including any that fail. Do not run RAM measurements; RAM is measured only when a milestone closes.
 
 ## Commits and PRs
 

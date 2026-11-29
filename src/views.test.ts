@@ -159,7 +159,7 @@ describe('Search', () => {
     const bridge = connected();
     bridge.remembered = { query: 'zzz', filter, kind: 'all' };
     bridge.answer = (query, chosen) =>
-      searchView(query, chosen, { status, tracks: [], collections: [] });
+      searchView(query, chosen, { status, tracks: [] });
     return bridge;
   }
 
@@ -247,26 +247,6 @@ describe('Search', () => {
     );
 
     expect(bridge.commands).toEqual([['playSearchResult', expect.any(String)]]);
-  });
-
-  it('says SoundCloud arrives later on its chip and sends nothing to a service', async () => {
-    const bridge = connected();
-    bridge.remembered = { query: '', filter: 'soundcloud', kind: 'all' };
-    await openSearch(bridge);
-
-    expect(await heading('SoundCloud arrives later')).toBeTruthy();
-    expect(main().queryByRole('region', { name: 'Songs' })).toBeNull();
-    expect(main().queryByRole('button', { name: 'Sign in' })).toBeNull();
-    expect(bridge.searches).toEqual([]);
-  });
-
-  it('says it again after the chip is chosen, and never lists sample results', async () => {
-    await openResults();
-
-    await fireEvent.click(chip('SoundCloud'));
-
-    expect(await heading('SoundCloud arrives later')).toBeTruthy();
-    expect(main().queryByRole('region', { name: 'Songs' })).toBeNull();
   });
 
   it('asks for Enter before anything was searched', async () => {

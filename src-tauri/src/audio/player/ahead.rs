@@ -1,14 +1,13 @@
 //! Resolving ahead: while a queued song plays, the streams of the next entries
-//! are asked for, one at a time, so that moving on needs no run. Only their
-//! videos are remembered here. The resolver keeps the streams, and resolving
+//! are asked for, one at a time, so that moving on needs no run. Only what they
+//! play from is remembered here. The resolver keeps the streams, and resolving
 //! fetches no audio. As with recovery, the player only decides: whoever watches it reads
 //! the library and resolves, and hands the outcome back.
 
 use std::fmt;
 
-use super::entries::youtube_video;
 use super::*;
-use crate::resolver::REUSE_MS;
+use crate::resolver::reuse_ms;
 
 /// How many entries after the current one are resolved ahead.
 const AHEAD: usize = 2;
@@ -22,9 +21,9 @@ enum Settled {
     Failed,
 }
 
-/// The video of each entry that was looked up, by the entry's key; `None` for
-/// one without.
-pub type Found = Vec<(u32, Option<String>)>;
+/// What each entry that was looked up plays from, by the entry's key; `None`
+/// for one with nothing.
+pub type Found = Vec<(u32, Option<SourceRef>)>;
 
 /// The library reads the entries to come still need, to be run away from the
 /// player.
@@ -45,12 +44,16 @@ impl fmt::Debug for Lookup {
 impl Lookup {
     /// Reads the library, so it belongs on a blocking thread.
     pub fn run(&self) -> Found {
-        let video = |id| youtube_video(&self.tracks.track(id)?);
+        let source = |id| {
+            let track = self.tracks.track(id)?;
+            let barred = self.tracks.unplayable(&track).is_some();
+            track.playable_source().filter(|_| !barred).cloned()
+        };
         let entries = self.entries.iter();
-        entries.map(|&(key, id)| (key, video(id))).collect()
+        entries.map(|&(key, id)| (key, source(id))).collect()
     }
 
-    /// What to take if the lookup is lost: none of them has a video.
+    /// What to take if the lookup is lost: none of them has anything to play.
     pub fn unanswered(&self) -> Found {
         self.entries.iter().map(|&(key, _)| (key, None)).collect()
     }
@@ -60,40 +63,40 @@ impl Lookup {
 pub(super) struct Ahead {
     /// What the library said of the entries to come. An entry's key is never
     /// used again, so this stays true.
-    videos: Found,
+    sources: Found,
     /// Whether a lookup is out.
     looking: bool,
     /// Whether what it will say is out of date.
     outdated: bool,
     /// The resolve in progress.
     running: Option<Fetch>,
-    /// By video, for the current entry and the ones resolved ahead only.
-    settled: Vec<(String, Settled)>,
+    /// By source, for the current entry and the ones resolved ahead only.
+    settled: Vec<(SourceRef, Settled)>,
     /// The key of the song during which a resolve failed: no more are asked
     /// for while it is current.
     failed_during: Option<u32>,
 }
 
 impl Ahead {
-    /// The video of the entry `key`, once it has been looked up.
-    pub(super) fn video(&self, key: u32) -> Option<&Option<String>> {
-        let found = self.videos.iter().find(|(known, _)| *known == key);
-        found.map(|(_, video)| video)
+    /// What the entry `key` plays from, once it has been looked up.
+    pub(super) fn source(&self, key: u32) -> Option<&Option<SourceRef>> {
+        let found = self.sources.iter().find(|(known, _)| *known == key);
+        found.map(|(_, source)| source)
     }
 
-    fn settled(&self, video: &str) -> Option<Settled> {
-        let found = self.settled.iter().find(|(known, _)| known == video);
+    fn settled(&self, source: &SourceRef) -> Option<Settled> {
+        let found = self.settled.iter().find(|(known, _)| known == source);
         found.map(|&(_, settled)| settled)
     }
 
-    /// Whether the stream of `video` is known to need no run.
-    pub(super) fn ready(&self, video: &str, now_ms: u64) -> bool {
-        matches!(self.settled(video), Some(Settled::Ready { until_ms }) if now_ms < until_ms)
+    /// Whether the stream of `source` is known to need no run.
+    pub(super) fn ready(&self, source: &SourceRef, now_ms: u64) -> bool {
+        matches!(self.settled(source), Some(Settled::Ready { until_ms }) if now_ms < until_ms)
     }
 
-    /// Whether asking for `video` ahead now would be of use.
-    fn unsettled(&self, video: &str, now_ms: u64) -> bool {
-        match self.settled(video) {
+    /// Whether asking for `source` ahead now would be of use.
+    fn unsettled(&self, source: &SourceRef, now_ms: u64) -> bool {
+        match self.settled(source) {
             None => true,
             // A stream that has grown too old is resolved again.
             Some(Settled::Ready { until_ms }) => now_ms >= until_ms,
@@ -101,14 +104,14 @@ impl Ahead {
         }
     }
 
-    /// Drops what is known of `video`, as when its stream turned out bad.
-    pub(super) fn forget(&mut self, video: &str) {
-        self.settled.retain(|(known, _)| known != video);
+    /// Drops what is known of `source`, as when its stream turned out bad.
+    pub(super) fn forget(&mut self, source: &SourceRef) {
+        self.settled.retain(|(known, _)| known != source);
     }
 
-    /// The video being resolved.
-    pub(super) fn resolving(&self) -> Option<&str> {
-        self.running.as_ref().map(|fetch| fetch.video.as_str())
+    /// The song being resolved.
+    pub(super) fn resolving(&self) -> Option<&SourceRef> {
+        self.running.as_ref().map(|fetch| &fetch.source)
     }
 }
 
@@ -117,16 +120,16 @@ impl<E: Engine> Player<E> {
     /// what has had its turn or left the window. Called after every change.
     pub fn review_ahead(&mut self) {
         let keys: Vec<u32> = self.queue.coming(AHEAD).iter().map(|e| e.key).collect();
-        self.ahead.videos.retain(|(key, _)| keys.contains(key));
-        let current = self.direct.as_ref().and_then(|d| d.video.clone());
-        let (coming, all_known) = self.coming_videos();
+        self.ahead.sources.retain(|(key, _)| keys.contains(key));
+        let current = self.direct.as_ref().and_then(|d| d.source.clone());
+        let (coming, all_known) = self.coming_sources();
         // A failure is forgotten once its song is current: the usual rules
         // look after it from there.
-        self.ahead.settled.retain(|(video, settled)| {
-            if current.as_ref() == Some(video) {
+        self.ahead.settled.retain(|(source, settled)| {
+            if current.as_ref() == Some(source) {
                 matches!(settled, Settled::Ready { .. })
             } else {
-                !all_known || coming.contains(video)
+                !all_known || coming.contains(source)
             }
         });
         let key = self.direct.as_ref().map(|direct| direct.key);
@@ -145,12 +148,12 @@ impl<E: Engine> Player<E> {
                 let in_the_way = self.fetch_pending()
                     && current
                         .as_ref()
-                        .is_some_and(|video| !self.ahead.ready(video, now_ms));
-                let next = coming.iter().find(|video| {
-                    current.as_ref() != Some(*video) && self.ahead.unsettled(video, now_ms)
+                        .is_some_and(|source| !self.ahead.ready(source, now_ms));
+                let next = coming.iter().find(|source| {
+                    current.as_ref() != Some(*source) && self.may_prepare(source, now_ms)
                 });
                 // Until the library has been read, it may still be the one.
-                !in_the_way && next.map_or(!all_known, |video| video == running)
+                !in_the_way && next.map_or(!all_known, |source| source == running)
             }
         };
         if !wanted {
@@ -167,6 +170,32 @@ impl<E: Engine> Player<E> {
         self.ahead.failed_during = None;
     }
 
+    /// Names the services nothing may be asked of now, as while one cools down
+    /// or nobody is signed in to it. What was found of their songs, or is being
+    /// asked or held for them, is dropped; the other services carry on.
+    pub fn shut_services(&mut self, shut: &[SourceKind]) {
+        if self.shut == shut {
+            return;
+        }
+        self.shut = shut.to_vec();
+        self.ahead.failed_during = None;
+        let closed = |source: &SourceRef| shut.contains(&source.kind);
+        self.ahead.settled.retain(|(source, _)| !closed(source));
+        if self.ahead.resolving().is_some_and(closed) {
+            self.ahead.running = None;
+        }
+        let next = self.queue.coming(1).first().map(|entry| entry.key);
+        let next = next.and_then(|key| self.ahead.source(key)?.as_ref());
+        if next.is_some_and(closed) {
+            self.drop_next();
+        }
+    }
+
+    /// Whether `source` is to be asked for before its turn.
+    fn may_prepare(&self, source: &SourceRef, now_ms: u64) -> bool {
+        !self.shut.contains(&source.kind) && self.ahead.unsettled(source, now_ms)
+    }
+
     /// The library reads to make before more can be resolved ahead, if any are
     /// needed and none are out.
     pub fn due_lookup(&mut self) -> Option<Lookup> {
@@ -178,7 +207,7 @@ impl<E: Engine> Player<E> {
             .coming(AHEAD)
             .iter()
             .filter(|entry| self.catalog.track(entry.track).is_none())
-            .filter(|entry| self.ahead.video(entry.key).is_none())
+            .filter(|entry| self.ahead.source(entry.key).is_none())
             .map(|entry| (entry.key, entry.track))
             .collect();
         if entries.is_empty() {
@@ -196,14 +225,14 @@ impl<E: Engine> Player<E> {
         self.ahead.looking = false;
         // A read that began before a match changed says nothing any more.
         if !std::mem::take(&mut self.ahead.outdated) {
-            self.ahead.videos.extend(found);
+            self.ahead.sources.extend(found);
         }
     }
 
     /// What plays some songs has changed: the entries to come are read again,
     /// and a stream handed to the engine is taken back.
     pub fn matches_changed(&mut self) -> PlayerState {
-        self.ahead.videos.clear();
+        self.ahead.sources.clear();
         self.ahead.outdated = self.ahead.looking;
         self.drop_next();
         self.commit()
@@ -226,14 +255,14 @@ impl<E: Engine> Player<E> {
             return None;
         }
         let now_ms = self.clock.wall_ms();
-        let (coming, _) = self.coming_videos();
-        let video = coming.into_iter().find(|video| {
-            direct.video.as_ref() != Some(video) && self.ahead.unsettled(video, now_ms)
+        let (coming, _) = self.coming_sources();
+        let source = coming.into_iter().find(|source| {
+            direct.source.as_ref() != Some(source) && self.may_prepare(source, now_ms)
         })?;
         self.tickets = self.tickets.wrapping_add(1);
         let fetch = Fetch {
             ticket: self.tickets,
-            video,
+            source,
         };
         self.ahead.running = Some(fetch.clone());
         Some(fetch)
@@ -275,9 +304,12 @@ impl<E: Engine> Player<E> {
             return None;
         }
         let awaited = self.resolving_current();
-        let Fetch { video, .. } = self.ahead.running.take()?;
+        let Fetch { source, .. } = self.ahead.running.take()?;
         let expires_at = outcome.as_ref().ok().copied().flatten();
-        let until_ms = expires_at.map_or(0, |at| at.saturating_mul(1_000).saturating_sub(REUSE_MS));
+        let until_ms = expires_at.map_or(0, |at| {
+            at.saturating_mul(1_000)
+                .saturating_sub(reuse_ms(source.kind))
+        });
         // One that is too old already would only be asked for over and over.
         let settled = if until_ms > self.clock.wall_ms() {
             Settled::Ready { until_ms }
@@ -285,27 +317,27 @@ impl<E: Engine> Player<E> {
             self.ahead.failed_during = self.direct.as_ref().map(|direct| direct.key);
             Settled::Failed
         };
-        self.ahead.forget(&video);
-        self.ahead.settled.push((video, settled));
+        self.ahead.forget(&source);
+        self.ahead.settled.push((source, settled));
         let no = outcome.err().filter(|_| awaited)?;
         let fetch = self.due_fetch()?;
         self.finish_fetch(fetch.ticket, Err(no))
     }
 
-    /// The videos of the entries that play next, nearest first, as far as the
+    /// What the entries that play next play from, nearest first, as far as the
     /// library has been read, and whether that is all of them. A sample or a
-    /// song without a YouTube source has none.
-    fn coming_videos(&self) -> (Vec<String>, bool) {
-        let mut videos = Vec::new();
+    /// song only Spotify knows has nothing.
+    fn coming_sources(&self) -> (Vec<SourceRef>, bool) {
+        let mut sources = Vec::new();
         for entry in self.queue.coming(AHEAD) {
             if self.catalog.track(entry.track).is_some() {
                 continue;
             }
-            let Some(video) = self.ahead.video(entry.key) else {
-                return (videos, false);
+            let Some(source) = self.ahead.source(entry.key) else {
+                return (sources, false);
             };
-            videos.extend(video.clone());
+            sources.extend(source.clone());
         }
-        (videos, true)
+        (sources, true)
     }
 }

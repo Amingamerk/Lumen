@@ -36,11 +36,63 @@ impl SourceKind {
     }
 }
 
+/// Why a service will not stream a song.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Unplayable {
+    /// Only a preview of it is given.
+    Preview,
+    /// Blocked, as in the listener's country.
+    Blocked,
+    /// Not to be streamed, or only as encrypted (DRM) audio.
+    Refused,
+    /// Removed from the service.
+    Gone,
+}
+
+/// What a service said about streaming one song.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Playability {
+    /// The whole song can be played.
+    Whole,
+    No(Unplayable),
+    /// The reply did not say.
+    Unsaid,
+}
+
 /// A pointer to one item on one service.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SourceRef {
     pub kind: SourceKind,
     pub id: String,
+}
+
+impl SourceRef {
+    #[cfg(test)]
+    pub fn youtube(video: &str) -> Self {
+        Self {
+            kind: SourceKind::YouTube,
+            id: video.to_owned(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn soundcloud(id: &str) -> Self {
+        Self {
+            kind: SourceKind::SoundCloud,
+            id: id.to_owned(),
+        }
+    }
+}
+
+impl Track {
+    /// What the song plays from: its YouTube Music video, else its SoundCloud
+    /// track. A song only Spotify knows has nothing.
+    pub fn playable_source(&self) -> Option<&SourceRef> {
+        [SourceKind::YouTube, SourceKind::SoundCloud]
+            .into_iter()
+            .find_map(|kind| self.sources.iter().find(|source| source.kind == kind))
+    }
 }
 
 /// One song as Lumen knows it. It holds no Stream URL.
@@ -118,6 +170,9 @@ pub struct TrackRow {
     /// A song only Spotify knows: nothing can play it until it is matched.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unmatched: bool,
+    /// Why no service lets Lumen play the song, if none does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unplayable: Option<Unplayable>,
     pub sources: Vec<SourceTag>,
 }
 
@@ -165,6 +220,7 @@ impl TrackRow {
             duration_ms: 0,
             has_art: false,
             unmatched: false,
+            unplayable: None,
             sources: Vec::new(),
         }
     }
@@ -193,15 +249,18 @@ impl From<&Track> for TrackRow {
                     .sources
                     .iter()
                     .all(|source| source.kind == SourceKind::Spotify),
+            unplayable: None,
             sources,
         }
     }
 }
 
-/// The YouTube Music song a review row offers.
+/// The song a review row, or a replacement search, offers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Candidate {
+    /// The service that has the song.
+    pub source: SourceKind,
     pub video: String,
     /// Empty for a match kept before Lumen noted what the song was called.
     pub title: String,
@@ -230,10 +289,9 @@ pub struct ReviewSlice {
 #[derive(Debug)]
 pub struct Catalog {
     tracks: Vec<Track>,
-    /// How many of `tracks`, from the front, Search looks through. The generated
-    /// Tracks after them are only listed in their playlist: Search answers with
-    /// every match at once, which has to stay small.
-    searchable: usize,
+    /// How many of `tracks`, from the front, may be recommended. The generated
+    /// Tracks after them are only listed in their playlist.
+    recommendable: usize,
     /// Where each Track sits in `tracks`, so a slice does not scan for its rows.
     positions: HashMap<Uuid, usize>,
     playlists: Vec<Playlist>,
@@ -255,7 +313,7 @@ impl Catalog {
             .map(|(at, t)| (t.id, at))
             .collect();
         Self {
-            searchable: tracks.len(),
+            recommendable: tracks.len(),
             tracks,
             positions,
             playlists,
@@ -284,9 +342,9 @@ impl Catalog {
         Self::new(tracks, Vec::new(), Vec::new())
     }
 
-    /// The Tracks a Recommender may pick from: the ones Search looks through.
+    /// The Tracks a Recommender may pick from.
     pub fn recommendable(&self) -> &[Track] {
-        &self.tracks[..self.searchable]
+        &self.tracks[..self.recommendable]
     }
 
     pub fn track(&self, id: Uuid) -> Option<&Track> {
@@ -438,15 +496,14 @@ mod tests {
     }
 
     #[test]
-    fn search_lists_the_long_playlist_but_not_its_generated_tracks() {
+    fn the_generated_tracks_are_not_recommended() {
         let catalog = Catalog::default();
         let listed: HashSet<Uuid> = long_playlist(&catalog).tracks.iter().copied().collect();
 
-        let view = catalog.search("", SourceFilter::All);
+        let picks = catalog.recommendable();
 
-        assert!(view.tracks.iter().all(|t| !listed.contains(&t.id)));
-        assert_eq!(view.tracks.len(), catalog.tracks.len() - listed.len());
-        assert!(view.collections.iter().any(|c| c.id == LONG_PLAYLIST_ID));
+        assert!(picks.iter().all(|t| !listed.contains(&t.id)));
+        assert_eq!(picks.len(), catalog.tracks.len() - listed.len());
     }
 
     #[test]
@@ -654,6 +711,7 @@ mod tests {
             duration_ms: 201_000,
             has_art: true,
             unmatched: false,
+            unplayable: None,
             sources: vec![SourceTag {
                 source: SourceKind::YouTube,
                 badge: "YT",

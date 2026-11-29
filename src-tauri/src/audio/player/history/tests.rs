@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::audio::{EngineEvent, FakeEngine, FakeTracks};
+use crate::catalog::SourceRef;
 use crate::recs::StaticRecommender;
 use crate::sources::youtube::testing::FakeClock;
 
@@ -108,7 +109,7 @@ impl Rig {
     fn choose(&mut self, title: &str, n: u128) -> u32 {
         let (key, _) = self
             .player
-            .begin_stream(format!("video{n:06}"), song(title, n));
+            .begin_stream(SourceRef::youtube(&format!("video{n:06}")), song(title, n));
         self.player.finish_stream(key, Ok(stream())).unwrap();
         key
     }
@@ -207,7 +208,7 @@ fn replacing_an_expired_stream_adds_no_second_row() {
     let soon = NOW_MS / 1_000 + 60;
     let (key, _) = rig
         .player
-        .begin_stream("video000001".to_owned(), song("Paper", 1));
+        .begin_stream(SourceRef::youtube("video000001"), song("Paper", 1));
     let expiring = Media::Stream {
         url: format!("https://a.googlevideo.com/x?expire={soon}"),
         headers: Vec::new(),
@@ -286,7 +287,7 @@ fn giving_up_on_a_song_ends_its_play_as_failed() {
     rig.play("Paper", 1);
     rig.listen(secs(6));
     // A file or live stream the engine cannot go on with, no recovery left.
-    rig.player.direct.as_mut().unwrap().video = None;
+    rig.player.direct.as_mut().unwrap().source = None;
 
     rig.player.on_engine_event(EngineEvent::Failed).unwrap();
 
@@ -305,7 +306,7 @@ fn a_stream_that_never_resolved_logs_nothing() {
     let mut rig = rig();
     let (key, _) = rig
         .player
-        .begin_stream("video000001".to_owned(), song("Paper", 1));
+        .begin_stream(SourceRef::youtube("video000001"), song("Paper", 1));
 
     rig.player
         .finish_stream(key, Err("unavailable".to_owned()))

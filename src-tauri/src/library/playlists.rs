@@ -5,8 +5,8 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::{Library, LibraryError, SpotifyPlaylist, tracks};
-use crate::catalog::{MAX_SLICE, Track, TrackRow, TrackSlice};
+use super::{Library, LibraryError, SoundcloudPlaylist, SpotifyPlaylist, tracks};
+use crate::catalog::{MAX_SLICE, SourceKind, Track, TrackSlice};
 
 /// A playlist as the sidebar and its page show it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -20,8 +20,9 @@ pub struct PlaylistSummary {
     /// What the playlist's cover is asked for under: the id of its own picture,
     /// else of the first of its songs that has one.
     pub cover_track: Option<Uuid>,
-    /// Imported from Spotify: read-only here, apart from deleting it.
-    pub from_spotify: bool,
+    /// The service it was imported from. Such a playlist is read-only here,
+    /// apart from deleting it.
+    pub imported_from: Option<SourceKind>,
 }
 
 /// A name as it is kept: trimmed, and never empty.
@@ -57,12 +58,13 @@ fn count_entries(conn: &Connection, id: &str) -> Result<usize, LibraryError> {
     Ok(usize::try_from(count).unwrap_or(0))
 }
 
-/// The playlist is there and the user may change it. An imported one is
-/// Spotify's: only an import writes it.
+/// The playlist is there and the user may change it. An imported one is its
+/// service's: only an import writes it.
 fn editable(conn: &Connection, id: &str) -> Result<(), LibraryError> {
     let imported: Option<bool> = conn
         .query_row(
-            "SELECT spotify_id IS NOT NULL FROM playlists WHERE id = ?1",
+            "SELECT spotify_id IS NOT NULL OR soundcloud_id IS NOT NULL
+             FROM playlists WHERE id = ?1",
             [id],
             |row| row.get(0),
         )
@@ -104,11 +106,7 @@ pub(super) fn replace_imported(
     from: &SpotifyPlaylist,
 ) -> Result<String, LibraryError> {
     let id = format!("spotify-{}", from.spotify_id);
-    // A new picture is asked for under a new id, so an old one is not shown.
-    let cover_id = from
-        .cover_url
-        .as_ref()
-        .map(|url| Uuid::new_v5(&Uuid::NAMESPACE_URL, url.as_bytes()).to_string());
+    let cover_id = cover_id(from.cover_url.as_deref());
     tx.execute(
         "INSERT INTO playlists (id, name, spotify_id, cover_id, cover_url)
          VALUES (?1, ?2, ?3, ?4, ?5)
@@ -127,12 +125,42 @@ pub(super) fn replace_imported(
     Ok(id)
 }
 
+/// A new picture is asked for under a new id, so an old one is not shown.
+fn cover_id(url: Option<&str>) -> Option<String> {
+    url.map(|url| Uuid::new_v5(&Uuid::NAMESPACE_URL, url.as_bytes()).to_string())
+}
+
+/// Like [`replace_imported`], for a playlist from SoundCloud.
+pub(super) fn replace_from_soundcloud(
+    tx: &Transaction<'_>,
+    from: &SoundcloudPlaylist,
+) -> Result<String, LibraryError> {
+    let id = format!("soundcloud-{}", from.soundcloud_id);
+    let cover_id = cover_id(from.cover_url.as_deref());
+    tx.execute(
+        "INSERT INTO playlists (id, name, soundcloud_id, cover_id, cover_url)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name, cover_id = excluded.cover_id, cover_url = excluded.cover_url",
+        params![id, from.name, from.soundcloud_id, cover_id, from.cover_url],
+    )?;
+    tx.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [&id])?;
+    tx.execute(
+        "INSERT INTO playlist_entries (playlist_id, position, track_id)
+         SELECT ?1, ROW_NUMBER() OVER (ORDER BY position) - 1, track_id
+         FROM soundcloud_staging WHERE soundcloud_id = ?2 AND track_id IS NOT NULL",
+        params![id, from.soundcloud_id],
+    )?;
+    Ok(id)
+}
+
 const SUMMARY: &str = "SELECT p.id, p.name, COUNT(e.id), COALESCE(SUM(t.duration_ms), 0),
             COALESCE(p.cover_id,
              (SELECT c.id FROM playlist_entries ce JOIN tracks c ON c.id = ce.track_id
                WHERE ce.playlist_id = p.id AND c.artwork_url IS NOT NULL
                ORDER BY ce.position LIMIT 1)),
-            p.spotify_id IS NOT NULL
+            CASE WHEN p.spotify_id IS NOT NULL THEN 'spotify'
+                 WHEN p.soundcloud_id IS NOT NULL THEN 'soundcloud' END
      FROM playlists p
      LEFT JOIN playlist_entries e ON e.playlist_id = p.id
      LEFT JOIN tracks t ON t.id = e.track_id";
@@ -146,7 +174,9 @@ fn summary_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<PlaylistSummary> {
         cover_track: row
             .get::<_, Option<String>>(4)?
             .and_then(|id| Uuid::parse_str(&id).ok()),
-        from_spotify: row.get(5)?,
+        imported_from: row
+            .get::<_, Option<String>>(5)?
+            .and_then(|kind| tracks::kind_of(&kind)),
     })
 }
 
@@ -325,8 +355,7 @@ impl Library {
         let rows = ids
             .iter()
             .filter_map(|track| Uuid::parse_str(track).ok())
-            .filter_map(|track| tracks::find(&conn, track).transpose())
-            .map(|track| track.map(|track| TrackRow::from(&track)))
+            .filter_map(|track| tracks::find_row(&conn, track).transpose())
             .collect::<Result<_, _>>()?;
         Ok(TrackSlice {
             total: count_entries(&conn, id)?,

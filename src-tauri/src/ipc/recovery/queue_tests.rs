@@ -12,6 +12,7 @@ use crate::recs::StaticRecommender;
 use crate::resolver::testing::FakeResolver;
 use crate::resolver::{ResolveError, StreamInfo};
 use crate::secrets::fake::MemoryStore;
+use crate::sources::soundcloud::testing::{Service as Cloud, connected};
 use crate::sources::youtube::testing::{
     FakeClock, FakeTransport, TempDir, music_page, signed_in_cookies,
 };
@@ -24,6 +25,7 @@ type Service = YouTube<MemoryStore, FakeTransport, FakeClock>;
 struct Rig {
     _gate: TempDir,
     youtube: Arc<Service>,
+    soundcloud: Arc<Cloud>,
     resolver: FakeResolver,
     engine: FakeEngine,
     player: Mutex<AppPlayer>,
@@ -47,9 +49,11 @@ fn rig(tracks: u128) -> Rig {
     let catalog = Arc::new(Catalog::empty());
     let recommender = Box::new(StaticRecommender::new(Arc::clone(&catalog)));
     let boxed: Box<dyn crate::audio::Engine> = Box::new(engine.clone());
-    let mut player = Player::new(boxed, catalog, recommender).with_clock(clock);
+    let mut player = Player::new(boxed, catalog, recommender).with_clock(clock.clone());
     player.set_tracks(Box::new(FakeTracks::of(tracks)));
+    let soundcloud = connected(&gate, &clock, FakeTransport::default());
     Rig {
+        soundcloud,
         _gate: gate,
         youtube,
         resolver: FakeResolver::default(),
@@ -71,8 +75,11 @@ impl Rig {
 
     /// One look of the watcher, and the resolve it asks for, if it asks.
     async fn watch(&self) {
-        if let Next::Fetch(request) = step(&self.player, &self.youtube, &self.resolver, &self.sink)
-        {
+        let services = Services {
+            youtube: &self.youtube,
+            soundcloud: &self.soundcloud,
+        };
+        if let Next::Fetch(request) = step(&self.player, services, &self.resolver, &self.sink) {
             fetch(&self.player, &self.resolver, &self.sink, request).await;
         }
     }
