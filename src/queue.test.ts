@@ -73,6 +73,28 @@ describe('queue panel', () => {
     expect(panel().getByText('Nothing up next')).toBeTruthy();
   });
 
+  it('greys out an upcoming song that cannot be played, and says why', async () => {
+    const bridge = fakeBridge();
+    render(App, { props: appStores(bridge) });
+    bridge.answerQueue = (offset, limit) => {
+      const slice = queueSlice(offset, limit, 2);
+      slice.items[0].track = { ...slice.items[0].track, unplayable: 'gone' };
+      return slice;
+    };
+    await waitFor(() => expect(bridge.calls).toContain('getPlayerState'));
+    await screen.findByRole('link', { name: /^night shift, playlist$/i });
+    bridge.emitPlayer(playerState({ upcoming: 2 }));
+    openQueue(bridge);
+    await screen.findByRole('complementary', { name: 'Queue' });
+    await panel().findByRole('button', { name: 'Move Track 1' });
+
+    const [gone, fine] = items();
+
+    expect(gone.textContent).toContain('No longer on SoundCloud');
+    expect(gone.hasAttribute('data-unplayable')).toBe(true);
+    expect(fine.hasAttribute('data-unplayable')).toBe(false);
+  });
+
   it('renders bounded rows for 5,000 upcoming', async () => {
     const bridge = await open(4999);
 

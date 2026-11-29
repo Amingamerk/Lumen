@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::audio::{EngineError, FakeEngine, FakeTracks};
-use crate::catalog::{Catalog, SourceKind, SourceRef, Track};
+use crate::catalog::{Catalog, SourceKind, SourceRef, Track, Unplayable};
 use crate::library::EndReason;
 use crate::sources::youtube::testing::FakeClock;
 
@@ -789,4 +789,94 @@ fn several_skipped_songs_are_told_in_one_notice() {
         state.skipped.unwrap().message,
         "Lumen skipped 3 songs it cannot play, the last “Track 3”."
     );
+}
+
+/// The library, where SoundCloud will not stream the SoundCloud songs.
+struct Barred(FakeTracks);
+
+impl TrackLookup for Barred {
+    fn track(&self, id: Uuid) -> Option<Track> {
+        self.0.track(id)
+    }
+
+    fn unplayable(&self, track: &Track) -> Option<Unplayable> {
+        let source = track.playable_source()?;
+        (source.kind == SourceKind::SoundCloud).then_some(Unplayable::Gone)
+    }
+}
+
+/// A queue of `count` songs of which those in `barred` cannot be streamed.
+fn barred_rig(count: u128, barred: impl IntoIterator<Item = u128>) -> Rig {
+    let mut rig = rig(count);
+    for n in barred {
+        let mut song = FakeTracks::track(n);
+        song.sources = vec![SourceRef::soundcloud(&n.to_string())];
+        rig.tracks.add(song);
+    }
+    rig.player.set_tracks(Box::new(Barred(rig.tracks.clone())));
+    rig
+}
+
+#[test]
+fn a_song_soundcloud_will_not_stream_is_passed_over_without_a_notice_or_a_request() {
+    let mut rig = barred_rig(3, [1]);
+
+    let state = rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
+
+    assert_eq!(title(&state), "Track 2");
+    assert_eq!(state.skipped, None);
+    assert_eq!(rig.due().unwrap().1, "v2");
+}
+
+#[test]
+fn more_barred_songs_than_the_skips_allowed_do_not_stop_the_queue() {
+    let mut rig = barred_rig(12, 2..12);
+    rig.player.play_list(FakeTracks::ids(12), 0).unwrap();
+    rig.open();
+
+    let state = rig.end();
+
+    assert_eq!(title(&state), "Track 12");
+    assert_eq!(state.status, PlaybackStatus::Loading);
+    assert_eq!(state.skipped, None);
+    assert_eq!(rig.due().unwrap().1, "v12");
+}
+
+#[test]
+fn a_barred_song_is_not_counted_in_the_notice_about_the_others() {
+    let mut rig = barred_rig(3, [2]);
+    unmatched(&rig, 1);
+
+    let state = rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
+
+    assert_eq!(title(&state), "Track 3");
+    assert_eq!(state.skipped.unwrap().message, "No match for “Track 1”.");
+}
+
+#[test]
+fn a_queue_that_ends_on_a_barred_song_says_why() {
+    let mut rig = barred_rig(1, [1]);
+
+    let state = rig.player.play_list(FakeTracks::ids(1), 0).unwrap();
+
+    assert_eq!(state.status, PlaybackStatus::Error);
+    assert_eq!(
+        state.error.as_deref(),
+        Some("“Track 1” is no longer on SoundCloud.")
+    );
+    assert_eq!(rig.due(), None);
+}
+
+#[test]
+fn the_queue_marks_a_barred_song_and_never_looks_ahead_for_it() {
+    let mut rig = barred_rig(3, [2]);
+    rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
+
+    let upcoming = rig.player.queue_slice(0, 10).items;
+    let found = rig.player.due_lookup().expect("a lookup is due").run();
+
+    let marks: Vec<_> = upcoming.iter().map(|item| item.track.unplayable).collect();
+    assert_eq!(marks, [Some(Unplayable::Gone), None]);
+    let sources: Vec<_> = found.into_iter().map(|(_, source)| source).collect();
+    assert_eq!(sources, [None, Some(SourceRef::youtube("v3"))]);
 }

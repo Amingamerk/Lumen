@@ -65,6 +65,32 @@ describe('the SoundCloud import', () => {
     expect(bridge.commands).toContainEqual(['playList', { kind: 'soundcloud' }, 1, 's2']);
   });
 
+  it.each([
+    ['preview', 'Preview only'],
+    ['blocked', 'Not available here'],
+    ['refused', 'Cannot be played'],
+    ['gone', 'No longer on SoundCloud'],
+  ] as const)('greys out a %s song, says why and does not play it', async (why, words) => {
+    const bridge = withState({ state: 'done', imported: 2 });
+    bridge.soundcloudSongs = [
+      { ...liked('Harbor Lights', 's1'), unplayable: why },
+      liked('Lamplighter', 's2'),
+    ];
+    await openImport(bridge);
+
+    const title = await main().findByText('Harbor Lights');
+    const row = within(title.closest('[role="row"]') as HTMLElement);
+
+    expect(row.getByText(words)).toBeTruthy();
+    expect(title.closest('[data-unplayable]')).toBeTruthy();
+    expect(row.queryByRole('button', { name: /^Play |queue|next/i })).toBeNull();
+    // It can still be taken elsewhere, such as out of the likes.
+    expect(row.getByRole('button', { name: 'Add Harbor Lights to a playlist' })).toBeTruthy();
+    const playable = main().getByText('Lamplighter').closest('[role="row"]') as HTMLElement;
+    expect(playable.hasAttribute('data-unplayable')).toBe(false);
+    expect(within(playable).getByRole('button', { name: /^Play Lamplighter/ })).toBeTruthy();
+  });
+
   it('says how far the playlists have come', async () => {
     await openImport(
       withState({

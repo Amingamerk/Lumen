@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::{ResolveError, Resolver, StreamInfo, lasts_until, reuse_ms};
 use crate::catalog::{SourceKind, SourceRef};
+use crate::library::Library;
 use crate::secrets::SecretStore;
 use crate::sources::soundcloud::{SoundCloud, StreamFault};
 use crate::sources::youtube::{GateClock, Transport};
@@ -33,6 +34,8 @@ pub struct SoundCloudResolver<S, T, C> {
     /// Held while a stream is asked for, so that a second asker waits for it.
     turn: tokio::sync::Mutex<()>,
     cache: Mutex<Cache>,
+    /// Where an import's marks are, if the library is open.
+    library: Option<Arc<Library>>,
 }
 
 impl<S, T, C: GateClock> SoundCloudResolver<S, T, C> {
@@ -42,7 +45,25 @@ impl<S, T, C: GateClock> SoundCloudResolver<S, T, C> {
             clock,
             turn: Default::default(),
             cache: Mutex::default(),
+            library: None,
         }
+    }
+
+    /// Frees the songs that resolve of the marks `library` holds on them.
+    #[must_use]
+    pub fn clearing_marks_in(mut self, library: Arc<Library>) -> Self {
+        self.library = Some(library);
+        self
+    }
+
+    /// A library that fails costs the mark's removal and nothing else.
+    async fn clear_mark(&self, id: &str) {
+        let Some(library) = self.library.clone() else {
+            return;
+        };
+        let ids = [id.to_owned()];
+        let work = move || library.clear_soundcloud_marks(&ids);
+        let _ = tokio::task::spawn_blocking(work).await;
     }
 
     /// A stream of this login with enough time left.
@@ -105,6 +126,7 @@ where
         }
         // An answer that was paid for is kept, wanted or not.
         self.keep(login, id, &stream);
+        self.clear_mark(id).await;
         Ok(stream)
     }
 
@@ -127,7 +149,8 @@ mod tests {
 
     use super::*;
     use crate::audio::Media;
-    use crate::catalog::SourceKind;
+    use crate::catalog::{SourceKind, Unplayable};
+    use crate::library::testing::mark_soundcloud;
     use crate::secrets::fake::MemoryStore;
     use crate::sources::soundcloud::StreamFault;
     use crate::sources::soundcloud::testing::{
@@ -225,29 +248,98 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_preview_only_song_is_unavailable_and_asks_for_no_address() {
-        let rig = rig();
-        rig.answer(ok(json!({
-            "id": 42, "policy": "SNIP",
-            "media": {"transcodings": [{
-                "url": "https://api-v2.soundcloud.com/media/x/preview/progressive",
-                "snipped": true, "format": {"protocol": "progressive"}
-            }]}
-        })
-        .to_string()));
+    async fn a_song_soundcloud_will_not_stream_says_why_and_asks_for_no_address() {
+        let whole = json!([{
+            "url": "https://api-v2.soundcloud.com/media/x/stream/progressive",
+            "snipped": false, "format": {"protocol": "progressive"}
+        }]);
+        let preview = json!([{
+            "url": "https://api-v2.soundcloud.com/media/x/preview/progressive",
+            "snipped": true, "format": {"protocol": "progressive"}
+        }]);
+        let encrypted = json!([{
+            "url": "https://api-v2.soundcloud.com/media/x/stream/ctr-encrypted-hls",
+            "snipped": false, "format": {"protocol": "ctr-encrypted-hls"}
+        }]);
+        for (policy, streamable, forms, why, said) in [
+            (
+                "SNIP",
+                true,
+                &preview,
+                Unplayable::Preview,
+                "SoundCloud only lets Lumen play a preview of this song",
+            ),
+            (
+                "ALLOW",
+                true,
+                &preview,
+                Unplayable::Preview,
+                "SoundCloud only lets Lumen play a preview of this song",
+            ),
+            (
+                "BLOCK",
+                true,
+                &whole,
+                Unplayable::Blocked,
+                "this song is not available here on SoundCloud",
+            ),
+            (
+                "ALLOW",
+                false,
+                &whole,
+                Unplayable::Refused,
+                "SoundCloud does not let Lumen play this song",
+            ),
+            (
+                "ALLOW",
+                true,
+                &encrypted,
+                Unplayable::Refused,
+                "SoundCloud does not let Lumen play this song",
+            ),
+        ] {
+            let rig = rig();
+            rig.answer(ok(json!({
+                "id": 42, "policy": policy, "streamable": streamable,
+                "media": {"transcodings": forms}
+            })
+            .to_string()));
 
-        assert_eq!(rig.fault().await, StreamFault::Unavailable);
-        assert_eq!(rig.transport.sent(), 1);
-        let error = ResolveError::from(StreamFault::Unavailable);
-        assert!(error.is_about_the_song() && !error.worth_retrying());
+            let error = rig.resolve().await.unwrap_err();
+
+            assert_eq!(error, StreamFault::Barred(why).into(), "{policy} {forms}");
+            assert_eq!(error.to_string(), said);
+            assert!(error.is_about_the_song() && !error.worth_retrying());
+            assert_eq!(rig.transport.sent(), 1);
+        }
     }
 
     #[tokio::test]
-    async fn a_song_that_is_gone_is_unavailable() {
+    async fn a_song_that_resolves_loses_its_mark() {
+        let library = Arc::new(crate::library::testing::memory().0);
+        let marked = mark_soundcloud(&library, 42);
+        let mut rig = rig();
+        rig.resolver = rig.resolver.clearing_marks_in(Arc::clone(&library));
+        rig.answer(status(404));
+        rig.resolve().await.unwrap_err();
+        assert!(library.unplayable(&marked).unwrap().is_some());
+        rig.playable(EXPIRES_S);
+
+        rig.resolve().await.unwrap();
+
+        assert_eq!(library.unplayable(&marked).unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_removed_song_is_said_to_be_no_longer_on_soundcloud() {
         let rig = rig();
         rig.answer(status(404));
 
-        assert_eq!(rig.fault().await, StreamFault::Unavailable);
+        let error = rig.resolve().await.unwrap_err();
+
+        assert_eq!(error, StreamFault::Barred(Unplayable::Gone).into());
+        assert_eq!(error.to_string(), "this song is no longer on SoundCloud");
+        assert!(error.is_about_the_song() && !error.worth_retrying());
         assert_eq!(rig.transport.sent(), 1);
     }
 
@@ -391,7 +483,7 @@ mod tests {
         rig.answer(status(403));
         rig.answer(status(403));
 
-        assert_eq!(rig.fault().await, StreamFault::Unavailable);
+        assert_eq!(rig.fault().await, StreamFault::Barred(Unplayable::Refused));
         assert_eq!(rig.service.status().account, AccountStatus::Connected);
         // Each form is asked once, and the id that just worked is kept.
         assert_eq!(rig.transport.sent(), 3);

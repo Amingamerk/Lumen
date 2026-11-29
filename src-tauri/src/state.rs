@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::catalog::{
     Catalog, CollectionDetail, Hit, HitRow, Library, Results, SearchKind, SearchStatus, SearchView,
-    SourceFilter, SourceRef, TopView, Track, TrackRow, TrackSlice,
+    SourceFilter, SourceRef, TopView, Track, TrackRow, TrackSlice, Unplayable,
 };
 use crate::sources::youtube::{GateError, Parsed, ServiceError, search_key};
 
@@ -198,7 +198,11 @@ impl Share {
 
     fn rows(&self) -> impl Iterator<Item = TrackRow> {
         self.found.songs.iter().map(|track| TrackRow {
-            unplayable: self.found.unplayable.contains(&track.id),
+            unplayable: self
+                .found
+                .unplayable
+                .contains(&track.id)
+                .then_some(Unplayable::Refused),
             ..TrackRow::from(track)
         })
     }
@@ -1139,11 +1143,11 @@ mod tests {
             .finish_search(&ticket, Ok(Parsed::Found(Box::new(found))))
             .unwrap();
 
-        let marks: Vec<bool> = view.tracks.iter().map(|t| t.unplayable).collect();
-        assert_eq!(marks, [false, true]);
+        let marks: Vec<_> = view.tracks.iter().map(|t| t.unplayable).collect();
+        assert_eq!(marks, [None, Some(Unplayable::Refused)]);
         let wire = serde_json::to_value(&view.tracks).unwrap();
         assert_eq!(wire[0].get("unplayable"), None);
-        assert_eq!(wire[1]["unplayable"], json!(true));
+        assert_eq!(wire[1]["unplayable"], json!("refused"));
     }
 
     #[test]

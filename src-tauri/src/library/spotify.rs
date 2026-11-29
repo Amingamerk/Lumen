@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 use super::{Library, LibraryError, matches, playlists, sql_int, tracks};
-use crate::catalog::{MAX_SLICE, Track, TrackRow, TrackSlice};
+use crate::catalog::{MAX_SLICE, Track, TrackSlice};
 
 /// A playlist as Spotify lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -248,8 +248,7 @@ impl Library {
         let rows = ids
             .iter()
             .filter_map(|id| Uuid::parse_str(id).ok())
-            .filter_map(|id| tracks::find(&conn, id).transpose())
-            .map(|track| track.map(|track| TrackRow::from(&track)))
+            .filter_map(|id| tracks::find_row(&conn, id).transpose())
             .collect::<Result<_, _>>()?;
         Ok(TrackSlice {
             total: count(&conn)?,

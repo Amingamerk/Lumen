@@ -4,8 +4,8 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
-use super::LibraryError;
-use crate::catalog::{SourceKind, SourceRef, Track};
+use super::{LibraryError, soundcloud};
+use crate::catalog::{SourceKind, SourceRef, Track, TrackRow};
 
 pub(super) fn kind_name(kind: SourceKind) -> &'static str {
     match kind {
@@ -91,6 +91,17 @@ pub(super) fn artwork_url(conn: &Connection, id: Uuid) -> Result<Option<String>,
         )
         .optional()?;
     Ok(url.flatten())
+}
+
+/// The Track kept under `id`, as a list shows it.
+pub(super) fn find_row(conn: &Connection, id: Uuid) -> Result<Option<TrackRow>, LibraryError> {
+    let Some(track) = find(conn, id)? else {
+        return Ok(None);
+    };
+    Ok(Some(TrackRow {
+        unplayable: soundcloud::unplayable(conn, &track)?,
+        ..TrackRow::from(&track)
+    }))
 }
 
 /// The Track kept under `id`.

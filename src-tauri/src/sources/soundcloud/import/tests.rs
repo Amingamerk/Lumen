@@ -1,8 +1,9 @@
 use serde_json::{Value, json};
 
 use super::*;
+use crate::catalog::{TrackSlice, Unplayable};
 use crate::secrets::fake::MemoryStore;
-use crate::sources::soundcloud::search::fake::track;
+use crate::sources::soundcloud::search::{self, fake::track};
 use crate::sources::soundcloud::testing::{CLIENT_ID, Service, connected, ok, status};
 use crate::sources::youtube::Response;
 use crate::sources::youtube::testing::{FakeClock, FakeTransport, TempDir};
@@ -91,6 +92,20 @@ impl Fixture {
             .map(|id| track(*id, &format!("Song {id}")))
             .collect();
         self.answer(ok(Value::from(items).to_string()));
+    }
+
+    /// Each title with why it cannot be played, as the rows show it.
+    fn marks(&self, slice: TrackSlice) -> Vec<(String, Option<Unplayable>)> {
+        let rows = slice.tracks.into_iter();
+        rows.map(|row| (row.title, row.unplayable)).collect()
+    }
+
+    fn liked_marks(&self) -> Vec<(String, Option<Unplayable>)> {
+        self.marks(self.library.soundcloud_slice(0, 100).unwrap())
+    }
+
+    fn entry_marks(&self, id: &str) -> Vec<(String, Option<Unplayable>)> {
+        self.marks(self.library.playlist_slice(id, 0, 100).unwrap())
     }
 
     fn liked(&self) -> Vec<String> {
@@ -276,4 +291,160 @@ async fn without_a_sign_in_nothing_is_sent() {
 
     f.stopped("not signed in");
     assert_eq!(f.transport.sent(), 0);
+}
+
+/// Song `id` as a reply describes one that SoundCloud will not stream.
+fn barred(id: u64, why: &str) -> Value {
+    let mut song = track(id, &format!("Song {id}"));
+    match why {
+        "block" => song["policy"] = json!("BLOCK"),
+        "snip" => song["policy"] = json!("SNIP"),
+        "closed" => song["streamable"] = json!(false),
+        "drm" => {
+            song["media"] = json!({"transcodings": [
+                {"snipped": false, "format": {"protocol": "ctr-encrypted-hls"}}
+            ]});
+        }
+        _ => unreachable!("{why}"),
+    }
+    song
+}
+
+fn mark(id: u64, why: Option<Unplayable>) -> (String, Option<Unplayable>) {
+    (format!("Song {id}"), why)
+}
+
+#[tokio::test]
+async fn songs_soundcloud_will_not_stream_are_marked_at_import() {
+    use Unplayable::{Blocked, Preview, Refused};
+    let f = Fixture::new();
+    let songs = || {
+        vec![
+            track(1, "Song 1"),
+            barred(2, "block"),
+            barred(3, "snip"),
+            barred(4, "closed"),
+            barred(5, "drm"),
+        ]
+    };
+    let items: Vec<Value> = songs().into_iter().map(|t| json!({"track": t})).collect();
+    f.me();
+    f.answer(ok(
+        json!({"collection": items, "next_href": null}).to_string()
+    ));
+    f.lists(&[9]);
+    // One playlist song is described in the playlist, the rest when asked.
+    f.answer(ok(json!({"kind": "playlist", "id": 9, "tracks": [
+        barred(6, "snip"), {"id": 7, "kind": "track"}, {"id": 2, "kind": "track"}
+    ]})
+    .to_string()));
+    f.answer(ok(
+        json!([barred(7, "block"), barred(2, "block")]).to_string()
+    ));
+
+    f.import.run().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(
+        f.liked_marks(),
+        [
+            mark(1, None),
+            mark(2, Some(Blocked)),
+            mark(3, Some(Preview)),
+            mark(4, Some(Refused)),
+            mark(5, Some(Refused)),
+        ]
+    );
+    assert_eq!(
+        f.entry_marks("soundcloud-9"),
+        [
+            mark(6, Some(Preview)),
+            mark(7, Some(Blocked)),
+            mark(2, Some(Blocked)),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_later_import_updates_what_can_be_played() {
+    let f = Fixture::new();
+    f.me();
+    f.answer(ok(json!({"collection": [
+        {"track": barred(1, "block")}, {"track": track(2, "Song 2")}, {"track": track(3, "Song 3")}
+    ], "next_href": null})
+    .to_string()));
+    f.lists(&[]);
+    f.import.run().await;
+
+    f.answer(ok(json!({"collection": [
+        {"track": track(1, "Song 1")}, {"track": barred(2, "snip")}
+    ], "next_href": null})
+    .to_string()));
+    f.lists(&[]);
+    f.import.run().await;
+
+    assert_eq!(
+        f.liked_marks(),
+        [
+            mark(1, None),
+            mark(2, Some(Unplayable::Preview)),
+            mark(3, None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_empty_reply_for_several_songs_marks_none_of_them() {
+    let f = Fixture::new();
+    let old = search::imported(track(7, "Song 7")).expect("a song");
+    f.library.like(&old.track).unwrap();
+    f.me();
+    f.likes(&[], None);
+    f.lists(&[9]);
+    f.answer(ok(
+        json!({"kind": "playlist", "id": 9, "tracks": [{"id": 7}, {"id": 8}]}).to_string(),
+    ));
+    f.songs(&[]);
+
+    f.import.run().await;
+
+    f.stopped("did not answer as expected");
+    assert_eq!(f.library.unplayable(&old.track).unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_known_song_soundcloud_no_longer_gives_is_marked_as_removed() {
+    use Unplayable::{Gone, Refused};
+    let f = Fixture::new();
+    // Song 7 is known from before Lumen noted what can be played.
+    let old = search::imported(track(7, "Song 7")).expect("a song");
+    f.library.like(&old.track).unwrap();
+    f.me();
+    f.answer(ok(json!({"collection": [
+        {"track": track(5, "Song 5")}, {"track": barred(6, "closed")}
+    ], "next_href": null})
+    .to_string()));
+    f.lists(&[9]);
+    f.answer(ok(json!({"kind": "playlist", "id": 9, "tracks": [
+        track(1, "Song 1"), {"id": 5}, {"id": 6}, {"id": 7}, {"id": 8}
+    ]})
+    .to_string()));
+    // SoundCloud only names song 6, and gives none of those asked for.
+    f.answer(ok(json!([{"id": 6, "kind": "track"}]).to_string()));
+
+    f.import.run().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    // Song 5 was just seen to be playable, so it is not asked for.
+    assert!(f.transport.urls()[4].contains("/tracks?ids=6%2C7%2C8&client_id="));
+    // Song 8, which Lumen never had, is left out.
+    assert_eq!(
+        f.entry_marks("soundcloud-9"),
+        [
+            mark(1, None),
+            mark(5, None),
+            mark(6, Some(Refused)),
+            mark(7, Some(Gone)),
+        ]
+    );
 }

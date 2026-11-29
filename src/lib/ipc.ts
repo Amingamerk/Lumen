@@ -32,6 +32,9 @@ export interface CollectionSummary extends SourceTag {
   subtitle: string;
 }
 
+/** Why a service will not stream a song: `refused` covers DRM and the rest. */
+export type Unplayable = 'preview' | 'blocked' | 'refused' | 'gone';
+
 export interface TrackRow {
   id: string;
   title: string;
@@ -42,8 +45,8 @@ export interface TrackRow {
   hasArt: boolean;
   /** Set for a song that only Spotify has: it cannot be played until it is matched. */
   unmatched?: boolean;
-  /** Set for a search result no service lets Lumen play: blocked, DRM or only a preview. */
-  unplayable?: boolean;
+  /** Why no service lets Lumen play the song, if none does. */
+  unplayable?: Unplayable;
   sources: SourceTag[];
 }
 

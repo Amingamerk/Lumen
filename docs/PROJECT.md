@@ -451,7 +451,9 @@ progress event.
 a song's stream replies (`stream.rs`), and
 the `Source` implementation (`source.rs`). The import of the likes and the account's own playlists is
 `import.rs`, with its replies in `pages.rs` and its requests in `service/library.rs`; `library/soundcloud.rs`
-keeps the songs and the progress. It starts only when asked, reads one page at a time through the gate, stops on
+keeps the songs, the progress and what SoundCloud last said about streaming each song (`soundcloud_playability`;
+a playlist's song is asked for unless that said it can be played, or the running import has asked for it already,
+`soundcloud_asked`). A stream that resolves and a search that shows a song as playable take its mark off. It starts only when asked, reads one page at a time through the gate, stops on
 a 429, an expired session or an unknown reply, and goes on from there when asked again. A next page is followed
 only on the web API, for the same list. A playlist that is gone, or whose reply stays unreadable for three tries,
 is left out and its local copy stays. `ipc/soundcloud.rs` owns the login window, the commands and the

@@ -5,7 +5,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
-use super::{Library, LibraryError, tracks};
+use super::{Library, LibraryError, soundcloud, tracks};
 use crate::catalog::{SourceRef, Track};
 
 /// How well a candidate fit, each part from 0 to 100.
@@ -324,11 +324,13 @@ impl Library {
         Ok(())
     }
 
-    /// As [`Self::keep_found`], for a song that had been given up on.
+    /// As [`Self::keep_found`], for a song that had been given up on. The search
+    /// that found it said it can be played.
     pub fn keep_soundcloud_match(&self, found: &Match, item: &Track) -> Result<(), LibraryError> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         keep(&tx, found, Some(item))?;
+        soundcloud::clear_mark(&tx, &found.to.id)?;
         tx.execute(
             "DELETE FROM spotify_unmatched WHERE source_id = ?1",
             [&found.from.id],

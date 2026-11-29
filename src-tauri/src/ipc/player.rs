@@ -18,7 +18,7 @@ use crate::audio::{
     Engine, EngineEvent, Media, MpvEngine, MpvEvents, MpvShutdown, Placement, PlaybackStatus,
     Player, PlayerError, PlayerEvent, PlayerState, QueueSlice, TrackLookup, file_media,
 };
-use crate::catalog::{Catalog, SourceRef, Track, TrackRow};
+use crate::catalog::{Catalog, SourceRef, Track, TrackRow, Unplayable};
 use crate::library::{Library, PlayLog};
 use crate::queue::Repeat;
 use crate::recs::StaticRecommender;
@@ -92,6 +92,10 @@ impl TrackLookup for LibraryTracks {
 
     fn waiting(&self, id: Uuid) -> bool {
         self.0.spotify_waiting(id).unwrap_or(false)
+    }
+
+    fn unplayable(&self, track: &Track) -> Option<Unplayable> {
+        self.0.unplayable(track).ok().flatten()
     }
 }
 
@@ -880,7 +884,7 @@ mod tests {
             duration_ms: 201_000,
             has_art: true,
             unmatched: false,
-            unplayable: false,
+            unplayable: None,
             sources: vec![SourceTag {
                 source: SourceKind::YouTube,
                 badge: "YT",

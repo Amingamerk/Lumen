@@ -12,7 +12,7 @@ use super::scrape::{self, Found};
 use super::session::Profile;
 use super::stream::Stream;
 use super::{Session, search, stream, web};
-use crate::catalog::{Results, SearchKind};
+use crate::catalog::{Results, SearchKind, Unplayable};
 use crate::secrets::{ChunkedSecret, SecretError, SecretStore};
 use crate::sources::youtube::{
     AccountStatus, Gate, GateClock, GateError, GateView, Kind, Parsed, PauseReason, Request,
@@ -61,9 +61,18 @@ pub enum StreamFault {
     Unsaved,
     #[error("the audio was on an unexpected server")]
     UnexpectedHost,
-    /// Gone, blocked, encrypted (DRM) or only a preview.
-    #[error("SoundCloud does not let Lumen play this song")]
-    Unavailable,
+    /// The song, or the playlist asked for, cannot be had.
+    #[error("{}", barred(.0))]
+    Barred(Unplayable),
+}
+
+fn barred(why: &Unplayable) -> &'static str {
+    match why {
+        Unplayable::Preview => "SoundCloud only lets Lumen play a preview of this song",
+        Unplayable::Blocked => "this song is not available here on SoundCloud",
+        Unplayable::Refused => "SoundCloud does not let Lumen play this song",
+        Unplayable::Gone => "this song is no longer on SoundCloud",
+    }
 }
 
 impl StreamFault {
@@ -79,7 +88,7 @@ impl StreamFault {
     pub fn is_about_the_song(self) -> bool {
         matches!(
             self,
-            Self::BadId | Self::Unexpected | Self::UnexpectedHost | Self::Unavailable
+            Self::BadId | Self::Unexpected | Self::UnexpectedHost | Self::Barred(_)
         )
     }
 }
@@ -98,7 +107,8 @@ impl From<Failure> for StreamFault {
             Failure::Superseded | Failure::Gate(GateError::Superseded) => Self::Superseded,
             Failure::Gate(GateError::Paused) => Self::Paused,
             Failure::UnexpectedHost => Self::UnexpectedHost,
-            Failure::Unavailable | Failure::Gone => Self::Unavailable,
+            Failure::Gone => Self::Barred(Unplayable::Gone),
+            Failure::Barred(why) => Self::Barred(why),
         }
     }
 }
@@ -148,8 +158,8 @@ enum Failure {
     /// The track or one of its addresses is not there.
     #[error("the song is not on SoundCloud any more")]
     Gone,
-    #[error("SoundCloud does not let Lumen play this song")]
-    Unavailable,
+    #[error("{}", barred(.0))]
+    Barred(Unplayable),
     #[error("the audio was on an unexpected server")]
     UnexpectedHost,
 }
@@ -167,7 +177,7 @@ impl Failure {
             | Self::Refused
             | Self::Superseded
             | Self::Gone
-            | Self::Unavailable
+            | Self::Barred(_)
             | Self::UnexpectedHost
             | Self::Gate(_) => None,
         }
@@ -206,7 +216,7 @@ impl From<Failure> for ServiceError {
             Failure::Superseded => Self::Gate(GateError::Superseded),
             Failure::Gate(refused) => Self::Gate(refused),
             // Only a song's requests can say these.
-            Failure::Gone | Failure::Unavailable | Failure::UnexpectedHost => Self::Unexpected,
+            Failure::Gone | Failure::Barred(_) | Failure::UnexpectedHost => Self::Unexpected,
         }
     }
 }
@@ -568,6 +578,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         let request = |session: &Session, client_id: &str| web::track(session, client_id, id);
         let parse = |body: &str| stream::candidates(body, id);
         let candidates = self.signed(run, &mut session, &request, &parse).await?;
+        let candidates = candidates.map_err(Failure::Barred)?;
         for address in candidates {
             let request =
                 |session: &Session, client_id: &str| web::media(session, client_id, &address);
@@ -586,7 +597,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
                 }
             }
         }
-        Err(Failure::Unavailable)
+        Err(Failure::Barred(Unplayable::Refused))
     }
 
     /// The session, if a search may be sent now.

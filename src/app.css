@@ -950,7 +950,9 @@
     color: var(--color-ink-faint);
   }
 
-  .track-row[data-unmatched] {
+  .track-row[data-unmatched],
+  .track-row[data-unplayable],
+  .queue-row[data-unplayable] {
     color: var(--color-ink-faint);
   }
 

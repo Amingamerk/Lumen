@@ -77,7 +77,7 @@ describe('SoundCloud search', () => {
     await openSearch('soundcloud', {
       youtube: 'idle',
       soundcloud: 'results',
-      tracks: [cloud('Preview', { unplayable: true }), cloud('Rain')],
+      tracks: [cloud('Preview', { unplayable: 'refused' }), cloud('Rain')],
     });
 
     await main().findByRole('region', { name: 'Songs' });

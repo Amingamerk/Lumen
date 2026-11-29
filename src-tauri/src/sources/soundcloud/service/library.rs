@@ -1,10 +1,9 @@
 //! What an import asks of the account: one reply at a time, each in its own turn,
 //! so that a search or a song can go in between.
 
-use super::super::pages::{self, Contents, LikesPage, ListPage};
+use super::super::pages::{self, AskedSongs, Contents, LikesPage, ListPage};
 use super::super::{Session, web};
 use super::{Failure, Run, SoundCloud, StreamFault};
-use crate::catalog::Track;
 use crate::secrets::SecretStore;
 use crate::sources::youtube::{GateClock, Transport};
 
@@ -29,7 +28,7 @@ pub enum Got {
     Likes(LikesPage),
     Playlists(ListPage),
     Playlist(Contents),
-    Songs(Vec<Track>),
+    Songs(AskedSongs),
 }
 
 impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
@@ -58,8 +57,8 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
     }
 
     /// The wanted reply, for the sign-in of `generation`. Sends nothing once
-    /// `wanted` says no. [`StreamFault::Unavailable`] means that a playlist is
-    /// not there.
+    /// `wanted` says no. [`StreamFault::Barred`] means that a playlist is not
+    /// there.
     pub async fn read(
         &self,
         generation: u64,
@@ -113,7 +112,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             }
             Want::Songs(songs) => {
                 let request = |session: &Session, id: &str| web::tracks(session, id, songs);
-                let parse = |body: &str| pages::songs(body).map(Got::Songs);
+                let parse = |body: &str| pages::songs(body, songs).map(Got::Songs);
                 self.signed(run, &mut session, &request, &parse).await
             }
         }

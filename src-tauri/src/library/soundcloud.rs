@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use uuid::Uuid;
 
 use super::{Library, LibraryError, playlists, sql_int, tracks};
-use crate::catalog::{MAX_SLICE, Track, TrackRow, TrackSlice};
+use crate::catalog::{MAX_SLICE, Playability, SourceKind, Track, TrackSlice, Unplayable};
 
 /// A playlist as SoundCloud lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +13,13 @@ pub struct SoundcloudPlaylist {
     pub soundcloud_id: String,
     pub name: String,
     pub cover_url: Option<String>,
+}
+
+/// A song as an import read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SoundcloudSong {
+    pub track: Track,
+    pub playability: Playability,
 }
 
 /// A playlist whose songs are still being read.
@@ -83,13 +90,13 @@ impl Library {
     /// progress after it, all or nothing.
     pub fn store_soundcloud_likes(
         &self,
-        songs: &[(usize, Track)],
+        songs: &[(usize, SoundcloudSong)],
         after: &SoundcloudImport,
     ) -> Result<SoundcloudImport, LibraryError> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         for (position, song) in songs {
-            let id = tracks::ensure(&tx, song)?;
+            let id = keep(&tx, song)?;
             tx.execute(
                 "INSERT INTO soundcloud_likes (track_id, run, position) VALUES (?1, ?2, ?3)
                  ON CONFLICT(track_id) DO UPDATE SET
@@ -152,13 +159,16 @@ impl Library {
     }
 
     /// Stages the songs of a queued playlist, named by their SoundCloud ids in
-    /// order. Those in `songs`, and those the library knows, need no asking. Once
-    /// none is missing the local playlist is written, and its id given.
+    /// order. Those in `songs`, those the library knows can be played and those
+    /// this import has asked for already need no asking: the others are asked
+    /// for, to learn whether they can be. One asked for that the library does
+    /// not know is left out. Once none is missing the local playlist is written,
+    /// and its id given.
     pub fn open_soundcloud_playlist(
         &self,
         soundcloud_id: &str,
         ids: &[String],
-        songs: &[Track],
+        songs: &[SoundcloudSong],
         after: &SoundcloudImport,
     ) -> Result<(SoundcloudImport, Option<String>), LibraryError> {
         let mut conn = self.conn();
@@ -172,12 +182,22 @@ impl Library {
                 "INSERT INTO soundcloud_staging (soundcloud_id, position, song_id, track_id)
                  VALUES (?1, ?2, ?3, (
                     SELECT track_id FROM track_sources
-                    WHERE kind = 'soundcloud' AND source_id = ?3
+                    WHERE kind = 'soundcloud' AND source_id = ?3 AND (
+                        EXISTS (SELECT 1 FROM soundcloud_playability
+                                WHERE source_id = ?3 AND unplayable IS NULL)
+                        OR EXISTS (SELECT 1 FROM soundcloud_asked WHERE song_id = ?3)
+                    )
                  ))",
                 params![soundcloud_id, sql_int(position), id],
             )?;
         }
         fill(&tx, soundcloud_id, songs)?;
+        tx.execute(
+            "DELETE FROM soundcloud_staging
+             WHERE soundcloud_id = ?1 AND track_id IS NULL
+                AND song_id IN (SELECT song_id FROM soundcloud_asked)",
+            [soundcloud_id],
+        )?;
         tx.execute(
             "UPDATE soundcloud_queue SET opened = 1, failures = 0 WHERE soundcloud_id = ?1",
             [soundcloud_id],
@@ -207,19 +227,44 @@ impl Library {
     }
 
     /// Stores the songs SoundCloud gave for the `asked` ids. One it did not give
-    /// is gone, and is left out. Once none is missing the local playlist is
-    /// written, and its id given.
+    /// stays in the playlist if the library knows it, marked as removed if it is
+    /// among `gone` and nothing else was said of it. One the library does not
+    /// know is left out. Once none is missing the local playlist is written, and
+    /// its id given.
     pub fn fill_soundcloud_playlist(
         &self,
         soundcloud_id: &str,
         asked: &[String],
-        songs: &[Track],
+        songs: &[SoundcloudSong],
+        gone: &[String],
         after: &SoundcloudImport,
     ) -> Result<(SoundcloudImport, Option<String>), LibraryError> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         fill(&tx, soundcloud_id, songs)?;
+        for id in gone {
+            tx.execute(
+                "INSERT INTO soundcloud_playability (source_id, unplayable)
+                 SELECT source_id, ?2 FROM track_sources
+                 WHERE kind = 'soundcloud' AND source_id = ?1
+                 ON CONFLICT(source_id) DO UPDATE SET unplayable = excluded.unplayable
+                 WHERE unplayable IS NULL",
+                params![id, reason_name(Unplayable::Gone)],
+            )?;
+        }
         for id in asked {
+            tx.execute(
+                "INSERT OR IGNORE INTO soundcloud_asked (song_id) VALUES (?1)",
+                [id],
+            )?;
+            tx.execute(
+                "UPDATE soundcloud_staging SET track_id = (
+                    SELECT track_id FROM track_sources
+                    WHERE kind = 'soundcloud' AND source_id = ?2
+                 )
+                 WHERE soundcloud_id = ?1 AND song_id = ?2 AND track_id IS NULL",
+                params![soundcloud_id, id],
+            )?;
             tx.execute(
                 "DELETE FROM soundcloud_staging
                  WHERE soundcloud_id = ?1 AND song_id = ?2 AND track_id IS NULL",
@@ -281,6 +326,23 @@ impl Library {
         Ok(())
     }
 
+    /// Why SoundCloud will not stream what `track` plays from, if it will not.
+    pub fn unplayable(&self, track: &Track) -> Result<Option<Unplayable>, LibraryError> {
+        unplayable(&self.conn(), track)
+    }
+
+    /// Takes the marks off the SoundCloud songs `ids`, as SoundCloud has since
+    /// said that they can be played. Songs matched to them are freed with them.
+    pub fn clear_soundcloud_marks(&self, ids: &[String]) -> Result<(), LibraryError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for id in ids {
+            clear_mark(&tx, id)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn soundcloud_count(&self) -> Result<usize, LibraryError> {
         count(&self.conn())
     }
@@ -300,8 +362,7 @@ impl Library {
         let conn = self.conn();
         let rows = liked_ids(&conn, sql_int(limit.min(MAX_SLICE)), sql_int(offset))?
             .into_iter()
-            .filter_map(|id| tracks::find(&conn, id).transpose())
-            .map(|track| track.map(|track| TrackRow::from(&track)))
+            .filter_map(|id| tracks::find_row(&conn, id).transpose())
             .collect::<Result<_, _>>()?;
         Ok(TrackSlice {
             total: count(&conn)?,
@@ -326,11 +387,81 @@ fn liked_ids(conn: &Connection, limit: i64, offset: i64) -> Result<Vec<Uuid>, Li
         .collect())
 }
 
+/// Why SoundCloud will not stream what `track` plays from, as far as Lumen last
+/// heard. `None` too for a song that plays from elsewhere.
+pub(super) fn unplayable(
+    conn: &Connection,
+    track: &Track,
+) -> Result<Option<Unplayable>, LibraryError> {
+    let source = track.playable_source();
+    let Some(source) = source.filter(|source| source.kind == SourceKind::SoundCloud) else {
+        return Ok(None);
+    };
+    let said: Option<Option<String>> = conn
+        .prepare_cached("SELECT unplayable FROM soundcloud_playability WHERE source_id = ?1")?
+        .query_row([&source.id], |row| row.get(0))
+        .optional()?;
+    Ok(said.flatten().as_deref().and_then(reason_of))
+}
+
+/// Records that the SoundCloud song `id` can be played, if it was marked.
+pub(super) fn clear_mark(conn: &Connection, id: &str) -> Result<(), LibraryError> {
+    conn.prepare_cached(
+        "UPDATE soundcloud_playability SET unplayable = NULL
+         WHERE source_id = ?1 AND unplayable IS NOT NULL",
+    )?
+    .execute([id])?;
+    Ok(())
+}
+
+/// A reason as it is stored.
+fn reason_name(why: Unplayable) -> &'static str {
+    match why {
+        Unplayable::Preview => "preview",
+        Unplayable::Blocked => "blocked",
+        Unplayable::Refused => "refused",
+        Unplayable::Gone => "gone",
+    }
+}
+
+fn reason_of(name: &str) -> Option<Unplayable> {
+    [
+        Unplayable::Preview,
+        Unplayable::Blocked,
+        Unplayable::Refused,
+        Unplayable::Gone,
+    ]
+    .into_iter()
+    .find(|&why| reason_name(why) == name)
+}
+
+/// Stores a song and what was said about playing it.
+fn keep(tx: &Transaction<'_>, song: &SoundcloudSong) -> Result<Uuid, LibraryError> {
+    let id = tracks::ensure(tx, &song.track)?;
+    let reason = match song.playability {
+        Playability::Whole => None,
+        Playability::No(why) => Some(reason_name(why)),
+        Playability::Unsaid => return Ok(id),
+    };
+    for reference in &song.track.sources {
+        tx.execute(
+            "INSERT OR REPLACE INTO soundcloud_playability (source_id, unplayable)
+             VALUES (?1, ?2)",
+            params![reference.id, reason],
+        )?;
+    }
+    Ok(id)
+}
+
 /// Gives the staged songs found in `songs` their Tracks.
-fn fill(tx: &Transaction<'_>, soundcloud_id: &str, songs: &[Track]) -> Result<(), LibraryError> {
+fn fill(
+    tx: &Transaction<'_>,
+    soundcloud_id: &str,
+    songs: &[SoundcloudSong],
+) -> Result<(), LibraryError> {
     for song in songs {
-        let track = tracks::ensure(tx, song)?;
-        for reference in &song.sources {
+        let track = keep(tx, song)?;
+        for reference in &song.track.sources {
             tx.execute(
                 "UPDATE soundcloud_staging SET track_id = ?3
                  WHERE soundcloud_id = ?1 AND song_id = ?2",
@@ -387,9 +518,11 @@ fn queued(conn: &Connection) -> Result<usize, LibraryError> {
     Ok(usize::try_from(count).unwrap_or(0))
 }
 
-/// The songs staged for the queued playlists go with them.
+/// The songs staged for the queued playlists go with them, and so does what has
+/// been asked for.
 fn clear_queue(conn: &Connection) -> Result<(), LibraryError> {
     conn.execute("DELETE FROM soundcloud_queue", [])?;
+    conn.execute("DELETE FROM soundcloud_asked", [])?;
     Ok(())
 }
 
@@ -452,17 +585,22 @@ fn write_import(conn: &Connection, import: &SoundcloudImport) -> Result<(), Libr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::{SourceKind, SourceRef};
+    use crate::catalog::SourceRef;
     use crate::library::LibraryError;
-    use crate::library::testing::{library_at, memory, reopen, song};
+    use crate::library::testing::{library_at, mark_soundcloud, memory, reopen, song};
+    use crate::library::{Match, MatchScores};
 
-    fn liked(n: u128) -> Track {
-        Track {
+    fn liked(n: u128) -> SoundcloudSong {
+        let track = Track {
             sources: vec![SourceRef {
                 kind: SourceKind::SoundCloud,
                 id: n.to_string(),
             }],
             ..song(n)
+        };
+        SoundcloudSong {
+            track,
+            playability: Playability::Whole,
         }
     }
 
@@ -590,7 +728,7 @@ mod tests {
 
         // Song 2 is gone from SoundCloud: it is left out.
         let (stored, wrote) = library
-            .fill_soundcloud_playlist("9", &missing, &[liked(3)], &stored)
+            .fill_soundcloud_playlist("9", &missing, &[liked(3)], &missing[..1], &stored)
             .unwrap();
 
         let wrote = wrote.expect("written");
@@ -612,7 +750,7 @@ mod tests {
     #[test]
     fn a_new_import_writes_a_playlist_again_in_place_without_asking_for_known_songs() {
         let (library, _) = memory();
-        let read = |ids: &[&str], songs: &[Track]| {
+        let read = |ids: &[&str], songs: &[SoundcloudSong]| {
             let started = library.begin_soundcloud_import(7).unwrap();
             let listed = SoundcloudImport {
                 liked_done: true,
@@ -635,6 +773,113 @@ mod tests {
         assert_eq!(first, again);
         assert_eq!(titles(&library, &again), ["Song 2", "Song 1"]);
         assert_eq!(library.playlists().unwrap().len(), 1);
+    }
+
+    /// A Spotify song that plays from the SoundCloud song `n`, and that match.
+    fn matched(library: &Library, n: u128) -> (Track, Match) {
+        let from = SourceRef {
+            kind: SourceKind::Spotify,
+            id: "4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+        };
+        let track = Track {
+            sources: vec![from.clone()],
+            ..song(100)
+        };
+        library.keep(&track).unwrap();
+        let found = Match {
+            from,
+            to: liked(n).track.sources[0].clone(),
+            scores: MatchScores {
+                artist: 100.0,
+                title: 100.0,
+                duration: 100.0,
+                overall: 100.0,
+            },
+        };
+        (track, found)
+    }
+
+    #[test]
+    fn a_cleared_mark_frees_the_song_and_what_is_matched_to_it() {
+        let (library, _) = memory();
+        let barred = mark_soundcloud(&library, 1);
+        let other = mark_soundcloud(&library, 2);
+        let (spotify, found) = matched(&library, 1);
+        library.keep_match(&found).unwrap();
+        let why = |track: &Track| {
+            let kept = library.track(track.id).unwrap().unwrap();
+            library.unplayable(&kept).unwrap()
+        };
+        assert_eq!(why(&spotify), Some(Unplayable::Preview));
+
+        library.clear_soundcloud_marks(&["1".to_owned()]).unwrap();
+
+        assert_eq!(why(&barred), None);
+        assert_eq!(why(&spotify), None);
+        assert_eq!(why(&other), Some(Unplayable::Preview));
+    }
+
+    #[test]
+    fn a_search_hit_kept_as_a_match_is_no_longer_marked() {
+        let (library, _) = memory();
+        let hit = mark_soundcloud(&library, 1);
+        let (_, found) = matched(&library, 1);
+
+        library.keep_soundcloud_match(&found, &hit).unwrap();
+
+        assert_eq!(library.unplayable(&hit).unwrap(), None);
+    }
+
+    #[test]
+    fn a_song_asked_for_is_not_asked_for_again_in_the_same_run() {
+        let (library, _) = memory();
+        let listed = |library: &Library| {
+            let started = library.begin_soundcloud_import(7).unwrap();
+            let listed = SoundcloudImport {
+                liked_done: true,
+                list_done: true,
+                ..started
+            };
+            library
+                .store_soundcloud_list(&[(0, mix("9")), (1, mix("10"))], &listed)
+                .unwrap()
+        };
+        let ids = |ids: &[&str]| -> Vec<String> { ids.iter().map(|id| (*id).to_owned()).collect() };
+        let stored = listed(&library);
+        let first = ids(&["1", "2"]);
+        library
+            .open_soundcloud_playlist("9", &first, &[], &stored)
+            .unwrap();
+        // Song 1 cannot be played, and song 2 is gone and was never known.
+        let barred = SoundcloudSong {
+            playability: Playability::No(Unplayable::Blocked),
+            ..liked(1)
+        };
+        library
+            .fill_soundcloud_playlist("9", &first, &[barred], &first[1..], &stored)
+            .unwrap();
+
+        let (stored, wrote) = library
+            .open_soundcloud_playlist("10", &ids(&["2", "1", "3"]), &[], &stored)
+            .unwrap();
+
+        assert_eq!(wrote, None);
+        let missing = library.missing_soundcloud_songs("10", 50).unwrap();
+        assert_eq!(missing, ["3"]);
+        let (_, wrote) = library
+            .fill_soundcloud_playlist("10", &missing, &[liked(3)], &[], &stored)
+            .unwrap();
+        let wrote = wrote.expect("written");
+        assert_eq!(titles(&library, &wrote), ["Song 1", "Song 3"]);
+
+        // The next import asks about them afresh.
+        library.end_soundcloud_import().unwrap();
+        let stored = listed(&library);
+        library
+            .open_soundcloud_playlist("9", &first, &[], &stored)
+            .unwrap();
+        let missing = library.missing_soundcloud_songs("9", 50).unwrap();
+        assert_eq!(missing, first);
     }
 
     #[test]

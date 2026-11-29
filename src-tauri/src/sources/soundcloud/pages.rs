@@ -2,12 +2,13 @@
 //! one playlist, and songs asked for by id. Nothing here was verified live
 //! beyond the likes path, so a reply of another shape is refused as a whole.
 
+use std::collections::HashSet;
+
 use reqwest::Url;
 use serde_json::Value;
 
 use super::{search, web};
-use crate::catalog::Track;
-use crate::library::SoundcloudPlaylist;
+use crate::library::{SoundcloudPlaylist, SoundcloudSong};
 
 const UNNAMED: &str = "Untitled playlist";
 /// Longer than any real playlist name.
@@ -15,7 +16,7 @@ const MAX_NAME_CHARS: usize = 200;
 
 #[derive(Debug, PartialEq)]
 pub struct LikesPage {
-    pub songs: Vec<Track>,
+    pub songs: Vec<SoundcloudSong>,
     /// The address of the next page, safe to send.
     pub next: Option<String>,
 }
@@ -31,7 +32,16 @@ pub struct Contents {
     /// Every song of the playlist by SoundCloud id, in order.
     pub ids: Vec<String>,
     /// Those the reply described in full.
-    pub songs: Vec<Track>,
+    pub songs: Vec<SoundcloudSong>,
+}
+
+/// What came of asking for songs by id.
+#[derive(Debug, PartialEq)]
+pub struct AskedSongs {
+    pub songs: Vec<SoundcloudSong>,
+    /// The ids asked for that the reply does not name: SoundCloud no longer
+    /// gives those songs.
+    pub gone: Vec<String>,
 }
 
 /// A page of the likes of `user`.
@@ -44,7 +54,7 @@ pub fn likes(body: &str, user: u64) -> Option<LikesPage> {
     Some(LikesPage {
         songs: tracks
             .into_iter()
-            .filter_map(|track| search::song(track.clone()))
+            .filter_map(|track| search::imported(track.clone()))
             .collect(),
         next,
     })
@@ -88,17 +98,25 @@ pub fn contents(body: &str, id: u64) -> Option<Contents> {
             .collect::<Option<_>>()?,
         songs: items
             .iter()
-            .filter_map(|item| search::song(item.clone()))
+            .filter_map(|item| search::imported(item.clone()))
             .collect(),
     })
 }
 
-/// Songs asked for by id. One that is gone is simply not in the reply.
-pub fn songs(body: &str) -> Option<Vec<Track>> {
+/// Songs asked for by id. One that is gone is simply not in the reply. An empty
+/// reply says that only of a song asked for alone: of several it is refused, as
+/// is a reply that names no song.
+pub fn songs(body: &str, asked: &[String]) -> Option<AskedSongs> {
     let items: Vec<Value> = serde_json::from_str(body).ok()?;
-    let any = !items.is_empty();
-    let songs: Vec<Track> = items.into_iter().filter_map(search::song).collect();
-    (!any || !songs.is_empty()).then_some(songs)
+    let alone_and_gone = items.is_empty() && asked.len() <= 1;
+    let named: HashSet<String> = items
+        .iter()
+        .filter_map(|item| item["id"].as_u64().map(|id| id.to_string()))
+        .collect();
+    let songs: Vec<_> = items.into_iter().filter_map(search::imported).collect();
+    let gone = asked.iter().filter(|id| !named.contains(*id));
+    let gone = gone.cloned().collect();
+    (alone_and_gone || !named.is_empty()).then_some(AskedSongs { songs, gone })
 }
 
 /// The items of one page and where the next one is.
@@ -160,7 +178,7 @@ mod tests {
 
         let page = likes(&body.to_string(), 42).expect("a page");
 
-        let titles: Vec<_> = page.songs.iter().map(|song| song.title.as_str()).collect();
+        let titles: Vec<_> = page.songs.iter().map(|s| s.track.title.as_str()).collect();
         assert_eq!(titles, ["Two", "One"]);
         assert_eq!(page.next.as_deref(), Some(NEXT));
     }
@@ -198,10 +216,38 @@ mod tests {
         ] {
             assert_eq!(contents(body, 9), None, "{body}");
         }
-        for body in ["{}", r#"[{"id": 1}]"#] {
-            assert_eq!(songs(body), None, "{body}");
+        for body in ["{}", "[{}]"] {
+            assert_eq!(songs(body, &[]), None, "{body}");
         }
-        assert_eq!(songs("[]"), Some(vec![]));
+    }
+
+    #[test]
+    fn an_asked_song_the_reply_does_not_name_is_gone() {
+        let asked = ["1", "2", "3"].map(str::to_owned);
+        let body = json!([track(1, "One"), {"id": 3, "kind": "track"}]);
+
+        let found = songs(&body.to_string(), &asked).expect("songs");
+
+        assert_eq!(found.songs.len(), 1);
+        assert_eq!(found.gone, ["2"]);
+    }
+
+    #[test]
+    fn an_empty_reply_says_gone_only_of_a_song_asked_for_alone() {
+        let asked = ["1", "2"].map(str::to_owned);
+
+        assert_eq!(songs("[]", &asked), None);
+        assert_eq!(songs("[]", &asked[..1]).expect("songs").gone, ["1"]);
+    }
+
+    #[test]
+    fn a_reply_that_only_names_songs_is_taken() {
+        let asked = ["1", "2"].map(str::to_owned);
+
+        let found = songs(r#"[{"id": 1, "kind": "track"}]"#, &asked).expect("songs");
+
+        assert!(found.songs.is_empty());
+        assert_eq!(found.gone, ["2"]);
     }
 
     #[test]

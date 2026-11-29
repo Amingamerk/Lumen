@@ -166,7 +166,12 @@ in Milestone 4). HTTP 403, an expired URL or a stall means resolve again; mpv do
 ### SoundCloud import
 "Import from SoundCloud" in the Library reads the likes and then the playlists the account itself made, once, when
 asked. The liked songs go into **Imported from SoundCloud**, a list of its own in SoundCloud's order. Each playlist
-becomes an imported playlist once all its songs are read; a song that is gone is left out. An import is `idle`,
+becomes an imported playlist once all its songs are read; a song that is gone is left out unless the library
+already knows it. A song SoundCloud will not stream is **unplayable**: its row is switched off and says why
+(`Preview only`, `Not available here`, `Cannot be played` or `No longer on SoundCloud`), and the Queue passes over
+it without a notice or a request. The mark goes once SoundCloud says the song can be played: it resolves to a
+stream, or a search or a Match's search shows it as playable. A new import hears again about the likes and about
+every playlist song not known to be playable, and asks for each by id once. An import is `idle`,
 `importing`, `paused` (an earlier run left it unfinished), `stopped` (a 429, an expired sign-in or a failed
 request; nothing is retried until asked) or `done`. It goes on where it stopped. **Cancel import** keeps the songs
 already read and the sign-in.

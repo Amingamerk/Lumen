@@ -7,7 +7,8 @@ use tauri::{AppHandle, Manager, Runtime, State};
 use super::account::AccountHandle;
 use super::soundcloud::SoundCloudHandle;
 use super::{EventSink, IpcError, SharedState, lock};
-use crate::catalog::{Results, SearchKind, SearchView, SourceFilter};
+use crate::catalog::{Results, SearchKind, SearchView, SourceFilter, SourceKind};
+use crate::library::Library;
 use crate::sources::youtube::{Parsed, ServiceError};
 use crate::sources::{Source, SourceError};
 use crate::state::{Cached, Service, Ticket};
@@ -63,14 +64,15 @@ async fn answer<R: Runtime>(
             return Ok(());
         };
         let source = Arc::clone(account.youtube());
-        announce(app, search_with(&*source, state, ticket).await)
+        announce(app, search_with(&*source, state, ticket, None).await)
     };
     let cloud = async {
         let Some(ticket) = ticket_of(Service::SoundCloud) else {
             return Ok(());
         };
         let source = Arc::clone(soundcloud.service());
-        let view = search_with(&*source, state, ticket).await;
+        let library = super::library::open_shared(app);
+        let view = search_with(&*source, state, ticket, library).await;
         // A cool-down the search ran into ends with an announcement.
         tauri::async_runtime::spawn(async move { source.watch_cooldown().await });
         announce(app, view)
@@ -87,17 +89,40 @@ fn announce(sink: &impl EventSink, view: Option<SearchView>) -> Result<(), IpcEr
 }
 
 /// Asks `source` for the ticket's query and chip and takes up the answer.
-/// Nothing is shown for a search that a newer one has replaced.
+/// Nothing is shown for a search that a newer one has replaced. The songs it
+/// calls playable lose the marks `library` holds on them.
 async fn search_with(
     source: &impl Source,
     state: &SharedState,
     ticket: &Ticket,
+    library: Option<Arc<Library>>,
 ) -> Option<SearchView> {
     let wanted = || lock(state).is_newest_search(ticket);
     let outcome = source
         .search(&ticket.query, ticket.kind, SEARCH_LIMIT, wanted)
         .await;
+    if let (Some(library), Ok(results)) = (library, &outcome) {
+        clear_marks(library, results).await;
+    }
     lock(state).finish_search(ticket, found(outcome))
+}
+
+/// Takes the marks off the SoundCloud songs of a reply that can be played. A
+/// library that fails costs that and nothing else.
+async fn clear_marks(library: Arc<Library>, results: &Results) {
+    let playable: Vec<String> = results
+        .songs
+        .iter()
+        .filter(|track| !results.unplayable.contains(&track.id))
+        .flat_map(|track| &track.sources)
+        .filter(|source| source.kind == SourceKind::SoundCloud)
+        .map(|source| source.id.clone())
+        .collect();
+    if playable.is_empty() {
+        return;
+    }
+    let work = move || library.clear_soundcloud_marks(&playable);
+    let _ = tauri::async_runtime::spawn_blocking(work).await;
 }
 
 /// What the search state takes: nothing found is an answer, a source that
@@ -173,7 +198,7 @@ mod tests {
     use super::super::tests::RecordingSink;
     use super::*;
     use crate::catalog::SearchStatus;
-    use crate::library::testing::song;
+    use crate::library::testing::{mark_soundcloud, memory, song};
     use crate::sources::testing::FakeSource;
 
     /// The ticket of a search that only YouTube Music is asked.
@@ -213,11 +238,35 @@ mod tests {
         let ticket = ticket(&state, "paper");
         let source = FakeSource::answering(Ok(Results::of_songs(vec![song(1), song(2)])));
 
-        let view = search_with(&source, &state, &ticket).await.unwrap();
+        let view = search_with(&source, &state, &ticket, None).await.unwrap();
 
         assert_eq!(view.status, SearchStatus::Results);
         assert_eq!(view.tracks.len(), 2);
         assert_eq!(source.searched(), [("paper".to_owned(), SearchKind::All)]);
+    }
+
+    #[tokio::test]
+    async fn a_song_the_search_reports_as_whole_loses_its_mark() {
+        let library = Arc::new(memory().0);
+        let whole = mark_soundcloud(&library, 1);
+        let barred = mark_soundcloud(&library, 2);
+        let state = SharedState::default();
+        let submitted = lock(&state).submit_search("paper", SourceFilter::SoundCloud);
+        let source = FakeSource::answering(Ok(Results {
+            unplayable: vec![barred.id],
+            ..Results::of_songs(vec![whole.clone(), barred.clone()])
+        }));
+
+        search_with(
+            &source,
+            &state,
+            &submitted.tickets[0],
+            Some(Arc::clone(&library)),
+        )
+        .await;
+
+        assert_eq!(library.unplayable(&whole).unwrap(), None);
+        assert!(library.unplayable(&barred).unwrap().is_some());
     }
 
     #[tokio::test]
@@ -226,7 +275,7 @@ mod tests {
         let ticket = ticket(&state, "zzz");
         let source = FakeSource::answering(Ok(Results::default()));
 
-        let view = search_with(&source, &state, &ticket).await.unwrap();
+        let view = search_with(&source, &state, &ticket, None).await.unwrap();
 
         assert_eq!(view.status, SearchStatus::NoResults);
     }
@@ -237,7 +286,7 @@ mod tests {
         let ticket = ticket(&state, "paper");
         let source = FakeSource::answering(Err(ServiceError::RateLimited.into()));
 
-        let view = search_with(&source, &state, &ticket).await.unwrap();
+        let view = search_with(&source, &state, &ticket, None).await.unwrap();
 
         assert_eq!(view.status, SearchStatus::Blocked);
     }
@@ -249,8 +298,8 @@ mod tests {
         let youtube = FakeSource::answering(Ok(Results::of_songs(vec![song(1)])));
         let soundcloud = FakeSource::answering(Err(ServiceError::Offline.into()));
 
-        search_with(&youtube, &state, &submitted.tickets[0]).await;
-        let view = search_with(&soundcloud, &state, &submitted.tickets[1])
+        search_with(&youtube, &state, &submitted.tickets[0], None).await;
+        let view = search_with(&soundcloud, &state, &submitted.tickets[1], None)
             .await
             .unwrap();
 
@@ -268,6 +317,6 @@ mod tests {
         ticket(&state, "new");
         let source = FakeSource::answering(Ok(Results::of_songs(vec![song(1)])));
 
-        assert_eq!(search_with(&source, &state, &old).await, None);
+        assert_eq!(search_with(&source, &state, &old, None).await, None);
     }
 }
