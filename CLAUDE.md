@@ -13,6 +13,7 @@ Rust + Tauri 2 (WebView2) backend, Svelte 5 + TypeScript + Vite + Tailwind front
 - **All player state lives in Rust.** The UI mirrors it through Tauri events. No polling from the UI.
 - **The frontend never calls external services.** Everything goes through Rust commands.
 - **No HTML `<audio>`.** Playback is libmpv only, except Spotify tracks, which play inside Spotify's own web player in a hidden WebView2 window ([ADR 0004](docs/adr/0004-spotify-playback-web-player.md)). Lumen never adds an audio element of its own.
+- **Lumen never plays ads.** Spotify ads in the web player are muted at once and skipped. This is why Spotify playback uses a separate account that may get banned (ADR 0004).
 - **Virtualize long lists.** Load thumbnails (not full images) lazily through the `lumen://art/...` protocol.
 - **No API keys.** Each service is connected by logging in inside a Tauri login window; Lumen stores the session in Credential Manager and uses the web clients' internal APIs (YTM ytmusicapi-style cookies; SoundCloud web token plus scraped `client_id`, likes via `/users/{id}/track_likes`; Spotify web player token from `sp_dc` (TOTP) plus `client-token`).
 - **Account safety:** one session per service, consistent web-client headers, conservative rate limits with backoff + jitter, honor 429, cache metadata and stream URLs, resolve only the current and next 1-2 tracks, no bulk scraping or downloading. See docs/PROJECT.md section 3c.
