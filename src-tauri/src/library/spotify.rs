@@ -181,7 +181,19 @@ impl Library {
         Ok((stored, local))
     }
 
-    /// Takes a playlist Spotify no longer has off the queue. A local copy from
+    /// Counts a failed try at reading a queued playlist, and gives how many
+    /// there have been.
+    pub fn fail_spotify_playlist(&self, spotify_id: &str) -> Result<usize, LibraryError> {
+        let failures: i64 = self.conn().query_row(
+            "UPDATE spotify_queue SET failures = failures + 1 WHERE spotify_id = ?1
+             RETURNING failures",
+            [spotify_id],
+            |row| row.get(0),
+        )?;
+        Ok(usize::try_from(failures).unwrap_or(0))
+    }
+
+    /// Takes a playlist that cannot be read off the queue. A local copy from
     /// an earlier import stays.
     pub fn drop_spotify_playlist(
         &self,

@@ -26,7 +26,8 @@ A playlist is an ordered list of Tracks that someone put together; an album is a
 only as test fixtures. What the user sees are **local playlists**: made, renamed and deleted by the user,
 stored in the library, listed in the sidebar and in the Library view, and opened on the playlist route.
 An **imported playlist** is a local playlist copied from Spotify, marked as such, with Spotify's name, cover
-and order. A re-import writes it again in place.
+and order. A re-import writes it again in place. It is read-only: it can be deleted, but not renamed, and its
+songs cannot be added to or removed. One removed on Spotify stays.
 
 A playlist holds **entries**, each a place in the list that points to a Track. The same Track added twice is two
 entries, and removing one moves the later ones up. Deleting a playlist removes its entries and nothing else: the

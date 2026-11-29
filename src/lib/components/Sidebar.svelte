@@ -43,6 +43,9 @@
     { view: 'library', label: 'Library', Icon: BooksIcon },
   ] as const;
 
+  /** Rows from this one on come in together, however long the list is. */
+  const LAST_DELAYED = 12;
+
   let naming = $state(false);
   let name = $state('');
   let box = $state<HTMLInputElement>();
@@ -123,7 +126,7 @@
       {/if}
     </li>
     {#each playlists ?? [] as playlist, order (playlist.id)}
-      <li class="rise" style:--order={destinations.length + order}>
+      <li class="rise" style:--order={Math.min(destinations.length + order, LAST_DELAYED)}>
         <a
           class="nav-link h-10 justify-between gap-3"
           href="#playlist/{playlist.id}"

@@ -20,6 +20,9 @@
 
   let { title, playlists, onchoose, oncreate, onclose }: Props = $props();
 
+  /** An imported playlist is Spotify's: no song can be added to it here. */
+  const mine = $derived(playlists?.filter((playlist) => !playlist.fromSpotify));
+
   let name = $state('');
   let dialog = $state<HTMLElement>();
   const uid = $props.id();
@@ -74,9 +77,9 @@
       </button>
     </div>
 
-    {#if playlists?.length}
+    {#if mine?.length}
       <ul class="picker-list scroller">
-        {#each playlists as playlist (playlist.id)}
+        {#each mine as playlist (playlist.id)}
           <li>
             <button
               type="button"
@@ -95,7 +98,9 @@
         {/each}
       </ul>
     {:else if playlists}
-      <p class="text-ink-soft text-[15px]">You have no playlists yet. Make the first one here.</p>
+      <p class="text-ink-soft text-[15px]">
+        You have no playlists of your own yet. Make the first one here.
+      </p>
     {/if}
 
     <form class="flex gap-2" onsubmit={submit}>

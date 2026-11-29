@@ -20,7 +20,7 @@ pub struct PlaylistSummary {
     /// What the playlist's cover is asked for under: the id of its own picture,
     /// else of the first of its songs that has one.
     pub cover_track: Option<Uuid>,
-    /// Imported from Spotify: the next import writes its name and songs again.
+    /// Imported from Spotify: read-only here, apart from deleting it.
     pub from_spotify: bool,
 }
 
@@ -55,6 +55,23 @@ fn count_entries(conn: &Connection, id: &str) -> Result<usize, LibraryError> {
         |row| row.get(0),
     )?;
     Ok(usize::try_from(count).unwrap_or(0))
+}
+
+/// The playlist is there and the user may change it. An imported one is
+/// Spotify's: only an import writes it.
+fn editable(conn: &Connection, id: &str) -> Result<(), LibraryError> {
+    let imported: Option<bool> = conn
+        .query_row(
+            "SELECT spotify_id IS NOT NULL FROM playlists WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match imported {
+        Some(false) => Ok(()),
+        Some(true) => Err(LibraryError::ReadOnly),
+        None => Err(LibraryError::NoPlaylist { id: id.to_owned() }),
+    }
 }
 
 /// Puts the Track at the end of the playlist and gives its position.
@@ -182,7 +199,7 @@ impl Library {
     pub fn rename_playlist(&self, id: &str, name: &str) -> Result<PlaylistSummary, LibraryError> {
         let name = clean(name)?;
         let conn = self.conn();
-        require(&conn, id)?;
+        editable(&conn, id)?;
         conn.execute(
             "UPDATE playlists SET name = ?2 WHERE id = ?1",
             params![id, name],
@@ -230,7 +247,7 @@ impl Library {
     /// Track added again is a second entry. Gives its position.
     pub fn add_to_playlist(&self, id: &str, track: &Track) -> Result<usize, LibraryError> {
         let mut conn = self.conn();
-        require(&conn, id)?;
+        editable(&conn, id)?;
         let tx = conn.transaction()?;
         let position = append(&tx, id, track)?;
         tx.commit()?;
@@ -247,7 +264,7 @@ impl Library {
         track_id: Uuid,
     ) -> Result<bool, LibraryError> {
         let mut conn = self.conn();
-        require(&conn, id)?;
+        editable(&conn, id)?;
         let tx = conn.transaction()?;
         let at = super::sql_int(position);
         let removed = tx.execute(
@@ -322,7 +339,7 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use crate::library::testing::{library_at, memory, reopen, song};
-    use crate::library::{EndReason, LibraryError};
+    use crate::library::{EndReason, LibraryError, SpotifyPlaylist};
 
     #[test]
     fn a_playlist_is_covered_by_its_first_song_with_a_picture() {
@@ -340,6 +357,39 @@ mod tests {
         let summary = library.playlists().unwrap();
 
         assert_eq!(summary[0].cover_track, Some(drawn.id));
+    }
+
+    #[test]
+    fn an_imported_playlist_can_only_be_deleted() {
+        let (library, _) = memory();
+        let import = library.begin_spotify_import().unwrap();
+        let from = SpotifyPlaylist {
+            spotify_id: "abc".to_owned(),
+            name: "Theirs".to_owned(),
+            cover_url: None,
+        };
+        library.store_spotify_list(&[(0, from)], import).unwrap();
+        let queued = library.next_spotify_playlist().unwrap().unwrap();
+        let (_, id) = library
+            .store_spotify_entries(&queued, &[(0, song(1))], true, import)
+            .unwrap();
+        let id = id.expect("written");
+
+        for refused in [
+            library.rename_playlist(&id, "Mine").map(drop),
+            library.add_to_playlist(&id, &song(2)).map(drop),
+            library.remove_from_playlist(&id, 0, song(1).id).map(drop),
+        ] {
+            assert!(
+                matches!(refused, Err(LibraryError::ReadOnly)),
+                "{refused:?}"
+            );
+        }
+        let kept = library.playlist(&id).unwrap();
+        assert_eq!((kept.name.as_str(), kept.track_count), ("Theirs", 1));
+
+        library.delete_playlist(&id).unwrap();
+        assert!(!library.has_playlist(&id).unwrap());
     }
 
     #[test]

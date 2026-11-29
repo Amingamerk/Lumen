@@ -24,6 +24,8 @@ use crate::sources::youtube::{
 const PAGE_PAUSE: Duration = Duration::from_secs(1);
 /// An access token is replaced this long before it expires.
 const EXPIRY_MARGIN_MS: u64 = 60_000;
+/// A playlist whose page has failed this often is passed over.
+const MAX_PLAYLIST_TRIES: usize = 3;
 /// The longest a client token is kept before a new one is asked for.
 const MAX_CLIENT_TOKEN_SECS: u64 = 86_400;
 
@@ -107,6 +109,9 @@ enum Failure {
     Offline,
     #[error("Spotify did not answer as expected")]
     Unexpected,
+    /// Of one playlist: the session itself was accepted.
+    #[error("Spotify would not show a playlist")]
+    Forbidden,
     #[error("Spotify changed how its web player works, so Lumen needs an update")]
     Changed,
     #[error("Spotify asked for a check that Lumen cannot pass")]
@@ -154,6 +159,8 @@ enum Step {
     Token,
     /// A page of songs or playlists, asked for with the access token.
     Page,
+    /// A page of one playlist's songs, asked for with the access token.
+    Playlist,
 }
 
 impl Step {
@@ -162,7 +169,7 @@ impl Step {
     /// pages between two tries.
     fn success(self) -> Verdict {
         match self {
-            Self::Page => Verdict::Success,
+            Self::Page | Self::Playlist => Verdict::Success,
             Self::Open | Self::Token => Verdict::Neutral,
         }
     }
@@ -171,7 +178,7 @@ impl Step {
     fn refusal(self) -> Failure {
         match self {
             Self::Open => Failure::Challenge,
-            Self::Token | Self::Page => Failure::Refused,
+            Self::Token | Self::Page | Self::Playlist => Failure::Refused,
         }
     }
 }
@@ -400,16 +407,17 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             if !self.show(generation, ImportState::Importing) {
                 return;
             }
+            let asked = match &want {
+                Want::Entries(queued) => Some(queued.clone()),
+                Want::Liked(_) | Want::List(_) => None,
+            };
             let page = self.next_page(generation, &mut tokens, &session, want);
             match page.await {
                 Ok(page) => {
                     if !self.keep(generation, import, page) {
                         return;
                     }
-                    let jitter = self.clock.jitter() % 1_000;
-                    self.clock
-                        .sleep(PAGE_PAUSE + Duration::from_millis(jitter))
-                        .await;
+                    self.pause_between_pages().await;
                 }
                 Err(Failure::RateLimited | Failure::Gate(GateError::CoolingDown)) => {
                     if !self.wait_out_cooldown(generation).await {
@@ -418,8 +426,44 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                 }
                 Err(Failure::Gate(GateError::Superseded)) => return,
                 Err(Failure::Refused) => return self.expire(generation, session),
-                Err(failure) => return self.stop(generation, failure),
+                Err(failure) => {
+                    let given_up =
+                        asked.filter(|queued| self.gives_up(generation, queued, failure));
+                    let Some(queued) = given_up else {
+                        return self.stop(generation, failure);
+                    };
+                    // Its local copy, if it has one, stays as it is.
+                    let passed = Got::Entries(queued, Contents::Unavailable);
+                    if !self.keep(generation, import, passed) {
+                        return;
+                    }
+                    self.pause_between_pages().await;
+                }
             }
+        }
+    }
+
+    async fn pause_between_pages(&self) {
+        let jitter = self.clock.jitter() % 1_000;
+        self.clock
+            .sleep(PAGE_PAUSE + Duration::from_millis(jitter))
+            .await;
+    }
+
+    /// Whether a playlist whose page failed like this is passed over, so that
+    /// it does not hold up the ones after it. Counts the try.
+    fn gives_up(&self, generation: u64, queued: &QueuedPlaylist, failure: Failure) -> bool {
+        match failure {
+            Failure::Forbidden => true,
+            Failure::Unexpected => {
+                let inner = self.lock();
+                inner.generation == generation
+                    && self
+                        .library
+                        .fail_spotify_playlist(&queued.playlist.spotify_id)
+                        .is_ok_and(|tries| tries >= MAX_PLAYLIST_TRIES)
+            }
+            _ => false,
         }
     }
 
@@ -502,7 +546,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                 let stored = self.library.store_spotify_list(&found, after)?;
                 Ok((stored.finished, None))
             }
-            Got::Entries(queued, Contents::Gone) => {
+            Got::Entries(queued, Contents::Unavailable) => {
                 let id = &queued.playlist.spotify_id;
                 let stored = self.library.drop_spotify_playlist(id, import)?;
                 Ok((stored.finished, None))
@@ -517,7 +561,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             ) => {
                 let songs = placed(queued.next_offset, songs);
                 queued.next_offset += returned;
-                let complete = last_page(returned, queued.next_offset, total);
+                let complete = last_page(returned, queued.next_offset, Some(total));
                 let (stored, wrote) = self
                     .library
                     .store_spotify_entries(&queued, &songs, complete, import)?;
@@ -660,9 +704,16 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             Want::Entries(queued) => {
                 let id = &queued.playlist.spotify_id;
                 let request = web::playlist_contents(&signed, id, queued.next_offset);
+                let offset = queued.next_offset;
                 let contents = self
-                    .post(generation, Step::Page, request, |body| {
-                        Ok(playlists::parse_contents(body)?)
+                    .post(generation, Step::Playlist, request, |body| {
+                        match playlists::parse_contents(body)? {
+                            // An empty page before the end would cut the list short.
+                            Contents::Page {
+                                total, returned: 0, ..
+                            } if offset < total => Err(Failure::Unexpected),
+                            contents => Ok(contents),
+                        }
                     })
                     .await?;
                 Ok(Got::Entries(queued, contents))
@@ -721,6 +772,10 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                     // The web player's own requests are well formed, so Lumen's
                     // are out of date: a rotated TOTP secret answers this way.
                     400 => (Verdict::Failure, Err(Failure::Changed)),
+                    403 if step == Step::Playlist => {
+                        let failure = Failure::Forbidden;
+                        (failure.verdict(), Err(failure))
+                    }
                     401 | 403 => {
                         let failure = step.refusal();
                         (failure.verdict(), Err(failure))

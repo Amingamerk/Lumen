@@ -19,6 +19,7 @@ use std::time::Duration;
 use tokio::sync::{OnceCell, Semaphore};
 
 pub use fetch::{Fetch, FetchError, HttpFetch};
+pub use host::allowed as allowed_address;
 pub use request::parse as parse_request;
 
 /// How much artwork stays on disk. The oldest goes first.

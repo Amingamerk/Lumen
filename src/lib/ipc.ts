@@ -18,7 +18,7 @@ export interface PlaylistSummary {
   durationMs: number;
   /** What the cover is asked for under: the playlist's own picture, else a song's. */
   coverTrack: string | null;
-  /** Imported from Spotify: the next import writes its name and songs again. */
+  /** Imported from Spotify: read-only here, apart from deleting it. */
   fromSpotify: boolean;
 }
 

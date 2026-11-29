@@ -4,10 +4,20 @@
 use serde_json::Value;
 
 use super::page::{self, PageError};
+use crate::art;
 use crate::catalog::Track;
 use crate::library::SpotifyPlaylist;
 
 const UNNAMED: &str = "Untitled playlist";
+/// The kinds of playlist item that are known to be no song Lumen can list. A
+/// local file can also come as a track with a `spotify:local:` address.
+const NO_SONG: &[&str] = &[
+    "Chapter",
+    "Episode",
+    "LocalTrack",
+    "NotFound",
+    "RestrictedContent",
+];
 
 #[derive(Debug, PartialEq)]
 pub struct ListPage {
@@ -21,10 +31,11 @@ pub struct ListPage {
 
 #[derive(Debug, PartialEq)]
 pub enum Contents {
-    /// Spotify has no such playlist.
-    Gone,
+    /// Spotify cannot show the playlist: it is gone, or of a kind Lumen does
+    /// not know.
+    Unavailable,
     Page {
-        total: Option<usize>,
+        total: usize,
         /// Items on this page, songs or not.
         returned: usize,
         /// The readable songs, each with its place on this page. Episodes,
@@ -66,32 +77,63 @@ fn playlist(data: &Value) -> Option<SpotifyPlaylist> {
     Some(SpotifyPlaylist {
         spotify_id: id.to_owned(),
         name: if name.is_empty() { UNNAMED } else { name }.to_owned(),
-        cover_url: page::cover(&data["images"]["items"][0]["sources"]),
+        // One that could never be fetched would hide the songs' pictures.
+        cover_url: page::cover(&data["images"]["items"][0]["sources"])
+            .filter(|url| art::allowed_address(url).is_some()),
     })
 }
 
+/// A page is only read if Lumen knows what it holds: a reply of another shape
+/// must not empty or shorten the local playlist.
 pub fn parse_contents(body: &str) -> Result<Contents, PageError> {
     let reply = page::reply(body)?;
     let playlist = &reply["data"]["playlistV2"];
-    if playlist["__typename"] == "NotFound" {
-        return Ok(Contents::Gone);
+    let kind = playlist["__typename"].as_str();
+    if kind.is_some_and(|kind| kind != "Playlist") {
+        return Ok(Contents::Unavailable);
     }
     let content = &playlist["content"];
     let items = content["items"].as_array().ok_or(PageError::Unreadable)?;
+    let total = count(&content["totalCount"]).ok_or(PageError::Unreadable)?;
+    let mut songs = Vec::new();
+    let mut known = 0;
+    for (place, item) in items.iter().enumerate() {
+        match read_item(&item["itemV2"]) {
+            Item::Song(track) => songs.push((place, *track)),
+            Item::NoSong => {}
+            Item::Unknown => continue,
+        }
+        known += 1;
+    }
+    if known == 0 && !items.is_empty() {
+        return Err(PageError::Unreadable);
+    }
     Ok(Contents::Page {
-        total: count(&content["totalCount"]),
+        total,
         returned: items.len(),
-        songs: items
-            .iter()
-            .enumerate()
-            .filter_map(|(place, item)| Some((place, song(&item["itemV2"]["data"])?)))
-            .collect(),
+        songs,
     })
 }
 
-fn song(data: &Value) -> Option<Track> {
-    if data["__typename"] != "Track" {
-        return None;
+enum Item {
+    Song(Box<Track>),
+    NoSong,
+    Unknown,
+}
+
+fn read_item(item: &Value) -> Item {
+    let data = &item["data"];
+    match data["__typename"].as_str() {
+        Some("Track") => {}
+        Some(kind) if NO_SONG.contains(&kind) => return Item::NoSong,
+        _ => return Item::Unknown,
     }
-    page::read_track(data["uri"].as_str()?, data, &data["trackDuration"])
+    let Some(uri) = data["uri"].as_str().or_else(|| item["_uri"].as_str()) else {
+        return Item::Unknown;
+    };
+    if uri.starts_with("spotify:local:") {
+        return Item::NoSong;
+    }
+    page::read_track(uri, data, &data["trackDuration"])
+        .map_or(Item::Unknown, |track| Item::Song(Box::new(track)))
 }

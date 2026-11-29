@@ -178,3 +178,68 @@ describe('the Spotify import', () => {
     expect(await main().findByText(/there is no library to import into/)).toBeTruthy();
   });
 });
+
+describe('an imported playlist', () => {
+  const imported = () => {
+    const bridge = fakeBridge();
+    bridge.lists[0].fromSpotify = true;
+    return bridge;
+  };
+
+  async function openIt(bridge = imported()) {
+    render(App, { props: appStores(bridge) });
+    await fireEvent.click(
+      await sidebar().findByRole('link', { name: 'Night shift, playlist from Spotify' }),
+    );
+    await main().findByRole('heading', { level: 1, name: 'Night shift' });
+    return bridge;
+  }
+
+  it('can be deleted, after asking, but not renamed or have songs removed', async () => {
+    const bridge = await openIt();
+    await main().findAllByRole('button', { name: /to a playlist$/ });
+
+    expect(noButton(/rename/i)).toBeNull();
+    expect(noButton(/from this playlist$/)).toBeNull();
+    await fireEvent.click(button('Delete playlist'));
+    await fireEvent.click(button('Delete the playlist Night shift'));
+    expect(bridge.commands).toEqual([['deletePlaylist', 'night-shift']]);
+  });
+
+  it('says why it is empty', async () => {
+    const bridge = imported();
+    bridge.lists[0].entries = [];
+    await openIt(bridge);
+
+    expect(main().getByText(/no songs Lumen can import/)).toBeTruthy();
+    expect(main().queryByText(/Press the plus/)).toBeNull();
+  });
+
+  it('is not offered when a song is added to a playlist', async () => {
+    const bridge = imported();
+    bridge.lists.push({ id: 'mine', name: 'Mine', entries: [] });
+    await openIt(bridge);
+
+    const [add] = await main().findAllByRole('button', { name: /to a playlist$/ });
+    await fireEvent.click(add);
+
+    const picker = within(await screen.findByRole('dialog'));
+    expect(picker.getByRole('button', { name: /^Mine/ })).toBeTruthy();
+    expect(picker.queryByRole('button', { name: /^Night shift/ })).toBeNull();
+  });
+
+  it('does not slow the sidebar down when there are many', async () => {
+    const bridge = fakeBridge();
+    bridge.lists = Array.from({ length: 60 }, (_, n) => ({
+      id: `p${n}`,
+      name: `List ${n}`,
+      entries: [],
+    }));
+    render(App, { props: appStores(bridge) });
+
+    const last = await sidebar().findByRole('link', { name: 'List 59, playlist' });
+
+    const order = last.closest('li')?.style.getPropertyValue('--order');
+    expect(Number(order)).toBeLessThanOrEqual(12);
+  });
+});

@@ -122,7 +122,8 @@ const STEPS: &[&str] = &[
         ordinal INTEGER NOT NULL,
         name TEXT NOT NULL,
         cover_url TEXT,
-        next_offset INTEGER NOT NULL DEFAULT 0
+        next_offset INTEGER NOT NULL DEFAULT 0,
+        failures INTEGER NOT NULL DEFAULT 0
     ) STRICT;
     CREATE TABLE spotify_staging (
         spotify_id TEXT NOT NULL REFERENCES spotify_queue(spotify_id) ON DELETE CASCADE,
@@ -158,4 +159,54 @@ pub fn migrate(conn: &mut Connection) -> Result<(), LibraryError> {
         tx.commit()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_5_playlists_and_an_unfinished_import_survive_version_6() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for step in &STEPS[..5] {
+            conn.execute_batch(step).unwrap();
+        }
+        conn.execute_batch(
+            "PRAGMA user_version = 5;
+             INSERT INTO tracks (id, title, artists, duration_ms) VALUES ('t', 'T', '[]', 1);
+             INSERT INTO playlists (id, name) VALUES ('p', 'Mine');
+             INSERT INTO playlist_entries (playlist_id, position, track_id) VALUES ('p', 0, 't');
+             INSERT INTO spotify_import (id, run, next_offset, total, finished)
+             VALUES (1, 2, 50, 80, 0);",
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+
+        let playlist: (String, Option<String>, i64) = conn
+            .query_row(
+                "SELECT p.name, p.spotify_id, COUNT(e.id) FROM playlists p
+                 JOIN playlist_entries e ON e.playlist_id = p.id",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(playlist, ("Mine".to_owned(), None, 1));
+        let import: (i64, i64, bool, bool, i64) = conn
+            .query_row(
+                "SELECT run, next_offset, finished, liked_done, found FROM spotify_import",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(import, (2, 50, false, false, 0));
+    }
 }

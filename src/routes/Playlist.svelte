@@ -76,7 +76,9 @@
           <h1 class="page-title playlist-title">{playlist.name}</h1>
         {/if}
         <p class="text-ink-soft mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 tabular-nums">
-          <span class="whitespace-nowrap">Playlist</span>
+          <span class="whitespace-nowrap">
+            {playlist.fromSpotify ? 'Playlist from Spotify' : 'Playlist'}
+          </span>
           <span class="whitespace-nowrap">
             {countLabel(playlist.trackCount, 'track', 'tracks')}
           </span>
@@ -85,7 +87,7 @@
           {/if}
         </p>
         <div class="mt-4 flex flex-wrap gap-2">
-          {#if !renaming}
+          {#if !renaming && !playlist.fromSpotify}
             <button type="button" class="chip" onclick={startRenaming}>
               <PencilSimpleIcon size={16} aria-hidden="true" />
               <span class="ml-2">Rename</span>
@@ -111,7 +113,11 @@
       </div>
     </header>
 
-    {#if playlist.trackCount === 0}
+    {#if playlist.trackCount === 0 && playlist.fromSpotify}
+      <EmptyState Icon={MusicNotesIcon} title="No songs here">
+        It had no songs Lumen can import. Change it on Spotify and import again.
+      </EmptyState>
+    {:else if playlist.trackCount === 0}
       <EmptyState Icon={MusicNotesIcon} title="No songs here yet">
         Press the plus on a song in the search results or your library to put it in this playlist.
       </EmptyState>
@@ -127,7 +133,9 @@
           }}
           {onqueue}
           onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
-          onremove={(position, row) => void playlists.removeEntry(id, position, row.id)}
+          onremove={playlist.fromSpotify
+            ? undefined
+            : (position, row) => void playlists.removeEntry(id, position, row.id)}
         />
       </section>
     {/if}

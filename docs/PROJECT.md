@@ -382,8 +382,10 @@ query and chip.
 player's requests and replies (`web.rs`, `totp.rs`, `page.rs`, `playlists.rs`) and the paced import
 (`service.rs`), which reads the liked songs, then the list of playlists, then each playlist. `library/spotify.rs`
 keeps the imported list, the progress and the songs of the playlist being read; its last page writes the local
-playlist (`library/playlists.rs`) in one step, in place on a re-import, so local changes to an imported playlist
-are overwritten. A playlist no longer on Spotify stays. `ipc/spotify.rs` owns the login window, the commands and the progress event.
+playlist (`library/playlists.rs`) in one step, in place on a re-import. An imported playlist is read-only in
+Lumen: it can be deleted, not renamed or changed. One removed on Spotify stays here. A playlist Spotify will not
+show (403, gone or of an unknown kind) is passed over, and one whose page fails three times is too; its local
+copy stays. A reply of an unknown shape writes nothing. `ipc/spotify.rs` owns the login window, the commands and the progress event.
 
 `resolver/` holds the `Resolver` trait and its first backend, `YtDlpResolver`, which runs the bundled yt-dlp and
 Deno for one video at a time through that gate: the arguments (`args.rs`), the temporary cookie jar (`jar.rs`),

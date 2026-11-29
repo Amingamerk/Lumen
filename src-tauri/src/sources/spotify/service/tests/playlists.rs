@@ -268,3 +268,211 @@ async fn playlists_are_asked_for_as_the_web_player_asks() {
         .count();
     assert_eq!(with_cookie, 1);
 }
+
+const GENERIC_ERROR: &str = r#"{"data":{"playlistV2":{"__typename":"GenericError"}}}"#;
+const REPLY_ERRORS: &str = r#"{"errors":[{"message":"boom"}],"data":{"playlistV2":null}}"#;
+
+impl Fixture {
+    /// A first import of two playlists of one song each.
+    async fn import_two(&self) {
+        self.import(&[
+            (listed(1, "One"), vec![contents(1, &[1])]),
+            (listed(2, "Two"), vec![contents(1, &[2])]),
+        ])
+        .await;
+    }
+
+    /// Starts a second import of the same two, up to their pages.
+    fn again_two(&self) {
+        self.log_in();
+        self.token_flow();
+        self.page(0, &[]);
+        self.ok(list(2, vec![listed(1, "One"), listed(2, "Two")]));
+    }
+
+    fn all_songs(&self) -> Vec<Vec<String>> {
+        self.playlists().iter().map(|p| self.songs_of(p)).collect()
+    }
+}
+
+#[tokio::test]
+async fn a_forbidden_playlist_is_passed_over_and_keeps_its_copy() {
+    let f = fixture();
+    f.import_two().await;
+    f.again_two();
+    f.reply(403, "");
+    f.ok(contents(1, &[3]));
+
+    f.spotify.run().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.all_songs(), [["Song 1"], ["Song 3"]]);
+    assert!(f.secrets.keys().is_empty());
+}
+
+#[tokio::test]
+async fn playlists_forbidden_in_a_row_pause_the_import() {
+    let f = fixture();
+    f.log_in();
+    f.token_flow();
+    f.page(0, &[]);
+    let four = (1..=4).map(|n| listed(n, "P")).collect();
+    f.ok(list(4, four));
+    for _ in 0..3 {
+        f.reply(403, "");
+    }
+
+    f.spotify.run().await;
+
+    assert_eq!(f.state(), ImportState::Paused);
+    assert!(f.stored_secret().contains(COOKIE));
+    f.spotify.resume();
+    f.token_flow();
+    f.ok(contents(1, &[4]));
+    f.spotify.run().await;
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.all_songs(), [["Song 4"]]);
+}
+
+#[tokio::test]
+async fn a_sign_in_refused_on_a_playlist_page_expires_the_session() {
+    let f = fixture();
+    f.import_two().await;
+    f.again_two();
+    f.reply(401, "");
+
+    f.spotify.run().await;
+
+    assert_eq!(f.state(), ImportState::Expired);
+    assert!(!f.stored_secret().contains(COOKIE));
+    assert_eq!(f.library.spotify_queued().unwrap(), 2);
+}
+
+#[tokio::test]
+async fn a_playlist_spotify_cannot_show_is_passed_over() {
+    for kind in ["GenericError", "SomethingNew"] {
+        let f = fixture();
+        f.import_two().await;
+        f.again_two();
+        f.ok(GENERIC_ERROR.replace("GenericError", kind));
+        f.ok(contents(1, &[3]));
+
+        f.spotify.run().await;
+
+        assert_eq!(f.state(), ImportState::Done, "{kind}");
+        assert_eq!(f.all_songs(), [["Song 1"], ["Song 3"]], "{kind}");
+    }
+}
+
+#[tokio::test]
+async fn a_playlist_that_keeps_failing_is_given_up_after_three_tries() {
+    let f = fixture();
+    f.import_two().await;
+    f.again_two();
+    for attempt in 1..=3 {
+        if attempt > 1 {
+            f.token_flow();
+        }
+        f.ok(REPLY_ERRORS);
+        f.spotify.run().await;
+    }
+
+    // The third failure in a row also pauses the gate.
+    assert_eq!(f.state(), ImportState::Paused);
+    f.spotify.resume();
+    f.token_flow();
+    f.ok(contents(1, &[3]));
+    f.spotify.run().await;
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.all_songs(), [["Song 1"], ["Song 3"]]);
+}
+
+#[tokio::test]
+async fn a_reply_of_an_unknown_shape_writes_nothing() {
+    let strange = json!({"data": {"playlistV2": {"__typename": "Playlist",
+        "content": {"totalCount": 1, "items": [{"entry": {}}]}}}})
+    .to_string();
+    let no_total = json!({"data": {"playlistV2": {"__typename": "Playlist",
+        "content": {"items": [entry(3)]}}}})
+    .to_string();
+    for pages in [
+        vec![strange],
+        vec![no_total],
+        // An empty page before the end.
+        vec![contents(2, &[])],
+        vec![contents(2, &[3]), contents(2, &[])],
+    ] {
+        let f = fixture();
+        f.import(&[(listed(1, "One"), vec![contents(1, &[1])])])
+            .await;
+        f.log_in();
+        f.token_flow();
+        f.page(0, &[]);
+        f.ok(list(1, vec![listed(1, "One")]));
+        for page in &pages {
+            f.ok(page.clone());
+        }
+
+        f.spotify.run().await;
+
+        assert!(
+            matches!(f.state(), ImportState::Stopped { .. }),
+            "{pages:?}"
+        );
+        assert_eq!(f.all_songs(), [["Song 1"]], "{pages:?}");
+    }
+}
+
+#[tokio::test]
+async fn items_that_are_known_to_be_no_song_are_left_out() {
+    let f = fixture();
+    let others = json!({"data": {"playlistV2": {"__typename": "Playlist",
+    "content": {"totalCount": 3, "items": [
+        {"itemV2": {"data": {"__typename": "Episode"}}},
+        {"itemV2": {"data": {"__typename": "LocalTrack"}}},
+        {"itemV2": {"data": {"__typename": "NotFound"}}}
+    ]}}}})
+    .to_string();
+
+    f.import(&[(listed(1, "Talk"), vec![others])]).await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.playlists()[0].track_count, 0);
+}
+
+#[tokio::test]
+async fn a_song_may_carry_its_address_beside_its_data() {
+    let f = fixture();
+    let mut item = entry(1);
+    let uri = item["itemV2"]["data"]["uri"].take();
+    item["itemV2"]["_uri"] = uri;
+    let page = json!({"data": {"playlistV2": {"__typename": "Playlist",
+        "content": {"totalCount": 1, "items": [item]}}}})
+    .to_string();
+
+    f.import(&[(listed(1, "One"), vec![page])]).await;
+
+    assert_eq!(f.all_songs(), [["Song 1"]]);
+}
+
+#[tokio::test]
+async fn a_cover_from_an_unknown_host_leaves_the_songs_to_cover_the_playlist() {
+    let f = fixture();
+    let mut item = listed(1, "One");
+    item["item"]["data"]["images"]["items"][0]["sources"][0]["url"] =
+        json!("https://covers.example/1");
+    let mut song = entry(1);
+    song["itemV2"]["data"]["albumOfTrack"]["coverArt"]["sources"] =
+        json!([{"url": "https://i.scdn.co/image/song", "width": 300}]);
+    let page = json!({"data": {"playlistV2": {"__typename": "Playlist",
+        "content": {"totalCount": 1, "items": [song]}}}})
+    .to_string();
+
+    f.import(&[(item, vec![page])]).await;
+
+    let cover = f.playlists()[0].cover_track.expect("a cover");
+    assert_eq!(
+        f.library.artwork_url(cover).unwrap().as_deref(),
+        Some("https://i.scdn.co/image/song")
+    );
+}
