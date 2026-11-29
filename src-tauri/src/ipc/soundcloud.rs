@@ -82,7 +82,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
         },
     ));
     let waiting = Arc::clone(&service);
-    tauri::async_runtime::spawn(async move { waiting.watch_cooldown().await });
+    tauri::async_runtime::spawn(async move { waiting.follow_cooldowns().await });
     app.manage(SoundCloudHandle {
         service,
         opening: Mutex::default(),

@@ -14,11 +14,13 @@ use tokio::task::yield_now;
 use super::super::tests::RecordingSink;
 use super::*;
 use crate::audio::{EngineEvent, FakeEngine, PlaybackStatus, Player};
+use crate::catalog::SourceRef;
 use crate::catalog::TrackRow;
 use crate::recs::StaticRecommender;
 use crate::resolver::testing::FakeResolver;
 use crate::resolver::{ProcessOutput, ResolveError, StreamInfo, YtDlp, YtDlpResolver};
 use crate::secrets::fake::MemoryStore;
+use crate::sources::soundcloud::testing::{Service as Cloud, connected};
 use crate::sources::youtube::testing::{
     FakeClock, FakeTransport, TempDir, music_page, signed_in_cookies,
 };
@@ -68,6 +70,7 @@ struct Rig {
     clock: FakeClock,
     ytdlp: Arc<Ytdlp>,
     youtube: Arc<Service>,
+    soundcloud: Arc<Cloud>,
     resolver: YtDlpResolver<Arc<Ytdlp>, FakeClock, MemoryStore, FakeTransport, FakeClock>,
     engine: FakeEngine,
     player: Mutex<AppPlayer>,
@@ -102,7 +105,9 @@ async fn playing() -> Rig {
     let recommender = Box::new(StaticRecommender::new(Arc::clone(&catalog)));
     let boxed: Box<dyn crate::audio::Engine> = Box::new(engine.clone());
     let player = Player::new(boxed, catalog, recommender).with_clock(clock.clone());
+    let soundcloud = connected(&gate, &clock, FakeTransport::default());
     let rig = Rig {
+        soundcloud,
         _gate: gate,
         _jars: jars,
         clock,
@@ -114,10 +119,10 @@ async fn playing() -> Rig {
         sink: RecordingSink::default(),
     };
     let row = TrackRow::untagged("Paper".to_owned());
-    let (key, _) = lock(&rig.player).begin_stream(VIDEO.to_owned(), row);
+    let (key, _) = lock(&rig.player).begin_stream(SourceRef::youtube(VIDEO), row);
     let media = rig
         .resolver
-        .resolve(&youtube_ref(VIDEO), || true)
+        .resolve(&SourceRef::youtube(VIDEO), || true)
         .await
         .map(|stream| stream.media());
     lock(&rig.player)
@@ -143,7 +148,11 @@ impl Rig {
     }
 
     fn step(&self) -> Next {
-        step(&self.player, &self.youtube, &self.resolver, &self.sink)
+        let services = Services {
+            youtube: &self.youtube,
+            soundcloud: &self.soundcloud,
+        };
+        step(&self.player, services, &self.resolver, &self.sink)
     }
 
     async fn fetch(&self, request: Fetch) {
@@ -350,7 +359,7 @@ async fn a_resolver_that_refuses_ends_the_recovery_without_yt_dlp() {
 
     assert_eq!(rig.status(), PlaybackStatus::Error);
     assert!(rig.error().contains(&ResolveError::BotCheck.to_string()));
-    assert_eq!(resolver.resolved(), [youtube_ref(VIDEO)]);
+    assert_eq!(resolver.resolved(), [SourceRef::youtube(VIDEO)]);
     assert_eq!(rig.runs(), 1);
 }
 
@@ -360,9 +369,13 @@ async fn a_refused_stream_is_forgotten_by_the_resolver_in_use() {
     rig.fail();
     let resolver = FakeResolver::default();
 
-    step(&rig.player, &rig.youtube, &resolver, &rig.sink);
+    let services = Services {
+        youtube: &rig.youtube,
+        soundcloud: &rig.soundcloud,
+    };
+    step(&rig.player, services, &resolver, &rig.sink);
 
-    assert_eq!(resolver.forgotten(), [youtube_ref(VIDEO)]);
+    assert_eq!(resolver.forgotten(), [SourceRef::youtube(VIDEO)]);
 }
 
 #[tokio::test]

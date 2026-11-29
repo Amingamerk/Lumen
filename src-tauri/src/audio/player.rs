@@ -9,7 +9,7 @@ use super::{
     Engine, EngineError, EngineEvent, Media, NowPlaying, PlaybackStatus, PlayerEvent,
     PlayerPosition, PlayerState, QueueItem, QueueSlice, Skipped,
 };
-use crate::catalog::{Catalog, MAX_SLICE, TrackRow};
+use crate::catalog::{Catalog, MAX_SLICE, SourceKind, SourceRef, TrackRow};
 use crate::library::{EndReason, NoLog, PlayLog};
 use crate::queue::{Entry, Queue, QueueError, Repeat};
 use crate::recs::{RECENT_HISTORY, Recommender};
@@ -73,8 +73,8 @@ struct Direct {
     queued: bool,
     /// `None` while its stream is being resolved, or if that failed.
     media: Option<Media>,
-    /// The YouTube video a resolved stream is of.
-    video: Option<String>,
+    /// What a resolved stream is of.
+    source: Option<SourceRef>,
     row: TrackRow,
     recovery: Recovery,
 }
@@ -111,10 +111,12 @@ pub struct Player<E: Engine> {
     ahead: Ahead,
     /// The next song, handed to the engine before its turn.
     handover: Handover,
-    /// Both recovery attempts have just been used up.
-    gave_up: bool,
-    /// The video whose stream was just let go of.
-    dropped: Option<String>,
+    /// Whose stream has just used up both recovery attempts.
+    gave_up: Option<SourceKind>,
+    /// The song whose stream was just let go of.
+    dropped: Option<SourceRef>,
+    /// The services nothing may be asked of before a song's turn.
+    shut: Vec<SourceKind>,
     /// Where plays are written.
     log: Box<dyn PlayLog>,
     /// The play in progress, from the moment its audio starts.
@@ -149,8 +151,9 @@ impl<E: Engine> Player<E> {
             tickets: 0,
             ahead: Ahead::default(),
             handover: Handover::default(),
-            gave_up: false,
+            gave_up: None,
             dropped: None,
+            shut: Vec::new(),
             log: Box::new(NoLog),
             listen: None,
             end_reason: None,
@@ -242,7 +245,7 @@ impl<E: Engine> Player<E> {
             key,
             queued: false,
             media: Some(media),
-            video: None,
+            source: None,
             row,
             recovery: Recovery::default(),
         });
@@ -252,7 +255,7 @@ impl<E: Engine> Player<E> {
 
     /// Shows a song as loading while its stream is resolved: what played before
     /// is let go of, and the Queue is emptied. The key names this attempt.
-    pub fn begin_stream(&mut self, video: String, row: TrackRow) -> (u32, PlayerState) {
+    pub fn begin_stream(&mut self, source: SourceRef, row: TrackRow) -> (u32, PlayerState) {
         let key = self.queue.clear();
         self.skipped = None;
         self.stop_engine();
@@ -260,7 +263,7 @@ impl<E: Engine> Player<E> {
             key,
             queued: false,
             media: None,
-            video: Some(video),
+            source: Some(source),
             row,
             recovery: Recovery::default(),
         });
@@ -306,10 +309,10 @@ impl<E: Engine> Player<E> {
     }
 
     /// The stream that failed to resolve or to play, to ask for again.
-    pub fn failed_stream(&self) -> Option<(String, TrackRow)> {
+    pub fn failed_stream(&self) -> Option<(SourceRef, TrackRow)> {
         let direct = self.direct.as_ref().filter(|direct| !direct.queued)?;
         match self.phase {
-            Phase::Failed(_) => Some((direct.video.clone()?, direct.row.clone())),
+            Phase::Failed(_) => Some((direct.source.clone()?, direct.row.clone())),
             _ => None,
         }
     }
@@ -787,7 +790,7 @@ mod tests {
     use super::*;
     use crate::audio::FakeEngine;
     use crate::audio::simulated::ManualClock;
-    use crate::catalog::{LONG_PLAYLIST_ID, SourceKind, SourceRef, Track};
+    use crate::catalog::{LONG_PLAYLIST_ID, Track};
     use crate::recs::StaticRecommender;
 
     type TestPlayer = Player<SimulatedEngine<ManualClock>>;
@@ -1438,7 +1441,7 @@ mod tests {
         let catalog = Arc::new(Catalog::default());
         let mut player = Player::new(engine.clone(), catalog, Box::new(Silent));
         let row = TrackRow::untagged("Paper".to_owned());
-        let (key, _) = player.begin_stream("dQw4w9WgXcQ".to_owned(), row);
+        let (key, _) = player.begin_stream(SourceRef::youtube("dQw4w9WgXcQ"), row);
         (player, engine, key)
     }
 
@@ -1496,7 +1499,7 @@ mod tests {
     fn only_the_newest_choice_is_loaded() {
         let (mut player, engine, old) = resolving();
         let row = TrackRow::untagged("Newer".to_owned());
-        let (new, _) = player.begin_stream("aaaaaaaaaaa".to_owned(), row);
+        let (new, _) = player.begin_stream(SourceRef::youtube("aaaaaaaaaaa"), row);
 
         assert!(!player.awaits(old));
         assert_eq!(player.finish_stream(old, Ok(stream())), None);
@@ -1518,7 +1521,7 @@ mod tests {
             state.error.as_deref(),
             Some("Lumen could not play “Paper”: this song is unavailable.")
         );
-        assert_eq!(player.failed_stream().unwrap().0, "dQw4w9WgXcQ");
+        assert_eq!(player.failed_stream().unwrap().0.id, "dQw4w9WgXcQ");
         assert_eq!(player.toggle_play(), None);
         assert!(engine.fake().loads.is_empty());
     }

@@ -59,7 +59,8 @@ or `Playlists`). Rust does the searching and remembers the last query and chips.
   YouTube Music.
 - SoundCloud finds songs only (the first 50), so it is asked under the `All` and `Songs` type chips, and under its
   own source chip, which hides the type chips. A song that is blocked, DRM-protected or only a preview is listed
-  as one that cannot be played. SoundCloud songs do not play yet: choosing one says so.
+  as one that cannot be played. The others play and queue like any song; a song both services know plays from
+  YouTube Music.
 
 ### Queue
 The ordered list of what plays. Starting a Collection or a catalog search result replaces it with all of their
@@ -132,12 +133,18 @@ Milestone 6. Library import also belongs to the source module. A Source never pr
 no `Source` implementation: it only imports.
 
 ### Resolver
-The audio role: `SourceRef` -> `StreamInfo`. `yt-dlp` with Deno is the first backend
-([ADR 0001](adr/0001-ytdlp-primary-resolver.md)). Only `YouTube` and `SoundCloud` refs can be resolved.
-The `Resolver` trait (`resolve`, `forget`, `forget_all`) makes backends swappable; `YtDlpResolver` is the first.
-A Spotify ref is never resolved: it is "unsupported" and nothing runs.
+The audio role: `SourceRef` -> `StreamInfo`. Only `YouTube` and `SoundCloud` refs can be resolved. The
+`Resolver` trait (`resolve`, `forget`, `forget_all`) makes backends swappable, and each ref goes to the backend
+of its service: `YtDlpResolver` (`yt-dlp` with Deno, [ADR 0001](adr/0001-ytdlp-primary-resolver.md)) for
+`YouTube`, `SoundCloudResolver` for `SoundCloud`. A Spotify ref is never resolved: it is "unsupported" and
+nothing runs.
 
-A resolve is one `yt-dlp` run through the Account-safety gate. Its `StreamInfo` is cached in memory and kept in
+A SoundCloud resolve runs no `yt-dlp`: it asks the web API for the track and then for one transcoding's address,
+each through the SoundCloud gate. A whole progressive stream is preferred, else HLS; encrypted (DRM) streams and
+previews are never used. Its `StreamInfo` is kept in memory only, for the sign-in that resolved it, and used again
+while the URL has at least 1 minute left. A URL that names no expiry is trusted for 5 minutes.
+
+A YouTube resolve is one `yt-dlp` run through the Account-safety gate. Its `StreamInfo` is cached in memory and kept in
 the library for the login that resolved it, and used again, even after a restart, while the URL has at least
 10 minutes left. A new login, a disconnect and a failed load drop it. A selection that has been replaced before
 its turn runs nothing.
@@ -210,12 +217,14 @@ Credential Manager. Rejected credentials (401, 403, logged-out or anonymous repl
 require a new login. A SoundCloud 401/403 first gets one `client_id` re-scrape and one retry. A 403 on a
 Stream URL does not expire the Session.
 
-For SoundCloud, the Session is the web login's `oauth_token`, the User-Agent and language of the login page,
-the web player's public `client_id` and who is signed in. A new login, or **Check again**, finds the `client_id`
-if none is kept (the home page, then its script bundles from last to first, at most 20) and asks who is signed
-in; starting Lumen asks nothing. A 401 or 403 looks the `client_id` up once and asks once more, and a second
-refusal expires the Session. If that second look-up itself fails, the Session stays and the reason is shown. A
-redirect is followed only for a public page and only to a SoundCloud host; the token never follows one.
+For SoundCloud, the Session is the web login's `oauth_token`, the User-Agent and language of the login page, the web
+player's public `client_id` and who is signed in. A new login, or **Check again**, finds the `client_id` if none is
+kept (the home page, then its script bundles from last to first, at most 20) and asks who is signed in; starting
+Lumen asks nothing. A 401 or 403 looks the `client_id` up once and asks once more, and a second refusal expires the
+Session. A refused transcoding address, asked right after the track answered, gets no re-scrape: the other form is
+asked, and if neither is given the song is unplayable. If that second look-up itself fails, the Session stays and
+the reason is shown. A redirect is followed only for a public page and only to a SoundCloud host; the token never
+follows one.
 
 For YouTube Music, a Session with no unexpired cookie to sign a request with is also expired, and nothing is
 sent. A late reply for a Session that has been replaced changes nothing. If the expired flag cannot be saved,
@@ -248,7 +257,7 @@ YouTube, Spotify and SoundCloud each have a gate, with the same rules and a stat
   gate's file while Lumen is closed is the only override.
 - For Spotify, only a page of songs or one song's metadata counts as a success, so the token flow between two
   tries wipes no failure or backoff. A 401 or 403 on a request without the cookie or access token counts as a bot check.
-- For SoundCloud, each request also waits up to 0.5 s at random, only the signed-in reply counts as a success,
+- For SoundCloud, each request also waits up to 0.5 s at random, only a signed-in reply counts as a success,
   a 401 or 403 that names a captcha counts as a bot check, and so does any 401 or 403 on the home page.
 
 ## Boundaries

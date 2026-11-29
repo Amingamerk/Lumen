@@ -7,6 +7,7 @@ mod args;
 mod jar;
 mod kept;
 mod process;
+mod soundcloud;
 mod stream;
 
 #[cfg(test)]
@@ -24,6 +25,7 @@ pub use jar::default_dir as jar_dir;
 #[cfg(test)]
 pub use process::ProcessOutput;
 pub use process::{Sidecars, YtDlp};
+pub use soundcloud::SoundCloudResolver;
 use stream::MAX_WAIT_MS;
 pub use stream::StreamInfo;
 
@@ -32,6 +34,7 @@ use kept::Kept;
 use crate::catalog::{SourceKind, SourceRef};
 use crate::library::Library;
 use crate::secrets::SecretStore;
+use crate::sources::soundcloud::StreamFault;
 use crate::sources::youtube::{
     GateClock, Generation, Kind, ServiceError, Session, Transport, Verdict, YouTube,
 };
@@ -80,38 +83,46 @@ pub enum ResolveError {
     Unsupported,
     #[error(transparent)]
     Service(#[from] ServiceError),
+    #[error(transparent)]
+    SoundCloud(#[from] StreamFault),
 }
 
 impl ResolveError {
     /// Whether asking again for the same song could end better. A refusal, a
     /// block or a missing song would not.
     pub fn worth_retrying(self) -> bool {
-        matches!(
-            self,
-            Self::CookieFile
-                | Self::Spawn
-                | Self::TimedOut
-                | Self::NoFormat
-                | Self::Failed
-                | Self::UnexpectedOutput
-                | Self::UnexpectedHost
-        )
+        match self {
+            Self::SoundCloud(fault) => fault.worth_retrying(),
+            _ => matches!(
+                self,
+                Self::CookieFile
+                    | Self::Spawn
+                    | Self::TimedOut
+                    | Self::NoFormat
+                    | Self::Failed
+                    | Self::UnexpectedOutput
+                    | Self::UnexpectedHost
+            ),
+        }
     }
 
     /// Whether the song is the problem, so that the next one may do better. A
     /// refusal, a block or a missing tool is not about the song.
     pub fn is_about_the_song(self) -> bool {
-        !matches!(
-            self,
-            Self::MissingYtDlp
-                | Self::MissingDeno
-                | Self::Closed
-                | Self::AuthRejected
-                | Self::RateLimited
-                | Self::BotCheck
-                | Self::AccountChanged
-                | Self::Service(_)
-        )
+        match self {
+            Self::SoundCloud(fault) => fault.is_about_the_song(),
+            _ => !matches!(
+                self,
+                Self::MissingYtDlp
+                    | Self::MissingDeno
+                    | Self::Closed
+                    | Self::AuthRejected
+                    | Self::RateLimited
+                    | Self::BotCheck
+                    | Self::AccountChanged
+                    | Self::Service(_)
+            ),
+        }
     }
 
     /// What a run that ended this way means to the gate.
@@ -148,6 +159,52 @@ pub trait Resolver: Send + Sync {
 
     /// Drops every stream, as after an account change.
     fn forget_all(&self);
+}
+
+/// A SoundCloud address is used again with this much left of it: they live far
+/// shorter than YouTube's.
+const SOUNDCLOUD_REUSE_MS: u64 = 60_000;
+
+/// How much a cached stream of `kind` must have left to be used again.
+pub fn reuse_ms(kind: SourceKind) -> u64 {
+    match kind {
+        SourceKind::SoundCloud => SOUNDCLOUD_REUSE_MS,
+        SourceKind::YouTube | SourceKind::Spotify => REUSE_MS,
+    }
+}
+
+/// The resolver of each service. A song goes to its own, so one that breaks
+/// does not take the other down.
+pub struct ByService<Y, S> {
+    pub youtube: Y,
+    pub soundcloud: S,
+}
+
+impl<Y: Resolver, S: Resolver> Resolver for ByService<Y, S> {
+    async fn resolve(
+        &self,
+        reference: &SourceRef,
+        wanted: impl Fn() -> bool + Send + Sync,
+    ) -> Result<StreamInfo, ResolveError> {
+        match reference.kind {
+            SourceKind::SoundCloud => self.soundcloud.resolve(reference, wanted).await,
+            SourceKind::YouTube | SourceKind::Spotify => {
+                self.youtube.resolve(reference, wanted).await
+            }
+        }
+    }
+
+    fn forget(&self, reference: &SourceRef) {
+        match reference.kind {
+            SourceKind::SoundCloud => self.soundcloud.forget(reference),
+            SourceKind::YouTube | SourceKind::Spotify => self.youtube.forget(reference),
+        }
+    }
+
+    fn forget_all(&self) {
+        self.youtube.forget_all();
+        self.soundcloud.forget_all();
+    }
 }
 
 /// Streams of one account in memory, by video id.

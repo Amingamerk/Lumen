@@ -275,6 +275,14 @@ Both traits use native `async fn` and are used through generics, so tests swap i
   least 10 minutes left, only for the same login, and only if it still points at `googlevideo.com`. A new login,
   a disconnect and a failed load clear it. The URL is stored unencrypted and holds no cookie or other header
   of the login; it is never logged or sent to the UI. A library that fails costs the saving, never playback.
+- A SoundCloud song is resolved through its web API, without `yt-dlp`: the track's transcodings, then the
+  address of one of them (progressive first, else HLS; never DRM or a preview), both through the SoundCloud gate
+  and with the token sent to `api-v2.soundcloud.com` only. The audio URL is accepted from `sndcdn.com` and
+  `soundcloud.cloud` over HTTPS. It is kept in memory only, for the sign-in that resolved it, and used again with
+  at least 1 minute left (these URLs are short-lived); one that names no expiry is trusted for 5 minutes. The
+  replies are unofficial: anything unexpected fails with a fixed text and no URL is made up.
+- A song both services know plays from YouTube Music. A service that may not be asked (signed out, cooling
+  down or paused) stops only its own songs and resolves ahead; the other service carries on.
 - Store each URL's expiry. **Pre-resolve the next 1-2 tracks** in the queue before the current one ends so
   there are no gaps. **Re-resolve on HTTP 403 or a stall**, mpv will not do this on its own.
 - Recovery of the current track: a load or playback error, 10 s without progress while playing, or an end
@@ -330,7 +338,7 @@ no count Lumen can read (English and Danish are read). The explicit mark comes w
 
 As built: "below the confidence threshold" is a kept overall score under 80 (a weight, as is the 3 s). The review
 list also holds the songs nothing matched. A replacement search is one songs search through the YouTube Music
-gate, answered from the search cache when it can be. SoundCloud is not tried until Milestone 7.
+gate, answered from the search cache when it can be. SoundCloud is not tried yet.
 
 ### Recommendations ("Radio" and "Home")
 Score and mix candidates from several signals:
@@ -419,6 +427,7 @@ progress event.
 `client_id` in the web player's bundles (`scrape.rs`), the web client's requests and what their replies mean
 (`web.rs`), the service that owns the session, the transport and a gate with a state of its own
 (`service.rs`), the only way a request goes out, with the search cache, reading a search reply (`search.rs`) and
+a song's stream replies (`stream.rs`), and
 the `Source` implementation (`source.rs`). `ipc/soundcloud.rs` owns the login window, the commands and the
 status event; `ipc/login_window.rs` holds what reading any login window takes.
 
@@ -427,7 +436,7 @@ status event; `ipc/login_window.rs` holds what reading any login window takes.
 matches, the looked-up ISRCs, the tries and the songs given up on; `ipc/matching.rs` owns its commands and
 progress event.
 
-`resolver/` holds the `Resolver` trait and its first backend, `YtDlpResolver`, which runs the bundled yt-dlp and
+`resolver/` holds the `Resolver` trait, the `SoundCloudResolver` (`soundcloud.rs`) and `YtDlpResolver`, which runs the bundled yt-dlp and
 Deno for one video at a time through that gate: the arguments (`args.rs`), the temporary cookie jar (`jar.rs`),
 the process tree (`process.rs`), reading the answer (`stream.rs`), the in-memory stream cache and the streams kept
 in the library (`kept.rs`, over `library/streams.rs`). `ipc/` connects these to the UI (`account.rs`, `search.rs`, `playback.rs`, `recovery.rs`),

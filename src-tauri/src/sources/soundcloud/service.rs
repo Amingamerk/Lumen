@@ -6,10 +6,12 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
+use tokio::sync::watch;
 
 use super::scrape::{self, Found};
 use super::session::Profile;
-use super::{Session, search, web};
+use super::stream::Stream;
+use super::{Session, search, stream, web};
 use crate::catalog::{Results, SearchKind};
 use crate::secrets::{ChunkedSecret, SecretError, SecretStore};
 use crate::sources::youtube::{
@@ -27,6 +29,75 @@ const RETRY_PAUSE: Duration = Duration::from_secs(2);
 const MAX_REDIRECTS: usize = 3;
 /// Failed bundles in a row that end a scrape.
 const MAX_BROKEN_BUNDLES: usize = 3;
+
+/// Why a song gave no stream. Fixed texts only: the user is shown them.
+#[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
+pub enum StreamFault {
+    #[error("this song has no valid SoundCloud id")]
+    BadId,
+    #[error("not signed in to SoundCloud")]
+    Disconnected,
+    #[error("the SoundCloud sign-in has expired. Log in again")]
+    Expired,
+    #[error("SoundCloud asked Lumen to slow down")]
+    RateLimited,
+    #[error("SoundCloud asked for a check that Lumen cannot pass")]
+    BotCheck,
+    #[error("requests to SoundCloud are paused")]
+    Paused,
+    #[error("the request is no longer wanted")]
+    Superseded,
+    #[error("Lumen could not reach SoundCloud")]
+    Offline,
+    #[error("SoundCloud did not answer as expected")]
+    Unexpected,
+    #[error("Lumen could not read SoundCloud's web player, so it may need an update")]
+    NoClientId,
+    #[error("Lumen could not save the SoundCloud sign-in")]
+    Unsaved,
+    #[error("the audio was on an unexpected server")]
+    UnexpectedHost,
+    /// Gone, blocked, encrypted (DRM) or only a preview.
+    #[error("SoundCloud does not let Lumen play this song")]
+    Unavailable,
+}
+
+impl StreamFault {
+    /// Whether asking again for the same song could end better.
+    pub fn worth_retrying(self) -> bool {
+        matches!(
+            self,
+            Self::Offline | Self::Unexpected | Self::UnexpectedHost
+        )
+    }
+
+    /// Whether the song is the problem, so that the next one may do better.
+    pub fn is_about_the_song(self) -> bool {
+        matches!(
+            self,
+            Self::BadId | Self::Unexpected | Self::UnexpectedHost | Self::Unavailable
+        )
+    }
+}
+
+impl From<Failure> for StreamFault {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::RateLimited | Failure::Gate(GateError::CoolingDown) => Self::RateLimited,
+            Failure::BotCheck => Self::BotCheck,
+            // The second refusal has expired the session.
+            Failure::Refused => Self::Expired,
+            Failure::Offline => Self::Offline,
+            Failure::Unexpected => Self::Unexpected,
+            Failure::NoClientId => Self::NoClientId,
+            Failure::Unsaved => Self::Unsaved,
+            Failure::Superseded | Failure::Gate(GateError::Superseded) => Self::Superseded,
+            Failure::Gate(GateError::Paused) => Self::Paused,
+            Failure::UnexpectedHost => Self::UnexpectedHost,
+            Failure::Unavailable | Failure::Gone => Self::Unavailable,
+        }
+    }
+}
 
 /// All the UI may know. The wire shape is mirrored in `src/lib/ipc.ts`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -70,6 +141,13 @@ enum Failure {
     Superseded,
     #[error("{0}")]
     Gate(GateError),
+    /// The track or one of its addresses is not there.
+    #[error("the song is not on SoundCloud any more")]
+    Gone,
+    #[error("SoundCloud does not let Lumen play this song")]
+    Unavailable,
+    #[error("the audio was on an unexpected server")]
+    UnexpectedHost,
 }
 
 impl Failure {
@@ -84,6 +162,9 @@ impl Failure {
             | Self::BotCheck
             | Self::Refused
             | Self::Superseded
+            | Self::Gone
+            | Self::Unavailable
+            | Self::UnexpectedHost
             | Self::Gate(_) => None,
         }
     }
@@ -101,6 +182,8 @@ fn random_wait(raw: u64, limit_ms: u64) -> Duration {
 struct Run<'a> {
     generation: u64,
     wanted: &'a (dyn Fn() -> bool + Send + Sync),
+    /// Whether it asks about one song, which may be gone.
+    song: bool,
 }
 
 fn songs(body: &str) -> Option<Results> {
@@ -118,6 +201,8 @@ impl From<Failure> for ServiceError {
             Failure::Unexpected | Failure::NoClientId | Failure::Unsaved => Self::Unexpected,
             Failure::Superseded => Self::Gate(GateError::Superseded),
             Failure::Gate(refused) => Self::Gate(refused),
+            // Only a song's requests can say these.
+            Failure::Gone | Failure::Unavailable | Failure::UnexpectedHost => Self::Unexpected,
         }
     }
 }
@@ -178,6 +263,9 @@ struct Inner {
     /// SoundCloud refused the stored session. Remembered here as well, in case
     /// that cannot be saved.
     rejected: bool,
+    /// Whether the stored session may be sent, as of the latest change. `None`
+    /// until it has been read.
+    signed_in: Option<bool>,
     /// What recent searches found, for the login of one generation.
     searches: SearchCache<u64>,
 }
@@ -193,6 +281,8 @@ pub struct SoundCloud<S, T, C> {
     turn: tokio::sync::Mutex<()>,
     inner: Mutex<Inner>,
     announce: Announce,
+    /// Rises with every change, for whoever waits on one.
+    changes: watch::Sender<u64>,
 }
 
 impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
@@ -212,7 +302,18 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             turn: Default::default(),
             inner: Default::default(),
             announce: Box::new(announce),
+            changes: watch::Sender::new(0),
         }
+    }
+
+    /// Told of every change, as when a cool-down ends.
+    pub fn watch(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    /// Names the sign-in: it differs after a login or a disconnect.
+    pub fn generation(&self) -> u64 {
+        self.lock().generation
     }
 
     pub fn status(&self) -> Status {
@@ -294,6 +395,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         let run = Run {
             generation,
             wanted: &|| true,
+            song: false,
         };
         let outcome = self.verify(run).await;
         let mut inner = self.lock();
@@ -316,6 +418,35 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         }
         if waited {
             self.changed(&mut self.lock());
+        }
+    }
+
+    /// Whether a song may be asked for before its turn: signed in, and the gate
+    /// open. The stored session is read only after a change, so this is cheap to
+    /// ask often.
+    pub fn open(&self) -> bool {
+        let mut inner = self.lock();
+        let signed_in = match inner.signed_in {
+            Some(known) => known,
+            None => {
+                let known = self.usable(&inner).is_some();
+                *inner.signed_in.insert(known)
+            }
+        };
+        signed_in && self.gate.view() == GateView::Ready
+    }
+
+    /// Announces the end of every cool-down, also one that a song's requests
+    /// ran into, for as long as the service lives. Sends nothing.
+    pub async fn follow_cooldowns(&self) {
+        let mut changes = self.watch();
+        loop {
+            changes.borrow_and_update();
+            if matches!(self.gate.view(), GateView::CoolingDown { .. }) {
+                self.watch_cooldown().await;
+            } else if changes.changed().await.is_err() {
+                return;
+            }
         }
     }
 
@@ -356,6 +487,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         let run = Run {
             generation: self.lock().generation,
             wanted: &wanted,
+            song: false,
         };
         let outcome = self.find(run, query).await;
         let mut inner = self.lock();
@@ -370,6 +502,87 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         self.changed(&mut inner);
         drop(inner);
         Ok(outcome?)
+    }
+
+    /// The login a stream may be asked for with now. Sends nothing.
+    pub fn ready_login(&self) -> Result<u64, StreamFault> {
+        let inner = self.lock();
+        match self.stored() {
+            None => Err(StreamFault::Disconnected),
+            Some(session) if session.expired || inner.rejected => Err(StreamFault::Expired),
+            Some(_) => match self.gate.view() {
+                GateView::Ready => Ok(inner.generation),
+                GateView::CoolingDown { .. } => Err(StreamFault::RateLimited),
+                GateView::Paused { .. } => Err(StreamFault::Paused),
+            },
+        }
+    }
+
+    /// Counts a failure no request showed the gate, as when a stream keeps
+    /// failing to play. Sends nothing.
+    pub fn count_failure(&self) {
+        let mut inner = self.lock();
+        self.gate.count_failure();
+        self.changed(&mut inner);
+    }
+
+    /// The audio of the song `id`. Sends nothing without a usable session, or
+    /// if `wanted` says no once it is this request's turn, and nothing more
+    /// once it says no.
+    pub async fn stream(
+        &self,
+        id: &str,
+        wanted: impl Fn() -> bool + Send + Sync,
+    ) -> Result<Stream, StreamFault> {
+        let number = Some(id)
+            .filter(|id| id.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|id| id.parse::<u64>().ok())
+            .ok_or(StreamFault::BadId)?;
+        let generation = self.ready_login()?;
+        let _turn = self.turn.lock().await;
+        if !wanted() {
+            return Err(StreamFault::Superseded);
+        }
+        let run = Run {
+            generation,
+            wanted: &wanted,
+            song: true,
+        };
+        let outcome = self.audio(run, number).await;
+        // The requests may have changed the gate or ended the session.
+        self.changed(&mut self.lock());
+        Ok(outcome?)
+    }
+
+    /// The song's reply names the addresses to ask; the first that is there
+    /// gives the audio.
+    async fn audio(&self, run: Run<'_>, id: u64) -> Result<Stream, Failure> {
+        let mut session = self.session_of(run.generation)?;
+        if session.client_id.is_none() {
+            self.renew_client_id(run, &mut session).await?;
+        }
+        let request = |session: &Session, client_id: &str| web::track(session, client_id, id);
+        let parse = |body: &str| stream::candidates(body, id);
+        let candidates = self.signed(run, &mut session, &request, &parse).await?;
+        for address in candidates {
+            let request =
+                |session: &Session, client_id: &str| web::media(session, client_id, &address);
+            match self.ask(run, &session, &request, &stream::link).await {
+                // The sign-in and the id have just worked, so a refusal is
+                // about this address: the other form may still be had.
+                Err(Failure::Gone | Failure::Refused) => continue,
+                Err(other) => return Err(other),
+                Ok(link) => {
+                    let url = stream::audio_address(&link).ok_or(Failure::UnexpectedHost)?;
+                    return Ok(Stream {
+                        expires_at: stream::expiry(&url, self.clock.wall_ms()),
+                        headers: vec![("user-agent".to_owned(), session.user_agent)],
+                        url,
+                    });
+                }
+            }
+        }
+        Err(Failure::Unavailable)
     }
 
     /// The session, if a search may be sent now.
@@ -395,7 +608,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             self.renew_client_id(run, &mut session).await?;
         }
         let request = |session: &Session, id: &str| web::search(session, id, query);
-        let found = self.signed(run, &mut session, &request, songs).await?;
+        let found = self.signed(run, &mut session, &request, &songs).await?;
         Ok(if found.is_empty() {
             Parsed::NoResults
         } else {
@@ -418,7 +631,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             self.renew_client_id(run, &mut session).await?;
         }
         let profile = self
-            .signed(run, &mut session, &web::me, web::parse_me)
+            .signed(run, &mut session, &web::me, &web::parse_me)
             .await?;
         self.keep_profile(run.generation, profile)
     }
@@ -494,13 +707,17 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
 
     /// One request as the signed-in user. A 401 or 403 looks the id up again and
     /// asks once more; a second refusal expires the session.
-    async fn signed<R, F: Fn(&Session, &str) -> Request + Sync>(
+    async fn signed<R, F, P>(
         &self,
         run: Run<'_>,
         session: &mut Session,
         request: &F,
-        parse: fn(&str) -> Option<R>,
-    ) -> Result<R, Failure> {
+        parse: &P,
+    ) -> Result<R, Failure>
+    where
+        F: Fn(&Session, &str) -> Request + Sync,
+        P: Fn(&str) -> Option<R> + Sync,
+    {
         match self.ask(run, session, request, parse).await {
             Err(Failure::Refused) => {}
             other => return other,
@@ -515,13 +732,17 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         again
     }
 
-    async fn ask<R, F: Fn(&Session, &str) -> Request + Sync>(
+    async fn ask<R, F, P>(
         &self,
         run: Run<'_>,
         session: &Session,
         request: &F,
-        parse: fn(&str) -> Option<R>,
-    ) -> Result<R, Failure> {
+        parse: &P,
+    ) -> Result<R, Failure>
+    where
+        F: Fn(&Session, &str) -> Request + Sync,
+        P: Fn(&str) -> Option<R> + Sync,
+    {
         let client_id = session.client_id.as_deref().ok_or(Failure::NoClientId)?;
         let judge = |reply: Response| match reply.status {
             200 => match parse(&reply.body) {
@@ -532,6 +753,8 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
                 None => (Verdict::Failure, Err(Failure::Unexpected)),
             },
             401 | 403 => (Verdict::Rejected, Err(Failure::Refused)),
+            // The song is the problem, not SoundCloud.
+            404 if run.song => (Verdict::Neutral, Err(Failure::Gone)),
             _ => (Verdict::Failure, Err(Failure::Unexpected)),
         };
         self.send(run, request(session, client_id), judge).await
@@ -622,7 +845,10 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
     /// arrive in the order the changes happened.
     fn changed(&self, inner: &mut Inner) {
         inner.revision += 1;
-        (self.announce)(self.snapshot(inner));
+        let status = self.snapshot(inner);
+        inner.signed_in = Some(status.account == AccountStatus::Connected);
+        (self.announce)(status);
+        self.changes.send_replace(inner.revision);
     }
 
     fn snapshot(&self, inner: &Inner) -> Status {
@@ -1020,6 +1246,40 @@ mod tests {
         assert_eq!(restarted.status().gate, cooling);
         restarted.check().await;
         assert_eq!(f.transport.sent(), 4);
+    }
+
+    #[tokio::test]
+    async fn a_service_is_open_while_signed_in_and_not_cooling_down() {
+        let f = Fixture::new();
+        assert!(!f.service.open());
+        f.log_in();
+        assert!(f.service.open());
+        f.scrape(ID);
+        f.too_many("90");
+        f.service.check().await;
+        assert!(!f.service.open());
+        f.service.watch_cooldown().await;
+        assert!(f.service.open());
+        f.service.disconnect().unwrap();
+        assert!(!f.service.open());
+    }
+
+    #[tokio::test]
+    async fn the_end_of_a_later_cool_down_is_announced_too() {
+        let f = Fixture::connected().await;
+        let service = Arc::clone(&f.service);
+        let watching = tokio::spawn(async move { service.follow_cooldowns().await });
+        yield_now().await;
+        f.too_many("90");
+
+        f.service.check().await;
+        for _ in 0..20 {
+            yield_now().await;
+        }
+
+        let last = f.seen.lock().unwrap().last().unwrap().gate;
+        assert_eq!(last, GateView::Ready);
+        watching.abort();
     }
 
     #[tokio::test]

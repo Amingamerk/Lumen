@@ -19,12 +19,13 @@ use super::*;
 use crate::audio::{
     EngineEvent, FakeEngine, FakeTracks, Placement, PlaybackStatus, Player, TrackLookup,
 };
-use crate::catalog::{Catalog, Track, TrackRow};
+use crate::catalog::{Catalog, SourceRef, Track, TrackRow};
 use crate::queue::Repeat;
 use crate::recs::StaticRecommender;
 use crate::resolver::testing::FakeResolver;
 use crate::resolver::{ProcessOutput, ResolveError, StreamInfo, YtDlp, YtDlpResolver};
 use crate::secrets::fake::MemoryStore;
+use crate::sources::soundcloud::testing::{Service as Cloud, connected};
 use crate::sources::youtube::testing::{
     FakeClock, FakeTransport, TempDir, music_page, signed_in_cookies,
 };
@@ -40,6 +41,7 @@ pub(super) struct Rig<R = FakeResolver> {
     _gate: TempDir,
     pub(super) clock: FakeClock,
     pub(super) youtube: Arc<Service>,
+    pub(super) soundcloud: Arc<Cloud>,
     pub(super) resolver: R,
     pub(super) engine: FakeEngine,
     pub(super) player: Mutex<AppPlayer>,
@@ -60,7 +62,7 @@ pub(super) fn sign_in(youtube: &Service) {
     youtube.complete_login(attempt, &session, |_| {}).unwrap();
 }
 
-fn rig_with<R: Resolver>(
+pub(super) fn rig_with<R: Resolver>(
     tracks: impl TrackLookup + 'static,
     resolver: impl FnOnce(&FakeClock, &Arc<Service>) -> R,
 ) -> Rig<R> {
@@ -86,7 +88,9 @@ fn rig_with<R: Resolver>(
     let wake = Arc::new(Notify::new());
     let changed = Arc::clone(&wake);
     player.on_change(move || changed.notify_one());
+    let soundcloud = connected(&gate, &clock, FakeTransport::default());
     Rig {
+        soundcloud,
         _gate: gate,
         clock,
         youtube,
@@ -122,9 +126,13 @@ impl<R: Resolver> Rig<R> {
 
     /// Runs `script` while the watcher looks after the player.
     pub(super) async fn watching(&self, script: impl Future<Output = ()>) {
+        let services = Services {
+            youtube: &self.youtube,
+            soundcloud: &self.soundcloud,
+        };
         let watcher = look_after(
             &self.player,
-            &self.youtube,
+            services,
             &self.resolver,
             &self.sink,
             &self.wake,
@@ -300,7 +308,7 @@ async fn a_refused_pre_resolved_entry_is_resolved_again_once() {
         rig.pass(SECOND).await;
 
         assert_eq!(rig.asked()[before..], ["v2"]);
-        assert_eq!(rig.resolver.forgotten(), [youtube_ref("v2")]);
+        assert_eq!(rig.resolver.forgotten(), [SourceRef::youtube("v2")]);
     })
     .await;
 }
@@ -347,7 +355,7 @@ async fn an_unavailable_song_the_user_skipped_to_is_not_resolved_again() {
             .lock()
             .unwrap()
             .drain(..)
-            .map(|f| f.video)
+            .map(|f| f.source.id)
             .collect();
         assert_eq!(fetches, ["v3"]);
     })
@@ -421,7 +429,8 @@ async fn a_song_the_user_starts_ends_the_pending_resolve() {
         let pending = rig.resolving_the_second(3).await;
 
         let row = TrackRow::untagged("Paper".to_owned());
-        rig.act(|p| p.begin_stream("other".to_owned(), row)).await;
+        rig.act(|p| p.begin_stream(SourceRef::youtube("other"), row))
+            .await;
 
         assert!(pending.is_closed());
         assert_eq!(rig.resolver.alive(), 0);

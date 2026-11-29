@@ -2,7 +2,7 @@
 //! resolved on its own turn, and one that cannot be played is passed over.
 
 use super::*;
-use crate::catalog::{SourceKind, Track};
+use crate::catalog::Track;
 
 /// Where the Queue's Tracks are found by id: the library, in the app.
 pub trait TrackLookup: Send + Sync {
@@ -163,7 +163,7 @@ impl<E: Engine> Player<E> {
                 return;
             }
             let track = self.tracks.track(entry.track);
-            let video = track.as_ref().and_then(youtube_video);
+            let source = track.as_ref().and_then(Track::playable_source).cloned();
             let row = track.as_ref().map_or_else(
                 || TrackRow::untagged("A missing song".to_owned()),
                 TrackRow::from,
@@ -173,30 +173,19 @@ impl<E: Engine> Player<E> {
                 key: entry.key,
                 queued: true,
                 media: None,
-                video: video.clone(),
+                source: source.clone(),
                 row,
                 recovery: Recovery::default(),
             });
             self.phase = Phase::Loading;
             self.set_playing(true);
-            if video.is_some() {
+            if source.is_some() {
                 self.plan_replacement();
                 return;
             }
             let waiting = track.is_some() && self.tracks.waiting(entry.track);
             let message = match &track {
                 Some(track) if waiting => format!("“{}” is not matched yet.", track.title),
-                Some(track)
-                    if track
-                        .sources
-                        .iter()
-                        .any(|s| s.kind == SourceKind::SoundCloud) =>
-                {
-                    format!(
-                        "“{}” is on SoundCloud, which cannot be played yet.",
-                        track.title
-                    )
-                }
                 Some(track) => format!("No match for “{}” on YouTube Music.", track.title),
                 None => {
                     "Lumen skipped “A missing song”: it is not in the library any more.".to_owned()
@@ -255,15 +244,6 @@ impl<E: Engine> Player<E> {
             self.stop_recovering(Some(reason));
         }
     }
-}
-
-/// The YouTube video a Track plays from.
-pub(super) fn youtube_video(track: &Track) -> Option<String> {
-    track
-        .sources
-        .iter()
-        .find(|source| source.kind == SourceKind::YouTube)
-        .map(|source| source.id.clone())
 }
 
 #[cfg(test)]

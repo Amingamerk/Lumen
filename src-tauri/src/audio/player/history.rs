@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use super::*;
-use crate::catalog::{SourceKind, SourceRef, Track};
+use crate::catalog::Track;
 use crate::library::{EndReason, PlayId, PlayLog};
 
 /// The play being listened to.
@@ -108,7 +108,7 @@ impl<E: Engine> Player<E> {
     fn loggable(&self) -> Option<Track> {
         match &self.direct {
             Some(direct) => {
-                let video = direct.video.clone()?;
+                let source = direct.source.clone()?;
                 let row = &direct.row;
                 if row.id.is_nil() {
                     return None;
@@ -121,10 +121,7 @@ impl<E: Engine> Player<E> {
                     duration_ms: row.duration_ms,
                     artwork_url: None,
                     isrc: None,
-                    sources: vec![SourceRef {
-                        kind: SourceKind::YouTube,
-                        id: video,
-                    }],
+                    sources: vec![source],
                 })
             }
             None => {

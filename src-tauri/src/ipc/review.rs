@@ -10,7 +10,7 @@ use super::account::AccountHandle;
 use super::library::{LibraryHandle, blocking};
 use super::player::PlayerHandle;
 use super::{IpcError, lock, matching, playback};
-use crate::catalog::{Candidate, ReviewSlice, SearchKind, SourceKind, Track, TrackRow};
+use crate::catalog::{Candidate, ReviewSlice, SearchKind, SourceKind, SourceRef, Track, TrackRow};
 use crate::library::Library;
 use crate::matching::{WEIGHTS, review_limits};
 use crate::sources::youtube::Parsed;
@@ -87,7 +87,7 @@ pub async fn play_match<R: Runtime>(
 ) -> Result<(), IpcError> {
     let handle = library.inner().clone();
     let (video, row) = blocking(move || shown(handle.library()?, track_id, &video)).await?;
-    playback::play_stream(&app, &player, video, row)
+    playback::play_stream(&app, &player, SourceRef::youtube(&video), row)
 }
 
 #[tauri::command]

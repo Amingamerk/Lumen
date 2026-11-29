@@ -76,7 +76,7 @@ fn title(state: &PlayerState) -> &str {
 impl Rig {
     /// The video the watcher is asked to resolve, if one is due.
     fn due(&mut self) -> Option<(u32, String)> {
-        self.player.due_fetch().map(|f| (f.ticket, f.video))
+        self.player.due_fetch().map(|f| (f.ticket, f.source.id))
     }
 
     /// The due fetch resolves, and the engine opens the stream.
@@ -279,22 +279,31 @@ fn unmatched(rig: &Rig, n: u128) {
 }
 
 #[test]
-fn a_soundcloud_song_is_skipped_and_said_not_to_play_yet() {
+fn a_soundcloud_song_asks_for_its_own_stream() {
     let mut rig = rig(2);
     let mut song = FakeTracks::track(1);
-    song.sources = vec![SourceRef {
-        kind: SourceKind::SoundCloud,
-        id: "1".to_owned(),
-    }];
+    song.sources = vec![SourceRef::soundcloud("1")];
     rig.tracks.add(song);
 
     let state = rig.player.play_list(FakeTracks::ids(2), 0).unwrap();
 
-    assert_eq!(title(&state), "Track 2");
-    assert_eq!(
-        state.skipped.unwrap().message,
-        "“Track 1” is on SoundCloud, which cannot be played yet."
-    );
+    assert_eq!(title(&state), "Track 1");
+    assert_eq!(state.skipped, None);
+    let fetch = rig.player.due_fetch().unwrap();
+    assert_eq!(fetch.source, SourceRef::soundcloud("1"));
+}
+
+#[test]
+fn a_song_both_services_know_plays_from_youtube_music() {
+    let mut rig = rig(1);
+    let mut song = FakeTracks::track(1);
+    song.sources.insert(0, SourceRef::soundcloud("1"));
+    rig.tracks.add(song);
+
+    rig.player.play_list(FakeTracks::ids(1), 0).unwrap();
+
+    let fetch = rig.player.due_fetch().unwrap();
+    assert_eq!(fetch.source, SourceRef::youtube("v1"));
 }
 
 #[test]
@@ -602,7 +611,7 @@ fn queueing_with_nothing_playing_starts_that_song() {
 fn queueing_while_a_standalone_song_plays_keeps_it_playing_and_queues_behind_it() {
     let mut rig = rig(3);
     let row = TrackRow::from(&FakeTracks::track(1));
-    let (key, _) = rig.player.begin_stream("v1".to_owned(), row);
+    let (key, _) = rig.player.begin_stream(SourceRef::youtube("v1"), row);
     rig.player.finish_stream(key, Ok(stream("v1")));
     rig.player.on_engine_event(EngineEvent::Loaded);
     let loads = rig.engine.fake().loads.len();
