@@ -113,6 +113,8 @@ history stay off until it is dealt with. It also holds the **kept streams** of t
 few **settings** (shuffle and repeat). Pressing a song of the library, or a row of a local playlist, queues
 that whole list and plays from the row. A run with `--list` opens a **throwaway library** in the system's
 temp folder, holding one sample playlist of 5,000 songs, and never reads or writes the user's `library.db`.
+The sample songs count as never to be matched, so such a run searches for none of them. With `--keep-list` it
+opens the throwaway library the last run left instead (`scripts/milestone-check.ps1` restarts the app that way).
 
 ### Notice
 The small error message over the app, for a refused command or a failed load or playback. It never holds a

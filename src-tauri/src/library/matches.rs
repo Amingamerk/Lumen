@@ -248,6 +248,16 @@ impl Library {
         Ok(())
     }
 
+    /// Gives up on every Spotify song there is, matched or not yet.
+    pub fn give_up_all_matching(&self) -> Result<(), LibraryError> {
+        self.conn().execute(
+            "INSERT OR IGNORE INTO spotify_unmatched (source_id)
+             SELECT source_id FROM track_sources WHERE kind = 'spotify'",
+            [],
+        )?;
+        Ok(())
+    }
+
     /// How many imported songs have a match, and how many there are.
     pub fn match_progress(&self) -> Result<(usize, usize), LibraryError> {
         let (matched, total): (i64, i64) = self.conn().query_row(

@@ -26,6 +26,7 @@ pub fn run() -> Result<(), tauri::Error> {
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
     let list = state::wants_list(&args);
+    let keep = state::wants_kept_list(&args);
     let play_file = audio::play_file_arg(std::env::args_os().skip(1));
     let context = tauri::generate_context!();
     ipc::media::identify(&context.config().identifier);
@@ -56,7 +57,7 @@ pub fn run() -> Result<(), tauri::Error> {
         .setup(move |app| {
             ipc::art::start(app.handle())?;
             ipc::youtube::start(app.handle())?;
-            ipc::library::start(app.handle(), list)?;
+            ipc::library::start(app.handle(), list, keep)?;
             ipc::spotify::start(app.handle(), list)?;
             ipc::matching::start(app.handle());
             app.manage(ipc::review::ReviewHandle::default());
