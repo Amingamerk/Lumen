@@ -58,6 +58,17 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
         return;
     };
     run(Arc::clone(&service));
+    let mut soundcloud_statuses = soundcloud.watch();
+    let searcher = Arc::clone(&service);
+    tauri::async_runtime::spawn(async move {
+        // Runs here, so the changes its own searches announce meanwhile make
+        // one look afterwards rather than a run each.
+        while soundcloud_statuses.changed().await.is_ok() {
+            if searcher.soundcloud_changed() {
+                searcher.run().await;
+            }
+        }
+    });
     let mut statuses = youtube.watch();
     tauri::async_runtime::spawn(async move {
         while statuses.changed().await.is_ok() {

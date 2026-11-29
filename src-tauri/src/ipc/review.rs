@@ -46,12 +46,12 @@ fn replace(library: &Library, found: &[Track], track: Uuid, video: &str) -> Resu
 }
 
 /// The candidate a review row shows, and the row to play it under.
-fn shown(library: &Library, track: Uuid, video: &str) -> Result<(String, TrackRow), IpcError> {
-    if !library.is_match(track, video)? {
-        return Err(IpcError::NotOffered);
-    }
+fn shown(library: &Library, track: Uuid, video: &str) -> Result<(SourceRef, TrackRow), IpcError> {
+    let source = library
+        .match_ref(track, video)?
+        .ok_or(IpcError::NotOffered)?;
     let found = library.track(track)?.ok_or(IpcError::NotOffered)?;
-    Ok((video.to_owned(), TrackRow::from(&found)))
+    Ok((source, TrackRow::from(&found)))
 }
 
 /// Says that what plays some songs has changed.
@@ -87,8 +87,8 @@ pub async fn play_match<R: Runtime>(
     video: String,
 ) -> Result<(), IpcError> {
     let handle = library.inner().clone();
-    let (video, row) = blocking(move || shown(handle.library()?, track_id, &video)).await?;
-    playback::play_stream(&app, &player, SourceRef::youtube(&video), row)
+    let (source, row) = blocking(move || shown(handle.library()?, track_id, &video)).await?;
+    playback::play_stream(&app, &player, source, row)
 }
 
 #[tauri::command]
@@ -184,9 +184,9 @@ mod tests {
         library.store_spotify_page(&[(0, both)], import).unwrap();
         library.correct_match(id, &song(2)).unwrap();
 
-        let (video, row) = shown(&library, id, "video000002").unwrap();
+        let (source, row) = shown(&library, id, "video000002").unwrap();
 
-        assert_eq!((video.as_str(), row.id), ("video000002", id));
+        assert_eq!((source, row.id), (SourceRef::youtube("video000002"), id));
         assert!(shown(&library, id, "video000001").is_err());
     }
 

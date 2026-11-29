@@ -17,6 +17,7 @@ async function send() {
 }
 
 const candidate = (video: string, title: string): Candidate => ({
+  source: 'youtube',
   video,
   title,
   artists: ['Mira Sol'],
@@ -57,6 +58,13 @@ describe('the review list', () => {
     expect(main().getByText('No match', { exact: false })).toBeTruthy();
     expect(main().queryByRole('button', { name: 'Accept the match for Lamplighter' })).toBeNull();
     expect(button('Find a song for Lamplighter')).toBeTruthy();
+  });
+
+  it('says when the candidate is a SoundCloud song', async () => {
+    const found: Candidate = { ...candidate('42', 'Harbor Lights Edit'), source: 'soundcloud' };
+    await openReview([song('s1', 'Harbor Lights', found)]);
+
+    expect(await main().findByText('on SoundCloud', { exact: false })).toBeTruthy();
   });
 
   it('says so when there is nothing to look at', async () => {

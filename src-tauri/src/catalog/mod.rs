@@ -44,6 +44,7 @@ pub struct SourceRef {
 }
 
 impl SourceRef {
+    #[cfg(test)]
     pub fn youtube(video: &str) -> Self {
         Self {
             kind: SourceKind::YouTube,
@@ -231,7 +232,7 @@ impl From<&Track> for TrackRow {
     }
 }
 
-/// The YouTube Music song a review row offers.
+/// The song a review row, or a replacement search, offers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Candidate {

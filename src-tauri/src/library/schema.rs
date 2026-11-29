@@ -202,6 +202,13 @@ const STEPS: &[&str] = &[
         PRIMARY KEY (soundcloud_id, position)
     ) STRICT;
     ",
+    // 10: The one SoundCloud search a song gets after YouTube Music had nothing
+    // for it, and the searches that failed. Songs given up on before this still
+    // have theirs.
+    "
+    ALTER TABLE spotify_unmatched ADD COLUMN soundcloud_tried INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE spotify_unmatched ADD COLUMN soundcloud_failures INTEGER NOT NULL DEFAULT 0;
+    ",
 ];
 
 /// The version a fresh database ends at.

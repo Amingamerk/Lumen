@@ -92,6 +92,22 @@ fn progress_sql() -> String {
     )
 }
 
+/// The song of a queue's next row.
+fn waiting_song(
+    conn: &Connection,
+    spotify_id: String,
+    track_id: &str,
+    isrc_missed: bool,
+) -> Result<Option<Waiting>, LibraryError> {
+    // An id Lumen did not write would be the same one again and again.
+    let id = Uuid::parse_str(track_id).map_err(|e| LibraryError::Corrupt(e.to_string()))?;
+    Ok(tracks::find(conn, id)?.map(|track| Waiting {
+        spotify_id,
+        track,
+        isrc_missed,
+    }))
+}
+
 /// Writes a match by the matching queue: one the user settled stays.
 pub(super) fn keep(
     conn: &Connection,
@@ -210,13 +226,7 @@ impl Library {
         let Some((spotify_id, id, isrc_missed)) = next else {
             return Ok(None);
         };
-        // An id Lumen did not write would be the same one again and again.
-        let id = Uuid::parse_str(&id).map_err(|e| LibraryError::Corrupt(e.to_string()))?;
-        Ok(tracks::find(&conn, id)?.map(|track| Waiting {
-            spotify_id,
-            track,
-            isrc_missed,
-        }))
+        waiting_song(&conn, spotify_id, &id, isrc_missed)
     }
 
     /// Remembers that the song's ISRC search gave no single hit, so it is not
@@ -262,16 +272,72 @@ impl Library {
         Ok(())
     }
 
+    /// The next song YouTube Music had nothing for that has yet to be searched
+    /// on SoundCloud, in the order of [`Self::next_to_match`]. One passed over
+    /// for its failures has not had YouTube Music's answer.
+    pub fn next_soundcloud_search(&self) -> Result<Option<Waiting>, LibraryError> {
+        let conn = self.conn();
+        let next: Option<(String, String)> = conn
+            .query_row(
+                &format!(
+                    "SELECT s.source_id, l.track_id FROM {PLACES} l
+                     JOIN track_sources s ON s.track_id = l.track_id AND s.kind = 'spotify'
+                     JOIN spotify_unmatched u ON u.source_id = s.source_id
+                     WHERE u.passed_over = 0 AND u.soundcloud_tried = 0 AND NOT EXISTS (
+                        SELECT 1 FROM track_sources s {MATCH_OF_SOURCE}
+                        WHERE s.track_id = l.track_id
+                     )
+                     ORDER BY l.part, l.first, l.second, l.third LIMIT 1"
+                ),
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((spotify_id, id)) = next else {
+            return Ok(None);
+        };
+        waiting_song(&conn, spotify_id, &id, true)
+    }
+
+    /// Counts a SoundCloud search for the song that gave no usable answer, and
+    /// gives how many there have been.
+    pub fn count_failed_soundcloud(&self, spotify_id: &str) -> Result<usize, LibraryError> {
+        let failures: i64 = self.conn().query_row(
+            "UPDATE spotify_unmatched SET soundcloud_failures = soundcloud_failures + 1
+             WHERE source_id = ?1 RETURNING soundcloud_failures",
+            [spotify_id],
+            |row| row.get(0),
+        )?;
+        Ok(usize::try_from(failures).unwrap_or(0))
+    }
+
+    /// Remembers that SoundCloud is not to be asked about the song again.
+    pub fn end_soundcloud_search(&self, spotify_id: &str) -> Result<(), LibraryError> {
+        self.conn().execute(
+            "UPDATE spotify_unmatched SET soundcloud_tried = 1 WHERE source_id = ?1",
+            [spotify_id],
+        )?;
+        Ok(())
+    }
+
     /// As [`Self::keep_found`], for a song that had been given up on.
-    pub fn keep_soundcloud_match(&self, _: &Match, _: &Track) -> Result<(), LibraryError> {
+    pub fn keep_soundcloud_match(&self, found: &Match, item: &Track) -> Result<(), LibraryError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        keep(&tx, found, Some(item))?;
+        tx.execute(
+            "DELETE FROM spotify_unmatched WHERE source_id = ?1",
+            [&found.from.id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
     /// Gives up on every Spotify song there is, matched or not yet.
     pub fn give_up_all_matching(&self) -> Result<(), LibraryError> {
         self.conn().execute(
-            "INSERT OR IGNORE INTO spotify_unmatched (source_id)
-             SELECT source_id FROM track_sources WHERE kind = 'spotify'",
+            "INSERT OR IGNORE INTO spotify_unmatched (source_id, soundcloud_tried)
+             SELECT source_id, 1 FROM track_sources WHERE kind = 'spotify'",
             [],
         )?;
         Ok(())
