@@ -187,6 +187,75 @@ Test-Case 'a wrong order fails without another send' {
     Assert-Throws { Invoke-FakeMove @(@('a'), @('b', 'a')) } 'wrong order after send 1'
 }
 
+# ---- Milestone 5 ----
+. (Join-Path $PSScriptRoot 'milestone-check-m5.ps1')
+
+function New-Videos { foreach ($i in 1..4) { [pscustomobject]@{ Id = "video$i"; DurationMs = 1000 * $i; Title = "It's $i" } } }
+
+Test-Case 'Milestone 4 has nine checks and Milestone 5 seven' {
+    Assert-Throws { Test-Only -Milestone 5 -Only 8 } 'checks 1 to 7'
+    Test-Only -Milestone 5 -Only 7
+    Test-Only -Milestone 4 -Only 9
+    Test-Only -Milestone 5 -Only 0
+}
+
+Test-Case 'the fixture holds five songs: three matched well, two doubtful, one without a match' {
+    $songs = @(Get-FixtureSongs @(New-Videos))
+    Assert-Equal @('Check song 1', 'Check song 2', 'Check song 3', 'Check song 4', 'Check song 5') @($songs.Title) 'titles'
+    Assert-Equal @('video1', '', 'video2', 'video3', 'video4') @($songs.Video) 'videos'
+    Assert-Equal @('good', 'none', 'good', 'doubtful', 'doubtful') @($songs.Match) 'matches'
+}
+
+Test-Case 'the fixture needs four videos' {
+    Assert-Throws { Get-FixtureSongs @(New-Videos)[0..2] } 'needs 4'
+}
+
+Test-Case 'the seed settles every imported song, so nothing waits to be matched' {
+    $sql = (New-SeedSql @(Get-FixtureSongs @(New-Videos))) -join "`n"
+    Assert-Equal 5 ([regex]::Matches($sql, 'INSERT INTO spotify_likes')).Count 'liked'
+    Assert-Equal 4 ([regex]::Matches($sql, 'INSERT INTO matches')).Count 'matches'
+    Assert-Equal 1 ([regex]::Matches($sql, 'INSERT INTO spotify_unmatched')).Count 'unmatched'
+    Assert-Equal 3 ([regex]::Matches($sql, 'INSERT INTO playlist_entries')).Count 'entries'
+    if ($sql -notmatch "DELETE FROM playlists WHERE id = 'long-haul'") { throw 'the sample playlist stays' }
+}
+
+Test-Case 'text in the seed is quoted for SQL' {
+    Assert-Equal "'It''s'" (Format-Sql "It's") 'quote'
+    $sql = (New-SeedSql @(Get-FixtureSongs @(New-Videos))) -join "`n"
+    if ($sql -notmatch "It''s 3") { throw 'the candidate title is not quoted' }
+}
+
+Test-Case 'the review buttons are told by song number' {
+    $names = @('Play the match for Check song 4', 'Accept the match for Check song 4', 'Replace the match for Check song 4', 'Find a song for Check song 2', 'Search')
+    Assert-Equal '2:find 4:accept,play,replace' (Format-Review $names) 'entries'
+    Assert-Equal 'none' (Format-Review @('Search')) 'empty'
+}
+
+Test-Case 'one skip notice naming the unmatched song passes' {
+    $one = 'No match for “Check song 2” on YouTube Music.'
+    Assert-Equal True (Test-OneNotice @(@(), @($one), @($one), @()) 'Check song 2') 'one'
+    Assert-Equal False (Test-OneNotice @(@(), @()) 'Check song 2') 'none seen'
+    Assert-Equal False (Test-OneNotice @(, @($one, $one)) 'Check song 2') 'two at once'
+    Assert-Equal False (Test-OneNotice @(@($one), @('“Check song 3” is not matched yet.')) 'Check song 2') 'another one'
+}
+
+Test-Case 'corrections hold when 4 keeps its video and 5 got another' {
+    $row = { param($Song, $Video, $Manual) [pscustomobject]@{ title = "Check song $Song"; video = $Video; manual = $Manual } }
+    $songs = @(Get-FixtureSongs @(New-Videos))
+    Assert-Equal '' (Get-CorrectionProblem @((& $row 4 'video3' 1), (& $row 5 'other' 1)) $songs) 'good'
+    if (-not (Get-CorrectionProblem @((& $row 4 'video3' 0), (& $row 5 'other' 1)) $songs)) { throw 'not accepted' }
+    if (-not (Get-CorrectionProblem @((& $row 4 'video3' 1), (& $row 5 'video4' 1)) $songs)) { throw 'not replaced' }
+    if (-not (Get-CorrectionProblem @() $songs)) { throw 'missing rows' }
+}
+
+Test-Case 'Spotify sign-ins are counted from the target names alone' {
+    $lines = @('    Target: LegacyGeneric:target=manifest.lumen-youtube-music', '    Type: Generic')
+    Assert-Equal 0 (Measure-Targets $lines 'lumen-spotify') 'none'
+    Assert-Equal 1 (Measure-Targets $lines 'lumen-youtube-music') 'control'
+    $lines += '    Mål: LegacyGeneric:target=manifest.lumen-spotify', '    Target: LegacyGeneric:target=chunk-0.lumen-spotify-list', '    User: lumen-spotify'
+    Assert-Equal 2 (Measure-Targets $lines 'lumen-spotify') 'both names, localized label'
+}
+
 Write-Host "$script:passed passed, $script:failed failed"
 if ($script:failed -gt 0) { exit 1 }
 exit 0

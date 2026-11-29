@@ -2,6 +2,36 @@
 
 Measured with [`scripts/measure-ram.ps1`](../scripts/measure-ram.ps1) (summed `WorkingSetPrivate` across the app and every descendant process). MB means 1,048,576 bytes.
 
+## Milestone 5 (Spotify import, matching on YouTube Music, match review)
+
+Measured 2026-11-29 on a release build of `dev` at `a6dddc3` (all of Milestone 5) plus the `--list` change of
+#141, signed in to YouTube Music, with [`scripts/ram-run.ps1`](../scripts/ram-run.ps1) (`--list`, Windows UI
+Automation, 3 launches). MB means 1,048,576 bytes.
+
+### Summary and verdict
+
+**Every budget scenario passes the 200 MB cap on 3-run medians, and idle and playing stay near the soft
+targets (100 / 150 MB).**
+
+| Scenario | Run 1 | Run 2 | Run 3 | Median | Limit | Verdict |
+|---|---|---|---|---|---|---|
+| Idle, Home | 97.5 MB | 97.5 MB | 99.0 MB | **97.5 MB** | 200 MB | pass |
+| 5,000-row playlist open | 102.7 MB | 101.7 MB | 103.8 MB | **102.7 MB** | 200 MB | pass |
+| Search + resolve, sampled peak | 339.5 MB | 360.6 MB | 326.9 MB | **339.5 MB** | transient | accepted exception (#78) |
+| Playing, 5,000-row playlist open | 121.8 MB | 122.2 MB | 115.2 MB | **121.8 MB** | 200 MB | pass |
+| Playing, sampled peak over 30 s | 124.3 MB | 125.2 MB | 117.9 MB | **124.3 MB** | 200 MB | pass |
+| CPU, playing, minimized | 0.3 % | 0.2 % | 0.2 % | **0.2 %** | 2 % | pass |
+| Idle after playback ended | 135.6 MB | 123.4 MB | 117.2 MB | **123.4 MB** | 200 MB | pass |
+
+Compared with Milestone 4: idle -3.8 MB, 5,000-row list +2.5 MB, playing -2.2 MB. Each launch played its song
+within 12 to 13 s of the pick (UI Automation polling included) and left no process behind.
+
+- The sample songs of a `--list` run are Spotify songs, so until #141 the matching queue searched YouTube Music
+  for them one by one during such a run. They are now marked as having no match. The 2.9 % and 3.1 % CPU readings
+  taken on the match review branch (#140) came from runs with that background matching; it is the likely cause, but
+  the old build was not measured again to prove it.
+- These figures therefore do not include a matching queue at work, as happens for a while after a real import.
+
 ## Milestone 4 (queue, shuffle and repeat, resolving ahead, media keys and overlay, gapless next song)
 
 Measured 2026-11-29 on a release build of `dev` at `55e5258` (#104 to #108, #110, #117, #78), signed in to

@@ -31,6 +31,16 @@ where
     args.into_iter().any(|arg| arg.as_ref() == "--list")
 }
 
+/// Whether a `--list` run is to open the library the last one left, as
+/// `scripts/milestone-check.ps1` does to restart the app on one it has filled.
+pub fn wants_kept_list<I>(args: I) -> bool
+where
+    I: IntoIterator,
+    I::Item: AsRef<str>,
+{
+    args.into_iter().any(|arg| arg.as_ref() == "--keep-list")
+}
+
 impl Route {
     /// Picks the opening route from command-line arguments. `--list` opens
     /// the 5,000-track playlist directly so RAM checks need no clicking.

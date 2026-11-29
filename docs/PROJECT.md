@@ -374,7 +374,8 @@ and a generated 5,000-Track playlist) are used by tests and, through `--list`, t
 app itself starts with an empty catalog. `library/` keeps Tracks, likes, history, the user's local playlists
 (`playlists.rs`), the kept stream URLs and the match cache; a playlist page gets only the rows it shows, as slices from SQLite. `ipc/library.rs` and
 `ipc/playlists.rs` run every database command on a blocking thread, and `--list` opens its library in the temp
-folder, never the user's own.
+folder, never the user's own. It marks the sample songs as having no match, so the matching queue asks no
+service about them; `--list --keep-list` reopens that library as the last run left it.
 
 `art/` serves artwork. The webview asks for `lumen://art/<64 or 300>/<track id>` (on Windows WebView2 reaches
 it as `http://lumen.localhost/art/...`, which the CSP's `img-src` allows) and never sees a remote address: a Track
