@@ -26,15 +26,15 @@ struct Entry {
 
 /// The entries of one account generation.
 #[derive(Debug, Default)]
-pub struct Cache {
-    generation: Generation,
+pub struct Cache<G = Generation> {
+    generation: G,
     /// The most recently used is last.
     entries: Vec<Entry>,
 }
 
-impl Cache {
+impl<G: Copy + Default + PartialEq> Cache<G> {
     /// Empties the cache if the account has changed.
-    pub fn follow(&mut self, generation: Generation) {
+    pub fn follow(&mut self, generation: G) {
         if generation != self.generation {
             self.generation = generation;
             self.clear();
@@ -61,7 +61,7 @@ impl Cache {
     /// session is dropped.
     pub fn put(
         &mut self,
-        generation: Generation,
+        generation: G,
         query: &str,
         kind: SearchKind,
         found: Parsed,

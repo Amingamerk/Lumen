@@ -19,7 +19,7 @@ pub use cookies::Cookie;
 // state file of its own.
 pub use gate::{Gate, GateClock, GateError, GateView, Kind, PauseReason, SystemClock, Verdict};
 pub use http::HttpTransport;
-pub use search::{Parsed, SongHit, key as search_key};
+pub use search::{Cache as SearchCache, Parsed, SongHit, key as search_key};
 #[cfg(test)]
 pub use service::Check;
 pub use service::{ServiceError, ServiceStatus, YouTube};
