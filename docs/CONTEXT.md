@@ -169,7 +169,8 @@ asked. The liked songs go into **Imported from SoundCloud**, a list of its own i
 becomes an imported playlist once all its songs are read; a song that is gone is left out unless the library
 already knows it. A song SoundCloud will not stream is **unplayable**: its row is switched off and says why
 (`Preview only`, `Not available here`, `Cannot be played` or `No longer on SoundCloud`), and the Queue passes over
-it without a notice or a request. A new import hears again about the likes and about every playlist song not known to be playable. An import is `idle`,
+it without a notice or a request. A new import hears again about the likes and about every playlist song not
+known to be playable. An import is `idle`,
 `importing`, `paused` (an earlier run left it unfinished), `stopped` (a 429, an expired sign-in or a failed
 request; nothing is retried until asked) or `done`. It goes on where it stopped. **Cancel import** keeps the songs
 already read and the sign-in.
