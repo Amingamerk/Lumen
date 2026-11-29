@@ -2,7 +2,9 @@
 // Usage: node milestone-check-db.mjs <library.db> <file.sql> <exec|query>
 // "exec" runs the whole file in one transaction. "query" runs its one statement and prints the rows as base64 of
 // UTF-8 JSON, so titles survive the console encoding.
+import { Buffer } from 'node:buffer';
 import { readFileSync } from 'node:fs';
+import process from 'node:process';
 import { DatabaseSync } from 'node:sqlite';
 
 const [path, file, mode] = process.argv.slice(2);
