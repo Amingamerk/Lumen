@@ -86,6 +86,10 @@ parses the whole player script each time, and the playing app plus `yt-dlp` alon
 [ram-baseline.md](ram-baseline.md). The owner accepted this short peak as a known exception on 2026-11-29
 ("its allowed").
 
+**Measured at the end of Milestone 4 (2026-11-29, release build, 3-run medians):** 101.3 MB idle on Home, 124.0 MB
+playing with the 5,000-row playlist open, 124.3 MB idle after playback; the search + resolve peak is 365.8 MB
+(accepted transient). Full table: [ram-baseline.md](ram-baseline.md).
+
 Measure at the end of every milestone. If a feature breaks the budget, fix it before moving on.
 
 ### Rules that keep it light

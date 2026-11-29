@@ -2,6 +2,31 @@
 
 Measured with [`scripts/measure-ram.ps1`](../scripts/measure-ram.ps1) (summed `WorkingSetPrivate` across the app and every descendant process). MB means 1,048,576 bytes.
 
+## Milestone 4 (queue, shuffle and repeat, resolving ahead, media keys and overlay, gapless next song)
+
+Measured 2026-11-29 on a release build of `dev` at `55e5258` (#104 to #108, #110, #117, #78), signed in to
+YouTube Music, with [`scripts/ram-run.ps1`](../scripts/ram-run.ps1) (`--list`, Windows UI Automation, 3 launches).
+MB means 1,048,576 bytes.
+
+### Summary and verdict
+
+**Every budget scenario passes the 200 MB cap on 3-run medians, and idle and playing stay near the soft
+targets (100 / 150 MB).**
+
+| Scenario | Run 1 | Run 2 | Run 3 | Median | Limit | Verdict |
+|---|---|---|---|---|---|---|
+| Idle, Home | 102.7 MB | 100.6 MB | 101.3 MB | **101.3 MB** | 200 MB | pass |
+| 5,000-row playlist open | 102.1 MB | 98.6 MB | 100.2 MB | **100.2 MB** | 200 MB | pass |
+| Search + resolve, sampled peak | 365.8 MB | 367.5 MB | 365.7 MB | **365.8 MB** | transient | accepted exception (#78) |
+| Playing, 5,000-row playlist open | 124.8 MB | 123.8 MB | 124.0 MB | **124.0 MB** | 200 MB | pass |
+| Playing, sampled peak over 30 s | 126.6 MB | 127.3 MB | 126.4 MB | **126.6 MB** | 200 MB | pass |
+| CPU, playing, minimized | 0.4 % | 0.2 % | 0.1 % | **0.2 %** | 2 % | pass |
+| Idle after playback ended | 123.4 MB | 125.4 MB | 124.3 MB | **124.3 MB** | 200 MB | pass |
+
+Compared with Milestone 3: idle +2.9 MB, playing -2.4 MB, and the search + resolve peak 27.9 MB lower
+(393.7 -> 365.8 MB) with the Deno V8 flags from #78. Each launch played its song within 11 to 15 s of the pick
+(UI Automation polling included) and left no process behind.
+
 ## Resolve peak (#78, Milestone 4)
 
 Measured 2026-11-28 and 29 on two release builds of `e64d17d` (before the gapless change, #117) that differ
