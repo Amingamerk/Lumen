@@ -113,7 +113,7 @@ The owner decided **go** after hearing the figures below: about 500 MB while a S
 200 MB cap, and pause, seek, "next" and ads still untested. Issue #79 stays open for a longer daily-use test. The go
 changes no rule yet: the RAM exception, the playback and metadata-only rules, PROJECT.md 3c and a new ADR come in a
 separate change the owner approves on its own. Spotify's terms of use do not allow playback outside Spotify's own
-apps; the owner accepts that risk for this personal player.
+apps; the separate change weighs that.
 
 ## Recommendation before the decision
 
