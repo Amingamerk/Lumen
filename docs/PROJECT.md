@@ -455,9 +455,11 @@ keeps the songs, the progress and what SoundCloud last said about streaming each
 a playlist's song is asked for unless that said it can be played, or the running import has asked for it already,
 `soundcloud_asked`). A stream that resolves and a search that shows a song as playable take its mark off. It starts only when asked, reads one page at a time through the gate, stops on
 a 429, an expired session or an unknown reply, and goes on from there when asked again. A next page is followed
-only on the web API, for the same list. A playlist that is gone, or whose reply stays unreadable for three tries,
-is left out and its local copy stays. `ipc/soundcloud.rs` owns the login window, the commands and the
-status event; `ipc/login_window.rs` holds what reading any login window takes.
+only on the web API, for the same list. A song that a reply for songs by id leaves out is gone. An empty reply to
+several ids marks nothing: those songs are then asked for one at a time, until one of them is there, which sends
+the rest back to being asked together; the third such wrong reply stops the run. A playlist that is gone, or whose
+reply stays unreadable for three tries, is left out and its local copy stays. `ipc/soundcloud.rs` owns the login
+window, the commands and the status event; `ipc/login_window.rs` holds what reading any login window takes.
 
 `matching/` makes the imported songs playable: `score.rs` holds the weights and judges the candidates that
 `sources/youtube/search/songs.rs` finds, and `service.rs` is the background queue. `library/matches.rs` keeps the
