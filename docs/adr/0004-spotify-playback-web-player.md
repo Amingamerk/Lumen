@@ -24,7 +24,10 @@ closed. The owner was told and decided **go** on 2026-11-29.
 ## Decision
 
 - Spotify tracks may play inside Spotify's web player in a hidden WebView2 window. Lumen adds no audio
-  element of its own, never downloads or records the audio, and leaves ads untouched.
+  element of its own and never downloads or records the audio.
+- **Lumen never plays ads** (owner's hard rule for the whole app, same day). In the Spotify window an ad is
+  muted at once and skipped. This raises the ban risk, which is why playback uses a separate account the owner
+  can lose; if that account is banned, Spotify tracks fall back to matching.
 - Playback uses a **separate Spotify account** with its own session. The library session (import) and the
   playback session are never mixed. This is the second accepted exception to "one session per service".
 - **RAM:** while that window is open, the hard cap is **550 MB** in total. The window opens only when a Spotify
@@ -37,7 +40,8 @@ closed. The owner was told and decided **go** on 2026-11-29.
   issue #79 sets the final limits.
 - Matching on YouTube Music, then SoundCloud, stays as the fallback when playback is off, paused by the gate,
   or fails.
-- The work is its own milestone (9), after Recommendations (6) and before Polish (8).
+- The work is its own milestone (9), after SoundCloud (7) and before Recommendations (6), so every source
+  plays before recommendations pick songs (the owner moved it there the same day; first written as after 6).
 
 ## Consequences
 
