@@ -455,6 +455,7 @@ impl Run {
         let mut last_position = -1.0;
         let mut rate_from: Option<(f64, f64)> = None;
         let mut measured = false;
+        let mut lost_since: Option<Instant> = None;
         loop {
             let probe = self.tick().await?;
             let duration = track.duration_secs.unwrap_or(0.0);
@@ -469,8 +470,8 @@ impl Run {
                 // An ad, or the player between tracks.
                 None => {
                     still_since = Instant::now();
-                    if self.ad.is_some_and(|(_, since)| since.elapsed() > AD_LIMIT) {
-                        return failed("the ad did not end");
+                    if lost_since.get_or_insert_with(Instant::now).elapsed() > AD_LIMIT {
+                        return failed("the player stayed in an ad or an unrecognised state");
                     }
                     continue;
                 }
@@ -478,7 +479,7 @@ impl Run {
                     self.note("the player moved on to another track");
                     return self.stop_follow_on().await;
                 }
-                Some(_) => {}
+                Some(_) => lost_since = None,
             }
             track.duration_secs = probe.shown_duration.or(track.duration_secs);
             let Some(position) = probe.position() else {

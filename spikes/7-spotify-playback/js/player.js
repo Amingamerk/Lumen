@@ -35,7 +35,7 @@
   const AD_WORDS = /advertisement|reklame|annonce/i;
 
   const nowPlaying = () => {
-    const widget = find('now-playing-widget');
+    const widget = find('now-playing-widget') || bar();
     const links = widget ? [...widget.querySelectorAll('a[href]')] : [];
     let trackId = null;
     let musicLink = false;

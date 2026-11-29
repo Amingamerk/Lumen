@@ -89,9 +89,10 @@ if ($AllowNoUpgradeButton) { $appArgs += '--allow-no-upgrade-button' }
 
 # Seconds to wait and then to sample, for each moment the app announces.
 $plan = [ordered]@{
-    'check-open' = @(5, 20)
-    'playing'    = if ($Fake) { @(1, 10) } else { @(0, 60) }
-    'closed'     = @(30, 20)
+    'check-open'   = @(5, 20)
+    'check-player' = @(5, 20)
+    'playing'      = if ($Fake) { @(1, 10) } else { @(0, 60) }
+    'closed'       = @(30, 20)
 }
 $ram = [ordered]@{}
 

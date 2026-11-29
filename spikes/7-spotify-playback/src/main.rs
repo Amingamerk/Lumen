@@ -18,8 +18,9 @@ use anyhow::{Context, bail};
 use gate::Ledger;
 use report::Report;
 use runner::{Run, Signals, unix_now};
+use safety::Seen;
 use tauri::{AppHandle, Listener, Manager, RunEvent, Url};
-use tokio::time::sleep;
+use tokio::{sync::mpsc::UnboundedReceiver, time::sleep};
 
 const OK: i32 = 0;
 const ERROR: i32 = 1;
@@ -135,7 +136,16 @@ fn status(args: &Args) -> anyhow::Result<i32> {
     Ok(OK)
 }
 
+fn remove_profile(args: &Args, name: &str) -> anyhow::Result<()> {
+    match std::fs::remove_dir_all(args.data.join(name)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
 async fn login(app: &AppHandle, args: &Args) -> anyhow::Result<i32> {
+    // A left-over (rejected) cookie must not pass for a new login.
+    remove_profile(args, "profile")?;
     let window = webview::open(app, args.data.join("profile"), true, false)?;
     window.navigate(Url::parse(webview::LOGIN_URL)?)?;
     println!("Log in with the separate FREE account in the window. It closes by itself.");
@@ -191,9 +201,25 @@ async fn check(app: &AppHandle, args: &Args, ids: &[String]) -> anyhow::Result<i
         sleep(Duration::from_millis(500)).await;
     }
     let visible = window.is_visible()?;
-    let mut seen = Vec::new();
-    while let Ok(response) = responses.try_recv() {
-        seen.push(response);
+    let mut seen = drain(&mut responses);
+    let mut result = serde_json::json!({
+        "window_visible": visible,
+        "login_page": environment,
+        "responses_seen": seen.len(),
+    });
+    println!("login page: {result}");
+    signals.measure("check-open", true).await;
+
+    if !seen.iter().any(|s| s.status == 429) {
+        let url = Url::parse(webview::PLAYER_URL)?.join(&format!("/track/{}", ids[0]))?;
+        window.navigate(url)?;
+        sleep(Duration::from_secs(15)).await;
+        let probe: Option<serde_json::Value> = webview::call(&window, "state()").await?;
+        let testids: Option<Vec<String>> = webview::call(&window, "testids()").await?;
+        println!("track page without an account: {probe:?}");
+        result["track_page"] = serde_json::json!({"state": probe, "elements": testids});
+        signals.measure("check-player", true).await;
+        seen.extend(drain(&mut responses));
     }
     let rate_limited = seen.iter().any(|s| s.status == 429);
     let mut report = Report {
@@ -205,22 +231,15 @@ async fn check(app: &AppHandle, args: &Args, ids: &[String]) -> anyhow::Result<i
         let key = format!("{} {}", response.endpoint.name(), response.status);
         *report.http_errors.entry(key).or_default() += 1;
     }
-    let mut result = serde_json::json!({
-        "window_visible": visible,
-        "login_page": environment,
-        "responses_seen": seen.len(),
-    });
-    println!("login page: {result}");
-    signals.measure("check-open", true).await;
-
-    if !rate_limited {
-        let url = Url::parse(webview::PLAYER_URL)?.join(&format!("/track/{}", ids[0]))?;
-        window.navigate(url)?;
-        sleep(Duration::from_secs(15)).await;
-        let probe: Option<serde_json::Value> = webview::call(&window, "state()").await?;
-        let testids: Option<Vec<String>> = webview::call(&window, "testids()").await?;
-        println!("track page without an account: {probe:?}");
-        result["track_page"] = serde_json::json!({"state": probe, "elements": testids});
+    if let Some(reason) = seen
+        .into_iter()
+        .find_map(|s| s.stop.filter(|_| s.status == 429))
+    {
+        let (path, ledger) = ledger_of(args);
+        let mut ledger = ledger?;
+        ledger.record_stop(unix_now(), reason.clone());
+        ledger.save(&path)?;
+        report.stopped_by = Some(reason);
     }
     report.finished = !rate_limited && !visible;
     report.environment = Some(result);
@@ -228,6 +247,10 @@ async fn check(app: &AppHandle, args: &Args, ids: &[String]) -> anyhow::Result<i
     report.save(&args.results)?;
     signals.measure("closed", true).await;
     Ok(if report.finished { OK } else { ERROR })
+}
+
+fn drain(responses: &mut UnboundedReceiver<Seen>) -> Vec<Seen> {
+    std::iter::from_fn(|| responses.try_recv().ok()).collect()
 }
 
 async fn run(app: &AppHandle, args: &Args, ids: &[String]) -> anyhow::Result<i32> {
@@ -279,10 +302,7 @@ async fn run(app: &AppHandle, args: &Args, ids: &[String]) -> anyhow::Result<i32
 fn forget(args: &Args) -> anyhow::Result<i32> {
     session::forget(session::SERVICE)?;
     for profile in ["profile", "check-profile", "fake-profile"] {
-        match std::fs::remove_dir_all(args.data.join(profile)) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
-            _ => {}
-        }
+        remove_profile(args, profile)?;
     }
     println!("session and profiles removed; the pacing ledger is kept");
     Ok(OK)
