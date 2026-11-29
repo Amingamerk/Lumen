@@ -8,23 +8,23 @@ Rust + Tauri 2 (WebView2) backend, Svelte 5 + TypeScript + Vite + Tailwind front
 
 ## Hard rules
 
-- **RAM budget:** hard cap 200 MB, idle and while playing a large playlist (raised from 100 / 150 MB on 2026-11-28). Keep aiming for about 100 MB idle and 150 MB playing; spend more only when a feature clearly gains from it. Measured as the summed private working set of all processes (app, WebView2, sidecars; `scripts/measure-ram.ps1` or the Task Manager Details tab, not the grouped row). Milestone 0 measured the baseline (72 MB idle, 74 MB with a 5,000-row list) and kept this budget: [docs/ram-baseline.md](docs/ram-baseline.md). Spikes idled at 72.2-76.6 MB (one single reading of 80.5 MB). Transient `yt-dlp` + Deno resolve and login-window peaks exceed the budget; see [docs/PROJECT.md](docs/PROJECT.md) section 2: serialize resolves and destroy login windows as soon as the session is captured. Measure with the full 3-launch `scripts/ram-run.ps1` run at the end of every milestone; a RAM-risky ticket (adds a dependency, a process, a cache, artwork or list handling, or changes audio buffering) also gets a 1-launch run (`-Runs 1`). If a feature breaks the budget, fix it before moving on.
+- **RAM budget:** hard cap 200 MB, idle and while playing a large playlist (raised from 100 / 150 MB on 2026-11-28). Keep aiming for about 100 MB idle and 150 MB playing; spend more only when a feature clearly gains from it. Measured as the summed private working set of all processes (app, WebView2, sidecars; `scripts/measure-ram.ps1` or the Task Manager Details tab, not the grouped row). Milestone 0 measured the baseline (72 MB idle, 74 MB with a 5,000-row list) and kept this budget: [docs/ram-baseline.md](docs/ram-baseline.md). Spikes idled at 72.2-76.6 MB (one single reading of 80.5 MB). Transient `yt-dlp` + Deno resolve and login-window peaks exceed the budget; see [docs/PROJECT.md](docs/PROJECT.md) section 2: serialize resolves and destroy login windows as soon as the session is captured. Measure with the full 3-launch `scripts/ram-run.ps1` run at the end of every milestone; a RAM-risky ticket (adds a dependency, a process, a cache, artwork or list handling, or changes audio buffering) also gets a 1-launch run (`-Runs 1`). If a feature breaks the budget, fix it before moving on. One exception ([ADR 0004](docs/adr/0004-spotify-playback-web-player.md)): while the Spotify playback window is open the cap is 550 MB; the window is destroyed as soon as no Spotify track is playing or next.
 - **Heavy work lives in Rust:** network, stream resolving, audio, SQLite, recommendations, thumbnail resizing. The webview only renders.
 - **All player state lives in Rust.** The UI mirrors it through Tauri events. No polling from the UI.
 - **The frontend never calls external services.** Everything goes through Rust commands.
-- **No HTML `<audio>`.** Playback is libmpv only.
+- **No HTML `<audio>`.** Playback is libmpv only, except Spotify tracks, which play inside Spotify's own web player in a hidden WebView2 window ([ADR 0004](docs/adr/0004-spotify-playback-web-player.md)). Lumen never adds an audio element of its own.
 - **Virtualize long lists.** Load thumbnails (not full images) lazily through the `lumen://art/...` protocol.
 - **No API keys.** Each service is connected by logging in inside a Tauri login window; Lumen stores the session in Credential Manager and uses the web clients' internal APIs (YTM ytmusicapi-style cookies; SoundCloud web token plus scraped `client_id`, likes via `/users/{id}/track_likes`; Spotify web player token from `sp_dc` (TOTP) plus `client-token`).
 - **Account safety:** one session per service, consistent web-client headers, conservative rate limits with backoff + jitter, honor 429, cache metadata and stream URLs, resolve only the current and next 1-2 tracks, no bulk scraping or downloading. See docs/PROJECT.md section 3c.
-- **Spotify is metadata only** (import playlists and liked songs). List the library through Pathfinder (`fetchLibraryTracks` for liked songs), not REST (`/v1/me/tracks` answers 429), and fetch ISRCs lazily from `spclient` track metadata (the Pathfinder response has none). Spotify tracks play by matching them on YouTube Music (spotDL order: ISRC, then title/artist/duration scoring). No match: try SoundCloud, else grey out, skip and show a toast. More than 3 s off goes to the review list.
+- **Spotify:** import playlists and liked songs; from Milestone 9, tracks may also play through Spotify's web player on a separate playback account, with matching as the fallback ([ADR 0004](docs/adr/0004-spotify-playback-web-player.md)). List the library through Pathfinder (`fetchLibraryTracks` for liked songs), not REST (`/v1/me/tracks` answers 429), and fetch ISRCs lazily from `spclient` track metadata (the Pathfinder response has none). Spotify tracks play by matching them on YouTube Music (spotDL order: ISRC, then title/artist/duration scoring). No match: try SoundCloud, else grey out, skip and show a toast. More than 3 s off goes to the review list.
 - **Stream URLs expire.** Store the expiry, pre-resolve the next 1-2 tracks, wait for `available_at`, re-resolve on 403 or stall.
 - **Recommendations** combine YouTube Music radio and own play/skip/like history (no Last.fm key).
-- **Secrets** (session cookies, tokens) go in Windows Credential Manager via `keyring`. Never commit or log them.
+- **Secrets** (session cookies, tokens) go in Windows Credential Manager via `keyring`. Never commit or log them. Only exception: the Spotify playback window's WebView2 profile keeps that account's cookies on disk ([ADR 0004](docs/adr/0004-spotify-playback-web-player.md)).
 - Spotify-inspired layout, but own name, colors and logo. Do not copy their branding.
 
 ## Milestones
 
-Work one at a time, in this order (7 before 6, decided 2026-11-29), in small reviewable steps:
+Work one at a time, in this order (7 before 6, and 9 between 6 and 8, decided 2026-11-29), in small reviewable steps:
 
 0. Spikes (yt-dlp + libmpv playback; Tauri RAM measurement; in-app login per service)
 1. Skeleton UI
@@ -34,6 +34,7 @@ Work one at a time, in this order (7 before 6, decided 2026-11-29), in small rev
 5. Spotify import
 7. SoundCloud (before recommendations, so they draw on every source)
 6. Recommendations
+9. Spotify playback (through Spotify's web player)
 8. Polish
 
 A milestone is done when it builds, works in the real app, and RAM is within budget.
