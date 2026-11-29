@@ -256,6 +256,72 @@ Test-Case 'Spotify sign-ins are counted from the target names alone' {
     Assert-Equal 2 (Measure-Targets $lines 'lumen-spotify') 'both names, localized label'
 }
 
+# ---- Milestone 7 ----
+. (Join-Path $PSScriptRoot 'milestone-check-m7.ps1')
+
+Test-Case 'Milestone 7 has five checks' {
+    Assert-Throws { Test-Only -Milestone 7 -Only 6 } 'checks 1 to 5'
+    Test-Only -Milestone 7 -Only 5
+    Test-Only -Milestone 7 -Only 0
+}
+
+Test-Case 'a service that is not connected is told from its search page' {
+    if (-not (Get-SignInProblem @('Search', 'Connect SoundCloud to search it') 'SoundCloud')) { throw 'disconnected' }
+    if (-not (Get-SignInProblem @('Your SoundCloud session expired') 'SoundCloud')) { throw 'expired' }
+    if (-not (Get-SignInProblem @('Sign in to search YouTube Music') 'YouTube Music')) { throw 'YouTube disconnected' }
+    if (-not (Get-SignInProblem @('Your session expired') 'YouTube Music')) { throw 'YouTube expired' }
+    Assert-Equal '' (Get-SignInProblem @('Press Enter to search') 'SoundCloud') 'ready'
+    Assert-Equal '' (Get-SignInProblem @('Connect SoundCloud to search it') 'YouTube Music') 'the other service'
+}
+
+Test-Case 'every SoundCloud row needs its badge and no other' {
+    Assert-Equal '' (Get-BadgeProblem @('SC', 'x', 'SC') 2) 'good'
+    if (-not (Get-BadgeProblem @('SC') 2)) { throw 'a missing badge passed' }
+    if (-not (Get-BadgeProblem @('SC', 'SC', 'YT') 2)) { throw 'another badge passed' }
+}
+
+Test-Case 'the YouTube song differs from the SoundCloud one by more than case' {
+    $songs = @([pscustomobject]@{ Title = 'one' }, [pscustomobject]@{ Title = 'Two' })
+    Assert-Equal 'Two' (Select-OtherSong $songs 'One').Title 'other'
+    Assert-Equal 0 @(Select-OtherSong @($songs[0]) 'One' | Where-Object { $_ }).Count 'none'
+}
+
+Test-Case 'skip notices are told from the reasons on greyed rows' {
+    $q = [char]0x201C; $e = [char]0x201D
+    $notices = @(
+        "Lumen skipped 2 songs it cannot play, the last ${q}A$e."
+        "SoundCloud only lets Lumen play a preview of ${q}A$e."
+        "SoundCloud does not let Lumen play ${q}A$e."
+        "${q}A$e is no longer on SoundCloud."
+        "No match for ${q}A$e."
+    )
+    Assert-Equal 5 @(Select-SkipNotices $notices).Count 'notices'
+    Assert-Equal 0 @(Select-SkipNotices @('No longer on SoundCloud', 'Preview only', 'Check preview song')).Count 'rows'
+}
+
+Test-Case 'the skip playlist holds the song first and last around a removed and a preview one' {
+    $sql = (New-SkipSeedSql 'track-1') -join "`n"
+    Assert-Equal 4 ([regex]::Matches($sql, 'INSERT INTO playlist_entries')).Count 'entries'
+    Assert-Equal @('0', '3') @([regex]::Matches($sql, "(\d), 'track-1'\)") | ForEach-Object { $_.Groups[1].Value }) 'the song'
+    Assert-Equal @('gone', 'preview') @([regex]::Matches($sql, "soundcloud_playability [^;]*'(\w+)'\)") | ForEach-Object { $_.Groups[1].Value }) 'reasons'
+}
+
+Test-Case 'the fallback song is imported, unmatched and still owed its SoundCloud search' {
+    $song = [pscustomobject]@{ Title = "It's"; ArtistsJson = '["A"]'; DurationMs = 1234 }
+    $sql = (New-FallbackSeedSql $song) -join "`n"
+    Assert-Equal 1 ([regex]::Matches($sql, 'INSERT INTO spotify_unmatched \(source_id\)')).Count 'unmatched, not yet tried'
+    Assert-Equal 1 ([regex]::Matches($sql, 'INSERT INTO spotify_likes')).Count 'liked'
+    if ($sql -notmatch "'It''s', '\[""A""\]', 1234") { throw 'the song is not copied' }
+}
+
+Test-Case 'the fallback search is read from the library rows' {
+    $row = { param($Tried, $Failures, $Matched) [pscustomobject]@{ tried = $Tried; failures = $Failures; matched = $Matched } }
+    Assert-Equal '' (Get-FallbackState (& $row 0 0 $null)) 'waiting'
+    Assert-Equal 'matched' (Get-FallbackState (& $row $null $null 'soundcloud')) 'matched'
+    Assert-Equal 'none' (Get-FallbackState (& $row 1 0 $null)) 'nothing found'
+    Assert-Equal 'failed' (Get-FallbackState (& $row 0 1 $null)) 'bad reply'
+}
+
 Write-Host "$script:passed passed, $script:failed failed"
 if ($script:failed -gt 0) { exit 1 }
 exit 0
