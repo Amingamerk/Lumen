@@ -111,7 +111,6 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $opts = Resolve-RamRunOptions -RepoRoot $repoRoot -Runs $Runs -ExePath $ExePath -OutDir $OutDir
 . (Join-Path $PSScriptRoot 'ram-run-ui.ps1')
-Add-Type -Namespace N -Name F -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid); [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool attach); [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h); [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();'
 New-Item -ItemType Directory -Force $opts.OutDir | Out-Null
 
 function Write-Log([string]$Dir, [string]$Message) {
@@ -138,38 +137,7 @@ function Invoke-Launch([int]$Run, [string]$Dir) {
 
         (Get-Range (Get-Slider $app '^Volume$')).SetValue(0)
         Nav '^Search$'; Start-Sleep 1
-        $box = Find-Element $app 'Search for songs' 'Edit'
-        $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Query)
-        # Posted keys reach the web view only while its window has the focus. Windows may refuse
-        # SetForegroundWindow, so share the foreground thread's input queue. Only the focus is retried;
-        # the search Enter is sent at most twice.
-        $prev = [N.F]::GetForegroundWindow()
-        $w = [IntPtr][long](([Win]::Children($app.Hwnd) | Where-Object { $_ -match 'Chrome_RenderWidgetHostHWND' } | Select-Object -First 1) -split '\|')[0]
-        $focused = $false
-        foreach ($try in 1..10) {
-            $fg = [N.F]::GetWindowThreadProcessId([N.F]::GetForegroundWindow(), [IntPtr]::Zero)
-            $me = [N.F]::GetCurrentThreadId()
-            [void][N.F]::AttachThreadInput($me, $fg, $true)
-            [void][N.F]::BringWindowToTop($app.Hwnd); [void][N.F]::SetForegroundWindow($app.Hwnd)
-            [void][N.F]::AttachThreadInput($me, $fg, $false)
-            Start-Sleep -Milliseconds 400
-            $focused = [N.F]::GetForegroundWindow() -eq $app.Hwnd
-            if ($focused) { break }
-            Start-Sleep 3
-        }
-        if (-not $focused) { throw 'could not bring the window to the foreground' }
-        # A posted Enter is sometimes lost, so it is sent at most twice, 10 s apart, and only if no result showed.
-        $found = $false
-        foreach ($send in 1..2) {
-            [void][N.F]::SetForegroundWindow($app.Hwnd); Start-Sleep -Milliseconds 400
-            $box.SetFocus(); Start-Sleep -Milliseconds 400
-            [void][Win]::PostMessage($w, 0x100, [IntPtr]13, [IntPtr]0x001C0001)
-            [void][Win]::PostMessage($w, 0x102, [IntPtr]13, [IntPtr]0x001C0001)
-            [void][Win]::PostMessage($w, 0x101, [IntPtr]13, [IntPtr]0xC01C0001)
-            Start-Sleep 1
-            try { $null = Find-Element $app '^Play .+ by ' 'Button' 10; $found = $true; break } catch { Log "no results after send $send" }
-        }
-        [void][N.F]::SetForegroundWindow($prev)
+        $found = Submit-Search $app $Query '^Play .+ by '
         if (-not $found) { throw 'search was not sent' }
         Start-Sleep 3
         $names = @(Find-All $app 'Button' | ForEach-Object { $_.Current.Name })
