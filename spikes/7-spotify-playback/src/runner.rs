@@ -359,6 +359,7 @@ impl Run {
         let mut last_tick = Instant::now();
         let mut ad_first = false;
         let mut clock = None;
+        let (mut paused_since, mut resumed) = (None, false);
         loop {
             let probe = self.tick_every(FAST).await?;
             let step = last_tick.elapsed();
@@ -387,6 +388,20 @@ impl Run {
             if ad_time > AD_LIMIT {
                 return failed("the ad did not end");
             }
+            // The page's own start and the press can cross and leave the song
+            // paused. One press of the bar's play button, never during an ad.
+            if probe.now() == Now::Track && !probe.playing() {
+                let since = *paused_since.get_or_insert_with(Instant::now);
+                if !resumed && since.elapsed() > Duration::from_secs(5) {
+                    resumed = true;
+                    let answer = self.press("toggle()").await?;
+                    self.note(format!(
+                        "the song stayed paused, pressed play once ({answer})"
+                    ));
+                }
+            } else {
+                paused_since = None;
+            }
         }
     }
 
@@ -400,7 +415,8 @@ impl Run {
         let mut reloaded = false;
         let before = loop {
             let probe = self.tick().await?;
-            if since.elapsed() >= Duration::from_millis(1500)
+            // Long enough for a song the page starts by itself to show.
+            if since.elapsed() >= Duration::from_secs(4)
                 && probe.path.contains(id)
                 && probe.play_button
             {

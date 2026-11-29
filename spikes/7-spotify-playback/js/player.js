@@ -242,6 +242,12 @@
       const row = find('action-bar-row');
       const button = row && find('play-button', row);
       if (!button) return 'missing';
+      // The page can start a song by itself, and the button would pause it.
+      const sound = media();
+      if (sound && !sound.paused) {
+        record('already playing, nothing pressed');
+        return 'ok';
+      }
       record('pressed the page play button');
       button.click();
       return 'ok';
