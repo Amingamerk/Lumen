@@ -94,7 +94,7 @@
   }
 </script>
 
-<nav class="sidebar surface" aria-label="Main">
+<nav class="sidebar surface scroller" aria-label="Main">
   <div class="brand">
     <BrandMark />
   </div>
@@ -168,18 +168,16 @@
     {/each}
   </ul>
 
-  <div class="scroller accounts">
-    {#if account}
-      <AccountControl status={account} {youtube} {onsignin} {ondisconnect} {onresume} />
-    {/if}
-    {#if soundcloud}
-      <SoundcloudControl
-        status={soundcloud}
-        onlogin={onsoundcloudlogin}
-        ondisconnect={onsoundclouddisconnect}
-        oncheck={onsoundcloudcheck}
-        onresume={onsoundcloudresume}
-      />
-    {/if}
-  </div>
+  {#if account}
+    <AccountControl status={account} {youtube} {onsignin} {ondisconnect} {onresume} />
+  {/if}
+  {#if soundcloud}
+    <SoundcloudControl
+      status={soundcloud}
+      onlogin={onsoundcloudlogin}
+      ondisconnect={onsoundclouddisconnect}
+      oncheck={onsoundcloudcheck}
+      onresume={onsoundcloudresume}
+    />
+  {/if}
 </nav>
