@@ -279,6 +279,25 @@ fn unmatched(rig: &Rig, n: u128) {
 }
 
 #[test]
+fn a_soundcloud_song_is_skipped_and_said_not_to_play_yet() {
+    let mut rig = rig(2);
+    let mut song = FakeTracks::track(1);
+    song.sources = vec![SourceRef {
+        kind: SourceKind::SoundCloud,
+        id: "1".to_owned(),
+    }];
+    rig.tracks.add(song);
+
+    let state = rig.player.play_list(FakeTracks::ids(2), 0).unwrap();
+
+    assert_eq!(title(&state), "Track 2");
+    assert_eq!(
+        state.skipped.unwrap().message,
+        "“Track 1” is on SoundCloud, which cannot be played yet."
+    );
+}
+
+#[test]
 fn an_unmatched_song_is_skipped_with_a_notice_and_without_a_request() {
     let mut rig = rig(3);
     unmatched(&rig, 1);
