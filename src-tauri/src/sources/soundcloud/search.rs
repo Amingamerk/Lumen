@@ -9,7 +9,7 @@ use crate::art::allowed_address;
 use crate::catalog::{Results, SourceKind, SourceRef, Track};
 
 /// The stream forms Lumen can hand to the player. The others are encrypted.
-const PLAIN_PROTOCOLS: [&str; 2] = ["progressive", "hls"];
+pub(super) const PLAIN_PROTOCOLS: [&str; 2] = ["progressive", "hls"];
 /// The size SoundCloud names in a picture's address, which is 100 px wide, and
 /// the one asked for instead: 500 px.
 const SMALL_ART: &str = "-large.";
@@ -47,36 +47,48 @@ struct Publisher {
 }
 
 #[derive(Deserialize)]
-struct Media {
+pub(super) struct Media {
     #[serde(default)]
-    transcodings: Vec<Transcoding>,
+    pub transcodings: Vec<Transcoding>,
 }
 
 #[derive(Deserialize)]
-struct Transcoding {
+pub(super) struct Transcoding {
+    /// Where the web client asks for its address.
+    pub url: Option<String>,
     #[serde(default)]
-    snipped: bool,
-    format: Format,
+    pub snipped: bool,
+    pub format: Format,
 }
 
 #[derive(Deserialize)]
-struct Format {
-    protocol: String,
+pub(super) struct Format {
+    pub protocol: String,
+}
+
+impl Transcoding {
+    /// A whole stream that is not encrypted (DRM).
+    pub fn plain(&self) -> bool {
+        !self.snipped && PLAIN_PROTOCOLS.contains(&self.format.protocol.as_str())
+    }
+}
+
+/// Whether SoundCloud lets the song be played at all: not blocked and not cut
+/// to a preview.
+pub(super) fn allowed(policy: Option<&str>, streamable: Option<bool>) -> bool {
+    !matches!(policy, Some("BLOCK" | "SNIP")) && streamable != Some(false)
 }
 
 impl Item {
     /// Not blocked, not a preview, and with a whole stream that is not
     /// encrypted (DRM).
     fn playable(&self) -> bool {
-        !matches!(self.policy.as_deref(), Some("BLOCK" | "SNIP"))
-            && self.streamable != Some(false)
+        allowed(self.policy.as_deref(), self.streamable)
             && self
                 .media
                 .iter()
                 .flat_map(|media| &media.transcodings)
-                .any(|stream| {
-                    !stream.snipped && PLAIN_PROTOCOLS.contains(&stream.format.protocol.as_str())
-                })
+                .any(Transcoding::plain)
     }
 
     /// The song as a Track, if it has a title and an artist.

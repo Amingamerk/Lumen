@@ -7,6 +7,7 @@ mod search;
 mod service;
 mod session;
 mod source;
+mod stream;
 mod web;
 
 pub use service::{LoginAttempt, SoundCloud, Status};
