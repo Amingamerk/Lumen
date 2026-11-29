@@ -217,13 +217,14 @@ Credential Manager. Rejected credentials (401, 403, logged-out or anonymous repl
 require a new login. A SoundCloud 401/403 first gets one `client_id` re-scrape and one retry. A 403 on a
 Stream URL does not expire the Session.
 
-For SoundCloud, the Session is the web login's `oauth_token`, the User-Agent and language of the login page,
-the web player's public `client_id` and who is signed in. A new login, or **Check again**, finds the `client_id`
-if none is kept (the home page, then its script bundles from last to first, at most 20) and asks who is signed
-in; starting Lumen asks nothing. A 401 or 403 looks the `client_id` up once and asks once more, and a second
-refusal expires the Session; for a transcoding's address, asked right after the track answered, it only makes that
-song unplayable. If that second look-up itself fails, the Session stays and the reason is shown. A
-redirect is followed only for a public page and only to a SoundCloud host; the token never follows one.
+For SoundCloud, the Session is the web login's `oauth_token`, the User-Agent and language of the login page, the web
+player's public `client_id` and who is signed in. A new login, or **Check again**, finds the `client_id` if none is
+kept (the home page, then its script bundles from last to first, at most 20) and asks who is signed in; starting
+Lumen asks nothing. A 401 or 403 looks the `client_id` up once and asks once more, and a second refusal expires the
+Session. A refused transcoding address, asked right after the track answered, gets no re-scrape: the other form is
+asked, and if neither is given the song is unplayable. If that second look-up itself fails, the Session stays and
+the reason is shown. A redirect is followed only for a public page and only to a SoundCloud host; the token never
+follows one.
 
 For YouTube Music, a Session with no unexpired cookie to sign a request with is also expired, and nothing is
 sent. A late reply for a Session that has been replaced changes nothing. If the expired flag cannot be saved,

@@ -567,11 +567,10 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         for address in candidates {
             let request =
                 |session: &Session, client_id: &str| web::media(session, client_id, &address);
-            // A refusal here is about this song: the sign-in has just worked,
-            // so it is kept.
-            match self.twice(run, &mut session, &request, &stream::link).await {
-                Err(Failure::Gone) => continue,
-                Err(Failure::Refused) => break,
+            match self.ask(run, &session, &request, &stream::link).await {
+                // The sign-in and the id have just worked, so a refusal is
+                // about this address: the other form may still be had.
+                Err(Failure::Gone | Failure::Refused) => continue,
                 Err(other) => return Err(other),
                 Ok(link) => {
                     let url = stream::audio_address(&link).ok_or(Failure::UnexpectedHost)?;
@@ -719,25 +718,6 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         F: Fn(&Session, &str) -> Request + Sync,
         P: Fn(&str) -> Option<R> + Sync,
     {
-        let outcome = self.twice(run, session, request, parse).await;
-        if matches!(outcome, Err(Failure::Refused)) {
-            self.expire(run.generation);
-        }
-        outcome
-    }
-
-    /// One request, asked once more with a fresh id after a 401 or 403.
-    async fn twice<R, F, P>(
-        &self,
-        run: Run<'_>,
-        session: &mut Session,
-        request: &F,
-        parse: &P,
-    ) -> Result<R, Failure>
-    where
-        F: Fn(&Session, &str) -> Request + Sync,
-        P: Fn(&str) -> Option<R> + Sync,
-    {
         match self.ask(run, session, request, parse).await {
             Err(Failure::Refused) => {}
             other => return other,
@@ -745,7 +725,11 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         let jitter = random_wait(self.clock.jitter(), 1_000);
         self.clock.sleep(RETRY_PAUSE + jitter).await;
         self.renew_client_id(run, session).await?;
-        self.ask(run, session, request, parse).await
+        let again = self.ask(run, session, request, parse).await;
+        if matches!(again, Err(Failure::Refused)) {
+            self.expire(run.generation);
+        }
+        again
     }
 
     async fn ask<R, F, P>(

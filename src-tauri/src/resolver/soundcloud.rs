@@ -389,15 +389,12 @@ mod tests {
         let rig = rig();
         rig.answer(track(42, &["progressive", "hls"]));
         rig.answer(status(403));
-        rig.answer(ok(
-            r#"<script src="https://a-v2.sndcdn.com/assets/1-fake.js"></script>"#.to_owned(),
-        ));
-        rig.answer(ok(format!(r#"e={{client_id:"{CLIENT_ID}"}}"#)));
         rig.answer(status(403));
 
         assert_eq!(rig.fault().await, StreamFault::Unavailable);
         assert_eq!(rig.service.status().account, AccountStatus::Connected);
-        assert_eq!(rig.transport.sent(), 5);
+        // Each form is asked once, and the id that just worked is kept.
+        assert_eq!(rig.transport.sent(), 3);
     }
 
     #[tokio::test]

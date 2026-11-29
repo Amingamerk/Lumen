@@ -109,6 +109,8 @@ fn media_address(url: &str, authorization: Option<&str>) -> Option<String> {
     if !ours {
         return None;
     }
+    // The id is appended later, which a fragment would swallow.
+    url.set_fragment(None);
     if let Some(authorization) = authorization {
         url.query_pairs_mut()
             .append_pair("track_authorization", authorization);
