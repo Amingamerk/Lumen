@@ -14,6 +14,7 @@ pub trait GateClock: Send + Sync {
     fn jitter(&self) -> u64;
 }
 
+#[derive(Clone)]
 pub struct SystemClock {
     started: Instant,
 }

@@ -38,6 +38,7 @@ pub fn run() -> Result<(), tauri::Error> {
             if window.label() == ipc::MAIN_WINDOW && matches!(event, WindowEvent::Destroyed) {
                 // If this fails, the user can still close it by hand.
                 let _ = ipc::account::close_login(window.app_handle());
+                let _ = ipc::spotify::close_login(window.app_handle());
             }
         })
         .register_asynchronous_uri_scheme_protocol(ipc::art::SCHEME, |ctx, request, responder| {
@@ -55,6 +56,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::art::start(app.handle())?;
             ipc::youtube::start(app.handle())?;
             ipc::library::start(app.handle(), list)?;
+            ipc::spotify::start(app.handle(), list)?;
             ipc::playback::start(app.handle())?;
             ipc::player::start(app.handle(), play_file)?;
             // Last: it follows the player, and needs the window.
@@ -111,6 +113,10 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::account::disconnect,
             ipc::youtube::get_youtube_status,
             ipc::youtube::resume_youtube,
+            ipc::spotify::get_spotify_import,
+            ipc::spotify::import_from_spotify,
+            ipc::spotify::cancel_spotify_import,
+            ipc::spotify::get_spotify_slice,
         ])
         .build(context)?
         .run(|app, event| {

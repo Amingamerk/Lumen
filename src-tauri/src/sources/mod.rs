@@ -5,6 +5,7 @@ use std::future::Future;
 
 use crate::catalog::{Results, SearchKind, SourceRef, Track};
 
+pub mod spotify;
 pub mod youtube;
 
 /// Why a source gave no tracks. Fixed texts only.

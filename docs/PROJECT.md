@@ -382,14 +382,18 @@ carry no session. Only the main window may ask; paths are parsed strictly and ne
 `sources/youtube/` holds the YouTube Music session (`account.rs`, `cookies.rs`, `session.rs`), the
 account-safety gate (`gate/`: rules, saved state, clock) and the web client (`auth.rs`, `client.rs`,
 `transport.rs`, `http.rs`, which follows the Windows system proxy like the login window). `service.rs` owns the
-account, the gate and the transport and is the only way a request goes out. The gate moves up only when a second
-service needs it. `sources/youtube/search/` asks YouTube Music for what a query matches, one request per query and type chip
+account, the gate and the transport and is the only way a request goes out. Spotify uses the same gate type and
+transport, still defined under `sources/youtube/`, with a gate state of its own. `sources/youtube/search/` asks YouTube Music for what a query matches, one request per query and type chip
 (`client.rs` holds each chip's ytmusicapi filter), parses the reply (`parse.rs` for songs and the shelf walk,
 `hits.rs` for albums, artists, playlists and the Top Result card; rows are told apart by where they lead, never by
 their words, and a shelf or row of an unknown shape is skipped) and keeps recent results in memory, one entry per
 query and chip.
 
 `sources/mod.rs` holds the `Source` trait and `sources/youtube/source.rs` implements it over the service.
+
+`sources/spotify/` imports the liked songs: the captured session (`session.rs`), the web player's requests and
+replies (`web.rs`, `totp.rs`, `page.rs`) and the paced import (`service.rs`). `library/spotify.rs` keeps the
+imported list and its progress; `ipc/spotify.rs` owns the login window, the commands and the progress event.
 
 `resolver/` holds the `Resolver` trait and its first backend, `YtDlpResolver`, which runs the bundled yt-dlp and
 Deno for one video at a time through that gate: the arguments (`args.rs`), the temporary cookie jar (`jar.rs`),

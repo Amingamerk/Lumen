@@ -937,6 +937,11 @@
     left: 0;
   }
 
+  /* A song that cannot be played yet reads as switched off. */
+  .track-row[data-unmatched] {
+    color: var(--color-ink-faint);
+  }
+
   .track-number {
     color: var(--color-ink-faint);
     font-size: 13px;

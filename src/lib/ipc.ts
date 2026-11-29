@@ -37,6 +37,8 @@ export interface TrackRow {
   durationMs: number;
   /** Whether `lumen://art/` has a picture for this row. See `artUrl`. */
   hasArt: boolean;
+  /** Set for a song that only Spotify has: it cannot be played until it is matched. */
+  unmatched?: boolean;
   sources: SourceTag[];
 }
 
@@ -274,6 +276,24 @@ export interface PlaylistsChanged {
   changed: string | null;
 }
 
+// The Spotify import. Mirrors src-tauri/src/sources/spotify/service.rs.
+
+/** Where the import of the Spotify liked songs stands. */
+export type SpotifyImport = {
+  /** Rises with every change, so an older one can be dropped. */
+  revision: number;
+  /** How many songs the imported list holds. */
+  imported: number;
+  /** How far down Spotify's list the latest import has read. */
+  read: number;
+  /** How many Spotify says its list holds, once it has said. */
+  total: number | null;
+} & (
+  | { state: 'idle' | 'importing' | 'paused' | 'expired' | 'done' }
+  | { state: 'coolingDown'; untilMs: number }
+  | { state: 'stopped'; message: string }
+);
+
 export interface Bridge {
   getAppState(): Promise<AppSnapshot>;
   navigate(route: Route): Promise<void>;
@@ -363,6 +383,18 @@ export interface Bridge {
   /** Ends a pause. Sends nothing to YouTube. The outcome arrives as an event. */
   resumeYoutube(): Promise<void>;
   onYoutubeStatusChanged(handler: (status: ServiceStatus) => void): Promise<() => void>;
+
+  getSpotifyImport(): Promise<SpotifyImport>;
+  /** Up to `limit` imported songs from `offset`, in Spotify's order. */
+  getSpotifySlice(offset: number, limit: number): Promise<TrackSlice>;
+  /**
+   * Goes on with an unfinished import, or opens the Spotify login window for a
+   * new one. The outcome arrives as events.
+   */
+  importFromSpotify(): Promise<void>;
+  /** Gives up on the import and forgets the sign-in. */
+  cancelSpotifyImport(): Promise<void>;
+  onSpotifyImportChanged(handler: (status: SpotifyImport) => void): Promise<() => void>;
 }
 
 /** Must match NAVIGATION_CHANGED in src-tauri/src/ipc/mod.rs. */
@@ -382,6 +414,8 @@ const SIGN_IN_FAILED = 'sign-in-failed';
 const SEARCH_CHANGED = 'search-changed';
 /** Must match the name in src-tauri/src/ipc/youtube.rs. */
 const YOUTUBE_STATUS_CHANGED = 'youtube-status-changed';
+/** Must match the name in src-tauri/src/ipc/spotify.rs. */
+const SPOTIFY_IMPORT_CHANGED = 'spotify-import-changed';
 
 export const tauriBridge: Bridge = {
   getAppState: () => invoke<AppSnapshot>('get_app_state'),
@@ -451,4 +485,11 @@ export const tauriBridge: Bridge = {
   resumeYoutube: () => invoke('resume_youtube'),
   onYoutubeStatusChanged: (handler) =>
     listen<ServiceStatus>(YOUTUBE_STATUS_CHANGED, (event) => handler(event.payload)),
+  getSpotifyImport: () => invoke<SpotifyImport>('get_spotify_import'),
+  getSpotifySlice: (offset, limit) =>
+    invoke<TrackSlice>('get_spotify_slice', { offset, limit }),
+  importFromSpotify: () => invoke('import_from_spotify'),
+  cancelSpotifyImport: () => invoke('cancel_spotify_import'),
+  onSpotifyImportChanged: (handler) =>
+    listen<SpotifyImport>(SPOTIFY_IMPORT_CHANGED, (event) => handler(event.payload)),
 };

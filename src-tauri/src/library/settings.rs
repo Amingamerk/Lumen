@@ -60,7 +60,10 @@ mod tests {
         // Back to the shape version 3 left.
         Connection::open(&path)
             .unwrap()
-            .execute_batch("DROP TABLE IF EXISTS settings; PRAGMA user_version = 3;")
+            .execute_batch(
+                "DROP TABLE IF EXISTS settings; DROP TABLE IF EXISTS spotify_likes;
+                 DROP TABLE IF EXISTS spotify_import; PRAGMA user_version = 3;",
+            )
             .unwrap();
 
         let library = reopen(&path);

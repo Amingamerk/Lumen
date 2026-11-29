@@ -233,6 +233,7 @@ mod tests {
                     album: None,
                     duration_ms: 200_000,
                     has_art: true,
+                    unmatched: false,
                     sources: Vec::new(),
                 },
                 autoplay: false,

@@ -67,7 +67,7 @@ lumen/
 │  │  ├─ catalog/        domain shapes, static fixtures, views, search, track slices
 │  │  ├─ audio/          libmpv wrapper, playback state
 │  │  ├─ queue/          queue, shuffle, repeat, pre-resolve
-│  │  ├─ sources/        Source trait; youtube (session, safety gate, web client, search); soundcloud, spotify later
+│  │  ├─ sources/        Source trait; youtube (session, safety gate, web client, search), spotify (import only); soundcloud later
 │  │  ├─ resolver/       Resolver trait, yt-dlp + Deno runs, cookie jar, stream cache
 │  │  ├─ library/        SQLite (rusqlite), migrations
 │  │  ├─ recs/           recommendation engine
