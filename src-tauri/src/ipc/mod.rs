@@ -13,6 +13,7 @@ pub mod playback;
 pub mod player;
 pub mod playlists;
 mod recovery;
+pub mod review;
 pub mod search;
 pub mod spotify;
 pub mod youtube;
@@ -26,6 +27,7 @@ use crate::library::HomeView;
 use crate::library::LibraryError;
 use crate::secrets::SecretError;
 use crate::sources::spotify::ImportError;
+use crate::sources::youtube::ServiceError;
 use crate::state::{AppSnapshot, AppState, NavigationState, Route, StateError};
 
 /// The label of the app's own window, set in `tauri.conf.json`.
@@ -50,6 +52,10 @@ pub enum IpcError {
     Library(#[from] LibraryError),
     #[error(transparent)]
     Spotify(#[from] ImportError),
+    #[error("that song is not on offer any more; search again")]
+    NotOffered,
+    #[error(transparent)]
+    YouTube(#[from] ServiceError),
     #[error("the window failed: {0}")]
     Window(#[from] tauri::Error),
 }

@@ -211,6 +211,13 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         }
     }
 
+    /// Announces the counts again, after the user settled a match.
+    pub fn corrected(&self) {
+        let mut inner = self.lock();
+        let state = inner.state.clone();
+        self.change(&mut inner, state);
+    }
+
     /// The user asks to go on, or has seen to what stopped matching.
     pub fn resume(&self) {
         self.lock().blocked = None;
@@ -317,14 +324,15 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         let Some(to) = hit.track.sources.first() else {
             return Ok(self.library.give_up_matching(spotify_id)?);
         };
-        self.library.keep_match(&Match {
+        let found = Match {
             from: SourceRef {
                 kind: SourceKind::Spotify,
                 id: spotify_id.to_owned(),
             },
             to: to.clone(),
             scores,
-        })?;
+        };
+        self.library.keep_found(&found, &hit.track)?;
         Ok(())
     }
 

@@ -59,6 +59,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::library::start(app.handle(), list)?;
             ipc::spotify::start(app.handle(), list)?;
             ipc::matching::start(app.handle());
+            app.manage(ipc::review::ReviewHandle::default());
             ipc::playback::start(app.handle())?;
             ipc::player::start(app.handle(), play_file)?;
             // Last: it follows the player, and needs the window.
@@ -121,6 +122,11 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::spotify::get_spotify_slice,
             ipc::matching::get_matching,
             ipc::matching::resume_matching,
+            ipc::review::get_review_slice,
+            ipc::review::play_match,
+            ipc::review::accept_match,
+            ipc::review::search_replacements,
+            ipc::review::replace_match,
         ])
         .build(context)?
         .run(|app, event| {

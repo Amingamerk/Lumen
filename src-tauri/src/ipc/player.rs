@@ -120,6 +120,11 @@ impl PlayerHandle {
         command(self, sink, |p| p.play_list(tracks, start).map(Some))
     }
 
+    /// Reads again what plays the songs to come, after a match changed.
+    pub fn matches_changed(&self, sink: &impl EventSink) -> Result<(), IpcError> {
+        command(self, sink, |p| Ok(Some(p.matches_changed())))
+    }
+
     /// Adds a song the library knows to the Queue and announces it.
     pub fn enqueue(
         &self,

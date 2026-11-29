@@ -268,21 +268,121 @@ fn skipping_stops_after_five_in_a_row() {
     assert_eq!(rig.due(), None);
 }
 
-#[test]
-fn a_song_with_no_youtube_source_is_skipped_without_a_request() {
-    let mut rig = rig(3);
-    let mut local = FakeTracks::track(1);
-    local.sources = vec![SourceRef {
+/// Song `n` as an import leaves it when nothing matches it.
+fn unmatched(rig: &Rig, n: u128) {
+    let mut song = FakeTracks::track(n);
+    song.sources = vec![SourceRef {
         kind: SourceKind::Spotify,
-        id: "s1".to_owned(),
+        id: format!("s{n}"),
     }];
-    rig.tracks.add(local);
+    rig.tracks.add(song);
+}
+
+#[test]
+fn an_unmatched_song_is_skipped_with_a_notice_and_without_a_request() {
+    let mut rig = rig(3);
+    unmatched(&rig, 1);
 
     let state = rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
 
     assert_eq!(title(&state), "Track 2");
-    assert!(state.skipped.unwrap().message.contains("Track 1"));
+    assert_eq!(
+        state.skipped.unwrap().message,
+        "No match for “Track 1” on YouTube Music."
+    );
     assert_eq!(rig.due().unwrap().1, "v2");
+}
+
+#[test]
+fn a_long_run_of_unmatched_songs_does_not_stall_the_queue() {
+    let mut rig = rig(3_000);
+    for n in 2..3_000 {
+        unmatched(&rig, n);
+    }
+    rig.player.play_list(FakeTracks::ids(3_000), 0).unwrap();
+    rig.open();
+
+    let state = rig.end();
+
+    assert_eq!(title(&state), "Track 3000");
+    assert_eq!(state.status, PlaybackStatus::Loading);
+    assert_eq!(rig.due().unwrap().1, "v3000");
+}
+
+#[test]
+fn unmatched_songs_do_not_use_up_the_skips_of_failing_ones() {
+    let mut rig = rig(20);
+    for n in 2..=10 {
+        unmatched(&rig, n);
+    }
+    rig.player.play_list(FakeTracks::ids(20), 0).unwrap();
+    let (ticket, _) = rig.due().unwrap();
+
+    let state = rig
+        .player
+        .finish_fetch(ticket, Err(no_stream(true)))
+        .unwrap();
+
+    assert_eq!(title(&state), "Track 11");
+    assert_eq!(state.status, PlaybackStatus::Loading);
+}
+
+#[test]
+fn a_queue_ending_in_unmatched_songs_stops_and_says_why() {
+    let mut rig = rig(3);
+    unmatched(&rig, 2);
+    unmatched(&rig, 3);
+
+    let state = rig.player.play_list(FakeTracks::ids(3), 1).unwrap();
+
+    assert_eq!(title(&state), "Track 3");
+    assert_eq!(state.status, PlaybackStatus::Error);
+    assert_eq!(
+        state.error.as_deref(),
+        Some("No match for “Track 3” on YouTube Music.")
+    );
+    // The error is the word about it: no earlier skip speaks over it.
+    assert_eq!(state.skipped, None);
+    assert_eq!(rig.due(), None);
+}
+
+#[test]
+fn a_repeating_queue_of_unmatched_songs_stops_after_one_round() {
+    let mut rig = rig(3);
+    for n in 1..=3 {
+        unmatched(&rig, n);
+    }
+    rig.player.cycle_repeat().unwrap();
+
+    let state = rig.player.play_list(FakeTracks::ids(3), 1).unwrap();
+
+    assert_eq!(state.repeat, Repeat::All);
+    assert_eq!(state.status, PlaybackStatus::Error);
+    assert_eq!(rig.due(), None);
+}
+
+#[test]
+fn going_back_passes_over_an_unmatched_song_backwards() {
+    let mut rig = rig(3);
+    unmatched(&rig, 2);
+    rig.player.play_list(FakeTracks::ids(3), 2).unwrap();
+
+    let state = rig.player.previous_track().unwrap();
+
+    assert_eq!(title(&state), "Track 1");
+    assert!(state.skipped.unwrap().message.contains("Track 2"));
+}
+
+#[test]
+fn going_back_to_nothing_playable_goes_on_again() {
+    let mut rig = rig(3);
+    unmatched(&rig, 1);
+    rig.player.play_list(FakeTracks::ids(3), 1).unwrap();
+
+    let state = rig.player.previous_track().unwrap();
+
+    assert_eq!(title(&state), "Track 2");
+    assert_eq!(state.status, PlaybackStatus::Loading);
 }
 
 #[test]
@@ -583,4 +683,21 @@ fn a_matched_spotify_song_is_asked_for_as_its_youtube_music_item() {
     rig.player.play_list(vec![id], 0).unwrap();
 
     assert_eq!(rig.due().unwrap().1, "dQw4w9WgXcQ");
+}
+
+#[test]
+fn a_changed_match_is_read_again_also_when_a_read_is_on_its_way() {
+    let mut rig = rig(3);
+    rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
+    rig.open();
+    let old = rig
+        .player
+        .due_lookup()
+        .expect("the next entries are read")
+        .run();
+
+    rig.player.matches_changed();
+    rig.player.learn(old);
+
+    assert!(rig.player.due_lookup().is_some());
 }

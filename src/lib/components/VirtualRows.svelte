@@ -20,10 +20,12 @@
     /** Extra attributes for each row. */
     rowData?: (item: T) => string | undefined;
     class?: string;
+    /** Told which rows are near the view, from `start` up to `end`. */
+    onrange?: (start: number, end: number) => void;
     row: Snippet<[T]>;
   }
 
-  let { items, rowHeight, labelledby, key, rowClass = '', rowData, class: className = '', row }: Props =
+  let { items, rowHeight, labelledby, key, rowClass = '', rowData, class: className = '', onrange, row }: Props =
     $props();
 
   const OVERSCAN = 8;
@@ -35,6 +37,8 @@
     rowRange({ scrolled, viewport, rowHeight, total: items.length, overscan: OVERSCAN }),
   );
   const shown = $derived(items.slice(range.start, range.end));
+
+  $effect(() => onrange?.(range.start, range.end));
 
   /** Follows how much of the list is in view. */
   const follow: Attachment<HTMLElement> = (list) => {

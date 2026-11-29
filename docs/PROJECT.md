@@ -314,6 +314,10 @@ no count Lumen can read (English and Danish are read). The explicit mark comes w
 - A match that is more than 3 s off in duration, or below the confidence threshold, goes to the
   **review list** where I can fix it manually. Corrections are cached.
 
+As built: "below the confidence threshold" is a kept overall score under 80 (a weight, as is the 3 s). The review
+list also holds the songs nothing matched. A replacement search is one songs search through the YouTube Music
+gate, answered from the search cache when it can be. SoundCloud is not tried until Milestone 7.
+
 ### Recommendations ("Radio" and "Home")
 Score and mix candidates from several signals:
 1. **YouTube Music radio** for the seed track (strong, ready-made).

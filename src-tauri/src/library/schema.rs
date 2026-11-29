@@ -153,6 +153,14 @@ const STEPS: &[&str] = &[
         passed_over INTEGER NOT NULL DEFAULT 0
     ) STRICT;
     ",
+    // 8: What a match's row said, so it can be shown for review, and which
+    // matches the user has settled: matching never changes those.
+    "
+    ALTER TABLE matches ADD COLUMN to_title TEXT;
+    ALTER TABLE matches ADD COLUMN to_artists TEXT;
+    ALTER TABLE matches ADD COLUMN to_duration_ms INTEGER;
+    ALTER TABLE matches ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;
+    ",
 ];
 
 /// The version a fresh database ends at.

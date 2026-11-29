@@ -91,6 +91,16 @@ pub fn go_on<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Says that the user has settled a match, so the counts are read again.
+pub fn corrected<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(service) = app
+        .try_state::<MatchingHandle>()
+        .and_then(|handle| handle.0.clone())
+    {
+        service.corrected();
+    }
+}
+
 #[tauri::command]
 pub async fn get_matching(handle: State<'_, MatchingHandle>) -> Result<MatchStatus, IpcError> {
     Ok(handle.service()?.status())

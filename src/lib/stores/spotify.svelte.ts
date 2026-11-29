@@ -1,5 +1,5 @@
 import { describeError } from '../errors';
-import type { Bridge, Matching, SpotifyImport } from '../ipc';
+import type { Bridge, Candidate, Matching, ReviewRow, SpotifyImport } from '../ipc';
 import { TrackWindow } from './trackWindow.svelte';
 
 /**
@@ -56,6 +56,35 @@ export class SpotifyStore {
         throw error;
       }
     }, total);
+  }
+
+  /** A new window onto the review list. */
+  reviews(): TrackWindow<ReviewRow> {
+    return new TrackWindow(async (offset, limit) => {
+      try {
+        return await this.#bridge.getReviewSlice(offset, limit);
+      } catch (error) {
+        this.error = describeError(error);
+        throw error;
+      }
+    });
+  }
+
+  playMatch(trackId: string): Promise<void> {
+    return this.#send(() => this.#bridge.playMatch(trackId));
+  }
+
+  acceptMatch(trackId: string): Promise<void> {
+    return this.#send(() => this.#bridge.acceptMatch(trackId));
+  }
+
+  /** Rejects with why the search could not be made, for the one asking to show. */
+  searchReplacements(query: string): Promise<Candidate[]> {
+    return this.#bridge.searchReplacements(query);
+  }
+
+  replaceMatch(trackId: string, video: string): Promise<void> {
+    return this.#bridge.replaceMatch(trackId, video);
   }
 
   #apply(status: SpotifyImport) {
