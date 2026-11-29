@@ -404,7 +404,9 @@ impl Run {
                 && probe.path.contains(id)
                 && probe.play_button
             {
-                break probe.track_key();
+                // The account's last song may already be loaded before the first
+                // start, so there is nothing it has to differ from.
+                break probe.track_key().filter(|_| self.starts > 0);
             }
             if !reloaded && !self.fake && since.elapsed() > Duration::from_secs(15) {
                 reloaded = true;

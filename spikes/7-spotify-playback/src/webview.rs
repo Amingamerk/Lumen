@@ -34,7 +34,7 @@ pub fn open(
         WebviewUrl::External(Url::parse("about:blank")?)
     };
     let window = WebviewWindowBuilder::new(app, "spotify", url)
-        .title("Log in with the SEPARATE FREE Spotify account (never your main account)")
+        .title("Spike: use the SEPARATE FREE Spotify account only. Do not click during a run")
         .inner_size(1280.0, 800.0)
         .visible(visible)
         .focused(visible)

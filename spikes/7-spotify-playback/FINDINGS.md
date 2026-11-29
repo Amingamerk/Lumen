@@ -35,6 +35,7 @@ pacing waits and ads. Keep the PC awake and do not use that account elsewhere me
 | `-Check` | No account: login page and one track page, nothing played |
 | `-Fake` | No account, no network: the whole sequence against [a stand-in player](ui/fake.html) |
 | `-Tracks 4` | A shorter run (3 to 6) |
+| `-Visible` | Shows the player window, to compare with the hidden one |
 | `-ClearStop` | Lifts a saved stop after reading its results (never a running 429 cool-down) |
 | `-AllowNoUpgradeButton` | Only if the run says the account does not look free and it certainly is |
 | `-Forget` | Deletes the saved login and the WebView2 profiles |

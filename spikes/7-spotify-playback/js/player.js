@@ -7,9 +7,45 @@
   // The player's media element may never be put in the document.
   const seen = new Set();
   const play = HTMLMediaElement.prototype.play;
+  const pauseCall = HTMLMediaElement.prototype.pause;
+  // The last media events, to tell a pause by the page from one by the browser.
+  const trace = [];
+  const record = (what, element) => {
+    trace.push({
+      ms: Math.round(performance.now()),
+      what,
+      at: element ? Number(element.currentTime.toFixed(3)) : null,
+    });
+    if (trace.length > 60) trace.shift();
+  };
+  const EVENTS = [
+    'play',
+    'playing',
+    'pause',
+    'waiting',
+    'stalled',
+    'suspend',
+    'emptied',
+    'ended',
+    'error',
+    'encrypted',
+    'waitingforkey',
+  ];
+  const watch = (element) => {
+    if (seen.has(element)) return;
+    seen.add(element);
+    for (const name of EVENTS) element.addEventListener(name, () => record(name, element));
+  };
   HTMLMediaElement.prototype.play = function (...args) {
-    seen.add(this);
-    return play.apply(this, args);
+    watch(this);
+    record('play() called', this);
+    const result = play.apply(this, args);
+    result?.catch((error) => record(`play() rejected: ${error.name}`, this));
+    return result;
+  };
+  HTMLMediaElement.prototype.pause = function (...args) {
+    record('pause() called by the page', this);
+    return pauseCall.apply(this, args);
   };
 
   const find = (id, root = document) => root.querySelector(`[data-testid="${id}"]`);
@@ -115,6 +151,7 @@
   };
 
   const press = (id) => {
+    record(`pressed ${id}`);
     const button = bar() && find(id, bar());
     if (!button || disabled(button)) return 'missing';
     button.click();
@@ -157,6 +194,8 @@
         play_label_pressed: bar()
           ? (find('control-button-playpause', bar())?.getAttribute('aria-label') ?? null)
           : null,
+        trace,
+        visibility: document.visibilityState,
         media: [...new Set([...seen, ...document.querySelectorAll('audio, video')])].map((e) => ({
           tag: e.tagName,
           in_page: e.isConnected,
@@ -203,6 +242,7 @@
       const row = find('action-bar-row');
       const button = row && find('play-button', row);
       if (!button) return 'missing';
+      record('pressed the page play button');
       button.click();
       return 'ok';
     },

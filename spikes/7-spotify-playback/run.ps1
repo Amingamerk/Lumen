@@ -18,6 +18,9 @@ Dry run of the whole sequence against a bundled stand-in player. No account, no 
 .PARAMETER Tracks
 How many tracks of tracks.txt to play (3 to 6).
 
+.PARAMETER Visible
+Shows the player window during the run, to compare with the hidden one. Do not click in it.
+
 .PARAMETER ClearStop
 Lifts a saved stop (not a running 429 cool-down). Read the results of that run first.
 
@@ -37,6 +40,7 @@ param(
     [ValidateRange(3, 6)]
     [int]$Tracks = 6,
     [switch]$ClearStop,
+    [switch]$Visible,
     [switch]$AllowNoUpgradeButton,
     [switch]$Forget
 )
@@ -86,6 +90,7 @@ Get-ChildItem $data -File | Where-Object { $_.Name -match '^(phase|ack)-' } | Re
 $mode = if ($Check) { 'check' } else { 'run' }
 $appArgs = @($mode) + $common
 if ($AllowNoUpgradeButton) { $appArgs += '--allow-no-upgrade-button' }
+if ($Visible) { $appArgs += '--visible' }
 
 # Seconds to wait and then to sample, for each moment the app announces.
 $plan = [ordered]@{

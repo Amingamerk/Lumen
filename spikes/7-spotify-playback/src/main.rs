@@ -31,6 +31,7 @@ const LOGIN_NEEDED: i32 = 3;
 struct Args {
     mode: String,
     fake: bool,
+    visible: bool,
     allow_no_upgrade: bool,
     clear_stop: bool,
     data: PathBuf,
@@ -55,6 +56,7 @@ fn parse(mut words: impl Iterator<Item = String>) -> anyhow::Result<Args> {
         };
         match word.as_str() {
             "--fake" => args.fake = true,
+            "--visible" => args.visible = true,
             "--allow-no-upgrade-button" => args.allow_no_upgrade = true,
             "--clear-stop" => args.clear_stop = true,
             "--data" => args.data = value()?.into(),
@@ -263,7 +265,7 @@ async fn run(app: &AppHandle, args: &Args, ids: &[String]) -> anyhow::Result<i32
     }
     let (ledger_path, ledger) = ledger_of(args);
     let profile = if args.fake { "fake-profile" } else { "profile" };
-    let window = webview::open(app, args.data.join(profile), false, args.fake)?;
+    let window = webview::open(app, args.data.join(profile), args.visible, args.fake)?;
     let responses = webview::watch_responses(&window).await?;
     if !args.fake {
         match webview::sp_dc(&window)? {
