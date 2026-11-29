@@ -18,8 +18,9 @@ export interface PlaylistSummary {
   durationMs: number;
   /** What the cover is asked for under: the playlist's own picture, else a song's. */
   coverTrack: string | null;
-  /** Imported from Spotify: read-only here, apart from deleting it. */
-  fromSpotify: boolean;
+  /** The service it was imported from. Such a playlist is read-only here, apart
+   * from deleting it. */
+  importedFrom: SourceKind | null;
 }
 
 /** A playlist or album as a card or a page header shows it. */
@@ -220,7 +221,8 @@ export type PlayList =
   | { kind: 'playlist'; id: string }
   | { kind: 'liked' }
   | { kind: 'recent' }
-  | { kind: 'spotify' };
+  | { kind: 'spotify' }
+  | { kind: 'soundcloud' };
 
 /** Where a queued song goes: right after the playing one, or after what is queued. */
 export type QueuePlacement = 'next' | 'last';
@@ -325,6 +327,23 @@ export interface PlaylistsChanged {
   /** The playlist whose name or entries changed, if one did. */
   changed: string | null;
 }
+
+// The SoundCloud import. Mirrors src-tauri/src/sources/soundcloud/import.rs.
+
+/** Where the import of the SoundCloud likes and playlists stands. */
+export type SoundcloudImport = {
+  /** Rises with every change, so an older one can be dropped. */
+  revision: number;
+  /** How many songs the imported list holds. */
+  imported: number;
+  /** How many likes the latest import has read. */
+  read: number;
+  /** How far the playlists have come, once all of them are known. */
+  playlists: { done: number; total: number } | null;
+} & (
+  | { state: 'idle' | 'importing' | 'paused' | 'done' }
+  | { state: 'stopped'; message: string }
+);
 
 // The Spotify import. Mirrors src-tauri/src/sources/spotify/service.rs.
 
@@ -464,6 +483,15 @@ export interface Bridge {
   resumeSoundcloud(): Promise<void>;
   onSoundcloudChanged(handler: (status: SoundcloudStatus) => void): Promise<() => void>;
 
+  getSoundcloudImport(): Promise<SoundcloudImport>;
+  /** Up to `limit` imported liked songs from `offset`, in SoundCloud's order. */
+  getSoundcloudSlice(offset: number, limit: number): Promise<TrackSlice>;
+  /** Starts an import, or goes on with the unfinished one. */
+  importFromSoundcloud(): Promise<void>;
+  /** Gives up on the import. The sign-in stays. */
+  cancelSoundcloudImport(): Promise<void>;
+  onSoundcloudImportChanged(handler: (status: SoundcloudImport) => void): Promise<() => void>;
+
   getSpotifyImport(): Promise<SpotifyImport>;
   /** Up to `limit` imported songs from `offset`, in Spotify's order. */
   getSpotifySlice(offset: number, limit: number): Promise<TrackSlice>;
@@ -510,6 +538,8 @@ const SEARCH_CHANGED = 'search-changed';
 const YOUTUBE_STATUS_CHANGED = 'youtube-status-changed';
 /** Must match the name in src-tauri/src/ipc/soundcloud.rs. */
 const SOUNDCLOUD_CHANGED = 'soundcloud-changed';
+/** Must match the name in src-tauri/src/ipc/soundcloud.rs. */
+const SOUNDCLOUD_IMPORT_CHANGED = 'soundcloud-import-changed';
 /** Must match the name in src-tauri/src/ipc/spotify.rs. */
 const SPOTIFY_IMPORT_CHANGED = 'spotify-import-changed';
 /** Must match the name in src-tauri/src/ipc/matching.rs. */
@@ -590,6 +620,13 @@ export const tauriBridge: Bridge = {
   resumeSoundcloud: () => invoke('resume_soundcloud'),
   onSoundcloudChanged: (handler) =>
     listen<SoundcloudStatus>(SOUNDCLOUD_CHANGED, (event) => handler(event.payload)),
+  getSoundcloudImport: () => invoke<SoundcloudImport>('get_soundcloud_import'),
+  getSoundcloudSlice: (offset, limit) =>
+    invoke<TrackSlice>('get_soundcloud_slice', { offset, limit }),
+  importFromSoundcloud: () => invoke('import_from_soundcloud'),
+  cancelSoundcloudImport: () => invoke('cancel_soundcloud_import'),
+  onSoundcloudImportChanged: (handler) =>
+    listen<SoundcloudImport>(SOUNDCLOUD_IMPORT_CHANGED, (event) => handler(event.payload)),
   getSpotifyImport: () => invoke<SpotifyImport>('get_spotify_import'),
   getSpotifySlice: (offset, limit) =>
     invoke<TrackSlice>('get_spotify_slice', { offset, limit }),

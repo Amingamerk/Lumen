@@ -1,5 +1,6 @@
 <!-- The page behind a playlist route: a local playlist and its songs. -->
 <script lang="ts">
+  import { SOURCE_NAMES } from '../lib/sources';
   import MusicNotesIcon from 'phosphor-svelte/lib/MusicNotesIcon';
   import PencilSimpleIcon from 'phosphor-svelte/lib/PencilSimpleIcon';
   import TrashIcon from 'phosphor-svelte/lib/TrashIcon';
@@ -90,7 +91,9 @@
         {/if}
         <p class="text-ink-soft mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 tabular-nums">
           <span class="whitespace-nowrap">
-            {playlist.fromSpotify ? 'Playlist from Spotify' : 'Playlist'}
+            {playlist.importedFrom
+              ? `Playlist from ${SOURCE_NAMES[playlist.importedFrom]}`
+              : 'Playlist'}
           </span>
           <span class="whitespace-nowrap">
             {countLabel(playlist.trackCount, 'track', 'tracks')}
@@ -100,7 +103,7 @@
           {/if}
         </p>
         <div class="mt-4 flex flex-wrap gap-2">
-          {#if !renaming && !playlist.fromSpotify}
+          {#if !renaming && !playlist.importedFrom}
             <button type="button" class="chip" onclick={startRenaming}>
               <PencilSimpleIcon size={16} aria-hidden="true" />
               <span class="ml-2">Rename</span>
@@ -126,9 +129,9 @@
       </div>
     </header>
 
-    {#if playlist.trackCount === 0 && playlist.fromSpotify}
+    {#if playlist.trackCount === 0 && playlist.importedFrom}
       <EmptyState Icon={MusicNotesIcon} title="No songs here">
-        It had no songs Lumen can import. Change it on Spotify and import again.
+        It had no songs Lumen can import. Change it on {SOURCE_NAMES[playlist.importedFrom]} and import again.
       </EmptyState>
     {:else if playlist.trackCount === 0}
       <EmptyState Icon={MusicNotesIcon} title="No songs here yet">
@@ -146,7 +149,7 @@
           }}
           {onqueue}
           onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
-          onremove={playlist.fromSpotify
+          onremove={playlist.importedFrom
             ? undefined
             : (position, row) => void playlists.removeEntry(id, position, row.id)}
         />

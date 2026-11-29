@@ -17,6 +17,7 @@
   import { PlaylistsStore } from './lib/stores/playlists.svelte';
   import { QueueStore } from './lib/stores/queue.svelte';
   import { SoundcloudStore } from './lib/stores/soundcloud.svelte';
+  import { SoundcloudImportStore } from './lib/stores/soundcloudImport.svelte';
   import { SpotifyStore } from './lib/stores/spotify.svelte';
   import { YoutubeStore } from './lib/stores/youtube.svelte';
   import Home from './routes/Home.svelte';
@@ -35,6 +36,7 @@
     youtube?: YoutubeStore;
     soundcloud?: SoundcloudStore;
     spotify?: SpotifyStore;
+    soundcloudImport?: SoundcloudImportStore;
   }
 
   let {
@@ -48,6 +50,7 @@
     youtube = new YoutubeStore(tauriBridge),
     soundcloud = new SoundcloudStore(tauriBridge),
     spotify = new SpotifyStore(tauriBridge),
+    soundcloudImport = new SoundcloudImportStore(tauriBridge),
   }: Props = $props();
 
   const route = $derived(store.navigation?.route);
@@ -132,6 +135,7 @@
       youtube.connect(),
       soundcloud.connect(),
       spotify.connect(),
+      soundcloudImport.connect(),
     ];
     return () => {
       for (const connection of connections) void connection.then((disconnect) => disconnect());
@@ -201,7 +205,14 @@
         onfocused={() => (searchFocusWanted = false)}
       />
     {:else if route?.view === 'library'}
-      <Library {playlists} {library} {spotify} onopen={openPlaylist} onqueue={queueTrack} />
+      <Library
+          {playlists}
+          {library}
+          {spotify}
+          {soundcloudImport}
+          onopen={openPlaylist}
+          onqueue={queueTrack}
+        />
     {:else if route?.view === 'playlist'}
       {@const id = route.id}
       <Playlist
