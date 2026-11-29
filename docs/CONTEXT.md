@@ -11,7 +11,7 @@ and a list of `SourceRef`. The same song on several services is one Track with s
 metadata; it holds no Stream URL. Queue, playlists, likes and history refer to Tracks.
 
 ### Artwork
-The picture of a Track (or of a playlist, drawn from its first song that has one). The webview never learns where
+The picture of a Track (or of a playlist: an imported one's own cover, else its first song that has one). The webview never learns where
 it lives: it asks for `lumen://art/<size>/<track id>`, with a size of 64 (rows, the player bar) or 300 (cards, page
 heads), and Rust fetches it once from an allowlisted image host, resizes it and keeps it on disk. A picture that
 cannot be had leaves the placeholder cover showing.
@@ -25,11 +25,14 @@ A playlist is an ordered list of Tracks that someone put together; an album is a
 **Collection** is the word for either one: both are shown as cards. Albums and the sample playlists exist
 only as test fixtures. What the user sees are **local playlists**: made, renamed and deleted by the user,
 stored in the library, listed in the sidebar and in the Library view, and opened on the playlist route.
+An **imported playlist** is a local playlist copied from Spotify, marked as such, with Spotify's name, cover
+and order. A re-import writes it again in place. It is read-only: it can be deleted, but not renamed, and its
+songs cannot be added to or removed. One removed on Spotify stays.
 
 A playlist holds **entries**, each a place in the list that points to a Track. The same Track added twice is two
 entries, and removing one moves the later ones up. Deleting a playlist removes its entries and nothing else: the
 Tracks, likes and history stay. Playlists keep the order they were made in; reordering and importing the
-YouTube Music library come later. A playlist has no source of its own; its songs do.
+YouTube Music library come later. A playlist the user made has no source of its own; its songs do.
 
 ### Track slice
 Some consecutive rows of one list (`offset`, `limit`, at most 200) with the list's total. The whole list
@@ -143,10 +146,12 @@ The current and next 1-2 queue entries are resolved (only the current one until 
 in Milestone 4). HTTP 403, an expired URL or a stall means resolve again; mpv does not do it.
 
 ### Spotify import
-"Import from Spotify" in the Library reads the liked songs once, a page of 50 at a time from the web player's
-Pathfinder query, into **Imported from Spotify**: a list of its own in Spotify's order, apart from the user's
+"Import from Spotify" in the Library reads the liked songs and then the playlists the user owns or follows, once,
+a page of 50 at a time from the web player's Pathfinder queries. The liked songs go into **Imported from Spotify**: a list of its own in Spotify's order, apart from the user's
 likes. A song that only Spotify has is **not matched yet**: its row is switched off and cannot be played. A new
-import adds nothing twice and lists its own songs first; songs unliked since stay at the end.
+import adds nothing twice and lists its own songs first; songs unliked since stay at the end. Each playlist becomes
+an imported playlist once all its songs are read; one song is one Track however many lists hold it. Episodes and
+local files are left out.
 
 An import is `idle`, `importing`, `coolingDown` (it goes on by itself), `paused` (the Spotify gate), `stopped`
 (a failed request or sign-in; nothing is retried until the user asks), `expired` or `done`. Its progress is kept in

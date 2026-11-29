@@ -16,8 +16,10 @@ export interface PlaylistSummary {
   trackCount: number;
   /** The length of all its entries together. */
   durationMs: number;
-  /** The song whose picture covers the playlist, if one of its songs has a picture. */
+  /** What the cover is asked for under: the playlist's own picture, else a song's. */
   coverTrack: string | null;
+  /** Imported from Spotify: read-only here, apart from deleting it. */
+  fromSpotify: boolean;
 }
 
 /** A playlist or album as a card or a page header shows it. */
@@ -278,7 +280,7 @@ export interface PlaylistsChanged {
 
 // The Spotify import. Mirrors src-tauri/src/sources/spotify/service.rs.
 
-/** Where the import of the Spotify liked songs stands. */
+/** Where the import of the Spotify liked songs and playlists stands. */
 export type SpotifyImport = {
   /** Rises with every change, so an older one can be dropped. */
   revision: number;
@@ -288,6 +290,8 @@ export type SpotifyImport = {
   read: number;
   /** How many Spotify says its list holds, once it has said. */
   total: number | null;
+  /** How far the playlists have come, once all of them are known. */
+  playlists: { done: number; total: number } | null;
 } & (
   | { state: 'idle' | 'importing' | 'paused' | 'expired' | 'done' }
   | { state: 'coolingDown'; untilMs: number }

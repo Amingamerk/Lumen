@@ -1,13 +1,30 @@
-//! The songs imported from the Spotify liked songs, in Spotify's order, and how
-//! far the import has come.
+//! The songs imported from the Spotify liked songs, in Spotify's order, how far
+//! the import has come, and the playlists it is still reading.
 
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
-use super::{Library, LibraryError, sql_int, tracks};
+use super::{Library, LibraryError, playlists, sql_int, tracks};
 use crate::catalog::{MAX_SLICE, Track, TrackRow, TrackSlice};
 
-/// How far an import has come, kept so it can go on after a restart.
+/// A playlist as Spotify lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpotifyPlaylist {
+    pub spotify_id: String,
+    pub name: String,
+    pub cover_url: Option<String>,
+}
+
+/// A playlist whose songs are still being read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedPlaylist {
+    pub playlist: SpotifyPlaylist,
+    /// Where in the playlist the next page starts.
+    pub next_offset: usize,
+}
+
+/// How far an import has come, kept so it can go on after a restart. It reads
+/// the liked songs, then the list of playlists, then each playlist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SpotifyImport {
     /// Rises with every new import. Its songs are listed ahead of older ones.
@@ -16,6 +33,13 @@ pub struct SpotifyImport {
     pub next_offset: usize,
     /// How many songs Spotify says the list holds, once it has said.
     pub total: Option<usize>,
+    pub liked_done: bool,
+    /// Where in the list of playlists the next page starts.
+    pub list_offset: usize,
+    pub list_done: bool,
+    /// How many playlists the list has named.
+    pub found: usize,
+    /// Nothing is left to read.
     pub finished: bool,
 }
 
@@ -35,8 +59,13 @@ impl Library {
             run: last.map_or(1, |import| import.run.saturating_add(1)),
             next_offset: 0,
             total: None,
+            liked_done: false,
+            list_offset: 0,
+            list_done: false,
+            found: 0,
             finished: false,
         };
+        clear_queue(&conn)?;
         write_import(&conn, import)?;
         Ok(import)
     }
@@ -64,10 +93,136 @@ impl Library {
         Ok(())
     }
 
-    /// Gives up on an unfinished import. What it stored stays.
+    /// Queues the playlists of one page of the list, each with its place in the
+    /// whole list, and gives the progress as stored.
+    pub fn store_spotify_list(
+        &self,
+        playlists: &[(usize, SpotifyPlaylist)],
+        mut after: SpotifyImport,
+    ) -> Result<SpotifyImport, LibraryError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for (ordinal, playlist) in playlists {
+            // A list that shifted between two pages can name one twice.
+            after.found += tx.execute(
+                "INSERT OR IGNORE INTO spotify_queue (spotify_id, ordinal, name, cover_url)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    playlist.spotify_id,
+                    sql_int(*ordinal),
+                    playlist.name,
+                    playlist.cover_url
+                ],
+            )?;
+        }
+        let stored = settle(&tx, after)?;
+        tx.commit()?;
+        Ok(stored)
+    }
+
+    /// The playlist to read next, in the order Spotify lists them.
+    pub fn next_spotify_playlist(&self) -> Result<Option<QueuedPlaylist>, LibraryError> {
+        let next = self
+            .conn()
+            .query_row(
+                "SELECT spotify_id, name, cover_url, next_offset FROM spotify_queue
+                 ORDER BY ordinal, rowid LIMIT 1",
+                [],
+                |row| {
+                    Ok(QueuedPlaylist {
+                        playlist: SpotifyPlaylist {
+                            spotify_id: row.get(0)?,
+                            name: row.get(1)?,
+                            cover_url: row.get(2)?,
+                        },
+                        next_offset: usize::try_from(row.get::<_, i64>(3)?).unwrap_or(0),
+                    })
+                },
+            )
+            .optional()?;
+        Ok(next)
+    }
+
+    /// Stores one page of a queued playlist, each song with its place in it;
+    /// `queued` says where the page after it starts. The `complete` page also
+    /// puts everything read in the local playlist, whose id is then given: until
+    /// then that playlist stays as it was.
+    pub fn store_spotify_entries(
+        &self,
+        queued: &QueuedPlaylist,
+        songs: &[(usize, Track)],
+        complete: bool,
+        after: SpotifyImport,
+    ) -> Result<(SpotifyImport, Option<String>), LibraryError> {
+        let id = &queued.playlist.spotify_id;
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for (position, song) in songs {
+            let track = tracks::ensure(&tx, song)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO spotify_staging (spotify_id, position, track_id)
+                 VALUES (?1, ?2, ?3)",
+                params![id, sql_int(*position), track.to_string()],
+            )?;
+        }
+        let local = if complete {
+            let local = playlists::replace_imported(&tx, &queued.playlist)?;
+            tx.execute("DELETE FROM spotify_queue WHERE spotify_id = ?1", [id])?;
+            Some(local)
+        } else {
+            tx.execute(
+                "UPDATE spotify_queue SET next_offset = ?2, failures = 0 WHERE spotify_id = ?1",
+                params![id, sql_int(queued.next_offset)],
+            )?;
+            None
+        };
+        let stored = settle(&tx, after)?;
+        tx.commit()?;
+        Ok((stored, local))
+    }
+
+    /// Counts a failed try at reading a queued playlist, and gives how many
+    /// there have been since its last good page.
+    pub fn fail_spotify_playlist(&self, spotify_id: &str) -> Result<usize, LibraryError> {
+        let failures: i64 = self.conn().query_row(
+            "UPDATE spotify_queue SET failures = failures + 1 WHERE spotify_id = ?1
+             RETURNING failures",
+            [spotify_id],
+            |row| row.get(0),
+        )?;
+        Ok(usize::try_from(failures).unwrap_or(0))
+    }
+
+    /// Takes a playlist that cannot be read off the queue. A local copy from
+    /// an earlier import stays.
+    pub fn drop_spotify_playlist(
+        &self,
+        spotify_id: &str,
+        after: SpotifyImport,
+    ) -> Result<SpotifyImport, LibraryError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "DELETE FROM spotify_queue WHERE spotify_id = ?1",
+            [spotify_id],
+        )?;
+        let stored = settle(&tx, after)?;
+        tx.commit()?;
+        Ok(stored)
+    }
+
+    /// How many playlists are still to be read.
+    pub fn spotify_queued(&self) -> Result<usize, LibraryError> {
+        queued(&self.conn())
+    }
+
+    /// Ends the import, complete or given up. What it put in the library stays.
     pub fn end_spotify_import(&self) -> Result<(), LibraryError> {
-        self.conn()
-            .execute("UPDATE spotify_import SET finished = 1", [])?;
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        clear_queue(&tx)?;
+        tx.execute("UPDATE spotify_import SET finished = 1", [])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -108,10 +263,29 @@ fn count(conn: &Connection) -> Result<usize, LibraryError> {
     Ok(usize::try_from(count).unwrap_or(0))
 }
 
+fn queued(conn: &Connection) -> Result<usize, LibraryError> {
+    let count: i64 = conn.query_row("SELECT COUNT(*) FROM spotify_queue", [], |row| row.get(0))?;
+    Ok(usize::try_from(count).unwrap_or(0))
+}
+
+/// The songs staged for the queued playlists go with them.
+fn clear_queue(conn: &Connection) -> Result<(), LibraryError> {
+    conn.execute("DELETE FROM spotify_queue", [])?;
+    Ok(())
+}
+
+/// Writes the progress, finished once nothing is left to read.
+fn settle(conn: &Connection, mut after: SpotifyImport) -> Result<SpotifyImport, LibraryError> {
+    after.finished = after.liked_done && after.list_done && queued(conn)? == 0;
+    write_import(conn, after)?;
+    Ok(after)
+}
+
 fn read_import(conn: &Connection) -> Result<Option<SpotifyImport>, LibraryError> {
     let import = conn
         .query_row(
-            "SELECT run, next_offset, total, finished FROM spotify_import WHERE id = 1",
+            "SELECT run, next_offset, total, finished, liked_done, list_offset, list_done, found
+             FROM spotify_import WHERE id = 1",
             [],
             |row| {
                 Ok(SpotifyImport {
@@ -121,6 +295,10 @@ fn read_import(conn: &Connection) -> Result<Option<SpotifyImport>, LibraryError>
                         .get::<_, Option<i64>>(2)?
                         .and_then(|total| usize::try_from(total).ok()),
                     finished: row.get(3)?,
+                    liked_done: row.get(4)?,
+                    list_offset: usize::try_from(row.get::<_, i64>(5)?).unwrap_or(0),
+                    list_done: row.get(6)?,
+                    found: usize::try_from(row.get::<_, i64>(7)?).unwrap_or(0),
                 })
             },
         )
@@ -130,13 +308,18 @@ fn read_import(conn: &Connection) -> Result<Option<SpotifyImport>, LibraryError>
 
 fn write_import(conn: &Connection, import: SpotifyImport) -> Result<(), LibraryError> {
     conn.execute(
-        "INSERT OR REPLACE INTO spotify_import (id, run, next_offset, total, finished)
-         VALUES (1, ?1, ?2, ?3, ?4)",
+        "INSERT OR REPLACE INTO spotify_import
+            (id, run, next_offset, total, finished, liked_done, list_offset, list_done, found)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             import.run,
             sql_int(import.next_offset),
             import.total.map(sql_int),
-            import.finished
+            import.finished,
+            import.liked_done,
+            sql_int(import.list_offset),
+            import.list_done,
+            sql_int(import.found)
         ],
     )?;
     Ok(())
@@ -167,6 +350,8 @@ mod tests {
         SpotifyImport {
             next_offset,
             total: Some(4),
+            liked_done: finished,
+            list_done: finished,
             finished,
             ..import
         }

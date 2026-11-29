@@ -60,6 +60,38 @@ describe('the Spotify import', () => {
     expect(button('Import from Spotify')).toBeTruthy();
   });
 
+  it('says how far the playlists have come', async () => {
+    const bridge = await openImport(
+      withState({ revision: 1, state: 'importing', imported: 2, read: 2, total: 2 }),
+    );
+    expect(await main().findByText('Reading your playlists…')).toBeTruthy();
+
+    bridge.emitSpotify(
+      spotifyImport({
+        revision: 2,
+        state: 'importing',
+        read: 2,
+        total: 2,
+        playlists: { done: 1, total: 3 },
+      }),
+    );
+
+    expect(await main().findByText('Importing playlists: 1 of 3')).toBeTruthy();
+  });
+
+  it('marks an imported playlist in the sidebar and the library', async () => {
+    const bridge = fakeBridge();
+    bridge.lists[0].fromSpotify = true;
+    render(App, { props: appStores(bridge) });
+
+    const link = await sidebar().findByRole('link', { name: 'Night shift, playlist from Spotify' });
+    expect(within(link).getByTitle('Spotify')).toBeTruthy();
+    await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
+
+    const card = await main().findByRole('link', { name: /^Night shift, playlist from Spotify,/ });
+    expect(within(card).getByTitle('Spotify')).toBeTruthy();
+  });
+
   it('lists imported songs as not matched yet, with nothing that plays them', async () => {
     const bridge = withState({ state: 'idle', imported: 1 });
     bridge.spotifySongs = [unmatched('Harbor Lights', 's1')];
@@ -144,5 +176,70 @@ describe('the Spotify import', () => {
     await openImport(bridge);
 
     expect(await main().findByText(/there is no library to import into/)).toBeTruthy();
+  });
+});
+
+describe('an imported playlist', () => {
+  const imported = () => {
+    const bridge = fakeBridge();
+    bridge.lists[0].fromSpotify = true;
+    return bridge;
+  };
+
+  async function openIt(bridge = imported()) {
+    render(App, { props: appStores(bridge) });
+    await fireEvent.click(
+      await sidebar().findByRole('link', { name: 'Night shift, playlist from Spotify' }),
+    );
+    await main().findByRole('heading', { level: 1, name: 'Night shift' });
+    return bridge;
+  }
+
+  it('can be deleted, after asking, but not renamed or have songs removed', async () => {
+    const bridge = await openIt();
+    await main().findAllByRole('button', { name: /to a playlist$/ });
+
+    expect(noButton(/rename/i)).toBeNull();
+    expect(noButton(/from this playlist$/)).toBeNull();
+    await fireEvent.click(button('Delete playlist'));
+    await fireEvent.click(button('Delete the playlist Night shift'));
+    expect(bridge.commands).toEqual([['deletePlaylist', 'night-shift']]);
+  });
+
+  it('says why it is empty', async () => {
+    const bridge = imported();
+    bridge.lists[0].entries = [];
+    await openIt(bridge);
+
+    expect(main().getByText(/no songs Lumen can import/)).toBeTruthy();
+    expect(main().queryByText(/Press the plus/)).toBeNull();
+  });
+
+  it('is not offered when a song is added to a playlist', async () => {
+    const bridge = imported();
+    bridge.lists.push({ id: 'mine', name: 'Mine', entries: [] });
+    await openIt(bridge);
+
+    const [add] = await main().findAllByRole('button', { name: /to a playlist$/ });
+    await fireEvent.click(add);
+
+    const picker = within(await screen.findByRole('dialog'));
+    expect(picker.getByRole('button', { name: /^Mine/ })).toBeTruthy();
+    expect(picker.queryByRole('button', { name: /^Night shift/ })).toBeNull();
+  });
+
+  it('does not slow the sidebar down when there are many', async () => {
+    const bridge = fakeBridge();
+    bridge.lists = Array.from({ length: 60 }, (_, n) => ({
+      id: `p${n}`,
+      name: `List ${n}`,
+      entries: [],
+    }));
+    render(App, { props: appStores(bridge) });
+
+    const last = await sidebar().findByRole('link', { name: 'List 59, playlist' });
+
+    const order = last.closest('li')?.style.getPropertyValue('--order');
+    expect(Number(order)).toBeLessThanOrEqual(12);
   });
 });

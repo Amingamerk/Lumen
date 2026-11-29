@@ -1,5 +1,5 @@
-//! The liked songs import: one paced pass over the pages through the Spotify
-//! gate, stored as it goes, and a session that is forgotten when no work is left.
+//! The import of the liked songs and the playlists: one paced pass over the
+//! pages through the Spotify gate, stored as it goes, and a session that is forgotten when no work is left.
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -10,8 +10,9 @@ use serde::Serialize;
 
 use super::Session;
 use super::page::{self, LikedPage, PageError};
-use super::web::{self, AccessToken, ClientToken, PAGE_SIZE, TokenError};
-use crate::library::{Library, LibraryError, SpotifyImport};
+use super::playlists::{self, Contents, ListPage};
+use super::web::{self, AccessToken, ClientToken, PAGE_SIZE, Signed, TokenError};
+use crate::library::{Library, LibraryError, QueuedPlaylist, SpotifyImport};
 use crate::secrets::{ChunkedSecret, SecretError, SecretStore};
 use crate::sources::youtube::{
     Gate, GateClock, GateError, GateView, Kind, Request, Response, Transport, TransportError,
@@ -23,6 +24,8 @@ use crate::sources::youtube::{
 const PAGE_PAUSE: Duration = Duration::from_secs(1);
 /// An access token is replaced this long before it expires.
 const EXPIRY_MARGIN_MS: u64 = 60_000;
+/// A playlist whose page has failed this often is passed over.
+const MAX_PLAYLIST_TRIES: usize = 3;
 /// The longest a client token is kept before a new one is asked for.
 const MAX_CLIENT_TOKEN_SECS: u64 = 86_400;
 
@@ -63,6 +66,28 @@ pub struct ImportStatus {
     pub read: usize,
     /// How many Spotify says its list holds, once it has said.
     pub total: Option<usize>,
+    /// How far the playlists have come, once all of them are known.
+    pub playlists: Option<PlaylistProgress>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct PlaylistProgress {
+    pub done: usize,
+    pub total: usize,
+}
+
+/// The page to ask for next.
+enum Want {
+    Liked(usize),
+    List(usize),
+    Entries(QueuedPlaylist),
+}
+
+/// The page that arrived.
+enum Got {
+    Liked(LikedPage),
+    List(ListPage),
+    Entries(QueuedPlaylist, Contents),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -84,6 +109,12 @@ enum Failure {
     Offline,
     #[error("Spotify did not answer as expected")]
     Unexpected,
+    /// Of one playlist: the session itself was accepted.
+    #[error("Spotify would not show a playlist")]
+    Forbidden,
+    /// One playlist's own page failed; the requests before it did not.
+    #[error("Spotify did not answer as expected")]
+    BadPlaylist,
     #[error("Spotify changed how its web player works, so Lumen needs an update")]
     Changed,
     #[error("Spotify asked for a check that Lumen cannot pass")]
@@ -129,8 +160,10 @@ enum Step {
     Open,
     /// The access token, asked for with the cookie.
     Token,
-    /// A page of songs, asked for with the access token.
+    /// A page of songs or playlists, asked for with the access token.
     Page,
+    /// A page of one playlist's songs, asked for with the access token.
+    Playlist,
 }
 
 impl Step {
@@ -139,7 +172,7 @@ impl Step {
     /// pages between two tries.
     fn success(self) -> Verdict {
         match self {
-            Self::Page => Verdict::Success,
+            Self::Page | Self::Playlist => Verdict::Success,
             Self::Open | Self::Token => Verdict::Neutral,
         }
     }
@@ -148,7 +181,7 @@ impl Step {
     fn refusal(self) -> Failure {
         match self {
             Self::Open => Failure::Challenge,
-            Self::Token | Self::Page => Failure::Refused,
+            Self::Token | Self::Page | Self::Playlist => Failure::Refused,
         }
     }
 }
@@ -191,6 +224,8 @@ pub struct Spotify<S, T, C> {
     turn: tokio::sync::Mutex<()>,
     inner: Mutex<Inner>,
     announce: Announce,
+    /// Told the local id of each playlist the import has written.
+    wrote_playlist: Box<dyn Fn(&str) + Send + Sync>,
 }
 
 impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
@@ -219,7 +254,14 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                 state: ImportState::Idle,
             }),
             announce: Box::new(announce),
+            wrote_playlist: Box::new(|_| {}),
         }
+    }
+
+    /// Also tells `told` the local id of each playlist the import writes.
+    pub fn on_playlist(mut self, told: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        self.wrote_playlist = Box::new(told);
+        self
     }
 
     pub fn status(&self) -> ImportStatus {
@@ -357,19 +399,28 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                 self.show(generation, ImportState::Expired);
                 return;
             };
+            let want = match self.want(import) {
+                Ok(Some(want)) => want,
+                Ok(None) => return self.finish(generation),
+                Err(error) => {
+                    self.show(generation, unreadable(&error));
+                    return;
+                }
+            };
             if !self.show(generation, ImportState::Importing) {
                 return;
             }
-            let page = self.next_page(generation, &mut tokens, &session, import.next_offset);
+            let asked = match &want {
+                Want::Entries(queued) => Some(queued.clone()),
+                Want::Liked(_) | Want::List(_) => None,
+            };
+            let page = self.next_page(generation, &mut tokens, &session, want);
             match page.await {
                 Ok(page) => {
                     if !self.keep(generation, import, page) {
                         return;
                     }
-                    let jitter = self.clock.jitter() % 1_000;
-                    self.clock
-                        .sleep(PAGE_PAUSE + Duration::from_millis(jitter))
-                        .await;
+                    self.pause_between_pages().await;
                 }
                 Err(Failure::RateLimited | Failure::Gate(GateError::CoolingDown)) => {
                     if !self.wait_out_cooldown(generation).await {
@@ -378,43 +429,79 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                 }
                 Err(Failure::Gate(GateError::Superseded)) => return,
                 Err(Failure::Refused) => return self.expire(generation, session),
-                Err(failure) => return self.stop(generation, failure),
+                Err(failure) => {
+                    let given_up =
+                        asked.filter(|queued| self.gives_up(generation, queued, failure));
+                    let Some(queued) = given_up else {
+                        return self.stop(generation, failure);
+                    };
+                    // Its local copy, if it has one, stays as it is.
+                    let passed = Got::Entries(queued, Contents::Unavailable);
+                    if !self.keep(generation, import, passed) {
+                        return;
+                    }
+                    self.pause_between_pages().await;
+                }
             }
         }
     }
 
+    async fn pause_between_pages(&self) {
+        let jitter = self.clock.jitter() % 1_000;
+        self.clock
+            .sleep(PAGE_PAUSE + Duration::from_millis(jitter))
+            .await;
+    }
+
+    /// Whether a playlist whose page failed like this is passed over, so that
+    /// it does not hold up the ones after it. Counts the try.
+    fn gives_up(&self, generation: u64, queued: &QueuedPlaylist, failure: Failure) -> bool {
+        match failure {
+            Failure::Forbidden => true,
+            Failure::BadPlaylist => {
+                let inner = self.lock();
+                inner.generation == generation
+                    && self
+                        .library
+                        .fail_spotify_playlist(&queued.playlist.spotify_id)
+                        .is_ok_and(|tries| tries >= MAX_PLAYLIST_TRIES)
+            }
+            _ => false,
+        }
+    }
+
+    /// What an import still has to read, if anything.
+    fn want(&self, import: SpotifyImport) -> Result<Option<Want>, LibraryError> {
+        Ok(if !import.liked_done {
+            Some(Want::Liked(import.next_offset))
+        } else if !import.list_done {
+            Some(Want::List(import.list_offset))
+        } else {
+            self.library.next_spotify_playlist()?.map(Want::Entries)
+        })
+    }
+
     /// Stores a page and the progress after it. False when the run is over:
     /// replaced, failed or complete.
-    fn keep(&self, generation: u64, import: SpotifyImport, page: LikedPage) -> bool {
+    fn keep(&self, generation: u64, import: SpotifyImport, page: Got) -> bool {
         let mut inner = self.lock();
         if inner.generation != generation {
             return false;
         }
-        // Spotify pages by offset, newest like first. Songs liked or unliked
-        // while the import runs shift the later pages: a like repeats a song,
-        // which is stored once, and an unlike can make one be skipped until the
-        // next import.
-        let next_offset = import.next_offset + page.returned;
-        let total = page.total.or(import.total);
-        let finished = page.returned == 0
-            || total.map_or(page.returned < PAGE_SIZE, |total| next_offset >= total);
-        let songs: Vec<_> = page
-            .songs
-            .into_iter()
-            .map(|(place, song)| (import.next_offset + place, song))
-            .collect();
-        let after = SpotifyImport {
-            next_offset,
-            total,
-            finished,
-            ..import
+        let finished = match self.store(import, page) {
+            Ok((finished, wrote)) => {
+                if let Some(id) = wrote {
+                    (self.wrote_playlist)(&id);
+                }
+                finished
+            }
+            Err(error) => {
+                eprintln!("lumen: could not store imported songs: {error}");
+                let message = "Lumen could not save the songs in its library".to_owned();
+                self.change(&mut inner, ImportState::Stopped { message });
+                return false;
+            }
         };
-        if let Err(error) = self.library.store_spotify_page(&songs, after) {
-            eprintln!("lumen: could not store imported songs: {error}");
-            let message = "Lumen could not save the songs in its library".to_owned();
-            self.change(&mut inner, ImportState::Stopped { message });
-            return false;
-        }
         if finished {
             // Nothing is pending any more. Later import work, such as the ISRC
             // lookups of matching, has to keep the session until it is done.
@@ -424,6 +511,80 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             self.change(&mut inner, ImportState::Importing);
         }
         !finished
+    }
+
+    /// Says whether the import is now complete, and which playlist the page
+    /// completed.
+    ///
+    /// Spotify pages by offset, newest like first. A list that changes while it
+    /// is read shifts the later pages: an addition repeats an item, and a
+    /// removal can make one be skipped until the next import.
+    fn store(
+        &self,
+        import: SpotifyImport,
+        page: Got,
+    ) -> Result<(bool, Option<String>), LibraryError> {
+        match page {
+            Got::Liked(page) => {
+                let next_offset = import.next_offset + page.returned;
+                let total = page.total.or(import.total);
+                let songs = placed(import.next_offset, page.songs);
+                let after = SpotifyImport {
+                    next_offset,
+                    total,
+                    liked_done: last_page(page.returned, next_offset, total),
+                    ..import
+                };
+                self.library.store_spotify_page(&songs, after)?;
+                Ok((false, None))
+            }
+            Got::List(page) => {
+                let list_offset = import.list_offset + page.returned;
+                let after = SpotifyImport {
+                    list_offset,
+                    list_done: last_page(page.returned, list_offset, page.total),
+                    ..import
+                };
+                let found = placed(import.list_offset, page.playlists);
+                let stored = self.library.store_spotify_list(&found, after)?;
+                Ok((stored.finished, None))
+            }
+            Got::Entries(queued, Contents::Unavailable) => {
+                let id = &queued.playlist.spotify_id;
+                let stored = self.library.drop_spotify_playlist(id, import)?;
+                Ok((stored.finished, None))
+            }
+            Got::Entries(
+                mut queued,
+                Contents::Page {
+                    total,
+                    returned,
+                    songs,
+                },
+            ) => {
+                let songs = placed(queued.next_offset, songs);
+                queued.next_offset += returned;
+                let complete = last_page(returned, queued.next_offset, Some(total));
+                let (stored, wrote) = self
+                    .library
+                    .store_spotify_entries(&queued, &songs, complete, import)?;
+                Ok((stored.finished, wrote))
+            }
+        }
+    }
+
+    /// Closes an import that has nothing left to read.
+    fn finish(&self, generation: u64) {
+        let mut inner = self.lock();
+        if inner.generation != generation {
+            return;
+        }
+        if let Err(error) = self.library.end_spotify_import() {
+            self.change(&mut inner, unreadable(&error));
+            return;
+        }
+        self.forget();
+        self.change(&mut inner, ImportState::Done);
     }
 
     /// Waits until the gate's cool-down has passed. False when the import cannot
@@ -468,15 +629,15 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         self.show(generation, state);
     }
 
-    /// The page at `offset`, after whatever of the token flow is still missing,
-    /// in the order the web player asks.
+    /// The wanted page, after whatever of the token flow is still missing, in
+    /// the order the web player asks.
     async fn next_page(
         &self,
         generation: u64,
         tokens: &mut Tokens,
         session: &Session,
-        offset: usize,
-    ) -> Result<LikedPage, Failure> {
+        want: Want,
+    ) -> Result<Got, Failure> {
         let version = match &tokens.version {
             Some(version) => version.clone(),
             None => {
@@ -522,11 +683,49 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             }
         };
         let client = &tokens.client.insert(client).0;
-        let request = web::liked_songs(session, &version, access, client, offset);
-        self.post(generation, Step::Page, request, |body| {
-            Ok(page::parse(body)?)
-        })
-        .await
+        let signed = Signed {
+            session,
+            version: &version,
+            access,
+            client,
+        };
+        match want {
+            Want::Liked(offset) => {
+                let request = web::liked_songs(&signed, offset);
+                self.post(generation, Step::Page, request, |body| {
+                    Ok(Got::Liked(page::parse(body)?))
+                })
+                .await
+            }
+            Want::List(offset) => {
+                let request = web::library_playlists(&signed, offset);
+                self.post(generation, Step::Page, request, |body| {
+                    Ok(Got::List(playlists::parse_list(body)?))
+                })
+                .await
+            }
+            Want::Entries(queued) => {
+                let id = &queued.playlist.spotify_id;
+                let request = web::playlist_contents(&signed, id, queued.next_offset);
+                let offset = queued.next_offset;
+                let contents = self
+                    .post(generation, Step::Playlist, request, |body| {
+                        match playlists::parse_contents(body)? {
+                            // An empty page before the end would cut the list short.
+                            Contents::Page {
+                                total, returned: 0, ..
+                            } if offset < total => Err(Failure::Unexpected),
+                            contents => Ok(contents),
+                        }
+                    })
+                    .await
+                    .map_err(|failure| match failure {
+                        Failure::Unexpected => Failure::BadPlaylist,
+                        other => other,
+                    })?;
+                Ok(Got::Entries(queued, contents))
+            }
+        }
     }
 
     async fn get<R>(
@@ -580,6 +779,10 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                     // The web player's own requests are well formed, so Lumen's
                     // are out of date: a rotated TOTP secret answers this way.
                     400 => (Verdict::Failure, Err(Failure::Changed)),
+                    403 if step == Step::Playlist => {
+                        let failure = Failure::Forbidden;
+                        (failure.verdict(), Err(failure))
+                    }
                     401 | 403 => {
                         let failure = step.refusal();
                         (failure.verdict(), Err(failure))
@@ -648,12 +851,32 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             imported: self.library.spotify_count().unwrap_or(0),
             read: import.map_or(0, |import| import.next_offset),
             total: import.and_then(|import| import.total),
+            playlists: import.filter(|import| import.list_done).map(|import| {
+                let queued = self.library.spotify_queued().unwrap_or(0);
+                PlaylistProgress {
+                    done: import.found.saturating_sub(queued),
+                    total: import.found,
+                }
+            }),
         }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// Each item with its place in the whole list, not just on its page.
+fn placed<T>(offset: usize, items: Vec<(usize, T)>) -> Vec<(usize, T)> {
+    items
+        .into_iter()
+        .map(|(place, item)| (offset + place, item))
+        .collect()
+}
+
+/// Whether the page that ends at `next_offset` was the last one.
+fn last_page(returned: usize, next_offset: usize, total: Option<usize>) -> bool {
+    returned == 0 || total.map_or(returned < PAGE_SIZE, |total| next_offset >= total)
 }
 
 /// The state to show when the library cannot say how far the import has come.

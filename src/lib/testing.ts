@@ -52,7 +52,14 @@ export function appStores(bridge: Bridge) {
 export function spotifyImport(
   change: Partial<SpotifyImport> & Pick<SpotifyImport, 'state'> = { state: 'idle' },
 ): SpotifyImport {
-  return { revision: 0, imported: 0, read: 0, total: null, ...change } as SpotifyImport;
+  return {
+    revision: 0,
+    imported: 0,
+    read: 0,
+    total: null,
+    playlists: null,
+    ...change,
+  } as SpotifyImport;
 }
 
 export function serviceStatus(overrides: Partial<ServiceStatus> = {}): ServiceStatus {
@@ -251,6 +258,7 @@ interface List {
   id: string;
   name: string;
   entries: TrackRow[];
+  fromSpotify?: boolean;
 }
 
 /** Records what the UI asks for and, unless told not to, answers like Rust does. */
@@ -274,7 +282,14 @@ export function fakeBridge({ announce = true } = {}) {
   function summaryOf(list: List): PlaylistSummary {
     const durationMs = list.entries.reduce((sum, row) => sum + row.durationMs, 0);
     const coverTrack = list.entries.find((row) => row.hasArt)?.id ?? null;
-    return { id: list.id, name: list.name, trackCount: list.entries.length, durationMs, coverTrack };
+    return {
+      id: list.id,
+      name: list.name,
+      trackCount: list.entries.length,
+      durationMs,
+      coverTrack,
+      fromSpotify: list.fromSpotify ?? false,
+    };
   }
 
   const summaries = (): PlaylistSummary[] => bridge.lists.map(summaryOf);

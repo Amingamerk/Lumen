@@ -14,6 +14,10 @@ const HOSTS: &[&str] = &[
     "i1.sndcdn.com",
     // Spotify.
     "i.scdn.co",
+    // Spotify playlist covers: made of four songs', or the owner's own.
+    "mosaic.scdn.co",
+    "image-cdn-ak.spotifycdn.com",
+    "image-cdn-fa.spotifycdn.com",
 ];
 
 /// Parses `address` and says whether artwork may be fetched from it: HTTPS, port
@@ -41,6 +45,9 @@ mod tests {
         assert!(allowed("https://i.ytimg.com/vi/abc/hq720.jpg").is_some());
         assert!(allowed("https://lh3.googleusercontent.com/x=w544-h544").is_some());
         assert!(allowed("https://i.ytimg.com:443/vi/abc/hq720.jpg").is_some());
+        assert!(allowed("https://mosaic.scdn.co/640/abc").is_some());
+        assert!(allowed("https://image-cdn-ak.spotifycdn.com/image/abc").is_some());
+        assert!(allowed("https://image-cdn-fa.spotifycdn.com/image/abc").is_some());
     }
 
     #[test]

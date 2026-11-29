@@ -7,6 +7,7 @@
   import type { AccountStatus, PlaylistSummary, Route, ServiceStatus } from '../ipc';
   import AccountControl from './AccountControl.svelte';
   import BrandMark from './BrandMark.svelte';
+  import SourceBadge from './SourceBadge.svelte';
 
   interface Props {
     /** `null` until Rust has said. */
@@ -41,6 +42,9 @@
     { view: 'search', label: 'Search', Icon: MagnifyingGlassIcon },
     { view: 'library', label: 'Library', Icon: BooksIcon },
   ] as const;
+
+  /** Rows from this one on come in together, however long the list is. */
+  const LAST_DELAYED = 12;
 
   let naming = $state(false);
   let name = $state('');
@@ -122,17 +126,20 @@
       {/if}
     </li>
     {#each playlists ?? [] as playlist, order (playlist.id)}
-      <li class="rise" style:--order={destinations.length + order}>
+      <li class="rise" style:--order={Math.min(destinations.length + order, LAST_DELAYED)}>
         <a
           class="nav-link h-10 justify-between gap-3"
           href="#playlist/{playlist.id}"
           draggable="false"
           title={playlist.name}
-          aria-label="{playlist.name}, playlist"
+          aria-label="{playlist.name}, playlist{playlist.fromSpotify ? ' from Spotify' : ''}"
           aria-current={route?.view === 'playlist' && route.id === playlist.id ? 'page' : undefined}
           onclick={(event) => open(event, { view: 'playlist', id: playlist.id })}
         >
           <span class="min-w-0 truncate">{playlist.name}</span>
+          {#if playlist.fromSpotify}
+            <SourceBadge source="spotify" badge="SP" />
+          {/if}
         </a>
       </li>
     {:else}
