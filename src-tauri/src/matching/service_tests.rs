@@ -281,6 +281,18 @@ async fn a_cached_match_starts_no_request() {
     assert_eq!(f.state(), MatchState::Done);
 }
 
+/// Idle: `run` returns, so there is no loop left to wake.
+#[tokio::test]
+async fn with_nothing_to_match_no_timer_is_set() {
+    let f = fixture(0);
+
+    f.matcher.run().await;
+
+    assert_eq!((f.spotify_http.sent(), f.youtube_http.sent()), (0, 0));
+    assert!(f.clock.slept().is_empty(), "{:?}", f.clock.slept());
+    assert_eq!(f.state(), MatchState::Idle);
+}
+
 #[tokio::test]
 async fn songs_are_matched_one_by_one_with_a_pause_and_progress() {
     let f = fixture(3);

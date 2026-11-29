@@ -58,11 +58,14 @@ const PLACES: &str = "(
 
 /// The imported songs, each once: the liked ones, and those with a Spotify ref
 /// that a playlist holds.
+///
+/// `CROSS JOIN` and the `+` make SQLite look up each entry's refs by its Track.
+/// Left to choose, it reads every Spotify ref for every entry.
 pub(super) const IMPORTED: &str = "(
     SELECT track_id FROM spotify_likes
     UNION
     SELECT e.track_id FROM playlist_entries e
-    JOIN track_sources p ON p.track_id = e.track_id AND p.kind = 'spotify'
+    CROSS JOIN track_sources p ON p.track_id = e.track_id AND +p.kind = 'spotify'
 )";
 
 /// The places (`l`, with the song's Spotify ref `s`) of the songs still waiting:
@@ -75,6 +78,17 @@ fn waiting() -> String {
              SELECT 1 FROM matches m WHERE m.from_kind = s.kind AND m.from_id = s.source_id
          )
          AND s.source_id NOT IN (SELECT source_id FROM spotify_unmatched)"
+    )
+}
+
+/// How many of the imported songs have a match, and how many there are.
+fn progress_sql() -> String {
+    format!(
+        "SELECT COUNT(*) FILTER (WHERE EXISTS (
+            SELECT 1 FROM track_sources s {MATCH_OF_SOURCE}
+            WHERE s.track_id = i.track_id AND s.kind = 'spotify'
+         )), COUNT(*)
+         FROM {IMPORTED} i"
     )
 }
 
@@ -260,17 +274,9 @@ impl Library {
 
     /// How many imported songs have a match, and how many there are.
     pub fn match_progress(&self) -> Result<(usize, usize), LibraryError> {
-        let (matched, total): (i64, i64) = self.conn().query_row(
-            &format!(
-                "SELECT COUNT(*) FILTER (WHERE EXISTS (
-                    SELECT 1 FROM track_sources s {MATCH_OF_SOURCE}
-                    WHERE s.track_id = i.track_id AND s.kind = 'spotify'
-                 )), COUNT(*)
-                 FROM {IMPORTED} i"
-            ),
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
+        let (matched, total): (i64, i64) = self
+            .conn()
+            .query_row(&progress_sql(), [], |row| Ok((row.get(0)?, row.get(1)?)))?;
         let count = |n: i64| usize::try_from(n).unwrap_or(0);
         Ok((count(matched), count(total)))
     }
@@ -353,6 +359,7 @@ impl Library {
 
 #[cfg(test)]
 mod tests {
+    use rusqlite::StatementStatus;
     use uuid::Uuid;
 
     use super::super::testing::{memory, reopen, song};
@@ -439,6 +446,31 @@ mod tests {
             ..found()
         };
         library.keep_match(&found).unwrap();
+    }
+
+    /// The matcher reads the counts after every song, minimized or not, so
+    /// their cost must grow with the number of songs, not with its square.
+    #[test]
+    fn counting_progress_costs_the_same_per_song_however_long_the_playlist() {
+        let steps = |count: u128| {
+            let (library, _) = memory();
+            let songs: Vec<Track> = (1..=count).map(imported).collect();
+            library
+                .create_playlist_with("long", "Long", &songs)
+                .unwrap();
+            let conn = library.conn();
+            let mut counting = conn.prepare(&progress_sql()).unwrap();
+            let total: i64 = counting.query_row([], |row| row.get(1)).unwrap();
+            assert_eq!(u128::try_from(total).unwrap(), count);
+            counting.get_status(StatementStatus::VmStep)
+        };
+
+        let (short, long) = (steps(500), steps(1_000));
+
+        assert!(
+            long < short * 3,
+            "{short} steps for 500 songs, {long} for 1,000"
+        );
     }
 
     fn refs(library: &Library, n: u128) -> Vec<String> {
