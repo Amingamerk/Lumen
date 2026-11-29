@@ -11,7 +11,7 @@ use tokio::sync::watch;
 use super::scrape::{self, Found};
 use super::session::Profile;
 use super::stream::Stream;
-use super::{Session, search, stream, web};
+use super::{Session, pages, search, stream, web};
 use crate::catalog::{Results, SearchKind, Unplayable};
 use crate::secrets::{ChunkedSecret, SecretError, SecretStore};
 use crate::sources::youtube::{
@@ -61,6 +61,10 @@ pub enum StreamFault {
     Unsaved,
     #[error("the audio was on an unexpected server")]
     UnexpectedHost,
+    /// An empty reply to a request for several songs by id: all of them may be
+    /// gone, or the reply is wrong.
+    #[error("SoundCloud gave none of the songs asked for")]
+    NoSongs,
     /// The song, or the playlist asked for, cannot be had.
     #[error("{}", barred(.0))]
     Barred(Unplayable),
@@ -107,6 +111,7 @@ impl From<Failure> for StreamFault {
             Failure::Superseded | Failure::Gate(GateError::Superseded) => Self::Superseded,
             Failure::Gate(GateError::Paused) => Self::Paused,
             Failure::UnexpectedHost => Self::UnexpectedHost,
+            Failure::NoSongs => Self::NoSongs,
             Failure::Gone => Self::Barred(Unplayable::Gone),
             Failure::Barred(why) => Self::Barred(why),
         }
@@ -162,6 +167,8 @@ enum Failure {
     Barred(Unplayable),
     #[error("the audio was on an unexpected server")]
     UnexpectedHost,
+    #[error("SoundCloud gave none of the songs asked for")]
+    NoSongs,
 }
 
 impl Failure {
@@ -179,6 +186,7 @@ impl Failure {
             | Self::Gone
             | Self::Barred(_)
             | Self::UnexpectedHost
+            | Self::NoSongs
             | Self::Gate(_) => None,
         }
     }
@@ -198,6 +206,8 @@ struct Run<'a> {
     wanted: &'a (dyn Fn() -> bool + Send + Sync),
     /// Whether it asks about one song, which may be gone.
     song: bool,
+    /// Whether it asks for several songs by id, which may all be gone.
+    several: bool,
 }
 
 fn songs(body: &str) -> Option<Results> {
@@ -215,8 +225,10 @@ impl From<Failure> for ServiceError {
             Failure::Unexpected | Failure::NoClientId | Failure::Unsaved => Self::Unexpected,
             Failure::Superseded => Self::Gate(GateError::Superseded),
             Failure::Gate(refused) => Self::Gate(refused),
-            // Only a song's requests can say these.
-            Failure::Gone | Failure::Barred(_) | Failure::UnexpectedHost => Self::Unexpected,
+            // Only the requests for songs can say these.
+            Failure::Gone | Failure::Barred(_) | Failure::UnexpectedHost | Failure::NoSongs => {
+                Self::Unexpected
+            }
         }
     }
 }
@@ -410,6 +422,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             generation,
             wanted: &|| true,
             song: false,
+            several: false,
         };
         let outcome = self.verify(run).await;
         let mut inner = self.lock();
@@ -502,6 +515,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             generation: self.lock().generation,
             wanted: &wanted,
             song: false,
+            several: false,
         };
         let outcome = self.find(run, query).await;
         let mut inner = self.lock();
@@ -561,6 +575,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             generation,
             wanted: &wanted,
             song: true,
+            several: false,
         };
         let outcome = self.audio(run, number).await;
         // The requests may have changed the gate or ended the session.
@@ -764,6 +779,10 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
                 Some(parsed) => (Verdict::Success, Ok(parsed)),
                 None if web::names_a_captcha(&reply.body) => {
                     (Verdict::BotCheck, Err(Failure::BotCheck))
+                }
+                // Neither progress nor a failure: what is asked next tells.
+                None if run.several && pages::names_nothing(&reply.body) => {
+                    (Verdict::Neutral, Err(Failure::NoSongs))
                 }
                 None => (Verdict::Failure, Err(Failure::Unexpected)),
             },

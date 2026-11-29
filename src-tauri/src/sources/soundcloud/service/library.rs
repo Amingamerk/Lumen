@@ -44,6 +44,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             generation,
             wanted: &wanted,
             song: false,
+            several: false,
         };
         let mut profile = self.session_of(generation)?.profile;
         if profile.is_none() {
@@ -58,7 +59,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
 
     /// The wanted reply, for the sign-in of `generation`. Sends nothing once
     /// `wanted` says no. [`StreamFault::Barred`] means that a playlist is not
-    /// there.
+    /// there, [`StreamFault::NoSongs`] that several songs got an empty reply.
     pub async fn read(
         &self,
         generation: u64,
@@ -76,6 +77,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             generation,
             wanted: &wanted,
             song: matches!(want, Want::Playlist(_)),
+            several: matches!(want, Want::Songs(songs) if songs.len() > 1),
         };
         let outcome = self.reply_to(run, want).await;
         // The requests may have changed the gate or ended the session.
