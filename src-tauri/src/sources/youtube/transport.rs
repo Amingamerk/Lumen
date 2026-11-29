@@ -3,7 +3,7 @@
 
 use std::future::Future;
 
-/// One `POST`.
+/// One request. A `GET` sends no body.
 pub struct Request {
     pub url: String,
     pub headers: Vec<(&'static str, String)>,
@@ -56,6 +56,12 @@ pub trait Transport: Send + Sync {
         &self,
         request: Request,
     ) -> impl Future<Output = Result<Response, TransportError>> + Send;
+
+    /// As [`Transport::post`], with the `GET` method.
+    fn get(
+        &self,
+        request: Request,
+    ) -> impl Future<Output = Result<Response, TransportError>> + Send;
 }
 
 #[cfg(test)]
@@ -79,6 +85,7 @@ pub(crate) mod fake {
     pub struct FakeTransport {
         answers: Arc<Mutex<VecDeque<Queued>>>,
         sent: Arc<Mutex<Vec<Request>>>,
+        methods: Arc<Mutex<Vec<&'static str>>>,
     }
 
     impl FakeTransport {
@@ -109,16 +116,36 @@ pub(crate) mod fake {
             let sent = self.sent.lock().unwrap();
             sent.iter().map(|request| request.url.clone()).collect()
         }
-    }
 
-    impl Transport for FakeTransport {
-        async fn post(&self, request: Request) -> Answer {
+        /// The headers of every request sent.
+        pub fn headers(&self) -> Vec<Vec<(&'static str, String)>> {
+            let sent = self.sent.lock().unwrap();
+            sent.iter().map(|request| request.headers.clone()).collect()
+        }
+
+        /// The method of every request sent.
+        pub fn methods(&self) -> Vec<&'static str> {
+            self.methods.lock().unwrap().clone()
+        }
+
+        async fn send(&self, method: &'static str, request: Request) -> Answer {
+            self.methods.lock().unwrap().push(method);
             self.sent.lock().unwrap().push(request);
             let queued = self.answers.lock().unwrap().pop_front();
             match queued.expect("the code sent more requests than the test allows") {
                 Queued::Now(answer) => answer,
                 Queued::Held(answer) => answer.await.expect("the test dropped the answer"),
             }
+        }
+    }
+
+    impl Transport for FakeTransport {
+        async fn post(&self, request: Request) -> Answer {
+            self.send("POST", request).await
+        }
+
+        async fn get(&self, request: Request) -> Answer {
+            self.send("GET", request).await
         }
     }
 }

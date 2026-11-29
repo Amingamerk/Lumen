@@ -1,5 +1,6 @@
-//! The one limiter every YouTube request passes (PROJECT.md 3c): one run at a
-//! time, spaced apart, and none while cooling down or paused.
+//! The one limiter every request to a service passes (PROJECT.md 3c): one run at
+//! a time, spaced apart, and none while cooling down or paused. Each service has
+//! a gate of its own.
 
 mod clock;
 mod policy;
@@ -30,9 +31,9 @@ pub enum Kind {
 /// Why a run did not happen.
 #[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
 pub enum GateError {
-    #[error("YouTube asked us to slow down: cooling down")]
+    #[error("the music service asked Lumen to slow down: cooling down")]
     CoolingDown,
-    #[error("YouTube is paused")]
+    #[error("requests to the music service are paused")]
     Paused,
     #[error("the request is no longer wanted")]
     Superseded,
@@ -269,6 +270,18 @@ mod tests {
             )
             .await
         })
+    }
+
+    #[test]
+    fn a_refusal_names_no_service_since_every_gate_uses_it() {
+        for refusal in [
+            GateError::CoolingDown,
+            GateError::Paused,
+            GateError::Superseded,
+        ] {
+            let text = refusal.to_string();
+            assert!(!text.contains("YouTube"), "{text}");
+        }
     }
 
     #[tokio::test]

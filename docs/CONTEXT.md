@@ -11,7 +11,7 @@ and a list of `SourceRef`. The same song on several services is one Track with s
 metadata; it holds no Stream URL. Queue, playlists, likes and history refer to Tracks.
 
 ### Artwork
-The picture of a Track (or of a playlist, drawn from its first song that has one). The webview never learns where
+The picture of a Track (or of a playlist: an imported one's own cover, else its first song that has one). The webview never learns where
 it lives: it asks for `lumen://art/<size>/<track id>`, with a size of 64 (rows, the player bar) or 300 (cards, page
 heads), and Rust fetches it once from an allowlisted image host, resizes it and keeps it on disk. A picture that
 cannot be had leaves the placeholder cover showing.
@@ -25,11 +25,14 @@ A playlist is an ordered list of Tracks that someone put together; an album is a
 **Collection** is the word for either one: both are shown as cards. Albums and the sample playlists exist
 only as test fixtures. What the user sees are **local playlists**: made, renamed and deleted by the user,
 stored in the library, listed in the sidebar and in the Library view, and opened on the playlist route.
+An **imported playlist** is a local playlist copied from Spotify, marked as such, with Spotify's name, cover
+and order. A re-import writes it again in place. It is read-only: it can be deleted, but not renamed, and its
+songs cannot be added to or removed. One removed on Spotify stays.
 
 A playlist holds **entries**, each a place in the list that points to a Track. The same Track added twice is two
 entries, and removing one moves the later ones up. Deleting a playlist removes its entries and nothing else: the
 Tracks, likes and history stay. Playlists keep the order they were made in; reordering and importing the
-YouTube Music library come later. A playlist has no source of its own; its songs do.
+YouTube Music library come later. A playlist the user made has no source of its own; its songs do.
 
 ### Track slice
 Some consecutive rows of one list (`offset`, `limit`, at most 200) with the list's total. The whole list
@@ -58,7 +61,11 @@ The ordered list of what plays. Starting a Collection or a catalog search result
 Tracks. Pressing a row of a local playlist, the liked songs or the recently played replaces it with the whole
 list, by Track id, and plays from that row. Only the current entry is resolved, when its turn comes; one that
 cannot be resolved is skipped with a **Notice** (after five skips in a row, or when the account is why, playback
-stops with the error instead). A live YouTube Music result empties it and plays by itself. When Next or the end of a track passes the last entry, the **Recommender** appends an **autoplay**
+stops with the error instead). A song with nothing to play from (unmatched) is skipped with a Notice and, as
+that sends no request, does not count towards the five: at most one round of the Queue is passed over this way,
+and **Previous** passes such songs over backwards. A song matching has not reached yet is told as "not matched
+yet", and several songs passed over at once make one Notice. Play on a Queue that stopped on such a song reads
+it again. A live YouTube Music result empties it and plays by itself. When Next or the end of a track passes the last entry, the **Recommender** appends an **autoplay**
 pick and keeps a few upcoming. The history is the entries before the current one. The whole Queue stays in
 Rust; the UI asks for the upcoming or history rows it shows, a window at a time.
 
@@ -106,6 +113,8 @@ history stay off until it is dealt with. It also holds the **kept streams** of t
 few **settings** (shuffle and repeat). Pressing a song of the library, or a row of a local playlist, queues
 that whole list and plays from the row. A run with `--list` opens a **throwaway library** in the system's
 temp folder, holding one sample playlist of 5,000 songs, and never reads or writes the user's `library.db`.
+The sample songs count as never to be matched, so such a run searches for none of them. With `--keep-list` it
+opens the throwaway library the last run left instead (`scripts/milestone-check.ps1` restarts the app that way).
 
 ### Notice
 The small error message over the app, for a refused command or a failed load or playback. It never holds a
@@ -114,7 +123,8 @@ Stream URL, headers or the Engine's own words.
 ### Source
 The metadata role of a service, behind the `Source` trait: `search` and `related` (radio seeds), returning
 Tracks. YouTube Music is the first one. `related` answers "unsupported" without sending anything until
-Milestone 6. Library import also belongs to the source module. A Source never produces audio.
+Milestone 6. Library import also belongs to the source module. A Source never produces audio. Spotify has
+no `Source` implementation: it only imports.
 
 ### Resolver
 The audio role: `SourceRef` -> `StreamInfo`. `yt-dlp` with Deno is the first backend
@@ -141,14 +151,52 @@ is needed to play it:
 The current and next 1-2 queue entries are resolved (only the current one until queued playback of real audio
 in Milestone 4). HTTP 403, an expired URL or a stall means resolve again; mpv does not do it.
 
+### Spotify import
+"Import from Spotify" in the Library reads the liked songs and then the playlists the user owns or follows, once,
+a page of 50 at a time from the web player's Pathfinder queries. The liked songs go into **Imported from Spotify**: a list of its own in Spotify's order, apart from the user's
+likes. A song that only Spotify has is **not matched yet**: its row is switched off and cannot be played. A new
+import adds nothing twice and lists its own songs first; songs unliked since stay at the end. Each playlist becomes
+an imported playlist once all its songs are read; one song is one Track however many lists hold it. Episodes and
+local files are left out. Pressing a matched row of the liked songs queues the list's songs that have had their
+turn at **Matching**, from that row.
+
+An import is `idle`, `importing`, `coolingDown` (it goes on by itself), `paused` (the Spotify gate), `stopped`
+(a failed request or sign-in; nothing is retried until the user asks), `expired` or `done`. Its progress is kept in
+the library, so an unfinished one goes on after a restart. **Cancel import** forgets the sign-in and keeps the
+songs already read. After the import, **Forget Spotify sign-in** does the same while the sign-in is still kept
+for lookups; if it expired during them, logging in again only saves the new one.
+
+The Spotify Session is read-only and kept only while import work is pending: a page still to read, or a song
+whose ISRC Matching has not looked up yet. After the last of either, or a cancel, it is removed from Credential
+Manager. A new import always asks for a new login. An expired one keeps no cookie. A `--list` run stores its
+Session under a name of its own (`lumen-spotify-list`).
+
 ### Match
 A cached mapping from a Spotify Track to a playable `YouTube` (else `SoundCloud`) `SourceRef`, with its
 scores (artist, title, duration and overall), kept in the library. ISRC search first, then title/artist/duration scoring. With no match anywhere, the Track is greyed
-out, skipped, and a toast is shown.
+out, skipped, and a toast is shown. A matched Track carries the Match's ref after its own, read from the cache
+each time and never stored with the Track, so it plays through the Queue as that item. A duration score of 0
+means one of the two lengths was unknown.
+
+### Matching
+The background queue that finds Matches: one imported song at a time, the liked songs first and then those of
+the imported playlists, each song once. It looks up the song's ISRC (and explicit mark) at Spotify's
+`spclient`, once and for good, then searches YouTube Music songs, by ISRC first and otherwise by title and
+artists. An ISRC search that gave no single hit is remembered and not made again. Each request passes its
+service's Account-safety gate, and every search is followed by a pause of 2-3 s. A song with no Match is
+remembered and not searched again. A song whose lookup or search gets no usable answer three times is passed
+over until the next import (being offline, signed out or slowed down does not count).
+Matching is `idle`, `matching`, `coolingDown` (it goes on by itself), `waiting` (YouTube Music signed out or
+paused, which it takes up again by itself once that service can be asked; or a failed request, a Spotify pause or
+an expired Spotify sign-in, which wait for the user) or `done`. It starts when an import finishes and when Lumen
+starts. **Resume matching** ends a Spotify pause only if there is one. Without a stored Spotify Session it matches by title, artists and length alone. SoundCloud is not tried
+until Milestone 7.
 
 ### Review list
-Matches more than 3 s off in duration or below the confidence threshold, waiting for a manual fix. A manual
-correction is cached.
+The imported songs to look at, shown under **Review matches** in the Library: first the **doubtful** Matches
+(more than 3 s off in duration, or an overall score below 80), then the songs matching gave up on. A Match can be
+played (by itself, which empties the Queue), accepted, or replaced by a song from a YouTube Music search. An accepted or replaced Match is a
+**correction**: it leaves the list, survives restarts and later imports, and matching never changes it.
 
 ### Session
 The one logged-in state per service, captured from the in-app login window: cookies or tokens, the headers
@@ -173,17 +221,21 @@ jitter, `429` / `Retry-After` cool-down, pause on captcha or repeated errors, an
 Session. A `yt-dlp` run passes the gate as one unit; the requests inside it are not paced by Lumen. Rules:
 PROJECT.md section 3c.
 
-The YouTube gate (the only one so far) is ready, cooling down or paused:
+YouTube and Spotify each have a gate, with the same rules and a state file of their own
+(`youtube-gate.json`, `spotify-gate.json`). A gate is ready, cooling down or paused:
 
 - One run at a time, at least 1 s after the previous run ended, and 5 s between two `yt-dlp` runs.
 - A `429` cools down for 60 s, doubling to 1 h while no request succeeds, or for the `Retry-After` time if that
   is longer. Jitter only lengthens a wait. A bot check cools down the same way and also pauses.
 - The third failure in a row pauses. A connection that never opened (DNS, refused, unreachable) counts nothing.
-- A pause ends only with Resume, which sends nothing and keeps a running cool-down.
-- The state is saved in `%LOCALAPPDATA%\dev.lumen.player\youtube-gate.json` and survives a restart. A file
+- A pause ends only with Resume, which sends nothing and keeps a running cool-down. For Spotify, **Resume
+  import** does it.
+- Each gate's state is saved in its file in `%LOCALAPPDATA%\dev.lumen.player\` and survives a restart. A file
   that cannot be read or written pauses.
-- A `Retry-After` can ask for a very long cool-down, and the UI has no way to shorten it. Deleting
-  `youtube-gate.json` while Lumen is closed is the only override.
+- A `Retry-After` can ask for a very long cool-down, and the UI has no way to shorten it. Deleting that
+  gate's file while Lumen is closed is the only override.
+- For Spotify, only a page of songs or one song's metadata counts as a success, so the token flow between two
+  tries wipes no failure or backoff. A 401 or 403 on a request without the cookie or access token counts as a bot check.
 
 ## Boundaries
 
@@ -192,6 +244,7 @@ The YouTube gate (the only one so far) is ready, cooling down or paused:
 | UI (Svelte) | Rendering, user input | Call external services, hold player state or secrets |
 | `ipc` | Commands in, events out | Business logic |
 | `sources` | Service APIs, import, metadata -> Track | Play audio |
+| `matching` | Scoring candidates and the background queue that finds Matches | Send anything past a service's gate, get audio |
 | `catalog` | Domain shapes, the static fixtures (tests and `--list` only), Home shelves, catalog search, Track slices | Call services, store data |
 | `resolver` | `SourceRef` -> `StreamInfo` | Decide queue order |
 | `queue` | Order, shuffle, repeat, pre-resolve timing | Talk to services directly |

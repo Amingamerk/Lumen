@@ -16,8 +16,10 @@ export interface PlaylistSummary {
   trackCount: number;
   /** The length of all its entries together. */
   durationMs: number;
-  /** The song whose picture covers the playlist, if one of its songs has a picture. */
+  /** What the cover is asked for under: the playlist's own picture, else a song's. */
   coverTrack: string | null;
+  /** Imported from Spotify: read-only here, apart from deleting it. */
+  fromSpotify: boolean;
 }
 
 /** A playlist or album as a card or a page header shows it. */
@@ -37,6 +39,8 @@ export interface TrackRow {
   durationMs: number;
   /** Whether `lumen://art/` has a picture for this row. See `artUrl`. */
   hasArt: boolean;
+  /** Set for a song that only Spotify has: it cannot be played until it is matched. */
+  unmatched?: boolean;
   sources: SourceTag[];
 }
 
@@ -46,6 +50,29 @@ export interface TrackSlice {
   /** The position of the first row asked for, counted from 0. */
   offset: number;
   tracks: TrackRow[];
+}
+
+/** The YouTube Music song a review row, or a replacement search, offers. */
+export interface Candidate {
+  video: string;
+  /** Empty for a match kept before Lumen noted what the song was called. */
+  title: string;
+  artists: string[];
+  /** 0 when it is not known. */
+  durationMs: number;
+}
+
+/** An imported song to look at: its doubtful match, or none when nothing matched it. */
+export interface ReviewRow {
+  track: TrackRow;
+  candidate: Candidate | null;
+}
+
+/** Some consecutive rows of the review list: doubtful matches first. */
+export interface ReviewSlice {
+  total: number;
+  offset: number;
+  tracks: ReviewRow[];
 }
 
 /** The shelves on Home, one row of cards for each shelf. A shelf with nothing is empty. */
@@ -185,7 +212,11 @@ export interface PlayerPosition {
 }
 
 /** A list of the library that plays through the Queue. */
-export type PlayList = { kind: 'playlist'; id: string } | { kind: 'liked' } | { kind: 'recent' };
+export type PlayList =
+  | { kind: 'playlist'; id: string }
+  | { kind: 'liked' }
+  | { kind: 'recent' }
+  | { kind: 'spotify' };
 
 /** Where a queued song goes: right after the playing one, or after what is queued. */
 export type QueuePlacement = 'next' | 'last';
@@ -273,6 +304,43 @@ export interface PlaylistsChanged {
   /** The playlist whose name or entries changed, if one did. */
   changed: string | null;
 }
+
+// The Spotify import. Mirrors src-tauri/src/sources/spotify/service.rs.
+
+/** Where the import of the Spotify liked songs and playlists stands. */
+export type SpotifyImport = {
+  /** Rises with every change, so an older one can be dropped. */
+  revision: number;
+  /** How many songs the imported list holds. */
+  imported: number;
+  /** How far down Spotify's list the latest import has read. */
+  read: number;
+  /** How many Spotify says its list holds, once it has said. */
+  total: number | null;
+  /** How far the playlists have come, once all of them are known. */
+  playlists: { done: number; total: number } | null;
+  /** A sign-in is stored with no import left to use it: matching may still need it. */
+  signInKept: boolean;
+} & (
+  | { state: 'idle' | 'importing' | 'paused' | 'expired' | 'done' }
+  | { state: 'coolingDown'; untilMs: number }
+  | { state: 'stopped'; message: string }
+);
+
+// Matching imported songs. Mirrors src-tauri/src/matching/service.rs.
+
+/** Where matching the imported songs to YouTube Music stands. */
+export type Matching = {
+  /** Rises with every change, so an older one can be dropped. */
+  revision: number;
+  matched: number;
+  /** How many songs are imported. */
+  total: number;
+} & (
+  | { state: 'idle' | 'matching' | 'done' }
+  | { state: 'coolingDown'; untilMs: number }
+  | { state: 'waiting'; message: string }
+);
 
 export interface Bridge {
   getAppState(): Promise<AppSnapshot>;
@@ -363,6 +431,32 @@ export interface Bridge {
   /** Ends a pause. Sends nothing to YouTube. The outcome arrives as an event. */
   resumeYoutube(): Promise<void>;
   onYoutubeStatusChanged(handler: (status: ServiceStatus) => void): Promise<() => void>;
+
+  getSpotifyImport(): Promise<SpotifyImport>;
+  /** Up to `limit` imported songs from `offset`, in Spotify's order. */
+  getSpotifySlice(offset: number, limit: number): Promise<TrackSlice>;
+  /**
+   * Goes on with an unfinished import, or opens the Spotify login window for a
+   * new one. The outcome arrives as events.
+   */
+  importFromSpotify(): Promise<void>;
+  /** Gives up on the import and forgets the sign-in. */
+  cancelSpotifyImport(): Promise<void>;
+  onSpotifyImportChanged(handler: (status: SpotifyImport) => void): Promise<() => void>;
+
+  getMatching(): Promise<Matching>;
+  /** Goes on with matching after it stopped. The outcome arrives as events. */
+  resumeMatching(): Promise<void>;
+  onMatchingChanged(handler: (status: Matching) => void): Promise<() => void>;
+  getReviewSlice(offset: number, limit: number): Promise<ReviewSlice>;
+  /** Plays the candidate shown for the song, by itself: the queue is emptied. */
+  playMatch(trackId: string, video: string): Promise<void>;
+  /** Takes the candidate shown for the song as the right one. */
+  acceptMatch(trackId: string, video: string): Promise<void>;
+  /** The YouTube Music songs for a query, to replace a match with. */
+  searchReplacements(query: string): Promise<Candidate[]>;
+  /** Takes one of the songs the last search offered. */
+  replaceMatch(trackId: string, video: string): Promise<void>;
 }
 
 /** Must match NAVIGATION_CHANGED in src-tauri/src/ipc/mod.rs. */
@@ -382,6 +476,10 @@ const SIGN_IN_FAILED = 'sign-in-failed';
 const SEARCH_CHANGED = 'search-changed';
 /** Must match the name in src-tauri/src/ipc/youtube.rs. */
 const YOUTUBE_STATUS_CHANGED = 'youtube-status-changed';
+/** Must match the name in src-tauri/src/ipc/spotify.rs. */
+const SPOTIFY_IMPORT_CHANGED = 'spotify-import-changed';
+/** Must match the name in src-tauri/src/ipc/matching.rs. */
+const MATCHING_CHANGED = 'matching-changed';
 
 export const tauriBridge: Bridge = {
   getAppState: () => invoke<AppSnapshot>('get_app_state'),
@@ -451,4 +549,21 @@ export const tauriBridge: Bridge = {
   resumeYoutube: () => invoke('resume_youtube'),
   onYoutubeStatusChanged: (handler) =>
     listen<ServiceStatus>(YOUTUBE_STATUS_CHANGED, (event) => handler(event.payload)),
+  getSpotifyImport: () => invoke<SpotifyImport>('get_spotify_import'),
+  getSpotifySlice: (offset, limit) =>
+    invoke<TrackSlice>('get_spotify_slice', { offset, limit }),
+  importFromSpotify: () => invoke('import_from_spotify'),
+  cancelSpotifyImport: () => invoke('cancel_spotify_import'),
+  onSpotifyImportChanged: (handler) =>
+    listen<SpotifyImport>(SPOTIFY_IMPORT_CHANGED, (event) => handler(event.payload)),
+  getMatching: () => invoke<Matching>('get_matching'),
+  resumeMatching: () => invoke('resume_matching'),
+  onMatchingChanged: (handler) =>
+    listen<Matching>(MATCHING_CHANGED, (event) => handler(event.payload)),
+  getReviewSlice: (offset, limit) =>
+    invoke<ReviewSlice>('get_review_slice', { offset, limit }),
+  playMatch: (trackId, video) => invoke('play_match', { trackId, video }),
+  acceptMatch: (trackId, video) => invoke('accept_match', { trackId, video }),
+  searchReplacements: (query) => invoke<Candidate[]>('search_replacements', { query }),
+  replaceMatch: (trackId, video) => invoke('replace_match', { trackId, video }),
 };

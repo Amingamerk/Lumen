@@ -7,6 +7,11 @@ use crate::catalog::{SourceKind, Track};
 /// Where the Queue's Tracks are found by id: the library, in the app.
 pub trait TrackLookup: Send + Sync {
     fn track(&self, id: Uuid) -> Option<Track>;
+
+    /// Whether matching has yet to have its turn with the song.
+    fn waiting(&self, _: Uuid) -> bool {
+        false
+    }
 }
 
 /// Knows no Track.
@@ -130,35 +135,91 @@ impl<E: Engine> Player<E> {
     /// as loading and waits for its stream, which the watcher resolves; one that
     /// has no source to play from is passed over.
     pub(super) fn start_entry(&mut self) {
-        let Some(entry) = self.queue.current().copied() else {
+        self.start(false);
+    }
+
+    /// As [`Self::start_entry`], after a step back: songs with nothing to play
+    /// from are passed over backwards, and forwards again once there is nothing
+    /// further back.
+    pub(super) fn start_entry_going_back(&mut self) {
+        self.start(true);
+    }
+
+    fn start(&mut self, mut back: bool) {
+        // Passing over such a song sends no request, so it does not count
+        // towards `MAX_SKIPS`. One round of the Queue is the most it takes, also
+        // when the Recommender keeps adding songs.
+        let limit = self.queue.history().len() + 1 + self.queue.upcoming().len() + MAX_SKIPS;
+        let mut passed = 0;
+        // Songs passed over in this call, told in one notice.
+        let mut skips = 0;
+        loop {
+            let Some(entry) = self.queue.current().copied() else {
+                return;
+            };
+            if self.catalog.track(entry.track).is_some() {
+                self.direct = None;
+                self.play_current();
+                return;
+            }
+            let track = self.tracks.track(entry.track);
+            let video = track.as_ref().and_then(youtube_video);
+            let row = track.as_ref().map_or_else(
+                || TrackRow::untagged("A missing song".to_owned()),
+                TrackRow::from,
+            );
+            self.stop_engine();
+            self.direct = Some(Direct {
+                key: entry.key,
+                queued: true,
+                media: None,
+                video: video.clone(),
+                row,
+                recovery: Recovery::default(),
+            });
+            self.phase = Phase::Loading;
+            self.set_playing(true);
+            if video.is_some() {
+                self.plan_replacement();
+                return;
+            }
+            let waiting = track.is_some() && self.tracks.waiting(entry.track);
+            let message = match &track {
+                Some(track) if waiting => format!("“{}” is not matched yet.", track.title),
+                Some(track) => format!("No match for “{}” on YouTube Music.", track.title),
+                None => {
+                    "Lumen skipped “A missing song”: it is not in the library any more.".to_owned()
+                }
+            };
+            skips += 1;
+            let notice = match &track {
+                Some(track) if skips > 1 => format!(
+                    "Lumen skipped {skips} songs it cannot play, the last “{}”.",
+                    track.title
+                ),
+                _ => message.clone(),
+            };
+            let skipped = Box::new(Skipped {
+                key: entry.key,
+                message: notice,
+            });
+            if back && self.queue.retreat() {
+                self.skipped = Some(skipped);
+                continue;
+            }
+            back = false;
+            passed += 1;
+            let entries = self.queue.history().len() + 1 + self.queue.upcoming().len();
+            let round = self.queue.repeat() == Repeat::All && passed >= entries;
+            if !round && passed < limit && self.advance() {
+                self.skipped = Some(skipped);
+                continue;
+            }
+            self.set_playing(false);
+            // The error says it: an earlier skip must not speak over it.
+            self.skipped = None;
+            self.phase = Phase::Failed(message);
             return;
-        };
-        if self.catalog.track(entry.track).is_some() {
-            self.direct = None;
-            self.play_current();
-            return;
-        }
-        let track = self.tracks.track(entry.track);
-        let video = track.as_ref().and_then(youtube_video);
-        let row = track.as_ref().map_or_else(
-            || TrackRow::untagged("A missing song".to_owned()),
-            TrackRow::from,
-        );
-        self.stop_engine();
-        self.direct = Some(Direct {
-            key: entry.key,
-            queued: true,
-            media: None,
-            video: video.clone(),
-            row,
-            recovery: Recovery::default(),
-        });
-        self.phase = Phase::Loading;
-        self.set_playing(true);
-        match (track, video) {
-            (_, Some(_)) => self.plan_replacement(),
-            (Some(_), None) => self.skip_entry("it has no YouTube Music source"),
-            (None, None) => self.skip_entry("it is not in the library any more"),
         }
     }
 

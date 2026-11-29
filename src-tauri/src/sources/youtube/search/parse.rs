@@ -26,9 +26,7 @@ pub enum Parsed {
 /// so every interface language reads the same. Only the unfiltered reply puts a
 /// type word ("Song", "Album") first in each row's second line.
 pub fn results(reply: &Value, kind: SearchKind) -> Option<Parsed> {
-    let sections = reply["contents"]["tabbedSearchResultsRenderer"]["tabs"][0]["tabRenderer"]
-        ["content"]["sectionListRenderer"]["contents"]
-        .as_array()?;
+    let sections = sections(reply)?;
     let typed = kind == SearchKind::All;
     let mut found = Results::default();
     let mut seen = HashSet::new();
@@ -44,12 +42,7 @@ pub fn results(reply: &Value, kind: SearchKind) -> Option<Parsed> {
             understood |= found.top.is_some();
             continue;
         }
-        // Rows come in a shelf, or in a plain item section. Anything else,
-        // such as "showing results for", is passed over.
-        let items = section["musicShelfRenderer"]["contents"]
-            .as_array()
-            .or_else(|| section["itemSectionRenderer"]["contents"].as_array());
-        for item in items.into_iter().flatten() {
+        for item in items(section) {
             nothing_found |= item["messageRenderer"].is_object();
             let row = &item["musicResponsiveListItemRenderer"];
             if !row.is_object() {
@@ -89,6 +82,30 @@ pub fn results(reply: &Value, kind: SearchKind) -> Option<Parsed> {
     } else {
         ((nothing_found || understood) && !unusable).then_some(Parsed::NoResults)
     }
+}
+
+fn sections(reply: &Value) -> Option<&Vec<Value>> {
+    reply["contents"]["tabbedSearchResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]
+        ["sectionListRenderer"]["contents"]
+        .as_array()
+}
+
+/// Rows come in a shelf, or in a plain item section. Anything else, such as
+/// "showing results for", is passed over.
+fn items(section: &Value) -> impl Iterator<Item = &Value> {
+    let items = section["musicShelfRenderer"]["contents"]
+        .as_array()
+        .or_else(|| section["itemSectionRenderer"]["contents"].as_array());
+    items.into_iter().flatten()
+}
+
+/// Every result row of a reply, whatever it leads to.
+pub(super) fn rows(reply: &Value) -> impl Iterator<Item = &Value> {
+    sections(reply)
+        .into_iter()
+        .flatten()
+        .flat_map(items)
+        .map(|item| &item["musicResponsiveListItemRenderer"])
 }
 
 /// One song row, with its video id. `None` without an id, title, artist or

@@ -1,5 +1,5 @@
-import { SvelteMap } from 'svelte/reactivity';
-import type { TrackRow, TrackSlice } from '../ipc';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import type { TrackRow } from '../ipc';
 import { pagesCovering } from '../virtual';
 
 /** Rows asked for at a time. Rust caps a slice at 200. */
@@ -7,27 +7,40 @@ export const PAGE_SIZE = 50;
 /** Pages kept for scrolling back. More are held only if one window needs them. */
 export const MAX_PAGES = 6;
 
+/** Some consecutive rows of a list, as Rust hands them out. */
+interface Slice<Row> {
+  total: number;
+  tracks: Row[];
+}
+
 /**
  * The part of one Collection's Tracks the UI holds. The whole list stays in Rust;
  * this asks for the pages the list is showing and keeps the last few.
  */
-export class TrackWindow {
+export class TrackWindow<Row = TrackRow> {
   /** How many Tracks the Collection has, once Rust has said. */
   total = $state.raw<number | null>(null);
 
-  readonly #load: (offset: number, limit: number) => Promise<TrackSlice>;
-  readonly #pages = new SvelteMap<number, TrackRow[]>();
+  readonly #load: (offset: number, limit: number) => Promise<Slice<Row>>;
+  readonly #pages = new SvelteMap<number, Row[]>();
   /** The numbers of the held pages, the longest unused first. */
   #used: number[] = [];
   #pending: number[] = [];
   #wanted: number[] = [];
+  /** Pages that changed while they were on their way. */
+  readonly #stale = new SvelteSet<number>();
 
-  constructor(load: (offset: number, limit: number) => Promise<TrackSlice>) {
+  /** `total` is the length already known, so the list keeps it while loading. */
+  constructor(
+    load: (offset: number, limit: number) => Promise<Slice<Row>>,
+    total: number | null = null,
+  ) {
     this.#load = load;
+    this.total = total;
   }
 
   /** The Track at this position, if its page is here. */
-  row(position: number): TrackRow | undefined {
+  row(position: number): Row | undefined {
     return this.#pages.get(Math.floor(position / PAGE_SIZE))?.[position % PAGE_SIZE];
   }
 
@@ -49,6 +62,22 @@ export class TrackWindow {
     }
   }
 
+  /**
+   * Says the rows have changed: the ones in view are asked for again and stay
+   * until the answers come. The others are dropped.
+   */
+  refresh(): void {
+    for (const page of this.#used) {
+      if (!this.#wanted.includes(page)) this.#pages.delete(page);
+    }
+    this.#used = this.#used.filter((page) => this.#wanted.includes(page));
+    // A list that was empty shows no page, so the first one says if it still is.
+    for (const page of this.#wanted.length > 0 ? this.#wanted : [0]) {
+      if (this.#pending.includes(page)) this.#stale.add(page);
+      else void this.#fetch(page);
+    }
+  }
+
   async #fetch(page: number) {
     this.#pending.push(page);
     try {
@@ -60,6 +89,7 @@ export class TrackWindow {
       // moves onto it, never in a loop.
     } finally {
       this.#pending = this.#pending.filter((other) => other !== page);
+      if (this.#stale.delete(page)) void this.#fetch(page);
     }
   }
 
@@ -67,7 +97,7 @@ export class TrackWindow {
     this.#used = [...this.#used.filter((other) => other !== page), page];
   }
 
-  #keep(page: number, held: TrackRow[]) {
+  #keep(page: number, held: Row[]) {
     this.#pages.set(page, held);
     this.#touch(page);
     while (this.#used.length > MAX_PAGES) {

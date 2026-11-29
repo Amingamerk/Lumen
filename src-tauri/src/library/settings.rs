@@ -60,7 +60,21 @@ mod tests {
         // Back to the shape version 3 left.
         Connection::open(&path)
             .unwrap()
-            .execute_batch("DROP TABLE IF EXISTS settings; PRAGMA user_version = 3;")
+            .execute_batch(
+                "DROP TABLE IF EXISTS settings; DROP TABLE IF EXISTS spotify_likes;
+                 DROP TABLE IF EXISTS spotify_import; DROP TABLE spotify_staging;
+                 DROP TABLE spotify_queue; DROP INDEX playlists_by_spotify;
+                 ALTER TABLE playlists DROP COLUMN spotify_id;
+                 ALTER TABLE playlists DROP COLUMN cover_id;
+                 ALTER TABLE playlists DROP COLUMN cover_url;
+                 DROP TABLE IF EXISTS spotify_isrc; DROP TABLE IF EXISTS spotify_unmatched;
+                 DROP TABLE IF EXISTS spotify_tries;
+                 ALTER TABLE matches DROP COLUMN to_title;
+                 ALTER TABLE matches DROP COLUMN to_artists;
+                 ALTER TABLE matches DROP COLUMN to_duration_ms;
+                 ALTER TABLE matches DROP COLUMN manual;
+                 PRAGMA user_version = 3;",
+            )
             .unwrap();
 
         let library = reopen(&path);

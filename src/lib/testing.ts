@@ -3,10 +3,12 @@ import type {
   AccountStatus,
   AppSnapshot,
   Bridge,
+  Candidate,
   CollectionSummary,
   HistoryChanged,
   LibrarySummary,
   LikesChanged,
+  Matching,
   NavigationState,
   PlayerPosition,
   PlayerState,
@@ -14,12 +16,15 @@ import type {
   PlaylistsChanged,
   PlaylistSummary,
   QueueSlice,
+  ReviewRow,
+  ReviewSlice,
   Route,
   SearchKind,
   SearchView,
   ServiceStatus,
   HomeView,
   SourceFilter,
+  SpotifyImport,
   TrackRow,
   TrackSlice,
 } from './ipc';
@@ -30,6 +35,7 @@ import { LibraryStore } from './stores/library.svelte';
 import { PlayerStore } from './stores/player.svelte';
 import { PlaylistsStore } from './stores/playlists.svelte';
 import { QueueStore } from './stores/queue.svelte';
+import { SpotifyStore } from './stores/spotify.svelte';
 import { YoutubeStore } from './stores/youtube.svelte';
 
 /** Every store the app takes, mirroring the same fake. */
@@ -43,7 +49,28 @@ export function appStores(bridge: Bridge) {
     queue: new QueueStore(bridge),
     account: new AccountStore(bridge),
     youtube: new YoutubeStore(bridge),
+    spotify: new SpotifyStore(bridge),
   };
+}
+
+export function spotifyImport(
+  change: Partial<SpotifyImport> & Pick<SpotifyImport, 'state'> = { state: 'idle' },
+): SpotifyImport {
+  return {
+    revision: 0,
+    imported: 0,
+    read: 0,
+    total: null,
+    playlists: null,
+    signInKept: false,
+    ...change,
+  } as SpotifyImport;
+}
+
+export function matching(
+  change: Partial<Matching> & Pick<Matching, 'state'> = { state: 'idle' },
+): Matching {
+  return { revision: 0, matched: 0, total: 0, ...change } as Matching;
 }
 
 export function serviceStatus(overrides: Partial<ServiceStatus> = {}): ServiceStatus {
@@ -242,6 +269,7 @@ interface List {
   id: string;
   name: string;
   entries: TrackRow[];
+  fromSpotify?: boolean;
 }
 
 /** Records what the UI asks for and, unless told not to, answers like Rust does. */
@@ -260,11 +288,20 @@ export function fakeBridge({ announce = true } = {}) {
   const historyHandlers = new Set<(change: HistoryChanged) => void>();
   const playlistHandlers = new Set<(change: PlaylistsChanged) => void>();
   let libraryRevision = 0;
+  const spotifyHandlers = new Set<(status: SpotifyImport) => void>();
+  const matchingHandlers = new Set<(status: Matching) => void>();
 
   function summaryOf(list: List): PlaylistSummary {
     const durationMs = list.entries.reduce((sum, row) => sum + row.durationMs, 0);
     const coverTrack = list.entries.find((row) => row.hasArt)?.id ?? null;
-    return { id: list.id, name: list.name, trackCount: list.entries.length, durationMs, coverTrack };
+    return {
+      id: list.id,
+      name: list.name,
+      trackCount: list.entries.length,
+      durationMs,
+      coverTrack,
+      fromSpotify: list.fromSpotify ?? false,
+    };
   }
 
   const summaries = (): PlaylistSummary[] => bridge.lists.map(summaryOf);
@@ -615,6 +652,66 @@ export function fakeBridge({ announce = true } = {}) {
       playlistHandlers.add(handler);
       return () => {
         playlistHandlers.delete(handler);
+      };
+    },
+    /** What `getMatching` answers. */
+    matching: matching(),
+    emitMatching(status: Matching) {
+      for (const handler of matchingHandlers) handler(status);
+    },
+    async getMatching(): Promise<Matching> {
+      bridge.calls.push('getMatching');
+      return bridge.matching;
+    },
+    resumeMatching: () => command('resumeMatching'),
+    async onMatchingChanged(handler: (status: Matching) => void) {
+      bridge.calls.push('onMatchingChanged');
+      matchingHandlers.add(handler);
+      return () => {
+        matchingHandlers.delete(handler);
+      };
+    },
+    /** The rows `getReviewSlice` answers from. */
+    review: [] as ReviewRow[],
+    /** What `searchReplacements` answers. */
+    replacements: [] as Candidate[],
+    async getReviewSlice(offset: number, limit: number): Promise<ReviewSlice> {
+      bridge.calls.push('getReviewSlice');
+      const rows = bridge.review;
+      return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
+    },
+    playMatch: (trackId: string, video: string) => command('playMatch', trackId, video),
+    acceptMatch: (trackId: string, video: string) => command('acceptMatch', trackId, video),
+    async searchReplacements(query: string): Promise<Candidate[]> {
+      await command('searchReplacements', query);
+      return bridge.replacements;
+    },
+    replaceMatch: (trackId: string, video: string) => command('replaceMatch', trackId, video),
+    /** What `getSpotifyImport` answers. */
+    spotify: spotifyImport(),
+    /** The rows `getSpotifySlice` answers from. */
+    spotifySongs: [] as TrackRow[],
+    failSpotify: null as string | null,
+    emitSpotify(status: SpotifyImport) {
+      for (const handler of spotifyHandlers) handler(status);
+    },
+    async getSpotifyImport(): Promise<SpotifyImport> {
+      bridge.calls.push('getSpotifyImport');
+      if (bridge.failSpotify) throw bridge.failSpotify;
+      return bridge.spotify;
+    },
+    async getSpotifySlice(offset: number, limit: number): Promise<TrackSlice> {
+      bridge.calls.push('getSpotifySlice');
+      const rows = bridge.spotifySongs;
+      return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
+    },
+    importFromSpotify: () => command('importFromSpotify'),
+    cancelSpotifyImport: () => command('cancelSpotifyImport'),
+    async onSpotifyImportChanged(handler: (status: SpotifyImport) => void) {
+      bridge.calls.push('onSpotifyImportChanged');
+      spotifyHandlers.add(handler);
+      return () => {
+        spotifyHandlers.delete(handler);
       };
     },
     async getSearch(): Promise<SearchView> {

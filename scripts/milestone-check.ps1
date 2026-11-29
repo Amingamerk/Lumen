@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-Drives the release lumen.exe through the Milestone 4 acceptance checks and prints a pass/fail table.
+Drives the release lumen.exe through a milestone's acceptance checks and prints a pass/fail table.
 
 .DESCRIPTION
-Starts the app with --list (a throwaway library, so the user's own library is never touched), sends one
+Milestone 4 (the default): starts the app with --list (a throwaway library, so the user's own library is never touched), sends one
 search, puts the first 8 songs into a new playlist and checks the queue, playback, media keys, the Windows
 media session and Home on it. Needs a signed-in YouTube Music account and an interactive desktop: leave the
 window and the keyboard alone while it runs. Playback is muted.
@@ -14,6 +14,11 @@ those 8 songs, no retries. A song that cannot be played stops the remaining chec
 The media key check presses the real media keys, so it is skipped while another app holds the current Windows
 media session. It minimizes Lumen and puts a small window of its own in front.
 Close lumen.exe first; the script refuses to start while one is running.
+
+Milestone 5 (-Milestone 5, the checks are in milestone-check-m5.ps1): one search for 4 songs on a --list library,
+which is then filled with imported Spotify songs (milestone-check-db.mjs, needs Node 24) and reopened with
+--keep-list. It sends no Spotify request, one more search for a replacement, and resolves streams for at most those
+4 songs.
 
 Exit code 0 when no check failed, else 1.
 
@@ -27,20 +32,27 @@ Where log.txt and summary.md go. Default: src-tauri/target/milestone-check/<time
 Search text. Default 'lofi hip hop'.
 
 .PARAMETER Only
-Run just this check (1 to 9), after the same setup. Default 0: all of them.
+Run just this check (1 to 9, or 1 to 7 for Milestone 5), after the same setup. Default 0: all of them.
+
+.PARAMETER Milestone
+4 (default) or 5.
 
 .EXAMPLE
 pwsh -File scripts/milestone-check.ps1
 
 .EXAMPLE
 pwsh -File scripts/milestone-check.ps1 -Only 3
+
+.EXAMPLE
+pwsh -File scripts/milestone-check.ps1 -Milestone 5
 #>
 [CmdletBinding()]
 param(
     [string]$ExePath,
     [string]$OutDir,
     [string]$Query = 'lofi hip hop',
-    [ValidateRange(0, 9)][int]$Only = 0
+    [ValidateRange(0, 9)][int]$Only = 0,
+    [ValidateSet(4, 5)][int]$Milestone = 4
 )
 
 function Resolve-CheckOptions([string]$RepoRoot, [string]$ExePath, [string]$OutDir) {
@@ -102,6 +114,10 @@ function Test-SameList([string[]]$Expected, [string[]]$Actual) {
 
 function Test-Selected([int]$Number, [int]$Only) { -not $Only -or $Number -eq $Only }
 
+function Test-Only([int]$Milestone, [int]$Only) {
+    if ($Milestone -eq 5 -and $Only -gt 7) { throw 'Milestone 5 has checks 1 to 7' }
+}
+
 # Runs -Send, which presses a key that should turn the list -Before into -After, and watches -Read for it. A posted
 # key can be lost, so one that changed nothing is sent once more. Returns how many sends it took.
 function Invoke-KeyMove([string[]]$Before, [string[]]$After, [scriptblock]$Send, [scriptblock]$Read, [double]$Seconds = 10) {
@@ -151,6 +167,7 @@ if ($MyInvocation.InvocationName -eq '.') { return }
 
 # ---- Driver (needs a desktop, UI Automation, a signed-in account and the release build) ----
 $ErrorActionPreference = 'Stop'
+Test-Only $Milestone $Only
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $opts = Resolve-CheckOptions -RepoRoot $repoRoot -ExePath $ExePath -OutDir $OutDir
 . (Join-Path $PSScriptRoot 'ram-run-ui.ps1')
@@ -379,7 +396,7 @@ function Invoke-Check([int]$Number, [string]$Name, [scriptblock]$Body) {
 }
 
 # One search, then the first songs of the result go into a new playlist.
-function Initialize-Playlist {
+function Initialize-Playlist([int]$Count = $SongCount) {
     Press-Named 'Home' 'Hyperlink'
     (Get-Range (Get-Slider $app '^Volume$')).SetValue(0)
     $queue = Get-Named 'Queue' 'Button' (Get-Named 'Player' 'Group')
@@ -392,8 +409,8 @@ function Initialize-Playlist {
     Start-Sleep 3
     $names = @(Find-All $app 'Button' | ForEach-Object { $_.Current.Name })
     Log "search done, $(@($names | Where-Object { $_ -cmatch '^Add .+ to a playlist$' }).Count) song rows shown"
-    $script:songs = @(Select-Songs $names -Count $SongCount)
-    foreach ($row in 1..$SongCount) {
+    $script:songs = @(Select-Songs $names -Count $Count)
+    foreach ($row in 1..$Count) {
         Press-Named "Add $(Title $row) to a playlist"
         if ($row -eq 1) {
             (Get-Pattern (Get-Named 'Name of a new playlist' 'Edit') 'Value').SetValue($Playlist)
@@ -401,21 +418,41 @@ function Initialize-Playlist {
             Press-Named 'Make and add'
         } else {
             # The picker's button reads as the name and how many songs it holds.
-            $count = if ($row -eq 2) { '1 track' } else { "$($row - 1) tracks" }
+            $held = if ($row -eq 2) { '1 track' } else { "$($row - 1) tracks" }
             $dialog = @{}
             $null = Wait-Until {
-                $dialog.choice = @(Find-All $app 'Button' | Where-Object { $_.Current.Name -cmatch "^$Playlist\s*$count$" })[0]
+                $dialog.choice = @(Find-All $app 'Button' | Where-Object { $_.Current.Name -cmatch "^$Playlist\s*$held$" })[0]
                 $dialog.choice
-            } 15 "the playlist picker does not offer '$Playlist' with $count"
+            } 15 "the playlist picker does not offer '$Playlist' with $held"
             Press $dialog.choice
         }
         $null = Wait-Until { -not (Find-Named 'Name of a new playlist' 'Edit') } 10 'the playlist picker stayed open'
     }
     Open-Playlist
-    $want = @(1..$SongCount | ForEach-Object { PlayName $_ })
+    $want = @(1..$Count | ForEach-Object { PlayName $_ })
     $got = @(Find-All $app 'Button' | ForEach-Object { $_.Current.Name } | Where-Object { $_ -cin $want })
-    if (-not (Test-SameList $want $got)) { throw "the playlist shows $($got.Count) of $SongCount rows in order" }
-    Log "playlist of $SongCount songs ready"
+    if (-not (Test-SameList $want $got)) { throw "the playlist shows $($got.Count) of $Count rows in order" }
+    Log "playlist of $Count songs ready"
+}
+
+# Closes the app, writes the table and ends the script.
+function Complete-Run {
+    if ($app) {
+        try { Stop-App $app; Log "closed; leftover processes: $(@(Get-Process lumen, yt-dlp*, deno* -ErrorAction SilentlyContinue).Count)" }
+        catch { Add-Row (New-CheckRow 0 'Close the app' 'FAIL' $_.Exception.Message) }
+    }
+    $table = Format-CheckTable $script:rows
+    $table | Set-Content (Join-Path $opts.OutDir 'summary.md')
+    $table
+    Write-Host "Results in $($opts.OutDir)"
+    exit (Get-ExitCode $script:rows)
+}
+
+if ($Milestone -eq 5) {
+    . (Join-Path $PSScriptRoot 'milestone-check-m5.ps1')
+    try { Invoke-Milestone5 }
+    catch { Add-Row (New-CheckRow 0 'Setup' 'FAIL' $_.Exception.Message) }
+    finally { Complete-Run }
 }
 
 try {
@@ -629,14 +666,5 @@ try {
 } catch {
     Add-Row (New-CheckRow 0 'Setup' 'FAIL' $_.Exception.Message)
 } finally {
-    if ($app) {
-        try { Stop-App $app; Log "closed; leftover processes: $(@(Get-Process lumen, yt-dlp*, deno* -ErrorAction SilentlyContinue).Count)" }
-        catch { Add-Row (New-CheckRow 0 'Close the app' 'FAIL' $_.Exception.Message) }
-    }
+    Complete-Run
 }
-
-$table = Format-CheckTable $script:rows
-$table | Set-Content (Join-Path $opts.OutDir 'summary.md')
-$table
-Write-Host "Results in $($opts.OutDir)"
-exit (Get-ExitCode $script:rows)

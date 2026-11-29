@@ -89,6 +89,10 @@ impl TrackLookup for LibraryTracks {
     fn track(&self, id: Uuid) -> Option<Track> {
         self.0.track(id).ok().flatten()
     }
+
+    fn waiting(&self, id: Uuid) -> bool {
+        self.0.spotify_waiting(id).unwrap_or(false)
+    }
 }
 
 /// A song waiting for its stream. It outlives the command that chose it.
@@ -118,6 +122,11 @@ impl PlayerHandle {
         start: usize,
     ) -> Result<(), IpcError> {
         command(self, sink, |p| p.play_list(tracks, start).map(Some))
+    }
+
+    /// Reads again what plays the songs to come, after a match changed.
+    pub fn matches_changed(&self, sink: &impl EventSink) -> Result<(), IpcError> {
+        command(self, sink, |p| Ok(Some(p.matches_changed())))
     }
 
     /// Adds a song the library knows to the Queue and announces it.
@@ -874,6 +883,7 @@ mod tests {
             album: None,
             duration_ms: 201_000,
             has_art: true,
+            unmatched: false,
             sources: vec![SourceTag {
                 source: SourceKind::YouTube,
                 badge: "YT",

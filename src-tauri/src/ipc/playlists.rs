@@ -42,7 +42,11 @@ impl LibraryHandle {
     }
 }
 
-fn announce(handle: &LibraryHandle, changed: &str, sink: &impl EventSink) -> Result<(), IpcError> {
+pub(super) fn announce(
+    handle: &LibraryHandle,
+    changed: &str,
+    sink: &impl EventSink,
+) -> Result<(), IpcError> {
     let revision = handle.next_revision();
     let view = PlaylistsChanged {
         revision,
@@ -380,6 +384,7 @@ mod tests {
                 track_count: 2,
                 duration_ms: 400_000,
                 cover_track: None,
+                from_spotify: false,
             }],
             changed: Some("p1".to_owned()),
         };
@@ -388,7 +393,7 @@ mod tests {
             serde_json::to_value(event).unwrap(),
             json!({
                 "revision": 4,
-                "playlists": [{ "id": "p1", "name": "Mix", "trackCount": 2, "durationMs": 400000, "coverTrack": null }],
+                "playlists": [{ "id": "p1", "name": "Mix", "trackCount": 2, "durationMs": 400000, "coverTrack": null, "fromSpotify": false }],
                 "changed": "p1"
             })
         );

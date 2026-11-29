@@ -5,6 +5,7 @@ mod audio;
 mod catalog;
 mod ipc;
 mod library;
+mod matching;
 mod media;
 mod queue;
 mod recs;
@@ -25,6 +26,7 @@ pub fn run() -> Result<(), tauri::Error> {
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
     let list = state::wants_list(&args);
+    let keep = state::wants_kept_list(&args);
     let play_file = audio::play_file_arg(std::env::args_os().skip(1));
     let context = tauri::generate_context!();
     ipc::media::identify(&context.config().identifier);
@@ -38,6 +40,7 @@ pub fn run() -> Result<(), tauri::Error> {
             if window.label() == ipc::MAIN_WINDOW && matches!(event, WindowEvent::Destroyed) {
                 // If this fails, the user can still close it by hand.
                 let _ = ipc::account::close_login(window.app_handle());
+                let _ = ipc::spotify::close_login(window.app_handle());
             }
         })
         .register_asynchronous_uri_scheme_protocol(ipc::art::SCHEME, |ctx, request, responder| {
@@ -54,7 +57,10 @@ pub fn run() -> Result<(), tauri::Error> {
         .setup(move |app| {
             ipc::art::start(app.handle())?;
             ipc::youtube::start(app.handle())?;
-            ipc::library::start(app.handle(), list)?;
+            ipc::library::start(app.handle(), list, keep)?;
+            ipc::spotify::start(app.handle(), list)?;
+            ipc::matching::start(app.handle());
+            app.manage(ipc::review::ReviewHandle::default());
             ipc::playback::start(app.handle())?;
             ipc::player::start(app.handle(), play_file)?;
             // Last: it follows the player, and needs the window.
@@ -111,6 +117,17 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::account::disconnect,
             ipc::youtube::get_youtube_status,
             ipc::youtube::resume_youtube,
+            ipc::spotify::get_spotify_import,
+            ipc::spotify::import_from_spotify,
+            ipc::spotify::cancel_spotify_import,
+            ipc::spotify::get_spotify_slice,
+            ipc::matching::get_matching,
+            ipc::matching::resume_matching,
+            ipc::review::get_review_slice,
+            ipc::review::play_match,
+            ipc::review::accept_match,
+            ipc::review::search_replacements,
+            ipc::review::replace_match,
         ])
         .build(context)?
         .run(|app, event| {

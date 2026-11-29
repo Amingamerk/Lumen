@@ -394,9 +394,13 @@ impl<E: Engine> Player<E> {
         self.skips = 0;
         // On the first entry there is nowhere back to go, so it restarts.
         if self.engine.position() <= RESTART_THRESHOLD {
-            self.queue.retreat();
+            let moved = self.queue.retreat();
             self.end_reason = Some(EndReason::Skipped);
-            self.start_entry();
+            if moved {
+                self.start_entry_going_back();
+            } else {
+                self.start_entry();
+            }
         } else if self.direct.as_ref().is_some_and(|d| d.media.is_none()) {
             self.start_entry();
         } else {

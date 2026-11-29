@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::{Library, LibraryError, tracks};
+use super::{Library, LibraryError, SpotifyPlaylist, tracks};
 use crate::catalog::{MAX_SLICE, Track, TrackRow, TrackSlice};
 
 /// A playlist as the sidebar and its page show it.
@@ -17,9 +17,11 @@ pub struct PlaylistSummary {
     pub track_count: usize,
     /// The length of all its entries together.
     pub duration_ms: u64,
-    /// The first of its songs that has a picture, which the playlist's cover is
-    /// drawn from.
+    /// What the playlist's cover is asked for under: the id of its own picture,
+    /// else of the first of its songs that has one.
     pub cover_track: Option<Uuid>,
+    /// Imported from Spotify: read-only here, apart from deleting it.
+    pub from_spotify: bool,
 }
 
 /// A name as it is kept: trimmed, and never empty.
@@ -55,6 +57,23 @@ fn count_entries(conn: &Connection, id: &str) -> Result<usize, LibraryError> {
     Ok(usize::try_from(count).unwrap_or(0))
 }
 
+/// The playlist is there and the user may change it. An imported one is
+/// Spotify's: only an import writes it.
+fn editable(conn: &Connection, id: &str) -> Result<(), LibraryError> {
+    let imported: Option<bool> = conn
+        .query_row(
+            "SELECT spotify_id IS NOT NULL FROM playlists WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match imported {
+        Some(false) => Ok(()),
+        Some(true) => Err(LibraryError::ReadOnly),
+        None => Err(LibraryError::NoPlaylist { id: id.to_owned() }),
+    }
+}
+
 /// Puts the Track at the end of the playlist and gives its position.
 fn append(tx: &Transaction<'_>, id: &str, track: &Track) -> Result<usize, LibraryError> {
     let track_id = tracks::ensure(tx, track)?;
@@ -66,10 +85,54 @@ fn append(tx: &Transaction<'_>, id: &str, track: &Track) -> Result<usize, Librar
     Ok(position)
 }
 
+/// Where the own picture of the playlist with this cover id comes from.
+pub(super) fn cover_url(conn: &Connection, cover: Uuid) -> Result<Option<String>, LibraryError> {
+    let url = conn
+        .query_row(
+            "SELECT cover_url FROM playlists WHERE cover_id = ?1",
+            [cover.to_string()],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?;
+    Ok(url.flatten())
+}
+
+/// Makes the local copy of an imported playlist, or writes it again in place,
+/// with the songs staged for it in their order. Gives its id.
+pub(super) fn replace_imported(
+    tx: &Transaction<'_>,
+    from: &SpotifyPlaylist,
+) -> Result<String, LibraryError> {
+    let id = format!("spotify-{}", from.spotify_id);
+    // A new picture is asked for under a new id, so an old one is not shown.
+    let cover_id = from
+        .cover_url
+        .as_ref()
+        .map(|url| Uuid::new_v5(&Uuid::NAMESPACE_URL, url.as_bytes()).to_string());
+    tx.execute(
+        "INSERT INTO playlists (id, name, spotify_id, cover_id, cover_url)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name, cover_id = excluded.cover_id, cover_url = excluded.cover_url",
+        params![id, from.name, from.spotify_id, cover_id, from.cover_url],
+    )?;
+    tx.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [&id])?;
+    // Left out items leave gaps in the staged places; entries have none.
+    tx.execute(
+        "INSERT INTO playlist_entries (playlist_id, position, track_id)
+         SELECT ?1, ROW_NUMBER() OVER (ORDER BY position) - 1, track_id
+         FROM spotify_staging WHERE spotify_id = ?2",
+        params![id, from.spotify_id],
+    )?;
+    Ok(id)
+}
+
 const SUMMARY: &str = "SELECT p.id, p.name, COUNT(e.id), COALESCE(SUM(t.duration_ms), 0),
-            (SELECT c.id FROM playlist_entries ce JOIN tracks c ON c.id = ce.track_id
-              WHERE ce.playlist_id = p.id AND c.artwork_url IS NOT NULL
-              ORDER BY ce.position LIMIT 1)
+            COALESCE(p.cover_id,
+             (SELECT c.id FROM playlist_entries ce JOIN tracks c ON c.id = ce.track_id
+               WHERE ce.playlist_id = p.id AND c.artwork_url IS NOT NULL
+               ORDER BY ce.position LIMIT 1)),
+            p.spotify_id IS NOT NULL
      FROM playlists p
      LEFT JOIN playlist_entries e ON e.playlist_id = p.id
      LEFT JOIN tracks t ON t.id = e.track_id";
@@ -83,6 +146,7 @@ fn summary_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<PlaylistSummary> {
         cover_track: row
             .get::<_, Option<String>>(4)?
             .and_then(|id| Uuid::parse_str(&id).ok()),
+        from_spotify: row.get(5)?,
     })
 }
 
@@ -135,7 +199,7 @@ impl Library {
     pub fn rename_playlist(&self, id: &str, name: &str) -> Result<PlaylistSummary, LibraryError> {
         let name = clean(name)?;
         let conn = self.conn();
-        require(&conn, id)?;
+        editable(&conn, id)?;
         conn.execute(
             "UPDATE playlists SET name = ?2 WHERE id = ?1",
             params![id, name],
@@ -183,7 +247,7 @@ impl Library {
     /// Track added again is a second entry. Gives its position.
     pub fn add_to_playlist(&self, id: &str, track: &Track) -> Result<usize, LibraryError> {
         let mut conn = self.conn();
-        require(&conn, id)?;
+        editable(&conn, id)?;
         let tx = conn.transaction()?;
         let position = append(&tx, id, track)?;
         tx.commit()?;
@@ -200,7 +264,7 @@ impl Library {
         track_id: Uuid,
     ) -> Result<bool, LibraryError> {
         let mut conn = self.conn();
-        require(&conn, id)?;
+        editable(&conn, id)?;
         let tx = conn.transaction()?;
         let at = super::sql_int(position);
         let removed = tx.execute(
@@ -275,7 +339,7 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use crate::library::testing::{library_at, memory, reopen, song};
-    use crate::library::{EndReason, LibraryError};
+    use crate::library::{EndReason, LibraryError, SpotifyPlaylist};
 
     #[test]
     fn a_playlist_is_covered_by_its_first_song_with_a_picture() {
@@ -293,6 +357,39 @@ mod tests {
         let summary = library.playlists().unwrap();
 
         assert_eq!(summary[0].cover_track, Some(drawn.id));
+    }
+
+    #[test]
+    fn an_imported_playlist_can_only_be_deleted() {
+        let (library, _) = memory();
+        let import = library.begin_spotify_import().unwrap();
+        let from = SpotifyPlaylist {
+            spotify_id: "abc".to_owned(),
+            name: "Theirs".to_owned(),
+            cover_url: None,
+        };
+        library.store_spotify_list(&[(0, from)], import).unwrap();
+        let queued = library.next_spotify_playlist().unwrap().unwrap();
+        let (_, id) = library
+            .store_spotify_entries(&queued, &[(0, song(1))], true, import)
+            .unwrap();
+        let id = id.expect("written");
+
+        for refused in [
+            library.rename_playlist(&id, "Mine").map(drop),
+            library.add_to_playlist(&id, &song(2)).map(drop),
+            library.remove_from_playlist(&id, 0, song(1).id).map(drop),
+        ] {
+            assert!(
+                matches!(refused, Err(LibraryError::ReadOnly)),
+                "{refused:?}"
+            );
+        }
+        let kept = library.playlist(&id).unwrap();
+        assert_eq!((kept.name.as_str(), kept.track_count), ("Theirs", 1));
+
+        library.delete_playlist(&id).unwrap();
+        assert!(!library.has_playlist(&id).unwrap());
     }
 
     #[test]

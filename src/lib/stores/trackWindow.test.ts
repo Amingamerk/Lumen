@@ -151,4 +151,36 @@ describe('TrackWindow', () => {
     expect(asked).toEqual([0]);
     expect(tracks.total).toBe(0);
   });
+
+  it('keeps the rows it has while it asks for them again', async () => {
+    const { tracks, asked, answers, show } = setUp();
+    await show(0);
+    await show(200);
+    await show(0);
+    const slow = deferred<TrackSlice>();
+    answers.next = () => slow.promise;
+
+    tracks.refresh();
+
+    expect(asked).toEqual([0, 200, 0]);
+    expect(tracks.row(0)?.title).toBe('Track 1');
+    // A page out of view is asked for again when the window comes back to it.
+    expect(tracks.row(200)).toBeUndefined();
+    slow.resolve(trackSlice(0, PAGE_SIZE, 5000));
+  });
+
+  it('asks once more for a page that changed while it was on its way', async () => {
+    const { tracks, asked, answers } = setUp();
+    const slow = deferred<TrackSlice>();
+    answers.next = () => slow.promise;
+    tracks.show(0, 20);
+
+    tracks.refresh();
+    tracks.refresh();
+    answers.next = (offset, limit) => trackSlice(offset, limit, 5000);
+    slow.resolve(trackSlice(0, PAGE_SIZE, 5000));
+    await settled();
+
+    expect(asked).toEqual([0, 0]);
+  });
 });

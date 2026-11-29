@@ -17,14 +17,15 @@ pub use account::{Account, AccountStatus, Generation, LoginAttempt};
 pub use cookies::Cookie;
 #[cfg(test)]
 pub use gate::PauseReason;
-pub use gate::{GateClock, GateError, GateView, Kind, SystemClock, Verdict};
+// The gate and the network seam serve Spotify too, which has its own state file.
+pub use gate::{Gate, GateClock, GateError, GateView, Kind, SystemClock, Verdict};
 pub use http::HttpTransport;
-pub use search::{Parsed, key as search_key};
+pub use search::{Parsed, SongHit, key as search_key};
 #[cfg(test)]
 pub use service::Check;
 pub use service::{ServiceError, ServiceStatus, YouTube};
 pub use session::{ORIGIN, PageIdentity, Session, is_signed_in};
-pub use transport::Transport;
+pub use transport::{Request, Response, Transport, TransportError};
 
 /// The Credential Manager name the session is stored under.
 pub const CREDENTIAL_SERVICE: &str = "lumen-youtube-music";
@@ -33,6 +34,7 @@ pub const CREDENTIAL_SERVICE: &str = "lumen-youtube-music";
 #[cfg(test)]
 pub(crate) mod testing {
     pub(crate) use super::gate::{FakeClock, TempDir};
+    pub(crate) use super::search::song_reply;
     pub use super::session::fake::{cookie, music_page, signed_in_cookies};
     pub(crate) use super::transport::fake::FakeTransport;
 }

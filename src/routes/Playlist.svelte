@@ -3,7 +3,7 @@
   import MusicNotesIcon from 'phosphor-svelte/lib/MusicNotesIcon';
   import PencilSimpleIcon from 'phosphor-svelte/lib/PencilSimpleIcon';
   import TrashIcon from 'phosphor-svelte/lib/TrashIcon';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { placeholderArt } from '../lib/art';
   import CoverArt from '../lib/components/CoverArt.svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';
@@ -17,16 +17,29 @@
     playlists: PlaylistsStore;
     library: LibraryStore;
     id: string;
+    /** How many imported songs have a match. */
+    matched: number;
     onqueue: (trackId: string, placement: QueuePlacement) => void;
   }
 
-  let { playlists, library, id, onqueue }: Props = $props();
+  let { playlists, library, id, matched, onqueue }: Props = $props();
 
   const playlist = $derived(playlists.find(id));
   /** A new window whenever the playlist's name or entries change. */
   const tracks = $derived.by(() => {
     void playlists.version(id);
     return playlists.windowOf(id);
+  });
+
+  // A song that has been matched can be played, so the rows in view are asked
+  // for again. They stay until the answers come.
+  let shown: number | null = null;
+  $effect(() => {
+    const now = matched;
+    untrack(() => {
+      if (shown !== null && now !== shown) tracks.refresh();
+      shown = now;
+    });
   });
 
   let renaming = $state(false);
@@ -76,7 +89,9 @@
           <h1 class="page-title playlist-title">{playlist.name}</h1>
         {/if}
         <p class="text-ink-soft mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 tabular-nums">
-          <span class="whitespace-nowrap">Playlist</span>
+          <span class="whitespace-nowrap">
+            {playlist.fromSpotify ? 'Playlist from Spotify' : 'Playlist'}
+          </span>
           <span class="whitespace-nowrap">
             {countLabel(playlist.trackCount, 'track', 'tracks')}
           </span>
@@ -85,7 +100,7 @@
           {/if}
         </p>
         <div class="mt-4 flex flex-wrap gap-2">
-          {#if !renaming}
+          {#if !renaming && !playlist.fromSpotify}
             <button type="button" class="chip" onclick={startRenaming}>
               <PencilSimpleIcon size={16} aria-hidden="true" />
               <span class="ml-2">Rename</span>
@@ -111,7 +126,11 @@
       </div>
     </header>
 
-    {#if playlist.trackCount === 0}
+    {#if playlist.trackCount === 0 && playlist.fromSpotify}
+      <EmptyState Icon={MusicNotesIcon} title="No songs here">
+        It had no songs Lumen can import. Change it on Spotify and import again.
+      </EmptyState>
+    {:else if playlist.trackCount === 0}
       <EmptyState Icon={MusicNotesIcon} title="No songs here yet">
         Press the plus on a song in the search results or your library to put it in this playlist.
       </EmptyState>
@@ -127,7 +146,9 @@
           }}
           {onqueue}
           onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
-          onremove={(position, row) => void playlists.removeEntry(id, position, row.id)}
+          onremove={playlist.fromSpotify
+            ? undefined
+            : (position, row) => void playlists.removeEntry(id, position, row.id)}
         />
       </section>
     {/if}

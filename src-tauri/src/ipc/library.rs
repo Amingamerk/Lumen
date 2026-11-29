@@ -127,15 +127,22 @@ fn library_path(list: bool, data_dir: &Path, temp_dir: &Path) -> PathBuf {
 }
 
 /// Opens the library for this run. A `--list` run starts from an empty
-/// throwaway library holding the sample long playlist.
-fn open_library(list: bool, data_dir: &Path, temp_dir: &Path) -> Result<Library, LibraryError> {
+/// throwaway library holding the sample long playlist, unless it is told to
+/// `keep` the one an earlier run left.
+fn open_library(
+    list: bool,
+    keep: bool,
+    data_dir: &Path,
+    temp_dir: &Path,
+) -> Result<Library, LibraryError> {
     let path = library_path(list, data_dir, temp_dir);
-    if list {
+    let fresh = list && !(keep && path.exists());
+    if fresh {
         // An earlier run's leftovers: a missing folder is as good as an empty one.
         let _ = std::fs::remove_dir_all(temp_dir.join(THROWAWAY_FOLDER));
     }
     let library = Library::open(&path, SystemClock::default())?;
-    if list {
+    if fresh {
         let samples = Catalog::default();
         let tracks: Vec<Track> = samples
             .listed(LONG_PLAYLIST_ID)
@@ -147,15 +154,17 @@ fn open_library(list: bool, data_dir: &Path, temp_dir: &Path) -> Result<Library,
             .collection(LONG_PLAYLIST_ID)
             .map_or_else(|| LONG_PLAYLIST_ID.to_owned(), |c| c.title);
         library.create_playlist_with(LONG_PLAYLIST_ID, &name, &tracks)?;
+        // The samples are made up, so nobody is asked what plays them.
+        library.give_up_all_matching()?;
     }
     Ok(library)
 }
 
 /// Opens the library and starts writing history to it. A file that cannot be
 /// used is reported through the commands and left as it is.
-pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
+pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool, keep: bool) -> anyhow::Result<()> {
     let data_dir = app.path().app_local_data_dir()?;
-    let handle = match open_library(list, &data_dir, &std::env::temp_dir()) {
+    let handle = match open_library(list, keep, &data_dir, &std::env::temp_dir()) {
         Ok(library) => {
             let library = Arc::new(library);
             let sink = app.clone();
@@ -343,9 +352,13 @@ pub async fn get_recent_slice(
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PlayList {
-    Playlist { id: String },
+    Playlist {
+        id: String,
+    },
     Liked,
     Recent,
+    /// The songs imported from Spotify.
+    Spotify,
 }
 
 /// The songs of `list` by id, in the order the UI shows them.
@@ -355,6 +368,7 @@ fn list_ids(handle: &LibraryHandle, list: &PlayList) -> Result<Vec<Uuid>, IpcErr
         PlayList::Playlist { id } => library.playlist_track_ids(id)?,
         PlayList::Liked => library.liked_list()?,
         PlayList::Recent => library.recent_list()?,
+        PlayList::Spotify => library.spotify_queue()?,
     })
 }
 
@@ -396,7 +410,9 @@ mod tests {
 
     use super::super::tests::RecordingSink;
     use super::*;
+    use crate::catalog::{SourceKind, SourceRef};
     use crate::library::testing::{library_at, song};
+    use crate::library::{Match, MatchScores};
 
     fn handle() -> LibraryHandle {
         let dir = tempfile::tempdir().unwrap().keep();
@@ -420,7 +436,7 @@ mod tests {
         stale.create_playlist("Stale").unwrap();
         drop(stale);
 
-        let library = open_library(true, data.path(), temp.path()).unwrap();
+        let library = open_library(true, false, data.path(), temp.path()).unwrap();
 
         assert!(leftover.starts_with(temp.path()));
         assert_ne!(leftover, user);
@@ -439,11 +455,52 @@ mod tests {
     }
 
     #[test]
+    fn the_sample_songs_of_a_list_run_are_never_matched() {
+        let data = tempfile::tempdir().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+
+        let library = open_library(true, false, data.path(), temp.path()).unwrap();
+
+        assert_eq!(library.next_to_match().unwrap(), None);
+    }
+
+    #[test]
+    fn a_kept_list_run_opens_the_throwaway_library_as_it_was_left() {
+        let data = tempfile::tempdir().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let first = open_library(true, false, data.path(), temp.path()).unwrap();
+        first.create_playlist("Added").unwrap();
+        first.delete_playlist(LONG_PLAYLIST_ID).unwrap();
+        drop(first);
+
+        let library = open_library(true, true, data.path(), temp.path()).unwrap();
+
+        let names: Vec<String> = library
+            .playlists()
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(names, ["Added"]);
+        assert!(!data.path().join(FILE_NAME).exists());
+    }
+
+    #[test]
+    fn a_kept_list_run_with_nothing_kept_starts_from_the_samples() {
+        let data = tempfile::tempdir().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+
+        let library = open_library(true, true, data.path(), temp.path()).unwrap();
+
+        assert!(library.has_playlist(LONG_PLAYLIST_ID).unwrap());
+    }
+
+    #[test]
     fn a_normal_run_opens_the_users_library_with_no_sample_playlist() {
         let data = tempfile::tempdir().unwrap();
         let temp = tempfile::tempdir().unwrap();
 
-        let library = open_library(false, data.path(), temp.path()).unwrap();
+        let library = open_library(false, false, data.path(), temp.path()).unwrap();
 
         assert!(library.playlists().unwrap().is_empty());
         assert!(data.path().join(FILE_NAME).exists());
@@ -592,6 +649,42 @@ mod tests {
     }
 
     #[test]
+    fn the_imported_list_queues_the_songs_that_have_had_their_turn() {
+        let handle = handle();
+        let library = handle.library().unwrap();
+        let imported = |n| Track {
+            sources: vec![SourceRef {
+                kind: SourceKind::Spotify,
+                id: format!("spotify{n:015}"),
+            }],
+            ..song(n)
+        };
+        let import = library.begin_spotify_import().unwrap();
+        let page = [(0, imported(1)), (1, imported(2)), (2, imported(3))];
+        library.store_spotify_page(&page, import).unwrap();
+        library
+            .give_up_matching(&imported(1).sources[0].id)
+            .unwrap();
+        library
+            .keep_match(&Match {
+                from: imported(3).sources.remove(0),
+                to: song(3).sources.remove(0),
+                scores: MatchScores {
+                    artist: 100.0,
+                    title: 100.0,
+                    duration: 100.0,
+                    overall: 100.0,
+                },
+            })
+            .unwrap();
+
+        let ids = list_ids(&handle, &PlayList::Spotify).unwrap();
+
+        // Song 2 still waits.
+        assert_eq!(ids, [song(1).id, song(3).id]);
+    }
+
+    #[test]
     fn a_list_starts_at_the_row_pressed_or_where_its_song_has_moved_to() {
         let ids = [song(1).id, song(2).id, song(1).id, song(3).id];
 
@@ -612,6 +705,7 @@ mod tests {
 
         assert_eq!(read(r#"{"kind":"liked"}"#), PlayList::Liked);
         assert_eq!(read(r#"{"kind":"recent"}"#), PlayList::Recent);
+        assert_eq!(read(r#"{"kind":"spotify"}"#), PlayList::Spotify);
         assert_eq!(
             read(r#"{"kind":"playlist","id":"p1"}"#),
             PlayList::Playlist {

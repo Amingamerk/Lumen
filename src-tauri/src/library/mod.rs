@@ -15,8 +15,10 @@ mod home;
 mod likes;
 mod matches;
 mod playlists;
+mod review;
 mod schema;
 mod settings;
+mod spotify;
 mod streams;
 mod tracks;
 mod writer;
@@ -24,7 +26,10 @@ mod writer;
 pub use history::{EndReason, HistoryChange, NoLog, PlayId, PlayLog};
 pub use home::HomeView;
 pub use likes::LikeChange;
+pub use matches::{Match, MatchScores, SpotifyMeta, Waiting};
 pub use playlists::PlaylistSummary;
+pub use review::ReviewLimits;
+pub use spotify::{QueuedPlaylist, SpotifyImport, SpotifyPlaylist};
 pub use streams::StoredStream;
 pub use writer::HistoryWriter;
 
@@ -44,6 +49,10 @@ pub enum LibraryError {
     Folder(#[from] std::io::Error),
     #[error("a playlist needs a name")]
     BlankName,
+    #[error("a playlist imported from Spotify cannot be changed here")]
+    ReadOnly,
+    #[error("that song is not one imported from Spotify with a match to change")]
+    NotImported,
     #[error("there is no playlist with the id “{id}”")]
     NoPlaylist { id: String },
 }
@@ -136,10 +145,15 @@ impl Library {
         tracks::ensure(&self.conn(), track)
     }
 
-    /// Where the picture of the Track under `id` comes from. The webview never
-    /// sees it; the art cache fetches it.
+    /// Where the picture asked for under `id`, a Track's or an imported
+    /// playlist's cover, comes from. The webview never sees it; the art cache
+    /// fetches it.
     pub fn artwork_url(&self, id: Uuid) -> Result<Option<String>, LibraryError> {
-        tracks::artwork_url(&self.conn(), id)
+        let conn = self.conn();
+        match tracks::artwork_url(&conn, id)? {
+            Some(url) => Ok(Some(url)),
+            None => playlists::cover_url(&conn, id),
+        }
     }
 
     fn conn(&self) -> MutexGuard<'_, Connection> {

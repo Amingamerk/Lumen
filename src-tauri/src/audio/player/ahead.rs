@@ -63,6 +63,8 @@ pub(super) struct Ahead {
     videos: Found,
     /// Whether a lookup is out.
     looking: bool,
+    /// Whether what it will say is out of date.
+    outdated: bool,
     /// The resolve in progress.
     running: Option<Fetch>,
     /// By video, for the current entry and the ones resolved ahead only.
@@ -192,7 +194,19 @@ impl<E: Engine> Player<E> {
     /// Takes what a lookup found.
     pub fn learn(&mut self, found: Found) {
         self.ahead.looking = false;
-        self.ahead.videos.extend(found);
+        // A read that began before a match changed says nothing any more.
+        if !std::mem::take(&mut self.ahead.outdated) {
+            self.ahead.videos.extend(found);
+        }
+    }
+
+    /// What plays some songs has changed: the entries to come are read again,
+    /// and a stream handed to the engine is taken back.
+    pub fn matches_changed(&mut self) -> PlayerState {
+        self.ahead.videos.clear();
+        self.ahead.outdated = self.ahead.looking;
+        self.drop_next();
+        self.commit()
     }
 
     #[cfg(test)]
