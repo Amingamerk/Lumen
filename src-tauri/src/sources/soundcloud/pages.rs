@@ -103,6 +103,11 @@ pub fn contents(body: &str, id: u64) -> Option<Contents> {
     })
 }
 
+/// Whether a reply for songs by id is an empty list.
+pub fn names_nothing(body: &str) -> bool {
+    serde_json::from_str::<Vec<Value>>(body).is_ok_and(|items| items.is_empty())
+}
+
 /// Songs asked for by id. One that is gone is simply not in the reply. An empty
 /// reply says that only of a song asked for alone: of several it is refused, as
 /// is a reply that names no song.

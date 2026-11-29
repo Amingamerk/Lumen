@@ -5,8 +5,8 @@ use crate::catalog::{TrackSlice, Unplayable};
 use crate::secrets::fake::MemoryStore;
 use crate::sources::soundcloud::search::{self, fake::track};
 use crate::sources::soundcloud::testing::{CLIENT_ID, Service, connected, ok, status};
-use crate::sources::youtube::Response;
 use crate::sources::youtube::testing::{FakeClock, FakeTransport, TempDir};
+use crate::sources::youtube::{GateView, PauseReason, Response};
 
 const NOW: u64 = 1_700_000_000_000;
 const LIKES: &str = "https://api-v2.soundcloud.com/users/42/track_likes";
@@ -92,6 +92,34 @@ impl Fixture {
             .map(|id| track(*id, &format!("Song {id}")))
             .collect();
         self.answer(ok(Value::from(items).to_string()));
+    }
+
+    /// Likes nothing and lists playlist 9, which only names its songs.
+    fn named_playlist(&self, ids: &[u64]) {
+        self.me();
+        self.likes(&[], None);
+        self.lists(&[9]);
+        let tracks: Vec<Value> = ids.iter().map(|id| json!({"id": id})).collect();
+        self.answer(ok(
+            json!({"kind": "playlist", "id": 9, "tracks": tracks}).to_string()
+        ));
+    }
+
+    /// The ids of each request for songs, as its address names them.
+    fn asked(&self) -> Vec<String> {
+        let urls = self.transport.urls().into_iter();
+        urls.filter_map(|url| {
+            let (_, query) = url.split_once("/tracks?ids=")?;
+            Some(query.split('&').next()?.replace("%2C", ","))
+        })
+        .collect()
+    }
+
+    /// Puts song `id` in the library, with nothing said about playing it.
+    fn known(&self, id: u64) -> crate::catalog::Track {
+        let song = search::imported(track(id, &format!("Song {id}"))).expect("a song");
+        self.library.like(&song.track).unwrap();
+        song.track
     }
 
     /// Each title with why it cannot be played, as the rows show it.
@@ -394,22 +422,93 @@ async fn a_later_import_updates_what_can_be_played() {
 }
 
 #[tokio::test]
-async fn an_empty_reply_for_several_songs_marks_none_of_them() {
+async fn one_empty_reply_marks_nothing_and_the_songs_are_still_read() {
     let f = Fixture::new();
-    let old = search::imported(track(7, "Song 7")).expect("a song");
-    f.library.like(&old.track).unwrap();
+    let old = f.known(6);
+    f.named_playlist(&[6, 7, 8]);
+    f.songs(&[]);
+    // Asked alone, song 6 is there, so the others are asked for together again.
+    f.songs(&[6]);
+    f.songs(&[7, 8]);
+
+    f.import.run().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.asked(), ["6,7,8", "6", "7,8"]);
+    assert_eq!(f.library.unplayable(&old).unwrap(), None);
+    assert_eq!(f.entries("soundcloud-9"), ["Song 6", "Song 7", "Song 8"]);
+}
+
+#[tokio::test]
+async fn a_playlist_whose_remaining_songs_are_all_removed_is_imported() {
+    use Unplayable::Gone;
+    let f = Fixture::new();
+    f.known(7);
+    f.known(8);
     f.me();
     f.likes(&[], None);
     f.lists(&[9]);
-    f.answer(ok(
-        json!({"kind": "playlist", "id": 9, "tracks": [{"id": 7}, {"id": 8}]}).to_string(),
-    ));
-    f.songs(&[]);
+    f.playlist(9, 1, &[7, 8, 9]);
+    // Neither together nor alone is any of them given.
+    for _ in 0..4 {
+        f.songs(&[]);
+    }
+
+    f.import.run().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.asked(), ["7,8,9", "7", "8", "9"]);
+    // Song 9, which Lumen never had, is left out.
+    assert_eq!(
+        f.entry_marks("soundcloud-9"),
+        [mark(1, None), mark(7, Some(Gone)), mark(8, Some(Gone))]
+    );
+}
+
+#[tokio::test]
+async fn a_failure_after_an_empty_reply_marks_nothing_and_still_counts() {
+    let f = Fixture::new();
+    let old = f.known(7);
+    f.named_playlist(&[7, 8]);
+    for _ in 0..3 {
+        f.songs(&[]);
+        f.answer(status(500));
+        f.import.run().await;
+    }
+
+    // The empty replies are no progress, so the third failure in a row pauses.
+    assert_eq!(
+        f.account.status().gate,
+        GateView::Paused {
+            reason: PauseReason::RepeatedFailures
+        }
+    );
+    assert_eq!(f.asked(), ["7,8", "7", "7,8", "7", "7,8", "7"]);
+    assert_eq!(f.library.unplayable(&old).unwrap(), None);
+}
+
+#[tokio::test]
+async fn empty_replies_that_keep_proving_wrong_stop_the_import() {
+    let f = Fixture::new();
+    f.named_playlist(&[1, 2, 3, 4, 5]);
+    for id in 1..=3 {
+        f.songs(&[]);
+        f.songs(&[id]);
+    }
 
     f.import.run().await;
 
     f.stopped("did not answer as expected");
-    assert_eq!(f.library.unplayable(&old.track).unwrap(), None);
+    assert_eq!(f.asked().len(), 6);
+
+    f.songs(&[4, 5]);
+    f.import.run().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(
+        f.entries("soundcloud-9"),
+        ["Song 1", "Song 2", "Song 3", "Song 4", "Song 5"]
+    );
 }
 
 #[tokio::test]

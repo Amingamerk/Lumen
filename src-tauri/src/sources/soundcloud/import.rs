@@ -59,6 +59,9 @@ const SONGS_PER_REQUEST: usize = 50;
 const MAX_PAGES: usize = 500;
 /// Unreadable replies after which a playlist is left out.
 const MAX_PLAYLIST_TRIES: usize = 3;
+/// Empty replies for several songs that a song asked alone proves wrong, after
+/// which a run stops.
+const MAX_WRONG_REPLIES: usize = 3;
 
 const UNSAVED: &str = "Lumen could not save the songs in its library";
 
@@ -174,16 +177,47 @@ where
         let wanted = || self.lock().generation == generation;
         let (login, user) = self.account.account(wanted).await.map_err(why)?;
         let mut import = self.keep(generation, |library| library.begin_soundcloud_import(user))?;
+        // How many songs are still to be asked for one at a time, after an empty
+        // reply for them together.
+        let mut alone = 0;
+        let mut wrong_replies = 0;
         while !import.finished {
-            let Some((want, playlist)) = self.want(&import).map_err(|e| unsaved(&e))? else {
+            if wrong_replies == MAX_WRONG_REPLIES {
+                return Err(why(StreamFault::Unexpected));
+            }
+            let songs = if alone > 0 { 1 } else { SONGS_PER_REQUEST };
+            let next = self.want(&import, songs).map_err(|e| unsaved(&e))?;
+            let Some((want, playlist)) = next else {
                 return self.keep(generation, Library::end_soundcloud_import);
             };
             import = match self.account.read(login, &want, wanted).await {
-                Ok(got) => self.store(generation, &import, &want, playlist, got)?,
+                Ok(got) => {
+                    if let Got::Songs(reply) = &got
+                        && alone > 0
+                    {
+                        if reply.gone.is_empty() {
+                            // It is there, so the empty reply was wrong.
+                            alone = 0;
+                            wrong_replies += 1;
+                        } else {
+                            alone -= 1;
+                        }
+                    }
+                    self.store(generation, &import, &want, playlist, got)?
+                }
+                // All of them may be gone: each asked alone tells.
+                Err(StreamFault::NoSongs) => {
+                    if let Want::Songs(asked) = &want {
+                        alone = asked.len();
+                    }
+                    import
+                }
                 Err(fault) => {
                     let Some(queued) = playlist else {
                         return Err(why(fault));
                     };
+                    // Only a playlist left out lets the run go on.
+                    alone = 0;
                     self.skip(generation, &import, &queued, fault)?
                 }
             };
@@ -191,10 +225,12 @@ where
         Ok(())
     }
 
-    /// What the import still has to read, and the playlist it is for.
+    /// What the import still has to read, and the playlist it is for. Asks for
+    /// up to `songs` songs at once.
     fn want(
         &self,
         import: &SoundcloudImport,
+        songs: usize,
     ) -> Result<Option<(Want, Option<QueuedSoundcloudPlaylist>)>, LibraryError> {
         let (user, next) = (import.user_id, import.next_page.clone());
         if !import.liked_done {
@@ -208,10 +244,7 @@ where
         };
         let id = &queued.playlist.soundcloud_id;
         let want = if queued.opened {
-            Want::Songs(
-                self.library
-                    .missing_soundcloud_songs(id, SONGS_PER_REQUEST)?,
-            )
+            Want::Songs(self.library.missing_soundcloud_songs(id, songs)?)
         } else {
             // The list gave it as a number.
             Want::Playlist(id.parse().unwrap_or_default())
