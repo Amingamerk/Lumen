@@ -171,7 +171,7 @@ impl Library {
             Some(local)
         } else {
             tx.execute(
-                "UPDATE spotify_queue SET next_offset = ?2 WHERE spotify_id = ?1",
+                "UPDATE spotify_queue SET next_offset = ?2, failures = 0 WHERE spotify_id = ?1",
                 params![id, sql_int(queued.next_offset)],
             )?;
             None
@@ -182,7 +182,7 @@ impl Library {
     }
 
     /// Counts a failed try at reading a queued playlist, and gives how many
-    /// there have been.
+    /// there have been since its last good page.
     pub fn fail_spotify_playlist(&self, spotify_id: &str) -> Result<usize, LibraryError> {
         let failures: i64 = self.conn().query_row(
             "UPDATE spotify_queue SET failures = failures + 1 WHERE spotify_id = ?1

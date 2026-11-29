@@ -395,8 +395,16 @@ async fn a_reply_of_an_unknown_shape_writes_nothing() {
     let no_total = json!({"data": {"playlistV2": {"__typename": "Playlist",
         "content": {"items": [entry(3)]}}}})
     .to_string();
+    let partly = json!({"data": {"playlistV2": {"__typename": "Playlist",
+    "content": {"totalCount": 2, "items": [
+        {"itemV2": {"data": {"__typename": "Episode"}}},
+        {"itemV2": {"data": {"__typename": "SomethingNew"}}}
+    ]}}}})
+    .to_string();
     for pages in [
         vec![strange],
+        // One known item does not vouch for the unknown ones.
+        vec![partly],
         vec![no_total],
         // An empty page before the end.
         vec![contents(2, &[])],
@@ -475,4 +483,42 @@ async fn a_cover_from_an_unknown_host_leaves_the_songs_to_cover_the_playlist() {
         f.library.artwork_url(cover).unwrap().as_deref(),
         Some("https://i.scdn.co/image/song")
     );
+}
+
+#[tokio::test]
+async fn a_failing_token_flow_does_not_count_against_a_playlist() {
+    let f = fixture();
+    f.import_two().await;
+    f.again_two();
+    f.reply(401, "");
+    f.spotify.run().await;
+    f.log_in();
+    for _ in 0..3 {
+        f.ok(web_page());
+        f.ok("junk");
+        f.spotify.run().await;
+    }
+
+    assert_eq!(f.state(), ImportState::Paused);
+    assert_eq!(f.library.spotify_queued().unwrap(), 2);
+}
+
+#[tokio::test]
+async fn a_good_page_forgets_the_failed_tries_before_it() {
+    let f = fixture();
+    f.import(&[(listed(1, "One"), vec![REPLY_ERRORS.to_owned()])])
+        .await;
+    f.token_flow();
+    f.ok(REPLY_ERRORS);
+    f.spotify.run().await;
+    f.token_flow();
+    f.ok(contents(2, &[1]));
+    f.ok(REPLY_ERRORS);
+    f.spotify.run().await;
+    f.token_flow();
+    f.ok(contents(2, &[2]));
+    f.spotify.run().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.all_songs(), [["Song 1", "Song 2"]]);
 }

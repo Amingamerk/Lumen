@@ -83,8 +83,8 @@ fn playlist(data: &Value) -> Option<SpotifyPlaylist> {
     })
 }
 
-/// A page is only read if Lumen knows what it holds: a reply of another shape
-/// must not empty or shorten the local playlist.
+/// A page is only read if Lumen knows all it holds: a reply or an item of
+/// another shape must not empty or shorten the local playlist.
 pub fn parse_contents(body: &str) -> Result<Contents, PageError> {
     let reply = page::reply(body)?;
     let playlist = &reply["data"]["playlistV2"];
@@ -96,17 +96,12 @@ pub fn parse_contents(body: &str) -> Result<Contents, PageError> {
     let items = content["items"].as_array().ok_or(PageError::Unreadable)?;
     let total = count(&content["totalCount"]).ok_or(PageError::Unreadable)?;
     let mut songs = Vec::new();
-    let mut known = 0;
     for (place, item) in items.iter().enumerate() {
         match read_item(&item["itemV2"]) {
             Item::Song(track) => songs.push((place, *track)),
             Item::NoSong => {}
-            Item::Unknown => continue,
+            Item::Unknown => return Err(PageError::Unreadable),
         }
-        known += 1;
-    }
-    if known == 0 && !items.is_empty() {
-        return Err(PageError::Unreadable);
     }
     Ok(Contents::Page {
         total,

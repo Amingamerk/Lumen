@@ -112,6 +112,9 @@ enum Failure {
     /// Of one playlist: the session itself was accepted.
     #[error("Spotify would not show a playlist")]
     Forbidden,
+    /// One playlist's own page failed; the requests before it did not.
+    #[error("Spotify did not answer as expected")]
+    BadPlaylist,
     #[error("Spotify changed how its web player works, so Lumen needs an update")]
     Changed,
     #[error("Spotify asked for a check that Lumen cannot pass")]
@@ -455,7 +458,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     fn gives_up(&self, generation: u64, queued: &QueuedPlaylist, failure: Failure) -> bool {
         match failure {
             Failure::Forbidden => true,
-            Failure::Unexpected => {
+            Failure::BadPlaylist => {
                 let inner = self.lock();
                 inner.generation == generation
                     && self
@@ -715,7 +718,11 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                             contents => Ok(contents),
                         }
                     })
-                    .await?;
+                    .await
+                    .map_err(|failure| match failure {
+                        Failure::Unexpected => Failure::BadPlaylist,
+                        other => other,
+                    })?;
                 Ok(Got::Entries(queued, contents))
             }
         }
