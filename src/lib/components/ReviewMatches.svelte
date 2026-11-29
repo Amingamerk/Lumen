@@ -90,7 +90,8 @@
     const { candidate } = item;
     if (!candidate) return '';
     const artists = candidate.artists.join(', ');
-    const parts = joined(artists, length(candidate.durationMs), difference(item));
+    const where = candidate.source === 'soundcloud' ? 'on SoundCloud' : '';
+    const parts = joined(artists, length(candidate.durationMs), difference(item), where);
     return parts && `· ${parts}`;
   }
 
@@ -146,7 +147,7 @@
                   <span class="text-ink">{candidate.title || 'a YouTube Music song'}</span>
                   {about(item)}
                 {:else}
-                  No match on YouTube Music
+                  No match found
                 {/if}
               </p>
             </div>

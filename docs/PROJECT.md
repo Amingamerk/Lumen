@@ -350,7 +350,15 @@ no count Lumen can read (English and Danish are read). The explicit mark comes w
 
 As built: "below the confidence threshold" is a kept overall score under 80 (a weight, as is the 3 s). The review
 list also holds the songs nothing matched. A replacement search is one songs search through the YouTube Music
-gate, answered from the search cache when it can be. SoundCloud is not tried yet.
+gate, answered from the search cache when it can be.
+
+SoundCloud, as built: when no song waits for YouTube Music, each song it found nothing for (also one given up on
+earlier, but not one passed over for failed requests) gets one songs search through the SoundCloud gate, with the
+same query, scoring, cuts and review rules; the explicit mark and the view-count bonus do not apply. Blocked,
+preview and DRM-only songs are left out. It is skipped without a connected account, while the gate is cooling down
+or paused, and starts when the account can be asked. An answered search is never made again. One that gets no usable
+answer waits for **Resume matching** and is dropped after three tries; being offline or timing out waits the same way
+but is not counted. A correction by hand always wins.
 
 ### Recommendations ("Radio" and "Home")
 Score and mix candidates from several signals:

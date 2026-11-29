@@ -55,8 +55,10 @@ export interface TrackSlice {
   tracks: TrackRow[];
 }
 
-/** The YouTube Music song a review row, or a replacement search, offers. */
+/** The song a review row, or a replacement search, offers. */
 export interface Candidate {
+  /** The service that has the song. */
+  source: SourceKind;
   video: string;
   /** Empty for a match kept before Lumen noted what the song was called. */
   title: string;

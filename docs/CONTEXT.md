@@ -209,13 +209,19 @@ over until the next import (being offline, signed out or slowed down does not co
 Matching is `idle`, `matching`, `coolingDown` (it goes on by itself), `waiting` (YouTube Music signed out or
 paused, which it takes up again by itself once that service can be asked; or a failed request, a Spotify pause or
 an expired Spotify sign-in, which wait for the user) or `done`. It starts when an import finishes and when Lumen
-starts. **Resume matching** ends a Spotify pause only if there is one. Without a stored Spotify Session it matches by title, artists and length alone. SoundCloud is not tried
-until Milestone 7.
+starts. **Resume matching** ends a Spotify pause only if there is one. Without a stored Spotify Session it matches by title, artists and length alone.
+
+When no song waits for YouTube Music, each song it had nothing for gets one SoundCloud search with the same
+scoring, if an account is connected and its gate is ready; it takes that up again by itself once the account can be
+asked. A SoundCloud search without a usable answer leaves matching `waiting` for the user and is dropped after
+three tries, without stopping the YouTube Music matching. Being offline or timing out also waits, but is not
+counted as a try.
 
 ### Review list
 The imported songs to look at, shown under **Review matches** in the Library: first the **doubtful** Matches
 (more than 3 s off in duration, or an overall score below 80), then the songs matching gave up on. A Match can be
-played (by itself, which empties the Queue), accepted, or replaced by a song from a YouTube Music search. An accepted or replaced Match is a
+played (by itself, which empties the Queue), accepted, or replaced by a song from a YouTube Music search. A
+candidate from SoundCloud says so. An accepted or replaced Match is a
 **correction**: it leaves the list, survives restarts and later imports, and matching never changes it.
 
 ### Session

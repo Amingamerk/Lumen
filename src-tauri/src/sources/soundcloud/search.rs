@@ -170,7 +170,7 @@ pub fn parse(body: &str, limit: usize) -> Option<Results> {
 
 /// Search replies as the web API shapes them, for the tests.
 #[cfg(test)]
-pub(super) mod fake {
+pub(crate) mod fake {
     use serde_json::{Value, json};
 
     /// A song anyone may play, three minutes and twenty seconds long.

@@ -32,6 +32,7 @@ pub(crate) mod testing {
 
     use serde_json::json;
 
+    pub use super::search::fake::{reply as search_reply, track as search_track};
     pub use super::session::fake::{TOKEN, session};
     use super::*;
     use crate::secrets::ChunkedSecret;

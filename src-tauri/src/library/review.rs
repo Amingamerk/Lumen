@@ -1,7 +1,7 @@
 //! The review list: the imported songs matching could not place well, and the
 //! corrections the user makes to them.
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 use super::matches::{self, IMPORTED};
@@ -25,14 +25,14 @@ fn listed() -> String {
             SELECT s.track_id, s.source_id FROM {IMPORTED} i
             JOIN track_sources s ON s.track_id = i.track_id AND s.kind = 'spotify'
         ), listed AS (
-            SELECT r.track_id, 0 AS part, m.to_id, m.to_title, m.to_artists, m.to_duration_ms
+            SELECT r.track_id, 0 AS part, m.to_kind, m.to_id, m.to_title, m.to_artists, m.to_duration_ms
             FROM refs r
             JOIN matches m ON m.from_kind = 'spotify' AND m.from_id = r.source_id
-            WHERE m.manual = 0 AND m.to_kind = 'youtube' AND (
+            WHERE m.manual = 0 AND m.to_kind IN ('youtube', 'soundcloud') AND (
                 (m.duration_score > 0 AND m.duration_score < ?1) OR m.overall_score < ?2
             )
             UNION ALL
-            SELECT r.track_id, 1, NULL, NULL, NULL, NULL
+            SELECT r.track_id, 1, NULL, NULL, NULL, NULL, NULL
             FROM refs r
             JOIN spotify_unmatched u ON u.source_id = r.source_id
             WHERE NOT EXISTS (
@@ -71,19 +71,25 @@ impl Library {
         Ok(waiting)
     }
 
-    /// Whether `video` is what a match of the imported song plays.
-    pub fn is_match(&self, track: Uuid, video: &str) -> Result<bool, LibraryError> {
-        let matched = self.conn().query_row(
-            "SELECT EXISTS (
-                SELECT 1 FROM track_sources s
-                JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id
-                WHERE s.track_id = ?1 AND s.kind = 'spotify'
-                AND m.to_kind = 'youtube' AND m.to_id = ?2
-             )",
-            params![track.to_string(), video],
-            |row| row.get(0),
-        )?;
-        Ok(matched)
+    /// What a match of the imported song plays under the id `video`, if one
+    /// does.
+    pub fn match_ref(&self, track: Uuid, video: &str) -> Result<Option<SourceRef>, LibraryError> {
+        let kind: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT m.to_kind FROM track_sources s
+                 JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id
+                 WHERE s.track_id = ?1 AND s.kind = 'spotify' AND m.to_id = ?2",
+                params![track.to_string(), video],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(kind.and_then(|kind| {
+            Some(SourceRef {
+                kind: tracks::kind_of(&kind)?,
+                id: video.to_owned(),
+            })
+        }))
     }
 
     /// Takes the match with `video`, the one shown for the song, as the right
@@ -91,7 +97,7 @@ impl Library {
     pub fn accept_match(&self, track: Uuid, video: &str) -> Result<(), LibraryError> {
         let accepted = self.conn().execute(
             "UPDATE matches SET manual = 1
-             WHERE from_kind = 'spotify' AND to_kind = 'youtube' AND to_id = ?2
+             WHERE from_kind = 'spotify' AND to_id = ?2
              AND from_id IN (
                 SELECT source_id FROM track_sources WHERE track_id = ?1 AND kind = 'spotify'
              )",
@@ -163,7 +169,7 @@ impl Library {
         )?;
         let mut ask = conn.prepare(&format!(
             "{} SELECT l.track_id, MIN(l.part), l.to_id, l.to_title, l.to_artists,
-                    l.to_duration_ms
+                    l.to_duration_ms, l.to_kind
              FROM listed l JOIN tracks t ON t.id = l.track_id
              GROUP BY l.track_id
              ORDER BY 2, t.title COLLATE NOCASE, l.track_id
@@ -183,7 +189,10 @@ impl Library {
                     let title: Option<String> = row.get(3)?;
                     let artists: Option<String> = row.get(4)?;
                     let duration_ms: Option<u32> = row.get(5)?;
-                    let candidate = video.map(|video| Candidate {
+                    let kind: Option<String> = row.get(6)?;
+                    let source = kind.and_then(|kind| tracks::kind_of(&kind));
+                    let candidate = video.zip(source).map(|(video, source)| Candidate {
+                        source,
                         video,
                         title: title.unwrap_or_default(),
                         artists: artists
