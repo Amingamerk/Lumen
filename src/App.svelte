@@ -190,8 +190,11 @@
         {playlists}
         account={account.status}
         youtube={youtube.status}
+        soundcloud={soundcloud.status}
         onsignin={() => void account.signIn()}
         onresume={() => void youtube.resume()}
+        onsoundcloudlogin={() => void soundcloud.logIn()}
+        onsoundcloudresume={() => void soundcloud.resume()}
         onplay={(trackId) => void player.playSearchResult(trackId)}
         onqueue={queueTrack}
         focusWanted={searchFocusWanted}

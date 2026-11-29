@@ -7,7 +7,14 @@
   import HitList from '../lib/components/HitList.svelte';
   import TrackList from '../lib/components/TrackList.svelte';
   import { countLabel, hitLabel } from '../lib/format';
-  import type { AccountStatus, SearchKind, ServiceStatus, SourceFilter } from '../lib/ipc';
+  import type {
+    AccountStatus,
+    SearchKind,
+    SearchStatus,
+    ServiceStatus,
+    SoundcloudStatus,
+    SourceFilter,
+  } from '../lib/ipc';
   import type { CatalogStore } from '../lib/stores/catalog.svelte';
   import type { LibraryStore } from '../lib/stores/library.svelte';
   import type { QueuePlacement } from '../lib/ipc';
@@ -21,8 +28,12 @@
     account: AccountStatus | null;
     /** `null` until Rust has said. */
     youtube: ServiceStatus | null;
+    /** `null` until Rust has said. */
+    soundcloud: SoundcloudStatus | null;
     onsignin: () => void;
     onresume: () => void;
+    onsoundcloudlogin: () => void;
+    onsoundcloudresume: () => void;
     /** Plays the chosen result. */
     onplay: (trackId: string) => void;
     onqueue: (trackId: string, placement: QueuePlacement) => void;
@@ -37,8 +48,11 @@
     playlists,
     account,
     youtube,
+    soundcloud,
     onsignin,
     onresume,
+    onsoundcloudlogin,
+    onsoundcloudresume,
     onplay,
     onqueue,
     focusWanted,
@@ -69,16 +83,59 @@
   const query = $derived(typed ?? results?.query ?? '');
   const filter = $derived(chosen ?? results?.filter ?? 'all');
   const kind = $derived(chosenKind ?? results?.kind ?? 'all');
-  const live = $derived(results !== null && results.filter !== 'soundcloud');
+  /** Whose type chips show: SoundCloud finds songs only. */
+  const typedSearch = $derived(results !== null && results.filter !== 'soundcloud');
 
-  /** Why YouTube Music cannot be asked. It wins over whatever the search says. */
-  const blocked = $derived.by(() => {
-    if (!live) return null;
+  /** Why YouTube Music cannot be asked, if this search would ask it. */
+  const youtubeBlock = $derived.by(() => {
+    if (!results || results.filter === 'soundcloud') return null;
     if (account === 'disconnected' || account === 'expired') return account;
     return youtube && youtube.gate.state !== 'ready' ? 'gate' : null;
   });
 
-  const found = $derived(live && !blocked && results?.status === 'results' ? results : null);
+  /** The same for SoundCloud, under its own chip. */
+  const soundcloudBlock = $derived.by(() => {
+    if (results?.filter !== 'soundcloud' || !soundcloud) return null;
+    if (soundcloud.account !== 'connected') return soundcloud.account;
+    return soundcloud.gate.state !== 'ready' ? 'gate' : null;
+  });
+
+  /** SoundCloud's songs keep the page while YouTube Music cannot be asked. */
+  const youtubeAlone = $derived(youtubeBlock !== null && results?.soundcloud !== 'results');
+  const found = $derived(
+    results?.status === 'results' && !soundcloudBlock && !youtubeAlone ? results : null,
+  );
+  /** A block fills the page unless the other service still has something to say. */
+  const youtubeFills = $derived(
+    youtubeBlock !== null &&
+      !found &&
+      results?.soundcloud !== 'loading' &&
+      results?.soundcloud !== 'noResults',
+  );
+
+  /** The service whose answer the one status is. */
+  const speaker = $derived(
+    results && results.youtube === results.status ? 'YouTube Music' : 'SoundCloud',
+  );
+
+  /** What one service's trouble adds to a page that shows the other's answer. */
+  function trouble(service: string, status: SearchStatus, silent: boolean): string | null {
+    if (status === 'loading') return `Searching ${service}…`;
+    if (status === 'offline') return `Could not reach ${service}.`;
+    if (status === 'unexpected') return `${service} gave an unexpected answer.`;
+    return status === 'blocked' && !silent
+      ? `${service} is not searched right now. The sidebar says why.`
+      : null;
+  }
+
+  const notes = $derived.by(() => {
+    if (results?.filter !== 'all' || !(found || results.status === 'noResults')) return [];
+    return [
+      trouble('YouTube Music', youtubeBlock ? 'blocked' : results.youtube, false),
+      // A SoundCloud that was never connected is not missed.
+      trouble('SoundCloud', results.soundcloud, soundcloud?.account === 'disconnected'),
+    ].filter((note) => note !== null);
+  });
 
   /** What the list says to a screen reader once it arrives: `2 songs, 1 album`. */
   const summary = $derived(
@@ -170,7 +227,7 @@
       {/each}
     </fieldset>
 
-    {#if live}
+    {#if typedSearch}
       <fieldset class="mt-3 flex flex-wrap gap-2">
         <legend class="sr-only">Type</legend>
         {#each kinds as { value, label } (value)}
@@ -194,23 +251,40 @@
 
   <!-- Always there, so what appears in it is announced. -->
   <div aria-live="polite">
-    {#if results && !live}
-      <EmptyState Icon={MagnifyingGlassIcon} title="SoundCloud arrives later">
-        Search covers YouTube Music for now. SoundCloud comes in a later version.
+    {#if soundcloudBlock === 'disconnected'}
+      <EmptyState Icon={MagnifyingGlassIcon} title="Connect SoundCloud to search it">
+        Use email and password. The Google button does not work there.
+        <br />
+        {@render action('Connect', onsoundcloudlogin)}
       </EmptyState>
-    {:else if blocked === 'disconnected'}
+    {:else if soundcloudBlock === 'expired'}
+      <EmptyState Icon={MagnifyingGlassIcon} title="Your SoundCloud session expired">
+        Log in again to search SoundCloud.
+        <br />
+        {@render action('Log in again', onsoundcloudlogin)}
+      </EmptyState>
+    {:else if soundcloudBlock === 'gate'}
+      <div class="mt-8 max-w-xl">
+        <GateNotice
+          service="SoundCloud"
+          gate={soundcloud?.gate}
+          check={undefined}
+          onresume={onsoundcloudresume}
+        />
+      </div>
+    {:else if youtubeFills && youtubeBlock === 'disconnected'}
       <EmptyState Icon={MagnifyingGlassIcon} title="Sign in to search YouTube Music">
         Lumen searches with your own account.
         <br />
         {@render action('Sign in', onsignin)}
       </EmptyState>
-    {:else if blocked === 'expired'}
+    {:else if youtubeFills && youtubeBlock === 'expired'}
       <EmptyState Icon={MagnifyingGlassIcon} title="Your session expired">
         Log in again to search YouTube Music.
         <br />
         {@render action('Log in again', onsignin)}
       </EmptyState>
-    {:else if blocked === 'gate'}
+    {:else if youtubeFills}
       <div class="mt-8 max-w-xl">
         <GateNotice gate={youtube?.gate} check={undefined} {onresume} />
       </div>
@@ -219,7 +293,7 @@
         Type a song or an artist.
       </EmptyState>
     {:else if results?.status === 'loading'}
-      <EmptyState Icon={MagnifyingGlassIcon} title="Searching YouTube Music…">
+      <EmptyState Icon={MagnifyingGlassIcon} title="Searching {speaker}…">
         This takes a moment.
       </EmptyState>
     {:else if results?.status === 'noResults'}
@@ -227,18 +301,21 @@
         Check the spelling, or try fewer words.
       </EmptyState>
     {:else if results?.status === 'offline'}
-      <EmptyState Icon={MagnifyingGlassIcon} title="Could not reach YouTube Music">
+      <EmptyState Icon={MagnifyingGlassIcon} title="Could not reach {speaker}">
         Check your internet connection.
         <br />
         {@render action('Try again', () => void catalog.submitSearch(results.query, results.filter))}
       </EmptyState>
     {:else if results?.status === 'unexpected'}
-      <EmptyState Icon={MagnifyingGlassIcon} title="YouTube Music gave an unexpected answer">
-        Three in a row pause YouTube Music.
+      <EmptyState Icon={MagnifyingGlassIcon} title="{speaker} gave an unexpected answer">
+        Three in a row pause {speaker}.
         <br />
         {@render action('Try again', () => void catalog.submitSearch(results.query, results.filter))}
       </EmptyState>
     {/if}
+    {#each notes as note (note)}
+      <p class="account-note mt-4">{note}</p>
+    {/each}
   </div>
 
   {#if found}

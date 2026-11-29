@@ -45,16 +45,21 @@ One horizontal row of Collection cards on Home.
 A query plus a source chip (`All`, `YouTube` or `SoundCloud`) and a type chip (`All`, `Songs`, `Albums`, `Artists`
 or `Playlists`). Rust does the searching and remembers the last query and chips.
 
-- With `All` or `YouTube`, YouTube Music is searched live. Only Enter and a type chip send a search, and only
-  for a query that is not blank; changing the source chip sends nothing. One search makes at most one request
-  through the Account-safety gate, and what it found is kept in memory for an hour (50 queries and chips at
-  most), for that one Session. A type chip that was already answered shows its answer without a request.
+- `All` searches YouTube Music and SoundCloud, `YouTube` and `SoundCloud` one of them. Only Enter and a type
+  chip send a search, and only for a query that is not blank; changing the source chip sends nothing. One search
+  makes at most one YouTube Music request through its gate and one SoundCloud search through its gate (which
+  first looks up the `client_id` if none is stored). What each found is kept in memory for an hour (50 searches at
+  most each), for that one Session. A search that was already answered shows its answer without a request. A
+  replaced search sends nothing more.
+- Each service answers on its own: what arrives shows at once, and one that fails or may not be asked never hides
+  the other's results. Their songs take turns in one list, each row with its source badge.
 - The `All` type chip finds a **top result** (the best match, with up to 3 quick-play songs), songs, albums,
   artists and playlists. The other type chips ask for one type only. Albums, artists and playlists are listed with
-  their pictures; opening their pages comes later. Unknown shelves in a reply are skipped.
-- With `SoundCloud`, nothing is searched: the page says SoundCloud arrives later (Milestone 7). The sample
-  catalog is searched only by tests: every word must appear in a Track's title, artists or album, a
-  playlist's name, or an album's title or artists. A blank query matches everything.
+  their pictures; opening their pages comes later. Unknown shelves in a reply are skipped. All but songs come from
+  YouTube Music.
+- SoundCloud finds songs only (the first 50), so it is asked under the `All` and `Songs` type chips, and under its
+  own source chip, which hides the type chips. A song that is blocked, DRM-protected or only a preview is listed
+  as one that cannot be played. SoundCloud songs do not play yet: choosing one says so.
 
 ### Queue
 The ordered list of what plays. Starting a Collection or a catalog search result replaces it with all of their
