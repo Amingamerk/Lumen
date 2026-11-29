@@ -1,7 +1,7 @@
 # Spike #79: Spotify playback in a hidden WebView2 window
 
-Measured 2026-11-29 on Windows 11, WebView2 158, release build. **Only the parts that need no account are
-measured.** Playback on the free account has not been run yet.
+Measured 2026-11-29 on Windows 11, WebView2 158, release build, without an account and then with the free
+account. The signed-in run played one whole track and stopped at the second, see [Owner run](#owner-run).
 
 ## Status
 
@@ -10,12 +10,12 @@ measured.** Playback on the free account has not been run yet.
 | Does a hidden window load Spotify's login page and web player? | **Yes** |
 | Is Widevine available there? | **Yes** (`com.widevine.alpha`, AAC; asked, no licence requested) |
 | Are the player's controls found on the live page? | **Yes, logged out** (see below) |
-| Whole track on a free account, quality | Pending the owner run |
-| RAM while playing | Pending. Logged out and silent it is already **374 MB** |
+| Whole track on a free account, quality | **Yes**, one track to its natural end, 130 kbps |
+| RAM while playing | **372 MB** median, 393 MB peak, web player alone |
 | RAM after the window closes | **3.2 MB** (only the spike's own process is left) |
-| Ads: when, how they behave | Pending the owner run |
-| Start latency, seek | Pending the owner run |
-| Licence requests, 429 | Pending the owner run |
+| Ads: when, how they behave | None in 261 s of music; untested |
+| Start latency, seek | Start 408 ms (one track); seek untested |
+| Licence requests, 429 | 3 licence requests in one run, all accepted; no 429 or captcha |
 | Long daily-use test | Not started |
 
 ## Run it
@@ -109,10 +109,9 @@ silent audio playing in the hidden window without a click, 3.1 MB after closing.
 
 ## Recommendation (provisional)
 
-**Leaning no-go on memory; the verdict waits for the owner run.** Lumen plays at 124.0 MB
-([Milestone 4](../../docs/ram-baseline.md)). Adding the 374 MB web player gives about **500 MB, with peaks
-near 580 MB**, against a hard cap of 200 MB. That is an estimate from a logged-out, silent page; logged in
-and playing is likely no smaller. Go only makes sense if the owner accepts that figure while a Spotify track
+**Recommended no-go on memory; the owner decides.** Lumen plays at 124.0 MB
+([Milestone 4](../../docs/ram-baseline.md)). Adding the 372 MB web player measured while playing gives about
+**500 MB** against a hard cap of 200 MB. The sum is an estimate, as the two were not measured together. Go only makes sense if the owner accepts that figure while a Spotify track
 plays, and the whole-track, ad and licence results are acceptable. YouTube Music matching already plays the
 imported library within budget.
 
@@ -132,7 +131,25 @@ A new ADR would record the decision.
 
 ## Owner run
 
-Not run yet.
+Free account, hidden or visible window, 2026-11-29.
+
+| Run | Result |
+|---|---|
+| 1 | Login and licence fine. The track was not detected: the signed-in page uses `now-playing-widget-v2` |
+| 2 and 3 | The page started the song itself, and the spike's press of the play button paused it 0.3 s later |
+| 4 | Track 1 played whole. Track 2 played, but the spike did not recognise the start and stopped after 45 s |
+
+Run 4 in numbers:
+
+- Start latency 408 ms. Decoded audio 130.4 kbps.
+- The media element ended by itself at 213.6 s. The page showed a duration of 225 s, so the report marks
+  `whole_track` false; the length reading looks wrong, not the playback.
+- RAM while playing, 215 samples: median 372.0 MB, peak 393.2 MB. Largest processes: renderer 206.5 MB,
+  Widevine CDM 61.6 MB, GPU 43.2 MB, browser 34.4 MB.
+- RAM after the window closed: 3.4 MB.
+- 3 licence requests (HTTP 200), 3 API responses 404, no 429, no captcha, no ad in 261 s of music.
+
+Not measured: pause, resume, seek, "next", ads, and a run longer than two tracks.
 
 ## Long test log
 
