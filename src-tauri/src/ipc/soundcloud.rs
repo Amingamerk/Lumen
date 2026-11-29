@@ -34,7 +34,7 @@ const GATE_FILE: &str = "soundcloud-gate.json";
 const LOGIN_WINDOW: &str = "soundcloud-login";
 const LOGIN_URL: &str = "https://soundcloud.com/signin";
 /// The login window's title after its page asked for a popup.
-const POPUP_HINT: &str = "Lumen blocked a popup. Use email and password; Google and Apple sign-in are not supported here";
+const POPUP_HINT: &str = "Use email and password. Popups stay blocked, so ignore any popup warning (no Google or Apple sign-in)";
 /// Cookies are read for this address.
 const COOKIE_URL: &str = "https://soundcloud.com/";
 /// Evaluated in the login page. The origin comes back with the values, so they
