@@ -107,7 +107,15 @@ Proves the sequence and the script's logic, nothing about Spotify. Two runs pass
 stand-in ads recorded and left alone, pause 206 ms, resume 405 ms, three seeks about 0.2 s each, "next",
 silent audio playing in the hidden window without a click, 3.1 MB after closing.
 
-## Recommendation (provisional)
+## Decision (owner, 2026-11-29): go
+
+The owner decided **go** after hearing the figures below: about 500 MB while a Spotify track plays, against the
+200 MB cap, and pause, seek, "next" and ads still untested. Issue #79 stays open for a longer daily-use test. The go
+changes no rule yet: the RAM exception, the playback and metadata-only rules, PROJECT.md 3c and a new ADR come in a
+separate change the owner approves on its own. Spotify's terms of use do not allow playback outside Spotify's own
+apps; the owner accepts that risk for this personal player.
+
+## Recommendation before the decision
 
 **Recommended no-go on memory; the owner decides.** Lumen plays at 124.0 MB
 ([Milestone 4](../../docs/ram-baseline.md)). Adding the 372 MB web player measured while playing gives about
