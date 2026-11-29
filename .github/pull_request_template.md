@@ -12,5 +12,5 @@ Closes #
 
 - [ ] Branch is `type/<issue#>-short-name`, commits are conventional
 - [ ] fmt, clippy, tests, typecheck and lint pass
-- [ ] Ran the app; checked RAM if the ticket is RAM-risky (see CLAUDE.md)
+- [ ] Ran the app (RAM is measured when the milestone closes)
 - [ ] No secrets or tokens in code or logs

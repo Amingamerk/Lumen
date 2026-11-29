@@ -20,7 +20,7 @@ You plan work for Lumen. Read CLAUDE.md if it is not already in your context, th
 Title in conventional-commit style (`feat: ...`), body with exactly three sections:
 
 - **What to build:** one paragraph, end-to-end behavior, no file-by-file instructions.
-- **Acceptance:** a checklist a reviewer can verify, including tests, and a 1-launch RAM run only for a RAM-risky ticket (adds a dependency, a process, a cache, artwork or list handling, or changes audio buffering). The full RAM run is a milestone-end step, not a ticket line.
+- **Acceptance:** a checklist a reviewer can verify, including tests. RAM is measured only when a milestone closes, never as a ticket line.
 - **Blocked by:** issue numbers, or "Nothing". A ticket whose blockers are open must not be started.
 
 Branch names follow `<type>/<issue#>-short-name`, never a `claude/` prefix.

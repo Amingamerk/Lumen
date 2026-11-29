@@ -103,6 +103,7 @@ Measure at the end of every milestone. If a feature breaks the budget, fix it be
    image resizing. The webview only renders.
 2. **Audio plays in Rust (libmpv)**, never via an HTML `<audio>` element of Lumen's own. Only exception: Spotify
    tracks play inside Spotify's web player ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
+   **Lumen never plays ads** (hard rule): Spotify ads in the web player are muted at once and skipped.
 3. **Lightweight frontend**: Svelte 5, no large component libraries.
 4. **Virtualized lists** for anything that can be long (playlists, search results, library). Keep the full
    5,000 rows in Rust and send only the visible slice to a windowed list.
@@ -211,7 +212,7 @@ ordinary user's client and stay quiet.
 
 Personal use / terms of service: YouTube, SoundCloud and Spotify all forbid this kind of access. This is a real
 risk to my own accounts (warnings, rate blocks, in the worst case a ban). Use accounts I can afford to lose.
-Spotify audio is never downloaded or recorded; it plays only inside Spotify's own web player, ads included, on a
+Spotify audio is never downloaded or recorded; it plays only inside Spotify's own web player on a
 separate account. Its licence requests are paced by the Spotify safety gate (to start: at most 7 track starts per
 rolling 30 minutes, at least 90 s apart, stop at the first 429 or refused licence) ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
 
@@ -349,7 +350,15 @@ no count Lumen can read (English and Danish are read). The explicit mark comes w
 
 As built: "below the confidence threshold" is a kept overall score under 80 (a weight, as is the 3 s). The review
 list also holds the songs nothing matched. A replacement search is one songs search through the YouTube Music
-gate, answered from the search cache when it can be. SoundCloud is not tried yet.
+gate, answered from the search cache when it can be.
+
+SoundCloud, as built: when no song waits for YouTube Music, each song it found nothing for (also one given up on
+earlier, but not one passed over for failed requests) gets one songs search through the SoundCloud gate, with the
+same query, scoring, cuts and review rules; the explicit mark and the view-count bonus do not apply. Blocked,
+preview and DRM-only songs are left out. It is skipped without a connected account, while the gate is cooling down
+or paused, and starts when the account can be asked. An answered search is never made again. One that gets no usable
+answer waits for **Resume matching** and is dropped after three tries; being offline or timing out waits the same way
+but is not counted. A correction by hand always wins.
 
 ### Recommendations ("Radio" and "Home")
 Score and mix candidates from several signals:
@@ -484,9 +493,10 @@ and `audio/` holds the engine and the player, including stream recovery.
    Last of the sources because it is the shakiest (scraped `client_id` + web login token).
    Runs before Milestone 6 (decided 2026-11-29): recommendations then draw on every source, and the
    SoundCloud fallback for unmatched Spotify songs exists before recommendations pick songs.
-6. **Recommendations** - radio from any track, Home screen rows, skip/like signals.
 9. **Spotify playback** - Spotify tracks play in Spotify's web player in a hidden WebView2 window on a separate
-   account, paced by the safety gate, with matching as the fallback. Runs after 6 and before 8 ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
+   account, paced by the safety gate, with matching as the fallback. Runs after 7 and before 6 (decided 2026-11-29): every
+   source plays before recommendations ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
+6. **Recommendations** - radio from any track, Home screen rows, skip/like signals.
 8. **Polish** - artwork-color gradients, animations, settings page, mini-player, Discord status,
    installer, auto-update of yt-dlp.
 
@@ -523,7 +533,7 @@ Each milestone ends with: it builds, it works in the real app, and RAM is within
 | SoundCloud `client_id` rotates, new official API credentials need a paid plan | Scrape and re-scrape automatically on 401/403 (once, then retry once), add retry on the stream-URL step; SoundCloud is last in the order |
 | SoundCloud Google sign-in popup does not open in WebView2 | Email/password sign-in works; Milestone 7 handles OAuth popups or guides to email/password |
 | Spotify web token flow changes again (TOTP, `client-token`, Pathfinder query hash) | Worked on 2026-11-26 (TOTP v61). Import does not depend on playback; isolate in one module; manual re-login |
-| Spotify web player playback (Milestone 9): page changes, ads, account warnings, about 500 MB while playing | Separate account, licence pacing, stop at the first 429; window destroyed when no Spotify track is playing or next; matching as the fallback ([ADR 0004](adr/0004-spotify-playback-web-player.md)) |
+| Spotify web player playback (Milestone 9): page changes, skipped ads raising the ban risk, account warnings, about 500 MB while playing | Separate account, licence pacing, stop at the first 429; window destroyed when no Spotify track is playing or next; matching as the fallback ([ADR 0004](adr/0004-spotify-playback-web-player.md)) |
 | Spotify rate limits (REST `/v1/me/tracks` answered 429) | Use Pathfinder, fetch ISRCs lazily and paced, honor 429 with a cool-down |
 | Account flagged or banned for unofficial access | Section 3c: one session per service, low rates, backoff, caching, resolve only current + next 1-2, pause on 429/captcha. Not a guarantee |
 | Session cookies leaked or expired | Credential Manager only, re-login on 401/403, never log tokens |

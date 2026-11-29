@@ -2,7 +2,8 @@
 //! ISRC is looked up at Spotify, then YouTube Music is searched, each through
 //! that service's own gate, with a pause after every search. What is found (or
 //! not) is kept, so no song is asked about twice. One that keeps failing is
-//! passed over.
+//! passed over. When none of those wait, each song YouTube Music had nothing
+//! for gets one search on SoundCloud, if an account is connected.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -10,12 +11,13 @@ use std::time::Duration;
 use serde::Serialize;
 
 use super::{WEIGHTS, best, measure};
-use crate::catalog::{SourceKind, SourceRef};
+use crate::catalog::{SourceKind, SourceRef, Track};
 use crate::library::{Library, LibraryError, Match, MatchScores, Waiting};
 use crate::secrets::SecretStore;
+use crate::sources::soundcloud::SoundCloud;
 use crate::sources::spotify::{LookupError, Spotify};
 use crate::sources::youtube::{
-    GateClock, GateError, GateView, ServiceError, SongHit, Transport, YouTube,
+    GateClock, GateError, GateView, Parsed, ServiceError, SongHit, Transport, YouTube,
 };
 
 /// Waited after every search, on top of the gate's spacing, plus up to half as
@@ -33,6 +35,8 @@ const YOUTUBE_PAUSED: &str = "requests to YouTube Music are paused";
 const SPOTIFY_PAUSED: &str = "requests to Spotify are paused";
 const SPOTIFY_EXPIRED: &str = "your Spotify sign-in expired";
 const LIBRARY_FAILED: &str = "Lumen could not use its library";
+const SOUNDCLOUD_OFFLINE: &str = "could not reach SoundCloud";
+const SOUNDCLOUD_UNEXPECTED: &str = "SoundCloud gave an unexpected answer";
 
 /// Where matching stands. The wire shape is mirrored in `src/lib/ipc.ts`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -91,6 +95,9 @@ enum Halt {
     /// passing the song over.
     Failed(Block, String),
     Stop(Block, String),
+    /// SoundCloud gave no answer. Its searches wait for the user; the rest of
+    /// matching goes on.
+    SoundCloud(&'static str),
 }
 
 /// Whose cool-down matching waits out.
@@ -119,12 +126,15 @@ struct Inner {
     revision: u64,
     state: MatchState,
     blocked: Option<Block>,
+    /// Why the SoundCloud searches wait for the user.
+    soundcloud_held: Option<&'static str>,
 }
 
 pub struct Matcher<S, T, C> {
     library: Arc<Library>,
     spotify: Arc<Spotify<S, T, C>>,
     youtube: Arc<YouTube<S, T, C>>,
+    soundcloud: Arc<SoundCloud<S, T, C>>,
     clock: C,
     /// Held for a whole run, so one song is matched at a time.
     turn: tokio::sync::Mutex<Leftover>,
@@ -138,6 +148,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         library: Arc<Library>,
         spotify: Arc<Spotify<S, T, C>>,
         youtube: Arc<YouTube<S, T, C>>,
+        soundcloud: Arc<SoundCloud<S, T, C>>,
         clock: C,
         announce: impl Fn(MatchStatus) + Send + Sync + 'static,
     ) -> Self {
@@ -145,12 +156,14 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
             library,
             spotify,
             youtube,
+            soundcloud,
             clock,
             turn: Default::default(),
             inner: Mutex::new(Inner {
                 revision: 0,
                 state: MatchState::Idle,
                 blocked: None,
+                soundcloud_held: None,
             }),
             announce: Box::new(announce),
         }
@@ -179,16 +192,18 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
                     let outcome = self.match_song(&song, &mut leftover).await;
                     self.count_try(&song.spotify_id, outcome)
                 }
-                Ok(None) => {
-                    // Songs that went away may have left the sign-in unused.
-                    self.spotify.release_unused();
-                    let (_, total) = self.progress();
-                    return self.show(if total == 0 {
-                        MatchState::Idle
-                    } else {
-                        MatchState::Done
-                    });
-                }
+                Ok(None) => match self.next_for_soundcloud() {
+                    Ok(Some(song)) => {
+                        self.show(MatchState::Matching);
+                        self.search_soundcloud(&song).await
+                    }
+                    Ok(None) => {
+                        // Songs that went away may have left the sign-in unused.
+                        self.spotify.release_unused();
+                        return self.finish();
+                    }
+                    Err(error) => Err(error.into()),
+                },
                 Err(error) => Err(error.into()),
             };
             match outcome {
@@ -202,6 +217,10 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
                     self.wait_until(cooling, until_ms).await;
                 }
                 Err(Halt::Again) => self.pause().await,
+                Err(Halt::SoundCloud(message)) => {
+                    self.lock().soundcloud_held = Some(message);
+                    self.pause().await;
+                }
                 Err(Halt::Failed(block, message) | Halt::Stop(block, message)) => {
                     let mut inner = self.lock();
                     inner.blocked = Some(block);
@@ -209,6 +228,27 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
                 }
             }
         }
+    }
+
+    /// Says how things stand once no song can be asked about.
+    fn finish(&self) {
+        let (_, total) = self.progress();
+        let held = self.lock().soundcloud_held;
+        self.show(match held {
+            _ if total == 0 => MatchState::Idle,
+            Some(message) => MatchState::Waiting {
+                message: message.to_owned(),
+            },
+            None => MatchState::Done,
+        });
+    }
+
+    /// The next song to search on SoundCloud, if it can be asked now.
+    fn next_for_soundcloud(&self) -> Result<Option<Waiting>, LibraryError> {
+        if self.lock().soundcloud_held.is_some() || self.soundcloud.ready_login().is_err() {
+            return Ok(None);
+        }
+        self.library.next_soundcloud_search()
     }
 
     /// Announces the counts again, after the user settled a match.
@@ -220,7 +260,9 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
 
     /// The user asks to go on, or has seen to what stopped matching.
     pub fn resume(&self) {
-        self.lock().blocked = None;
+        let mut inner = self.lock();
+        inner.blocked = None;
+        inner.soundcloud_held = None;
     }
 
     /// The Resume button: also ends a pause of the Spotify gate, if it is
@@ -239,8 +281,14 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         if self.lock().blocked != Some(Block::YouTube) || self.youtube.ready().is_err() {
             return false;
         }
-        self.resume();
+        // A held SoundCloud search still waits for Resume matching.
+        self.lock().blocked = None;
         true
+    }
+
+    /// True if a song waits for SoundCloud and it can be asked now.
+    pub fn soundcloud_changed(&self) -> bool {
+        self.lock().blocked.is_none() && matches!(self.next_for_soundcloud(), Ok(Some(_)))
     }
 
     /// Counts a try that failed for the song itself, and passes the song over
@@ -294,8 +342,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
             leftover.hits = hits;
             self.pause().await;
         }
-        let query = format!("{} {}", track.title, track.artists.join(" "));
-        let mut hits = self.search(&query).await?;
+        let mut hits = self.search(&query(track)).await?;
         let video = |hit: &SongHit| hit.track.sources.first().map(|source| source.id.clone());
         for unused in &leftover.hits {
             if !hits.iter().any(|hit| video(hit) == video(unused)) {
@@ -305,6 +352,36 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         match best(&WEIGHTS, track, explicit, &hits) {
             Some((hit, scores)) => self.keep(id, hit, scores),
             None => Ok(self.library.give_up_matching(id)?),
+        }
+    }
+
+    /// Makes the one SoundCloud search for a song YouTube Music had nothing
+    /// for, and keeps the match, if one passes the same scoring.
+    async fn search_soundcloud(&self, song: &Waiting) -> Result<(), Halt> {
+        let (id, track) = (song.spotify_id.as_str(), &song.track);
+        let found = self.soundcloud.search_results(&query(track), || true).await;
+        let found = match found {
+            Ok(found) => found,
+            // A login came in between: the song is taken up again.
+            Err(ServiceError::Gate(GateError::Superseded)) => return Err(Halt::Again),
+            Err(ServiceError::Unexpected) => {
+                if self.library.count_failed_soundcloud(id)? < MAX_SONG_TRIES {
+                    return Err(Halt::SoundCloud(SOUNDCLOUD_UNEXPECTED));
+                }
+                return Ok(self.library.end_soundcloud_search(id)?);
+            }
+            // Cooling down, paused or signed out: the song keeps its search.
+            Err(_) if self.soundcloud.ready_login().is_err() => return Ok(()),
+            Err(_) => return Err(Halt::SoundCloud(SOUNDCLOUD_OFFLINE)),
+        };
+        let hits = playable_hits(found);
+        // SoundCloud does not say whether a song is explicit.
+        let Some((hit, scores)) = best(&WEIGHTS, track, None, &hits) else {
+            return Ok(self.library.end_soundcloud_search(id)?);
+        };
+        match found_match(id, hit, scores) {
+            Some(found) => Ok(self.library.keep_soundcloud_match(&found, &hit.track)?),
+            None => Ok(self.library.end_soundcloud_search(id)?),
         }
     }
 
@@ -321,16 +398,8 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
     }
 
     fn keep(&self, spotify_id: &str, hit: &SongHit, scores: MatchScores) -> Result<(), Halt> {
-        let Some(to) = hit.track.sources.first() else {
+        let Some(found) = found_match(spotify_id, hit, scores) else {
             return Ok(self.library.give_up_matching(spotify_id)?);
-        };
-        let found = Match {
-            from: SourceRef {
-                kind: SourceKind::Spotify,
-                id: spotify_id.to_owned(),
-            },
-            to: to.clone(),
-            scores,
         };
         self.library.keep_found(&found, &hit.track)?;
         Ok(())
@@ -410,6 +479,41 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// What a song is searched for by.
+fn query(track: &Track) -> String {
+    format!("{} {}", track.title, track.artists.join(" "))
+}
+
+/// The match of the Spotify song with `hit`, if the hit names what plays it.
+fn found_match(spotify_id: &str, hit: &SongHit, scores: MatchScores) -> Option<Match> {
+    Some(Match {
+        from: SourceRef {
+            kind: SourceKind::Spotify,
+            id: spotify_id.to_owned(),
+        },
+        to: hit.track.sources.first()?.clone(),
+        scores,
+    })
+}
+
+/// The songs of a SoundCloud reply that Lumen can play, to score like any
+/// other. SoundCloud gives no play count here and has no official audio mark.
+fn playable_hits(found: Parsed) -> Vec<SongHit> {
+    let Parsed::Found(results) = found else {
+        return Vec::new();
+    };
+    let playable = |track: &Track| !results.unplayable.contains(&track.id);
+    let songs = results.songs.iter().filter(|track| playable(track));
+    songs
+        .map(|track| SongHit {
+            track: track.clone(),
+            explicit: false,
+            plays: None,
+            verified: false,
+        })
+        .collect()
 }
 
 fn spotify_halt(error: LookupError) -> Halt {

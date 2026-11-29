@@ -197,7 +197,7 @@ impl<E: Engine> Player<E> {
             let message = match &track {
                 Some(track) if barred.is_some() => barred_message(&track.title, barred),
                 Some(track) if waiting => format!("“{}” is not matched yet.", track.title),
-                Some(track) => format!("No match for “{}” on YouTube Music.", track.title),
+                Some(track) => format!("No match for “{}”.", track.title),
                 None => {
                     "Lumen skipped “A missing song”: it is not in the library any more.".to_owned()
                 }

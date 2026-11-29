@@ -23,7 +23,7 @@ You review pull requests for Lumen. Read CLAUDE.md if it is not already in your 
    - Account safety rules from docs/PROJECT.md section 3c: rate limits with backoff and jitter, caching, resolve only the current and next 1-2 tracks.
    - Rust: clippy clean, `thiserror` in modules, `anyhow` at the top level. Backend changes come with a test that fails without the change.
 3. **Spec match.** Does the diff do what the linked issue's acceptance list asks, no more and no less? Is anything in docs/PROJECT.md contradicted?
-4. **RAM budget.** If the ticket is a RAM-risky ticket (adds a dependency, a process, a cache, artwork or list handling, or changes audio buffering), is there a 1-launch `scripts/ram-run.ps1` reading (summed private working set) under the 200 MB cap? Other tickets need no RAM numbers.
+4. **RAM budget.** Tickets need no RAM numbers; RAM is measured only when a milestone closes. Flag code that clearly risks the cap (a new process, cache, unbounded list or buffer).
 5. **Git workflow.**
    - Ticket PRs: branch is `<type>/<issue#>-short-name` (a `claude/` or any tool-name prefix is a blocking finding), targets `dev`, one ticket per PR, and PR body follows the template with `Closes #N`.
    - Promotion PRs (`dev` -> `main`): head branch is `dev`, targets `main`, carrying reviewed squash commits from `dev`.
