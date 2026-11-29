@@ -1,0 +1,1130 @@
+//! The connected account: the stored session, the check that says who is signed
+//! in, and the one paced sequence of requests through the SoundCloud gate.
+
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use serde::Serialize;
+
+use super::scrape::{self, Found};
+use super::session::Profile;
+use super::{Session, web};
+use crate::secrets::{ChunkedSecret, SecretError, SecretStore};
+use crate::sources::youtube::{
+    AccountStatus, Gate, GateClock, GateError, GateView, Kind, PauseReason, Request, Response,
+    Transport, TransportError, Verdict,
+};
+
+/// Waited before each request, on top of the gate's spacing: up to this much, at
+/// random.
+const JITTER_MS: u64 = 500;
+/// Waited before the id is looked for again after a refusal, plus up to a second
+/// at random.
+const RETRY_PAUSE: Duration = Duration::from_secs(2);
+/// Redirects followed for one public page.
+const MAX_REDIRECTS: usize = 3;
+/// Failed bundles in a row that end a scrape.
+const MAX_BROKEN_BUNDLES: usize = 3;
+
+/// All the UI may know. The wire shape is mirrored in `src/lib/ipc.ts`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    /// Rises with every change, so an older one can be dropped.
+    pub revision: u64,
+    pub account: AccountStatus,
+    /// Who is signed in, once SoundCloud has said.
+    pub name: Option<String>,
+    /// Whether the sign-in is being checked.
+    pub checking: bool,
+    /// Why the latest check or sign-in failed. A fixed text.
+    pub problem: Option<String>,
+    pub gate: GateView,
+}
+
+/// One opening of the login window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LoginAttempt(u64);
+
+/// Why a check gave nothing. Fixed texts only: they reach the UI.
+#[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
+enum Failure {
+    #[error("SoundCloud asked Lumen to slow down")]
+    RateLimited,
+    #[error("SoundCloud asked for a check that Lumen cannot pass")]
+    BotCheck,
+    #[error("SoundCloud refused the sign-in")]
+    Refused,
+    #[error("Lumen could not reach SoundCloud")]
+    Offline,
+    #[error("SoundCloud did not answer as expected")]
+    Unexpected,
+    #[error("Lumen could not read SoundCloud's web player, so it may need an update")]
+    NoClientId,
+    #[error("Lumen could not save the SoundCloud sign-in")]
+    Unsaved,
+    /// The session was replaced or removed meanwhile.
+    #[error("the SoundCloud sign-in changed")]
+    Superseded,
+    #[error("{0}")]
+    Gate(GateError),
+}
+
+impl Failure {
+    /// What the UI says about it. The gate's notice and the account's state
+    /// already tell the rest.
+    fn problem(self) -> Option<String> {
+        match self {
+            Self::Offline | Self::Unexpected | Self::NoClientId | Self::Unsaved => {
+                Some(self.to_string())
+            }
+            Self::RateLimited
+            | Self::BotCheck
+            | Self::Refused
+            | Self::Superseded
+            | Self::Gate(_) => None,
+        }
+    }
+}
+
+/// Up to `limit_ms` milliseconds, picked by the clock's varying number.
+fn random_wait(raw: u64, limit_ms: u64) -> Duration {
+    // In microseconds, so that a coarse clock still gives every millisecond.
+    Duration::from_millis(raw / 1_000 % limit_ms)
+}
+
+/// What a public request gave.
+enum Page {
+    Body(String),
+    Redirect(String),
+    /// One bundle that could not be had; another may do.
+    Broken,
+}
+
+/// Which public page is asked for, which decides what a refusal means.
+#[derive(Clone, Copy)]
+enum Public {
+    /// soundcloud.com itself: a refusal is a block.
+    Home,
+    Bundle,
+}
+
+impl Public {
+    fn judge(self, from: &str, reply: Response) -> (Verdict, Result<Page, Failure>) {
+        // Neutral when it worked: only the signed-in reply is progress, or a
+        // scrape would wipe the backoff between two tries.
+        match (self, reply.status) {
+            (Self::Home, 200) if scrape::bundle_urls(&reply.body).is_empty() => {
+                (Verdict::Failure, Err(Failure::NoClientId))
+            }
+            (_, 200) => (Verdict::Neutral, Ok(Page::Body(reply.body))),
+            (_, 301 | 302 | 303 | 307 | 308) => {
+                let location = reply.location.unwrap_or_default();
+                match web::redirect_target(from, &location) {
+                    Some(target) => (Verdict::Neutral, Ok(Page::Redirect(target))),
+                    None => (Verdict::Failure, Err(Failure::Unexpected)),
+                }
+            }
+            // No token went with it, so it says nothing about the login.
+            (Self::Home, 401 | 403) => (Verdict::BotCheck, Err(Failure::BotCheck)),
+            (Self::Bundle, 401 | 403) | (Self::Home, _) => {
+                (Verdict::Failure, Err(Failure::Unexpected))
+            }
+            (Self::Bundle, _) => (Verdict::Failure, Ok(Page::Broken)),
+        }
+    }
+}
+
+/// Held briefly, and while anything is stored, so a late reply stores nothing.
+#[derive(Default)]
+struct Inner {
+    /// Rises when a login or a disconnect makes a running check stale.
+    generation: u64,
+    attempts: u64,
+    /// The login attempt that may still finish.
+    pending: Option<LoginAttempt>,
+    revision: u64,
+    checking: bool,
+    problem: Option<String>,
+    /// SoundCloud refused the stored session. Remembered here as well, in case
+    /// that cannot be saved.
+    rejected: bool,
+}
+
+type Announce = Box<dyn Fn(Status) + Send + Sync>;
+
+pub struct SoundCloud<S, T, C> {
+    secrets: ChunkedSecret<S>,
+    transport: T,
+    clock: C,
+    gate: Gate<C>,
+    /// Held for a whole check, so there is one request sequence.
+    turn: tokio::sync::Mutex<()>,
+    inner: Mutex<Inner>,
+    announce: Announce,
+}
+
+impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
+    /// Sends nothing.
+    pub fn new(
+        secrets: S,
+        transport: T,
+        clock: C,
+        gate_state: PathBuf,
+        announce: impl Fn(Status) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            secrets: ChunkedSecret::new(secrets),
+            transport,
+            gate: Gate::new(clock.clone(), gate_state),
+            clock,
+            turn: Default::default(),
+            inner: Default::default(),
+            announce: Box::new(announce),
+        }
+    }
+
+    pub fn status(&self) -> Status {
+        self.snapshot(&self.lock())
+    }
+
+    /// Starts a login. An earlier one still open can no longer finish.
+    pub fn begin_login(&self) -> LoginAttempt {
+        let mut inner = self.lock();
+        inner.attempts += 1;
+        let attempt = LoginAttempt(inner.attempts);
+        inner.pending = Some(attempt);
+        attempt
+    }
+
+    /// Stores the captured session. False when the attempt is no longer the
+    /// current one.
+    pub fn complete_login(
+        &self,
+        attempt: LoginAttempt,
+        session: &Session,
+    ) -> Result<bool, SecretError> {
+        let mut inner = self.lock();
+        if inner.pending != Some(attempt) {
+            return Ok(false);
+        }
+        // The id is public and belongs to the web player, not to a login.
+        let client_id = self.stored().and_then(|old| old.client_id);
+        self.save(&Session {
+            client_id,
+            ..session.clone()
+        })?;
+        self.replaced(&mut inner);
+        Ok(true)
+    }
+
+    /// Says why the login of `attempt` gave no session, if it is still the
+    /// current one, and tells whether it was.
+    pub fn fail_login(&self, attempt: LoginAttempt, message: &str) -> bool {
+        let mut inner = self.lock();
+        let current = inner.pending == Some(attempt);
+        if current {
+            inner.problem = Some(message.to_owned());
+            self.changed(&mut inner);
+        }
+        current
+    }
+
+    /// Forgets the session and cancels a login or a check in progress. A
+    /// cool-down or pause stays.
+    pub fn disconnect(&self) -> Result<(), SecretError> {
+        let mut inner = self.lock();
+        let cleared = self.secrets.clear();
+        self.replaced(&mut inner);
+        cleared
+    }
+
+    /// Ends a pause. Sends nothing and keeps a running cool-down.
+    pub fn resume(&self) {
+        let mut inner = self.lock();
+        self.gate.resume();
+        self.changed(&mut inner);
+    }
+
+    /// Asks SoundCloud who is signed in, which also proves that the session
+    /// works. Sends nothing without a usable session.
+    pub async fn check(&self) {
+        let _turn = self.turn.lock().await;
+        let generation = {
+            let mut inner = self.lock();
+            if self.usable(&inner).is_none() {
+                return;
+            }
+            inner.checking = true;
+            inner.problem = None;
+            self.changed(&mut inner);
+            inner.generation
+        };
+        let outcome = self.verify(generation).await;
+        let mut inner = self.lock();
+        // A login or a disconnect has said how things stand since.
+        if inner.generation != generation {
+            return;
+        }
+        inner.checking = false;
+        inner.problem = outcome.err().and_then(Failure::problem);
+        self.changed(&mut inner);
+    }
+
+    /// Waits for a cool-down to end, if one is running, and says so. Sends
+    /// nothing.
+    pub async fn watch_cooldown(&self) {
+        let mut waited = false;
+        while let GateView::CoolingDown { until_ms } = self.gate.view() {
+            self.gate.nap_until(until_ms).await;
+            waited = true;
+        }
+        if waited {
+            self.changed(&mut self.lock());
+        }
+    }
+
+    async fn verify(&self, generation: u64) -> Result<(), Failure> {
+        let mut session = {
+            let inner = self.lock();
+            if inner.generation != generation {
+                return Err(Failure::Superseded);
+            }
+            self.usable(&inner).ok_or(Failure::Superseded)?
+        };
+        if session.client_id.is_none() {
+            self.renew_client_id(generation, &mut session).await?;
+        }
+        let profile = self
+            .signed(generation, &mut session, web::me, web::parse_me)
+            .await?;
+        self.keep_profile(generation, profile)
+    }
+
+    fn keep_profile(&self, generation: u64, profile: Profile) -> Result<(), Failure> {
+        self.update(generation, |session| session.profile = Some(profile))
+    }
+
+    /// Looks the web player's id up and keeps it.
+    async fn renew_client_id(&self, generation: u64, session: &mut Session) -> Result<(), Failure> {
+        let found = self.scrape(generation, session).await?;
+        if session.client_id.as_ref() != Some(&found) {
+            self.update(generation, |stored| stored.client_id = Some(found.clone()))?;
+            session.client_id = Some(found);
+        }
+        Ok(())
+    }
+
+    /// Reads the home page, then its bundles from last to first until one holds
+    /// an id: it usually sits in one of the last.
+    async fn scrape(&self, generation: u64, session: &Session) -> Result<String, Failure> {
+        let home = self
+            .page(generation, session, web::HOME_URL, Public::Home)
+            .await?
+            .ok_or(Failure::Unexpected)?;
+        // A query string match can be another service's id.
+        let mut fallback = None;
+        let mut broken = 0;
+        let bundles = scrape::bundle_urls(&home);
+        for url in bundles.iter().rev().take(scrape::MAX_BUNDLES) {
+            let page = self.page(generation, session, url.as_str(), Public::Bundle);
+            let Some(script) = page.await? else {
+                broken += 1;
+                if broken == MAX_BROKEN_BUNDLES {
+                    return Err(Failure::Unexpected);
+                }
+                continue;
+            };
+            broken = 0;
+            match scrape::client_id(&script) {
+                Some(Found::Key(id)) => return Ok(id),
+                Some(Found::Query(id)) => {
+                    fallback.get_or_insert(id);
+                }
+                None => {}
+            }
+        }
+        fallback.ok_or(Failure::NoClientId)
+    }
+
+    /// One public page, following its redirects. `None` for a broken bundle.
+    async fn page(
+        &self,
+        generation: u64,
+        session: &Session,
+        url: &str,
+        kind: Public,
+    ) -> Result<Option<String>, Failure> {
+        let mut url = url.to_owned();
+        for _ in 0..=MAX_REDIRECTS {
+            let request = web::page(session, &url);
+            let judge = |reply| kind.judge(&url, reply);
+            match self.send(generation, request, judge).await? {
+                Page::Body(body) => return Ok(Some(body)),
+                Page::Broken => return Ok(None),
+                Page::Redirect(target) => url = target,
+            }
+        }
+        Err(Failure::Unexpected)
+    }
+
+    /// One request as the signed-in user. A 401 or 403 looks the id up again and
+    /// asks once more; a second refusal expires the session.
+    async fn signed<R>(
+        &self,
+        generation: u64,
+        session: &mut Session,
+        request: fn(&Session, &str) -> Request,
+        parse: fn(&str) -> Option<R>,
+    ) -> Result<R, Failure> {
+        match self.ask(generation, session, request, parse).await {
+            Err(Failure::Refused) => {}
+            other => return other,
+        }
+        let jitter = random_wait(self.clock.jitter(), 1_000);
+        self.clock.sleep(RETRY_PAUSE + jitter).await;
+        self.renew_client_id(generation, session).await?;
+        let again = self.ask(generation, session, request, parse).await;
+        if matches!(again, Err(Failure::Refused)) {
+            self.expire(generation);
+        }
+        again
+    }
+
+    async fn ask<R>(
+        &self,
+        generation: u64,
+        session: &Session,
+        request: fn(&Session, &str) -> Request,
+        parse: fn(&str) -> Option<R>,
+    ) -> Result<R, Failure> {
+        let client_id = session.client_id.as_deref().ok_or(Failure::NoClientId)?;
+        let judge = |reply: Response| match reply.status {
+            200 => match parse(&reply.body) {
+                Some(parsed) => (Verdict::Success, Ok(parsed)),
+                None if web::names_a_captcha(&reply.body) => {
+                    (Verdict::BotCheck, Err(Failure::BotCheck))
+                }
+                None => (Verdict::Failure, Err(Failure::Unexpected)),
+            },
+            401 | 403 => (Verdict::Rejected, Err(Failure::Refused)),
+            _ => (Verdict::Failure, Err(Failure::Unexpected)),
+        };
+        self.send(generation, request(session, client_id), judge)
+            .await
+    }
+
+    /// Sends one request through the gate. A bot check and a 429 are read here;
+    /// `judge` reads every other reply.
+    async fn send<R>(
+        &self,
+        generation: u64,
+        request: Request,
+        judge: impl FnOnce(Response) -> (Verdict, Result<R, Failure>),
+    ) -> Result<R, Failure> {
+        let current = || self.lock().generation == generation;
+        let work = || async {
+            let jitter = random_wait(self.clock.jitter(), JITTER_MS);
+            if !jitter.is_zero() {
+                self.clock.sleep(jitter).await;
+            }
+            if !current() {
+                return (Verdict::Neutral, Err(Failure::Superseded));
+            }
+            match self.transport.get(request).await {
+                // Nothing reached SoundCloud.
+                Err(TransportError::Connect) => (Verdict::Neutral, Err(Failure::Offline)),
+                Err(TransportError::Timeout | TransportError::Other) => {
+                    (Verdict::Failure, Err(Failure::Offline))
+                }
+                Ok(reply) if web::is_bot_check(&reply) => {
+                    (Verdict::BotCheck, Err(Failure::BotCheck))
+                }
+                Ok(reply) if reply.status == 429 => {
+                    let retry_after = reply.retry_after;
+                    let verdict = Verdict::RateLimited { retry_after };
+                    (verdict, Err(Failure::RateLimited))
+                }
+                Ok(reply) => judge(reply),
+            }
+        };
+        match self.gate.run(Kind::Api, current, work).await {
+            Ok(sent) => sent,
+            Err(GateError::Superseded) => Err(Failure::Superseded),
+            Err(refused) => Err(Failure::Gate(refused)),
+        }
+    }
+
+    /// Marks the session as refused. It is not sent again, even if that cannot
+    /// be saved.
+    fn expire(&self, generation: u64) {
+        let mut inner = self.lock();
+        if inner.generation != generation {
+            return;
+        }
+        inner.rejected = true;
+        if let Some(session) = self.stored()
+            && self.save(&session.into_expired()).is_err()
+        {
+            self.gate.pause(PauseReason::ExpiryUnsaved);
+        }
+    }
+
+    /// Changes the stored session, if it is still the one of `generation`.
+    fn update(&self, generation: u64, change: impl FnOnce(&mut Session)) -> Result<(), Failure> {
+        let inner = self.lock();
+        if inner.generation != generation {
+            return Err(Failure::Superseded);
+        }
+        let mut session = self.usable(&inner).ok_or(Failure::Superseded)?;
+        change(&mut session);
+        self.save(&session).map_err(|_| Failure::Unsaved)
+    }
+
+    /// A login or a disconnect: what ran for the earlier session is stale.
+    fn replaced(&self, inner: &mut Inner) {
+        inner.generation += 1;
+        inner.pending = None;
+        inner.rejected = false;
+        inner.checking = false;
+        inner.problem = None;
+        self.changed(inner);
+    }
+
+    /// Announces how things stand. Called under the lock, so announcements
+    /// arrive in the order the changes happened.
+    fn changed(&self, inner: &mut Inner) {
+        inner.revision += 1;
+        (self.announce)(self.snapshot(inner));
+    }
+
+    fn snapshot(&self, inner: &Inner) -> Status {
+        let session = self.stored();
+        let account = match &session {
+            Some(session) if session.expired || inner.rejected => AccountStatus::Expired,
+            Some(_) => AccountStatus::Connected,
+            None => AccountStatus::Disconnected,
+        };
+        let name = session
+            .filter(|_| account == AccountStatus::Connected)
+            .and_then(|session| session.profile)
+            .map(|profile| profile.name);
+        Status {
+            revision: inner.revision,
+            account,
+            name,
+            checking: inner.checking,
+            problem: inner.problem.clone(),
+            gate: self.gate.view(),
+        }
+    }
+
+    /// The stored session, if there is a readable one.
+    fn stored(&self) -> Option<Session> {
+        let bytes = self.secrets.load().ok()??;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    /// The stored session, if it may be sent.
+    fn usable(&self, inner: &Inner) -> Option<Session> {
+        self.stored()
+            .filter(|session| !session.expired && !inner.rejected)
+    }
+
+    fn save(&self, session: &Session) -> Result<(), SecretError> {
+        // The error is dropped: it could quote the content.
+        let bytes = serde_json::to_vec(session).map_err(|_| SecretError::Store)?;
+        self.secrets.save(&bytes)
+    }
+
+    /// A panic elsewhere must not lock the account for good.
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use tokio::task::yield_now;
+
+    use super::*;
+    use crate::secrets::fake::MemoryStore;
+    use crate::sources::soundcloud::session::fake::{TOKEN, session};
+    use crate::sources::youtube::testing::{FakeClock, FakeTransport, TempDir};
+
+    const NOW: u64 = 1_700_000_000_000;
+    // Fake 32 character ids. Real ones never appear in this repository.
+    const ID: &str = "FAKEaaaaFAKEaaaaFAKEaaaaFAKE0001";
+    const NEW_ID: &str = "FAKEbbbbFAKEbbbbFAKEbbbbFAKE0002";
+    const HOME: &str = "https://soundcloud.com/";
+    const ME: &str = "https://api-v2.soundcloud.com/me?client_id=";
+
+    type Service = SoundCloud<MemoryStore, FakeTransport, FakeClock>;
+
+    struct Fixture {
+        dir: TempDir,
+        clock: FakeClock,
+        transport: FakeTransport,
+        store: MemoryStore,
+        seen: Arc<Mutex<Vec<Status>>>,
+        service: Arc<Service>,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let dir = TempDir::new();
+            let clock = FakeClock::at(NOW);
+            let transport = FakeTransport::default();
+            let store = MemoryStore::default();
+            let seen = Arc::default();
+            let service = Arc::new(Self::build(&dir, &clock, &transport, &store, &seen));
+            Self {
+                dir,
+                clock,
+                transport,
+                store,
+                seen,
+                service,
+            }
+        }
+
+        fn build(
+            dir: &TempDir,
+            clock: &FakeClock,
+            transport: &FakeTransport,
+            store: &MemoryStore,
+            seen: &Arc<Mutex<Vec<Status>>>,
+        ) -> Service {
+            let seen = Arc::clone(seen);
+            SoundCloud::new(
+                store.clone(),
+                transport.clone(),
+                clock.clone(),
+                dir.path().join("soundcloud-gate.json"),
+                move |status| seen.lock().unwrap().push(status),
+            )
+        }
+
+        /// The app started again on the same disk and Credential Manager.
+        fn restart(&self) -> Service {
+            Self::build(
+                &self.dir,
+                &self.clock,
+                &self.transport,
+                &self.store,
+                &self.seen,
+            )
+        }
+
+        fn log_in(&self) {
+            let attempt = self.service.begin_login();
+            let done = self.service.complete_login(attempt, &session(TOKEN));
+            assert_eq!(done, Ok(true));
+        }
+
+        /// Signed in and checked once, so the id is known. Three requests.
+        async fn connected() -> Self {
+            let f = Self::new();
+            f.log_in();
+            f.scrape(ID);
+            f.reply(200, ME_BODY);
+            f.service.check().await;
+            assert_eq!(f.transport.sent(), 3);
+            f
+        }
+
+        fn answer(&self, response: Response) {
+            self.transport.answer(Ok(response));
+        }
+
+        fn reply(&self, status: u16, body: &str) {
+            self.answer(Response {
+                status,
+                body: body.to_owned(),
+                ..Response::default()
+            });
+        }
+
+        fn redirect(&self, location: &str) {
+            self.answer(Response {
+                status: 302,
+                location: Some(location.to_owned()),
+                ..Response::default()
+            });
+        }
+
+        fn too_many(&self, retry_after: &str) {
+            self.answer(Response {
+                status: 429,
+                retry_after: Some(retry_after.to_owned()),
+                ..Response::default()
+            });
+        }
+
+        /// A home page with one bundle, which holds `id`.
+        fn scrape(&self, id: &str) {
+            self.reply(200, &home(1));
+            self.reply(200, &keyed(id));
+        }
+
+        fn stored(&self) -> Option<Session> {
+            let bytes = ChunkedSecret::new(self.store.clone()).load().unwrap()?;
+            Some(serde_json::from_slice(&bytes).unwrap())
+        }
+
+        /// The addresses sent after the first `skip`.
+        fn urls_after(&self, skip: usize) -> Vec<String> {
+            self.transport.urls().split_off(skip)
+        }
+
+        /// Whether each request carried the token.
+        fn signed(&self) -> Vec<bool> {
+            let headers = self.transport.headers();
+            headers
+                .iter()
+                .map(|headers| headers.iter().any(|(name, _)| *name == "authorization"))
+                .collect()
+        }
+    }
+
+    const ME_BODY: &str = r#"{"id": 42, "username": "Test Listener"}"#;
+
+    fn bundle(nth: usize) -> String {
+        format!("https://a-v2.sndcdn.com/assets/{nth}-fake.js")
+    }
+
+    /// A home page that lists this many bundles.
+    fn home(bundles: usize) -> String {
+        (0..bundles)
+            .map(|nth| format!(r#"<script crossorigin src="{}"></script>"#, bundle(nth)))
+            .collect()
+    }
+
+    fn keyed(id: &str) -> String {
+        format!(r#"e={{client_id:"{id}"}}"#)
+    }
+
+    fn paused(reason: PauseReason) -> GateView {
+        GateView::Paused { reason }
+    }
+
+    #[test]
+    fn the_random_wait_varies_although_windows_counts_in_steps_of_100_ns() {
+        // The system clock's number: nanoseconds, always a multiple of 100.
+        let waits: std::collections::BTreeSet<_> = (0..10_000)
+            .map(|tick| random_wait(tick * 100, 500))
+            .collect();
+
+        assert!(waits.len() > 400, "only {}", waits.len());
+        assert!(waits.iter().all(|wait| *wait < Duration::from_millis(500)));
+    }
+
+    #[test]
+    fn nobody_is_connected_at_first() {
+        let f = Fixture::new();
+
+        let status = f.service.status();
+
+        assert_eq!(status.account, AccountStatus::Disconnected);
+        assert_eq!(
+            (status.name, status.checking, status.problem),
+            (None, false, None)
+        );
+        assert_eq!(status.gate, GateView::Ready);
+        assert_eq!(f.transport.sent(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_check_finds_the_id_in_the_last_bundle_and_says_who_is_signed_in() {
+        let f = Fixture::new();
+        f.log_in();
+        f.reply(200, &home(3));
+        f.reply(200, &keyed(ID));
+        f.reply(200, ME_BODY);
+
+        f.service.check().await;
+
+        assert_eq!(
+            f.transport.urls(),
+            [HOME.to_owned(), bundle(2), format!("{ME}{ID}")]
+        );
+        assert_eq!(f.transport.methods(), ["GET", "GET", "GET"]);
+        assert_eq!(f.signed(), [false, false, true]);
+        let status = f.service.status();
+        assert_eq!(status.account, AccountStatus::Connected);
+        assert_eq!(status.name.as_deref(), Some("Test Listener"));
+        assert_eq!((status.checking, status.problem), (false, None));
+        let stored = f.stored().unwrap();
+        assert_eq!(stored.client_id.as_deref(), Some(ID));
+        let profile = Profile {
+            id: 42,
+            name: "Test Listener".to_owned(),
+        };
+        assert_eq!(stored.profile, Some(profile));
+        // Said while checking, and again at the end, in order.
+        let seen = f.seen.lock().unwrap();
+        assert!(seen.iter().any(|status| status.checking));
+        assert_eq!(seen.last(), Some(&f.service.status()));
+        assert!(seen.is_sorted_by(|a, b| a.revision < b.revision));
+    }
+
+    #[tokio::test]
+    async fn requests_are_spaced_apart() {
+        let f = Fixture::connected().await;
+
+        assert_eq!(f.clock.slept(), [Duration::from_secs(1); 2]);
+    }
+
+    #[tokio::test]
+    async fn the_connection_survives_a_restart_without_a_request() {
+        let f = Fixture::connected().await;
+
+        let status = f.restart().status();
+
+        assert_eq!(status.account, AccountStatus::Connected);
+        assert_eq!(status.name.as_deref(), Some("Test Listener"));
+        assert_eq!(f.transport.sent(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_found_id_is_not_scraped_again_not_even_after_a_new_login() {
+        let f = Fixture::connected().await;
+        f.log_in();
+        assert_eq!(f.service.status().name, None);
+        f.reply(200, ME_BODY);
+
+        f.service.check().await;
+
+        assert_eq!(f.urls_after(3), [format!("{ME}{ID}")]);
+    }
+
+    #[tokio::test]
+    async fn a_401_rescrapes_once_then_expires_the_session() {
+        let f = Fixture::connected().await;
+        f.reply(401, "");
+        f.scrape(NEW_ID);
+        f.reply(401, "");
+
+        f.service.check().await;
+
+        assert_eq!(
+            f.urls_after(3),
+            [
+                format!("{ME}{ID}"),
+                HOME.to_owned(),
+                bundle(0),
+                format!("{ME}{NEW_ID}")
+            ]
+        );
+        let status = f.service.status();
+        assert_eq!(status.account, AccountStatus::Expired);
+        assert_eq!((status.name, status.problem), (None, None));
+        assert_eq!(status.gate, GateView::Ready);
+        let stored = f.stored().unwrap();
+        assert!(stored.expired);
+        assert_eq!(stored.oauth_token, "");
+
+        // Nothing more is sent, also after a restart.
+        f.service.check().await;
+        let restarted = f.restart();
+        restarted.check().await;
+        assert_eq!(restarted.status().account, AccountStatus::Expired);
+        assert_eq!(f.transport.sent(), 7);
+    }
+
+    #[tokio::test]
+    async fn a_new_id_that_works_keeps_the_session() {
+        for refusal in [401, 403] {
+            let f = Fixture::connected().await;
+            f.reply(refusal, "");
+            f.scrape(NEW_ID);
+            f.reply(200, ME_BODY);
+
+            f.service.check().await;
+
+            assert_eq!(f.service.status().account, AccountStatus::Connected);
+            assert_eq!(f.stored().unwrap().client_id.as_deref(), Some(NEW_ID));
+            assert_eq!(f.transport.sent(), 7);
+            // A pause before the one retry.
+            assert!(f.clock.slept().contains(&Duration::from_secs(2)));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_rescrape_keeps_the_session_and_says_why() {
+        let f = Fixture::connected().await;
+        f.reply(401, "");
+        f.transport.answer(Err(TransportError::Connect));
+
+        f.service.check().await;
+
+        let status = f.service.status();
+        assert_eq!(status.account, AccountStatus::Connected);
+        assert_eq!(
+            status.problem.as_deref(),
+            Some("Lumen could not reach SoundCloud")
+        );
+        assert_eq!(f.transport.sent(), 5);
+    }
+
+    #[tokio::test]
+    async fn a_429_cool_down_is_still_in_force_after_a_reload() {
+        let f = Fixture::connected().await;
+        f.too_many("600");
+
+        f.service.check().await;
+
+        let now = f.service.gate.now_ms();
+        let cooling = GateView::CoolingDown {
+            until_ms: now + 600_000,
+        };
+        let status = f.service.status();
+        assert_eq!(status.gate, cooling);
+        assert_eq!(status.account, AccountStatus::Connected);
+        assert_eq!(status.problem, None);
+
+        let restarted = f.restart();
+        assert_eq!(restarted.status().gate, cooling);
+        restarted.check().await;
+        assert_eq!(f.transport.sent(), 4);
+    }
+
+    #[tokio::test]
+    async fn the_end_of_a_cool_down_is_announced() {
+        let f = Fixture::connected().await;
+        f.too_many("90");
+        f.service.check().await;
+
+        f.service.watch_cooldown().await;
+
+        let seen = f.seen.lock().unwrap();
+        assert_eq!(seen.last().unwrap().gate, GateView::Ready);
+        // Waited out, and nothing sent.
+        assert_eq!(f.transport.sent(), 4);
+    }
+
+    #[tokio::test]
+    async fn a_bot_check_stops_everything_and_keeps_the_session() {
+        let f = Fixture::connected().await;
+        f.reply(
+            403,
+            r#"{"url":"https://geo.captcha-delivery.com/captcha/"}"#,
+        );
+
+        f.service.check().await;
+
+        assert_eq!(f.service.status().gate, paused(PauseReason::BotCheck));
+        assert_eq!(f.service.status().account, AccountStatus::Connected);
+        f.service.check().await;
+        let restarted = f.restart();
+        restarted.check().await;
+        assert_eq!(restarted.status().gate, paused(PauseReason::BotCheck));
+        assert_eq!(f.transport.sent(), 4);
+
+        restarted.resume();
+
+        assert!(matches!(
+            restarted.status().gate,
+            GateView::CoolingDown { .. }
+        ));
+        assert_eq!(f.transport.sent(), 4);
+    }
+
+    #[tokio::test]
+    async fn a_refused_public_page_is_a_block_that_says_nothing_about_the_login() {
+        let f = Fixture::new();
+        f.log_in();
+        f.reply(403, "");
+
+        f.service.check().await;
+
+        assert_eq!(f.service.status().gate, paused(PauseReason::BotCheck));
+        assert_eq!(f.service.status().account, AccountStatus::Connected);
+        assert_eq!(f.transport.sent(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_public_redirect_is_followed_within_soundcloud_without_the_token() {
+        let f = Fixture::new();
+        f.log_in();
+        f.redirect("https://www.soundcloud.com/");
+        f.scrape(ID);
+        f.reply(200, ME_BODY);
+
+        f.service.check().await;
+
+        assert_eq!(f.transport.urls()[1], "https://www.soundcloud.com/");
+        assert_eq!(f.signed(), [false, false, false, true]);
+        assert_eq!(f.service.status().problem, None);
+    }
+
+    #[tokio::test]
+    async fn no_redirect_leads_away_and_none_takes_the_token_along() {
+        let away = Fixture::new();
+        away.log_in();
+        away.redirect("https://evil.test/");
+        away.service.check().await;
+        assert_eq!(away.transport.sent(), 1);
+        assert!(away.service.status().problem.is_some());
+
+        let api = Fixture::connected().await;
+        api.redirect("https://api-v2.soundcloud.com/elsewhere");
+        api.service.check().await;
+        assert_eq!(api.transport.sent(), 4);
+        assert!(api.service.status().problem.is_some());
+    }
+
+    #[tokio::test]
+    async fn endless_redirects_are_given_up() {
+        let f = Fixture::new();
+        f.log_in();
+        for _ in 0..4 {
+            f.redirect(HOME);
+        }
+
+        f.service.check().await;
+
+        assert_eq!(f.transport.sent(), 4);
+        assert!(f.service.status().problem.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_query_form_id_counts_only_when_no_bundle_has_the_key_form() {
+        let f = Fixture::new();
+        f.log_in();
+        f.reply(200, &home(2));
+        f.reply(200, &format!(r#"u="/x?client_id={NEW_ID}""#));
+        f.reply(200, "console.log(1)");
+        f.reply(200, ME_BODY);
+
+        f.service.check().await;
+
+        assert_eq!(f.urls_after(3), [format!("{ME}{NEW_ID}")]);
+    }
+
+    #[tokio::test]
+    async fn at_most_twenty_bundles_are_fetched() {
+        let f = Fixture::new();
+        f.log_in();
+        f.reply(200, &home(25));
+        for _ in 0..20 {
+            f.reply(200, "console.log(1)");
+        }
+
+        f.service.check().await;
+
+        assert_eq!(f.transport.sent(), 21);
+        let problem = f.service.status().problem.unwrap();
+        assert!(problem.contains("web player"), "{problem}");
+        assert_eq!(f.service.status().account, AccountStatus::Connected);
+    }
+
+    #[tokio::test]
+    async fn three_failed_bundles_in_a_row_pause_the_service() {
+        let f = Fixture::new();
+        f.log_in();
+        f.reply(200, &home(5));
+        for status in [500, 404, 502] {
+            f.reply(status, "");
+        }
+
+        f.service.check().await;
+
+        assert_eq!(f.transport.sent(), 4);
+        assert_eq!(
+            f.service.status().gate,
+            paused(PauseReason::RepeatedFailures)
+        );
+    }
+
+    #[tokio::test]
+    async fn disconnecting_forgets_the_session_and_a_late_reply_stores_nothing() {
+        let f = Fixture::connected().await;
+        let held = f.transport.hold();
+        let service = Arc::clone(&f.service);
+        let check = tokio::spawn(async move { service.check().await });
+        while f.transport.sent() < 4 {
+            yield_now().await;
+        }
+
+        f.service.disconnect().unwrap();
+        held.send(Ok(Response {
+            status: 200,
+            body: ME_BODY.to_owned(),
+            ..Response::default()
+        }))
+        .ok();
+        check.await.unwrap();
+
+        assert!(f.store.keys().is_empty());
+        let status = f.service.status();
+        assert_eq!(status.account, AccountStatus::Disconnected);
+        assert_eq!((status.name.as_deref(), status.checking), (None, false));
+        assert_eq!(f.seen.lock().unwrap().last(), Some(&status));
+    }
+
+    #[tokio::test]
+    async fn only_the_latest_login_attempt_stores_a_session() {
+        let f = Fixture::new();
+        let first = f.service.begin_login();
+        let second = f.service.begin_login();
+
+        assert_eq!(f.service.complete_login(first, &session(TOKEN)), Ok(false));
+        assert!(!f.service.fail_login(first, "no"));
+        assert!(f.store.keys().is_empty());
+
+        assert_eq!(f.service.complete_login(second, &session(TOKEN)), Ok(true));
+        assert_eq!(f.service.complete_login(second, &session(TOKEN)), Ok(false));
+
+        let cancelled = f.service.begin_login();
+        f.service.disconnect().unwrap();
+        assert_eq!(
+            f.service.complete_login(cancelled, &session(TOKEN)),
+            Ok(false)
+        );
+        assert!(f.store.keys().is_empty());
+    }
+
+    #[test]
+    fn a_failed_login_says_why() {
+        let f = Fixture::new();
+        let attempt = f.service.begin_login();
+
+        assert!(f.service.fail_login(attempt, "took too long"));
+
+        assert_eq!(f.service.status().problem.as_deref(), Some("took too long"));
+    }
+
+    #[tokio::test]
+    async fn an_expiry_that_cannot_be_saved_pauses_and_the_token_stays_unsent() {
+        let f = Fixture::connected().await;
+        f.reply(401, "");
+        // The same id again, so nothing is saved before the expiry.
+        f.scrape(ID);
+        f.reply(401, "");
+        *f.store.changes_left.lock().unwrap() = Some(0);
+
+        f.service.check().await;
+
+        assert_eq!(f.service.status().account, AccountStatus::Expired);
+        assert_eq!(f.service.status().gate, paused(PauseReason::ExpiryUnsaved));
+        f.service.resume();
+        f.service.check().await;
+        assert_eq!(f.transport.sent(), 7);
+    }
+
+    #[tokio::test]
+    async fn the_status_holds_no_token_and_no_id() {
+        let f = Fixture::connected().await;
+
+        let seen = f.seen.lock().unwrap();
+        let shown = serde_json::to_string(&*seen).unwrap();
+
+        assert!(!shown.contains(TOKEN) && !shown.contains(ID), "{shown}");
+        assert!(!shown.contains("FakeAgent"), "{shown}");
+    }
+}

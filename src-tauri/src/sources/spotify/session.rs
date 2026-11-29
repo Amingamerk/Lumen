@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::sources::headers::{accept_language, usable_user_agent};
 use crate::sources::youtube::Cookie;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -41,12 +42,8 @@ pub struct PageIdentity {
 
 /// The origins whose page may describe the login's browser.
 const ORIGINS: [&str; 2] = ["https://open.spotify.com", "https://accounts.spotify.com"];
-/// Longer than any real User-Agent.
-const MAX_HEADER_BYTES: usize = 512;
 /// Longer than any real `sp_dc`.
 const MAX_COOKIE_BYTES: usize = 1024;
-/// More languages than a browser sends.
-const MAX_LANGUAGES: usize = 10;
 
 /// The value of Spotify's own `sp_dc` cookie, if the login has set one.
 pub fn session_cookie(cookies: &[Cookie]) -> Option<&str> {
@@ -71,10 +68,7 @@ pub fn session_cookie(cookies: &[Cookie]) -> Option<&str> {
 impl Session {
     /// The session of a login window, once sign-in is complete.
     pub fn capture(page: PageIdentity, cookies: &[Cookie]) -> Option<Self> {
-        let usable_agent = !page.user_agent.trim().is_empty()
-            && page.user_agent.len() <= MAX_HEADER_BYTES
-            && page.user_agent.bytes().all(|b| (b' '..=b'~').contains(&b));
-        if !ORIGINS.contains(&page.origin.as_str()) || !usable_agent {
+        if !ORIGINS.contains(&page.origin.as_str()) || !usable_user_agent(&page.user_agent) {
             return None;
         }
         Some(Self {
@@ -93,28 +87,6 @@ impl Session {
             expired: true,
             ..self
         }
-    }
-}
-
-/// The header Chromium builds from its language list.
-fn accept_language(languages: &[String]) -> String {
-    let is_tag = |tag: &&String| {
-        (1..=35).contains(&tag.len()) && tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    };
-    let weighted: Vec<String> = languages
-        .iter()
-        .filter(is_tag)
-        .take(MAX_LANGUAGES)
-        .enumerate()
-        .map(|(place, tag)| match place {
-            0 => tag.clone(),
-            _ => format!("{tag};q=0.{}", MAX_LANGUAGES.saturating_sub(place).max(1)),
-        })
-        .collect();
-    if weighted.is_empty() {
-        "en".to_owned()
-    } else {
-        weighted.join(",")
     }
 }
 

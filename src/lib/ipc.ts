@@ -266,6 +266,23 @@ export interface ServiceStatus {
   check: SessionCheck;
 }
 
+// The SoundCloud account. Mirrors
+// src-tauri/src/sources/soundcloud/service.rs. The webview never learns more
+// about the session than this.
+
+export interface SoundcloudStatus {
+  /** Rises with every change, so an older answer can be dropped. */
+  revision: number;
+  account: AccountStatus;
+  /** Who is signed in, once SoundCloud has said. */
+  name: string | null;
+  /** Whether the sign-in is being checked. */
+  checking: boolean;
+  /** Why the latest check or sign-in failed. */
+  problem: string | null;
+  gate: GateView;
+}
+
 // Likes and history. Mirrors src-tauri/src/ipc/library.rs.
 
 /** A song was liked or unliked. */
@@ -432,6 +449,17 @@ export interface Bridge {
   resumeYoutube(): Promise<void>;
   onYoutubeStatusChanged(handler: (status: ServiceStatus) => void): Promise<() => void>;
 
+  getSoundcloudStatus(): Promise<SoundcloudStatus>;
+  /** Opens the SoundCloud login window, or focuses it. The outcome arrives as events. */
+  connectSoundcloud(): Promise<void>;
+  /** Forgets the SoundCloud sign-in. */
+  disconnectSoundcloud(): Promise<void>;
+  /** Asks SoundCloud once more who is signed in. */
+  checkSoundcloud(): Promise<void>;
+  /** Ends a pause. Sends nothing to SoundCloud. */
+  resumeSoundcloud(): Promise<void>;
+  onSoundcloudChanged(handler: (status: SoundcloudStatus) => void): Promise<() => void>;
+
   getSpotifyImport(): Promise<SpotifyImport>;
   /** Up to `limit` imported songs from `offset`, in Spotify's order. */
   getSpotifySlice(offset: number, limit: number): Promise<TrackSlice>;
@@ -476,6 +504,8 @@ const SIGN_IN_FAILED = 'sign-in-failed';
 const SEARCH_CHANGED = 'search-changed';
 /** Must match the name in src-tauri/src/ipc/youtube.rs. */
 const YOUTUBE_STATUS_CHANGED = 'youtube-status-changed';
+/** Must match the name in src-tauri/src/ipc/soundcloud.rs. */
+const SOUNDCLOUD_CHANGED = 'soundcloud-changed';
 /** Must match the name in src-tauri/src/ipc/spotify.rs. */
 const SPOTIFY_IMPORT_CHANGED = 'spotify-import-changed';
 /** Must match the name in src-tauri/src/ipc/matching.rs. */
@@ -549,6 +579,13 @@ export const tauriBridge: Bridge = {
   resumeYoutube: () => invoke('resume_youtube'),
   onYoutubeStatusChanged: (handler) =>
     listen<ServiceStatus>(YOUTUBE_STATUS_CHANGED, (event) => handler(event.payload)),
+  getSoundcloudStatus: () => invoke<SoundcloudStatus>('get_soundcloud_status'),
+  connectSoundcloud: () => invoke('connect_soundcloud'),
+  disconnectSoundcloud: () => invoke('disconnect_soundcloud'),
+  checkSoundcloud: () => invoke('check_soundcloud'),
+  resumeSoundcloud: () => invoke('resume_soundcloud'),
+  onSoundcloudChanged: (handler) =>
+    listen<SoundcloudStatus>(SOUNDCLOUD_CHANGED, (event) => handler(event.payload)),
   getSpotifyImport: () => invoke<SpotifyImport>('get_spotify_import'),
   getSpotifySlice: (offset, limit) =>
     invoke<TrackSlice>('get_spotify_slice', { offset, limit }),

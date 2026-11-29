@@ -8,13 +8,12 @@ use tauri::{
     AppHandle, Emitter, Manager, Runtime, State, Url, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
 };
-use tokio::sync::oneshot;
 
 use super::youtube::Service;
-use super::{IpcError, MAIN_WINDOW, lock, playback, search};
+use super::{IpcError, MAIN_WINDOW, lock, login_window, playback, search};
 use crate::secrets::SecretError;
 use crate::sources::youtube::{
-    AccountStatus, Cookie, LoginAttempt, ORIGIN, PageIdentity, Session, is_signed_in,
+    AccountStatus, LoginAttempt, ORIGIN, PageIdentity, Session, is_signed_in,
 };
 
 /// Events sent to the UI. Mirrored in `src/lib/ipc.ts`.
@@ -27,7 +26,6 @@ const LOGIN_WINDOW: &str = "youtube-login";
 /// Evaluated in the login page. The origin comes back with the values, so they
 /// are known to belong to it.
 const IDENTITY_SCRIPT: &str = "[location.origin, navigator.userAgent, navigator.language]";
-const SCRIPT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Waits before each look at a loaded music page. A cookie can land a moment
 /// after the page does.
 const CAPTURE_DELAYS: [Duration; 4] = [
@@ -103,10 +101,7 @@ pub async fn disconnect<R: Runtime>(
 
 /// Closes the login window, if one is open.
 pub fn close_login<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    match app.get_webview_window(LOGIN_WINDOW) {
-        Some(window) => window.destroy(),
-        None => Ok(()),
-    }
+    login_window::close(app, LOGIN_WINDOW)
 }
 
 pub fn announce<R: Runtime>(app: &AppHandle<R>, status: AccountStatus) {
@@ -194,8 +189,7 @@ fn store<R: Runtime>(app: &AppHandle<R>, attempt: LoginAttempt, session: &Sessio
             let _ = app.emit_to(MAIN_WINDOW, SIGN_IN_FAILED, SAVE_FAILED);
         }
     }
-    // Destroyed, not closed: the page gets no say, and the memory comes back.
-    // If that fails, the user can still close the window by hand.
+    // If this fails, the user can still close the window by hand.
     let _ = close_login(app);
     if next == AfterLogin::Verify {
         // The outcome reaches the UI as a status event.
@@ -209,7 +203,7 @@ async fn look<R: Runtime>(window: WebviewWindow<R>) -> Look {
         Ok(_) => return Look::NotSignedIn,
         Err(_) => return Look::Unreadable,
     }
-    let Some(cookies) = music_cookies(window.clone()).await else {
+    let Some(cookies) = login_window::cookies(window.clone(), ORIGIN).await else {
         return Look::Unreadable;
     };
     if !is_signed_in(&cookies) {
@@ -224,34 +218,10 @@ async fn look<R: Runtime>(window: WebviewWindow<R>) -> Look {
     }
 }
 
-/// The cookies a request to music.youtube.com carries, `HttpOnly` ones included.
-async fn music_cookies<R: Runtime>(window: WebviewWindow<R>) -> Option<Vec<Cookie>> {
-    let url = Url::parse(ORIGIN).ok()?;
-    let cookies = tauri::async_runtime::spawn_blocking(move || window.cookies_for_url(url))
-        .await
-        .ok()?
-        .ok()?;
-    Some(cookies.iter().map(Cookie::from).collect())
-}
-
 /// Asked of the page itself: WebView2 sends YouTube another User-Agent than its
 /// settings report.
 async fn page_identity<R: Runtime>(window: &WebviewWindow<R>) -> Option<PageIdentity> {
-    let (sender, receiver) = oneshot::channel();
-    let sender = Mutex::new(Some(sender));
-    window
-        .eval_with_callback(IDENTITY_SCRIPT, move |result| {
-            if let Some(sender) = lock(&sender).take() {
-                // Nobody listens once the wait below has timed out.
-                let _ = sender.send(result);
-            }
-        })
-        .ok()?;
-    let result = tokio::time::timeout(SCRIPT_TIMEOUT, receiver)
-        .await
-        .ok()?
-        .ok()?;
-    page_identity_from(&result)
+    page_identity_from(&login_window::evaluate(window, IDENTITY_SCRIPT).await?)
 }
 
 fn is_music_page(url: &Url) -> bool {

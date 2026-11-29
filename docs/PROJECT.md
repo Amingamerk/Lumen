@@ -157,7 +157,8 @@ Measured in Milestone 0 (2026-11-26, see [ADR 0002](adr/0002-in-app-login-no-api
   followed by an authenticated `browse` call and an authenticated yt-dlp resolve (HTTP 206). The fallback
   (import cookies from a browser I am already logged in to) was not needed and was only tested offline.
 - **SoundCloud:** email/password sign-in worked and likes were read via `/users/{id}/track_likes`. The Google
-  social sign-in popup did not open in the default WebView2 window.
+  social sign-in popup did not open in the default WebView2 window, so Lumen says to use email and password.
+  The login window is InPrivate, so Credential Manager holds the only copy of the session.
 - **Spotify:** TOTP version 61 + `client-token` + Pathfinder `fetchLibraryTracks` worked, with ISRC in none of
   the 10 sampled tracks. `spclient` track metadata returned ISRC for 10 of 10. REST `/v1/me/tracks` returned
   HTTP 429 twice and triggered the 36 s cool-down pause.
@@ -413,6 +414,12 @@ be deleted, not renamed or changed. One removed on Spotify stays here. A playlis
 or of an unknown kind) is passed over, and one whose page fails three times is too; its local copy stays. A reply
 or an item of an unknown shape writes nothing. `ipc/spotify.rs` owns the login window, the commands and the
 progress event.
+
+`sources/soundcloud/` holds the SoundCloud account: the captured session (`session.rs`), finding the public
+`client_id` in the web player's bundles (`scrape.rs`), the web client's requests and what their replies mean
+(`web.rs`) and the service that owns the session, the transport and a gate with a state of its own
+(`service.rs`), the only way a request goes out. `ipc/soundcloud.rs` owns the login window, the commands and the
+status event; `ipc/login_window.rs` holds what reading any login window takes.
 
 `matching/` makes the imported songs playable: `score.rs` holds the weights and judges the candidates that
 `sources/youtube/search/songs.rs` finds, and `service.rs` is the background queue. `library/matches.rs` keeps the
