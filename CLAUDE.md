@@ -24,7 +24,7 @@ Rust + Tauri 2 (WebView2) backend, Svelte 5 + TypeScript + Vite + Tailwind front
 
 ## Milestones
 
-Work one at a time, in this order (7 before 6, and 9 between 6 and 8, decided 2026-11-29), in small reviewable steps:
+Work one at a time, in this order (7, then 9, before 6, decided 2026-11-29), in small reviewable steps:
 
 0. Spikes (yt-dlp + libmpv playback; Tauri RAM measurement; in-app login per service)
 1. Skeleton UI
@@ -33,8 +33,8 @@ Work one at a time, in this order (7 before 6, and 9 between 6 and 8, decided 20
 4. Queue + media keys
 5. Spotify import
 7. SoundCloud (before recommendations, so they draw on every source)
+9. Spotify playback (through Spotify's web player, so every source plays before recommendations)
 6. Recommendations
-9. Spotify playback (through Spotify's web player)
 8. Polish
 
 A milestone is done when it builds, works in the real app, and RAM is within budget.

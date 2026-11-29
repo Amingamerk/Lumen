@@ -37,7 +37,8 @@ closed. The owner was told and decided **go** on 2026-11-29.
   issue #79 sets the final limits.
 - Matching on YouTube Music, then SoundCloud, stays as the fallback when playback is off, paused by the gate,
   or fails.
-- The work is its own milestone (9), after Recommendations (6) and before Polish (8).
+- The work is its own milestone (9), after SoundCloud (7) and before Recommendations (6), so every source
+  plays before recommendations pick songs (the owner moved it there the same day; first written as after 6).
 
 ## Consequences
 

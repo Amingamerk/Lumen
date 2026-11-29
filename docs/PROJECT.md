@@ -483,9 +483,10 @@ and `audio/` holds the engine and the player, including stream recovery.
    Last of the sources because it is the shakiest (scraped `client_id` + web login token).
    Runs before Milestone 6 (decided 2026-11-29): recommendations then draw on every source, and the
    SoundCloud fallback for unmatched Spotify songs exists before recommendations pick songs.
-6. **Recommendations** - radio from any track, Home screen rows, skip/like signals.
 9. **Spotify playback** - Spotify tracks play in Spotify's web player in a hidden WebView2 window on a separate
-   account, paced by the safety gate, with matching as the fallback. Runs after 6 and before 8 ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
+   account, paced by the safety gate, with matching as the fallback. Runs after 7 and before 6 (decided 2026-11-29): every
+   source plays before recommendations ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
+6. **Recommendations** - radio from any track, Home screen rows, skip/like signals.
 8. **Polish** - artwork-color gradients, animations, settings page, mini-player, Discord status,
    installer, auto-update of yt-dlp.
 
