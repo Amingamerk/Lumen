@@ -132,7 +132,10 @@ mod tests {
             found.url,
             "https://api-v2.soundcloud.com/search/tracks?q=a%26b%3Dc+%23d&client_id=FAKEid&limit=50&offset=0&linked_partitioning=1"
         );
-        assert_eq!(header(&found, "authorization"), header(&api, "authorization"));
+        assert_eq!(
+            header(&found, "authorization"),
+            header(&api, "authorization")
+        );
         assert_eq!(header(&public, "authorization"), None);
         assert_eq!(header(&public, "cookie"), None);
         assert_eq!(api.url, "https://api-v2.soundcloud.com/me?client_id=FAKEid");

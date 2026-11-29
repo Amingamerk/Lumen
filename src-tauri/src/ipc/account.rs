@@ -109,7 +109,7 @@ pub fn announce<R: Runtime>(app: &AppHandle<R>, status: AccountStatus) {
     let _ = app.emit_to(MAIN_WINDOW, ACCOUNT_CHANGED, status);
     // Songs found with another session are no longer shown, and its streams
     // are not used again.
-    search::account_changed(app);
+    search::account_changed(app, crate::state::Service::YouTube);
     playback::forget_all(app);
 }
 

@@ -21,7 +21,6 @@ use crate::catalog::{Catalog, Track, TrackRow};
 use crate::library::{Library, PlayLog};
 use crate::queue::Repeat;
 use crate::recs::StaticRecommender;
-use crate::state::SearchPick;
 
 /// Events sent to the UI. Mirrored in `src/lib/ipc.ts`.
 pub const PLAYER_CHANGED: &str = "player-changed";
@@ -416,13 +415,8 @@ pub fn play_search_result<R: Runtime>(
     track_id: Uuid,
 ) -> Result<(), IpcError> {
     // The app's lock is released before the player's is taken.
-    let pick = lock(&state).search_pick(track_id)?;
-    match pick {
-        SearchPick::Samples { tracks, start } => {
-            command(&player, &app, |p| p.play_tracks(tracks, start).map(Some))
-        }
-        SearchPick::Live { video, row } => play_stream(&app, &player, video, row),
-    }
+    let (video, row) = lock(&state).search_pick(track_id)?;
+    play_stream(&app, &player, video, row)
 }
 
 #[tauri::command]
@@ -884,6 +878,7 @@ mod tests {
             duration_ms: 201_000,
             has_art: true,
             unmatched: false,
+            unplayable: false,
             sources: vec![SourceTag {
                 source: SourceKind::YouTube,
                 badge: "YT",

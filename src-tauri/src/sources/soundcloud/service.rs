@@ -13,8 +13,8 @@ use super::{Session, search, web};
 use crate::catalog::{Results, SearchKind};
 use crate::secrets::{ChunkedSecret, SecretError, SecretStore};
 use crate::sources::youtube::{
-    AccountStatus, Gate, GateClock, GateError, GateView, Kind, PauseReason, Request, Response,
-    Parsed, SearchCache, ServiceError, Transport, TransportError, Verdict,
+    AccountStatus, Gate, GateClock, GateError, GateView, Kind, Parsed, PauseReason, Request,
+    Response, SearchCache, ServiceError, Transport, TransportError, Verdict,
 };
 
 /// Waited before each request, on top of the gate's spacing: up to this much, at
@@ -431,7 +431,9 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
     async fn renew_client_id(&self, run: Run<'_>, session: &mut Session) -> Result<(), Failure> {
         let found = self.scrape(run, session).await?;
         if session.client_id.as_ref() != Some(&found) {
-            self.update(run.generation, |stored| stored.client_id = Some(found.clone()))?;
+            self.update(run.generation, |stored| {
+                stored.client_id = Some(found.clone())
+            })?;
             session.client_id = Some(found);
         }
         Ok(())
@@ -532,8 +534,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             401 | 403 => (Verdict::Rejected, Err(Failure::Refused)),
             _ => (Verdict::Failure, Err(Failure::Unexpected)),
         };
-        self.send(run, request(session, client_id), judge)
-            .await
+        self.send(run, request(session, client_id), judge).await
     }
 
     /// Sends one request through the gate. A bot check and a 429 are read here;
@@ -679,10 +680,10 @@ mod tests {
     use super::*;
     use crate::catalog::{Results, SearchKind, SourceKind, SourceRef};
     use crate::secrets::fake::MemoryStore;
-    use crate::sources::{Source, SourceError};
     use crate::sources::soundcloud::search::fake as found;
     use crate::sources::soundcloud::session::fake::{TOKEN, session};
     use crate::sources::youtube::testing::{FakeClock, FakeTransport, TempDir};
+    use crate::sources::{Source, SourceError};
 
     const NOW: u64 = 1_700_000_000_000;
     // Fake 32 character ids. Real ones never appear in this repository.
@@ -1376,7 +1377,10 @@ mod tests {
             f.service.cached_results("paper lanterns"),
             Err(ServiceError::Expired)
         );
-        assert_eq!(f.seen.lock().unwrap().last().unwrap().account, AccountStatus::Expired);
+        assert_eq!(
+            f.seen.lock().unwrap().last().unwrap().account,
+            AccountStatus::Expired
+        );
     }
 
     #[tokio::test]
@@ -1388,10 +1392,16 @@ mod tests {
         assert_eq!(search(&f, "other").await, Err(ServiceError::RateLimited));
 
         let cooling = f.seen.lock().unwrap().last().unwrap().gate;
-        assert!(matches!(cooling, GateView::CoolingDown { .. }), "{cooling:?}");
+        assert!(
+            matches!(cooling, GateView::CoolingDown { .. }),
+            "{cooling:?}"
+        );
         let blocked = Err(GateError::CoolingDown.into());
         assert_eq!(f.service.cached_results("paper lanterns"), blocked);
-        assert_eq!(search(&f, "third").await, Err(GateError::CoolingDown.into()));
+        assert_eq!(
+            search(&f, "third").await,
+            Err(GateError::CoolingDown.into())
+        );
         assert_eq!(f.transport.sent(), 5);
     }
 
@@ -1408,7 +1418,10 @@ mod tests {
 
             assert_eq!(search(&f, "paper").await, Err(error), "{status} {body}");
 
-            assert_ne!(f.service.cached_results("paper"), Ok(Some(Parsed::NoResults)));
+            assert_ne!(
+                f.service.cached_results("paper"),
+                Ok(Some(Parsed::NoResults))
+            );
         }
         let f = Fixture::connected().await;
         f.transport.answer(Err(TransportError::Connect));
@@ -1429,7 +1442,11 @@ mod tests {
     async fn only_song_searches_are_asked_of_soundcloud() {
         let f = searchable().await;
 
-        for kind in [SearchKind::Albums, SearchKind::Artists, SearchKind::Playlists] {
+        for kind in [
+            SearchKind::Albums,
+            SearchKind::Artists,
+            SearchKind::Playlists,
+        ] {
             let found = f.service.search("paper lanterns", kind, 50, || true).await;
             assert_eq!(found, Ok(Results::default()), "{kind:?}");
         }

@@ -8,13 +8,14 @@ use tauri::{
     WebviewWindowBuilder,
 };
 
-use super::{IpcError, MAIN_WINDOW, lock, login_window};
+use super::{IpcError, MAIN_WINDOW, lock, login_window, search};
 use crate::secrets::WindowsStore;
 use crate::sources::soundcloud::{
     CREDENTIAL_SERVICE, LIST_CREDENTIAL_SERVICE, LoginAttempt, PageIdentity, Session, SoundCloud,
     Status, token_cookie,
 };
 use crate::sources::youtube::{HttpTransport, SystemClock};
+use crate::state::Service;
 
 /// Sent on every change of the account or its gate. Mirrored in `src/lib/ipc.ts`.
 pub const SOUNDCLOUD_CHANGED: &str = "soundcloud-changed";
@@ -40,11 +41,11 @@ const TIMED_OUT: &str = "The SoundCloud sign-in took too long";
 const SAVE_FAILED: &str = "Lumen could not save the SoundCloud sign-in";
 
 /// SoundCloud as the app runs it.
-pub type Service = SoundCloud<WindowsStore, HttpTransport, SystemClock>;
+pub type Client = SoundCloud<WindowsStore, HttpTransport, SystemClock>;
 
 /// The SoundCloud account behind the commands.
 pub struct SoundCloudHandle {
-    service: Arc<Service>,
+    service: Arc<Client>,
     /// Held while the login window is looked up and built, so there is one.
     opening: Mutex<()>,
 }
@@ -58,13 +59,19 @@ fn credential_service(list: bool) -> &'static str {
     }
 }
 
+impl SoundCloudHandle {
+    pub fn service(&self) -> &Arc<Client> {
+        &self.service
+    }
+}
+
 /// Takes up the stored session and the saved gate state. Sends nothing to
 /// SoundCloud. A `--list` run has a stored session of its own, so it never
 /// touches the user's.
 pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
     let gate_file = app.path().app_local_data_dir()?.join(GATE_FILE);
     let sink = app.clone();
-    let service = Arc::new(Service::new(
+    let service = Arc::new(Client::new(
         WindowsStore::new(credential_service(list)),
         HttpTransport::default(),
         SystemClock::default(),
@@ -120,6 +127,7 @@ pub async fn disconnect_soundcloud<R: Runtime>(
 ) -> Result<(), IpcError> {
     // This also cancels the open window's attempt, so it cannot save again.
     let cleared = handle.service.disconnect();
+    search::account_changed(&app, Service::SoundCloud);
     // The window goes even if clearing failed: it can no longer sign in.
     close_login(&app)?;
     Ok(cleared?)
@@ -146,7 +154,7 @@ pub fn close_login<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     login_window::close(app, LOGIN_WINDOW)
 }
 
-async fn check(service: Arc<Service>) {
+async fn check(service: Arc<Client>) {
     service.check().await;
     // A cool-down the check ran into ends with an announcement.
     service.watch_cooldown().await;
@@ -169,7 +177,7 @@ fn open_login<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 
 /// Waits for the token cookie, stores the session, destroys the window and
 /// checks the session. Ends quietly when the user closes the window.
-async fn watch_login<R: Runtime>(app: AppHandle<R>, service: Arc<Service>, attempt: LoginAttempt) {
+async fn watch_login<R: Runtime>(app: AppHandle<R>, service: Arc<Client>, attempt: LoginAttempt) {
     let started = Instant::now();
     let session = loop {
         tokio::time::sleep(COOKIE_CHECK).await;
@@ -197,6 +205,7 @@ async fn watch_login<R: Runtime>(app: AppHandle<R>, service: Arc<Service>, attem
         let _ = close_login(&app);
     }
     if stored {
+        search::account_changed(&app, Service::SoundCloud);
         check(service).await;
     }
 }

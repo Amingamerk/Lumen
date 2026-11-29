@@ -70,9 +70,13 @@ impl Item {
     fn playable(&self) -> bool {
         !matches!(self.policy.as_deref(), Some("BLOCK" | "SNIP"))
             && self.streamable != Some(false)
-            && self.media.iter().flat_map(|media| &media.transcodings).any(|stream| {
-                !stream.snipped && PLAIN_PROTOCOLS.contains(&stream.format.protocol.as_str())
-            })
+            && self
+                .media
+                .iter()
+                .flat_map(|media| &media.transcodings)
+                .any(|stream| {
+                    !stream.snipped && PLAIN_PROTOCOLS.contains(&stream.format.protocol.as_str())
+                })
     }
 
     /// The song as a Track, if it has a title and an artist.
@@ -230,7 +234,10 @@ mod tests {
         assert_eq!(found[0].album.as_deref(), Some("Low Tide"));
         assert_eq!(found[0].isrc.as_deref(), Some("XXFAKE000001"));
         assert_eq!(found[1].artists, ["Ada Brook"]);
-        assert_eq!((found[1].album.as_deref(), found[1].isrc.as_deref()), (None, None));
+        assert_eq!(
+            (found[1].album.as_deref(), found[1].isrc.as_deref()),
+            (None, None)
+        );
     }
 
     #[test]
@@ -315,7 +322,14 @@ mod tests {
         untitled["title"] = json!(" ");
         let mut nameless = track(3, "Nameless");
         nameless["user"] = Value::Null;
-        let items = vec![user, untitled, nameless, json!({}), json!(7), track(4, "Kept")];
+        let items = vec![
+            user,
+            untitled,
+            nameless,
+            json!({}),
+            json!(7),
+            track(4, "Kept"),
+        ];
 
         let found = songs(items);
 
