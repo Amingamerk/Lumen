@@ -169,6 +169,19 @@ describe('player store', () => {
     expect(player.notice).not.toBeNull();
   });
 
+  it('gives notice again of a song once the last notice of it was over', async () => {
+    const { bridge, player } = await connected();
+    const skipped = { key: 4, message: 'Spotify’s player stopped on “Paper”.' };
+    bridge.emitPlayer(playerState({ revision: 2, skipped }));
+    player.dismissNotice();
+    // The song opens, and later fails again.
+    bridge.emitPlayer(playerState({ revision: 3, skipped: null }));
+
+    bridge.emitPlayer(playerState({ revision: 4, skipped }));
+
+    expect(player.notice?.message).toBe(skipped.message);
+  });
+
   it('says a failure again when Play is pressed and it fails again', async () => {
     const { bridge, player } = await connected();
     const failed = playerState({ revision: 2, status: 'error', error: 'missing' });

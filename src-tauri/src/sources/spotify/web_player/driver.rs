@@ -30,6 +30,8 @@ pub trait Page: Send {
     /// itself again as soon as it shows anything else.
     fn hear(&mut self, track: &str, title: &str, epoch: u64) -> impl Future<Output = ()> + Send;
     fn mute(&mut self, muted: bool) -> impl Future<Output = Result<(), PageError>> + Send;
+    /// Goes to an empty page, which plays nothing and asks nothing of anyone.
+    fn leave(&mut self) -> impl Future<Output = Result<(), PageError>> + Send;
     /// Destroys the window, if there is one.
     fn close(&mut self) -> impl Future<Output = ()> + Send;
 }
@@ -58,6 +60,8 @@ pub struct Driver<P, E> {
     open: bool,
     /// What the window was last told, once it has taken it.
     muted: Option<bool>,
+    /// Whether the window stays at a stop, for the song that comes next.
+    keep: bool,
     /// Told when an ad made Lumen leave a song.
     ad_stopped: Box<dyn Fn() + Send>,
 }
@@ -80,6 +84,7 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
             volume: 100,
             open: false,
             muted: None,
+            keep: false,
             ad_stopped: Box::new(|| {}),
         }
     }
@@ -230,7 +235,14 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
                 }
             }
             Command::Volume(volume) => self.volume = volume,
-            Command::Stop => self.close().await,
+            Command::Keep(keep) => {
+                self.keep = keep;
+                // A window that only waits goes with the reason to.
+                if !keep && self.playing.is_none() {
+                    self.close().await;
+                }
+            }
+            Command::Stop => self.stop().await,
             Command::Abort => self.fail().await,
         }
     }
@@ -256,8 +268,26 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         }
     }
 
+    /// Lets go of the song. The window stays for one that comes next, on an
+    /// empty page, so that nothing of Spotify's own goes on in it; unless the
+    /// account is paused.
+    async fn stop(&mut self) {
+        if !self.keep || !self.open || self.handle.gate().paused().is_some() {
+            self.close().await;
+            return;
+        }
+        if !self.mute().await {
+            self.destroy().await;
+            return;
+        }
+        self.playing = None;
+        if self.page.leave().await.is_err() {
+            self.destroy().await;
+        }
+    }
+
     /// The song played to its end. Unless the player loads another Spotify song
-    /// now, the window goes.
+    /// now, or stops this one to keep the window, it goes.
     async fn end(&mut self, generation: u64) {
         (self.emit)(generation, EngineEvent::Ended);
         self.take_commands().await;

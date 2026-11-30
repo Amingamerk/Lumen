@@ -31,7 +31,7 @@ export class PlayerStore {
   #revision = -1;
   /** The playback failure already given notice of. */
   #failure: string | null = null;
-  /** The skipped song already given notice of. */
+  /** The song already given notice of: skipped, or moved to its match. */
   #skipped: number | null = null;
 
   constructor(bridge: Bridge) {
@@ -146,9 +146,10 @@ export class PlayerStore {
   }
 
   #noticeSkip({ skipped }: PlayerState) {
-    if (skipped === null || skipped.key === this.#skipped) return;
-    this.#skipped = skipped.key;
-    this.notice = { message: skipped.message, from: 'playback' };
+    if (skipped?.key === this.#skipped) return;
+    // A notice that is over may be given again: a song can fail a second time.
+    this.#skipped = skipped?.key ?? null;
+    if (skipped !== null) this.notice = { message: skipped.message, from: 'playback' };
   }
 
   #noticeFailure({ error, current }: PlayerState) {

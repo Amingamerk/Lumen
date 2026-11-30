@@ -435,14 +435,56 @@ fn a_pause_the_page_makes_itself_is_not_pressed_away_and_ends_in_a_failure() {
 }
 
 #[test]
-fn a_song_that_stands_still_for_15_seconds_fails() {
+fn a_song_that_stands_still_for_10_seconds_fails() {
     let mut rig = Rig::playing_at(10);
 
-    let before = rig.hold(14, &bar(ID, true, 10));
+    let before = rig.hold(9, &bar(ID, true, 10));
     let after = rig.hold(2, &bar(ID, true, 10));
 
     assert_eq!(before.outcome, None);
     assert_eq!(after.outcome, Some(Outcome::Failed));
+}
+
+#[test]
+fn a_pause_the_page_never_takes_ends_in_a_failure() {
+    let mut rig = Rig::playing_at(10);
+    rig.set_playing(false);
+
+    // The page plays on, muted, with its one press spent.
+    let mut outcomes = Vec::new();
+    for position in 11..=22 {
+        outcomes.push(rig.look(bar(ID, true, position)).outcome);
+        outcomes.push(rig.look(bar(ID, true, position)).outcome);
+    }
+
+    assert_eq!(rig.actions, [Action::Pause]);
+    assert_eq!(outcomes[..18], [None; 18]);
+    assert!(outcomes.contains(&Some(Outcome::Failed)));
+}
+
+#[test]
+fn no_control_is_pressed_while_an_ad_signal_is_up() {
+    let mut over_song = bar(ID, true, 50);
+    over_song.ad.testids = vec!["ad-link".to_owned()];
+    let mut locked = bar(ID, true, 50);
+    locked.ad.skip_disabled = true;
+    // The skip is for an ad that says it is one, and for nothing else.
+    for (page, pressed) in [(over_song, vec![Action::SkipAd]), (locked, vec![])] {
+        let mut rig = Rig::playing_at(50);
+
+        rig.set_playing(false);
+        rig.hold(2, &page);
+        rig.session.seek(Duration::from_secs(100), rig.now);
+        rig.set_playing(true);
+        let mut paused = page.clone();
+        paused.media = Some(Media {
+            paused: true,
+            ..Media::default()
+        });
+        rig.hold(2, &paused);
+
+        assert_eq!(rig.actions, pressed, "{page:?}");
+    }
 }
 
 #[test]

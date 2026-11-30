@@ -210,9 +210,9 @@ export interface PlayerState {
   skipped: Skipped | null;
 }
 
-/** A queued song that was skipped because it could not be played. */
+/** Said of a queued song: skipped, or moved from a web player to its match. */
 export interface Skipped {
-  /** The Queue entry that was passed over, so it is said once. */
+  /** The Queue entry it is of, so it is said once. */
   key: number;
   message: string;
 }

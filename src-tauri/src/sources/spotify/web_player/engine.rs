@@ -24,6 +24,8 @@ pub enum Command {
     Playing(bool),
     Seek(Duration),
     Volume(u8),
+    /// Whether the window is to stay at the next stop.
+    Keep(bool),
     Stop,
     /// The song cannot go on: it ends as a failed one.
     Abort,
@@ -104,6 +106,8 @@ pub struct WebEngine {
     /// Whether the playback account is connected.
     connected: Box<dyn Fn() -> bool + Send>,
     loaded: bool,
+    /// What the driver was last told of keeping the window.
+    kept: bool,
 }
 
 /// The engine, what it shares with its driver, and the driver's commands.
@@ -122,6 +126,7 @@ pub fn web_engine(
         commands,
         connected: Box::new(connected),
         loaded: false,
+        kept: false,
     };
     (engine, handle, received)
 }
@@ -193,6 +198,13 @@ impl Engine for WebEngine {
     fn set_playing(&mut self, playing: bool) {
         if self.loaded {
             self.send(Command::Playing(playing));
+        }
+    }
+
+    /// Said at every change of the player, so only a new word is passed on.
+    fn keep_web(&mut self, keep: bool) {
+        if std::mem::replace(&mut self.kept, keep) != keep {
+            self.send(Command::Keep(keep));
         }
     }
 

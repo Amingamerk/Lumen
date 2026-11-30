@@ -222,9 +222,14 @@ presses the player's own buttons (play at most once, and only if the page has no
 of an ad. Inside the page, Lumen's script also mutes every media element until Rust says the requested song may be
 heard, and again at once when a song ends, an element starts or changes, or the page shows an ad or anything else,
 without waiting for Rust's next read; a word that rests on a read made before such a change is refused. A song
-that does not play within 15 s, stands still for 15 s, shows another song, or whose page errs falls back to its
-Match once. The window is destroyed when the player moves to another kind of song or stops, at the end of a song
-with no Spotify song after it, and on a failure or a stop.
+that does not play within 15 s, stands still for 10 s while it should play, plays on for 10 s though Lumen paused
+it, shows another song, or whose page errs falls back to its Match once, and a notice says so. Spotify's own next
+song is never heard: the page is left or loads Lumen's next entry. The window stays while a Spotify song plays or is
+next in play order (the song itself while one repeats): at a change to another kind of song it goes to an empty page
+and waits, and it is destroyed as soon as neither is true, also after a Queue edit, shuffle or repeat change. It is
+never opened ahead of a song. A failure or a stop destroys it whatever comes next. Both windows on the playback
+profile start with the browser's media key handling off, so media keys and the Windows overlay (its seek bar too)
+are Lumen's alone.
 
 ### Spotify ad
 Something the web player shows by an ad element in the player bar, or by an ad word in a title while it names no

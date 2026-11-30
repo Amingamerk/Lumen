@@ -181,6 +181,7 @@ fn open_login<R: Runtime>(app: &AppHandle<R>, profile: std::path::PathBuf) -> ta
         // Kept from shrinking, or the button could hide and a free account be refused.
         .min_inner_size(1280.0, 600.0)
         .data_directory(profile)
+        .additional_browser_args(spotify_player::BROWSER_ARGS)
         .on_navigation(login_window::allows_navigation)
         // A second window would hold the profile after this one is destroyed.
         .on_new_window(|_, _| NewWindowResponse::Deny)

@@ -65,11 +65,12 @@ pub struct PlayerState {
     pub skipped: Option<Box<Skipped>>,
 }
 
-/// A queued song that was skipped because it could not be played.
+/// What is said of a queued song: that it was skipped because it could not be
+/// played, or that it went from a service's web player to its match.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Skipped {
-    /// The Queue entry that was passed over, so the UI says it once.
+    /// The Queue entry it is of, so the UI says it once.
     pub key: u32,
     /// In words for the user: the title, never where the audio came from.
     pub message: String,

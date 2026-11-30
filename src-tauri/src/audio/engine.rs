@@ -69,6 +69,10 @@ pub trait Engine: Send {
     fn follow_next(&mut self) -> bool {
         false
     }
+    /// Whether the web player's window is to stay once nothing is loaded in it,
+    /// as the song that plays next is one of its own. It says nothing of what is
+    /// loaded.
+    fn keep_web(&mut self, _keep: bool) {}
     /// The caller clamps to the duration.
     fn seek(&mut self, position: Duration);
     /// From 0 to 100.
@@ -101,6 +105,10 @@ impl<E: Engine + ?Sized> Engine for Box<E> {
 
     fn follow_next(&mut self) -> bool {
         (**self).follow_next()
+    }
+
+    fn keep_web(&mut self, keep: bool) {
+        (**self).keep_web(keep);
     }
 
     fn seek(&mut self, position: Duration) {

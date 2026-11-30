@@ -35,6 +35,13 @@ pub const SPOTIFY_AD_SKIPPED: &str = "spotify-ad-skipped";
 /// The player window's label. No capability may name it, so Spotify's pages
 /// cannot call into Rust.
 const PLAYER_WINDOW: &str = "spotify-player";
+const BLANK_PAGE: &str = "about:blank";
+/// How the browser of both windows on the playback profile is started; two
+/// that share a profile must be started alike. Media keys and the Windows
+/// overlay are Lumen's alone: left on, Spotify's page would take them and play
+/// its own next song. The rest is what Tauri passes when nothing is asked for.
+pub(super) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,\
+msSmartScreenProtection,HardwareMediaKeyHandling --autoplay-policy=no-user-gesture-required";
 /// How long the window has to be ready to load a page.
 const SETUP_TIMEOUT: Duration = Duration::from_secs(10);
 /// A page that takes longer to answer counts as not answering, and the window is
@@ -222,7 +229,7 @@ impl<R: Runtime> PlayerWindow<R> {
     /// A hidden window on the playback account's profile, muted and watched
     /// before it loads anything.
     async fn create(&self) -> Result<WebviewWindow<R>, PageError> {
-        let blank = Url::parse("about:blank").map_err(|_| PageError)?;
+        let blank = Url::parse(BLANK_PAGE).map_err(|_| PageError)?;
         let window =
             WebviewWindowBuilder::new(&self.app, PLAYER_WINDOW, WebviewUrl::External(blank))
                 .title("Lumen: Spotify player")
@@ -232,6 +239,7 @@ impl<R: Runtime> PlayerWindow<R> {
                 .focused(false)
                 .skip_taskbar(true)
                 .data_directory(self.profile.clone())
+                .additional_browser_args(BROWSER_ARGS)
                 .initialization_script(SCRIPT)
                 .on_navigation(login_window::allows_navigation)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
@@ -288,6 +296,13 @@ impl<R: Runtime> Page for PlayerWindow<R> {
     async fn mute(&mut self, muted: bool) -> Result<(), PageError> {
         let window = self.window().ok_or(PageError)?;
         on_webview(&window, move |platform| set_muted(&platform, muted)).await
+    }
+
+    async fn leave(&mut self) -> Result<(), PageError> {
+        let window = self.window().ok_or(PageError)?;
+        let blank = Url::parse(BLANK_PAGE).map_err(|_| PageError)?;
+        window.eval(LEAVE_CALL).map_err(|_| PageError)?;
+        window.navigate(blank).map_err(|_| PageError)
     }
 
     async fn close(&mut self) {
@@ -390,6 +405,33 @@ mod tests {
         assert_ne!(PLAYER_WINDOW, "spotify-playback-login");
         let capability = include_str!("../../capabilities/default.json");
         assert!(!capability.contains(PLAYER_WINDOW) && !capability.contains('*'));
+    }
+
+    #[test]
+    fn the_spotify_windows_take_no_media_keys_and_make_no_overlay_of_their_own() {
+        assert!(BROWSER_ARGS.contains("HardwareMediaKeyHandling"));
+        // What Tauri passes unasked, which passing any replaces. The player
+        // needs the page to start a song by itself.
+        for kept in [
+            "msWebOOUI,msPdfOOUI,msSmartScreenProtection",
+            "--autoplay-policy=no-user-gesture-required",
+        ] {
+            assert!(BROWSER_ARGS.contains(kept), "{kept}");
+        }
+        // Two windows on one profile must be started alike.
+        for source in [
+            include_str!("spotify_player.rs"),
+            include_str!("spotify_playback.rs"),
+        ] {
+            let code = source
+                .split(
+                    "#[cfg(test)]
+mod tests",
+                )
+                .next()
+                .unwrap_or(source);
+            assert!(code.contains(".additional_browser_args("));
+        }
     }
 
     #[test]
