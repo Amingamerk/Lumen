@@ -10,6 +10,8 @@ mod page;
 mod rules;
 mod safety;
 
+#[cfg(test)]
+pub use driver::LOOK_EVERY;
 pub use driver::{Driver, Page, PageError};
 pub use engine::{Command, WebEngine, WebHandle, web_engine};
 pub use gate::{Gate, GateStore, GateStoreError, Paused, StopReason};

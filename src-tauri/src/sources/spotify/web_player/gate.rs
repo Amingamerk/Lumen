@@ -1,5 +1,5 @@
 //! The Spotify safety gate (docs/PROJECT.md section 3c): paces track starts and
-//! licence requests, remembers why playback was stopped, and keeps both across
+//! licence requests, remembers that playback was stopped, and keeps both across
 //! restarts. A history that cannot be read or written turns playback off.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -23,8 +23,7 @@ const STOP_LICENCES: usize = 10;
 const MIN_COOLDOWN_SECS: u64 = 3_600;
 
 /// Why Spotify playback was stopped.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "reason", rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopReason {
     RateLimited {
         retry_after_secs: Option<u64>,
@@ -82,36 +81,36 @@ pub trait GateStore: Send + Sync {
     fn save(&self, history: &str) -> Result<(), GateStoreError>;
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-struct Stop {
-    why: StopReason,
-    /// Unix seconds; `None` until a new sign-in.
-    until: Option<u64>,
-}
-
-/// What is saved. Times are Unix seconds.
+/// What is saved. Times are Unix seconds. The two kinds of stop are kept apart,
+/// so that neither replaces the other.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct History {
     starts: Vec<u64>,
     licences: Vec<u64>,
-    stop: Option<Stop>,
+    /// When the longest cool-down ends.
+    cooldown_until: Option<u64>,
+    /// Playback waits for a new sign-in.
+    needs_login: bool,
 }
 
 impl History {
-    fn stopped(&self, now: u64) -> Option<Stop> {
-        self.stop
-            .filter(|stop| stop.until.is_none_or(|until| until > now))
+    /// The cool-down in force, if there is one.
+    fn cooling(&self, now: u64) -> Option<u64> {
+        self.cooldown_until.filter(|until| *until > now)
     }
 
-    /// Puts a stop in force, unless the one in force lasts longer.
+    fn stopped(&self, now: u64) -> bool {
+        self.needs_login || self.cooling(now).is_some()
+    }
+
+    /// Puts a stop in force. A cool-down is never shortened.
     fn stop(&mut self, now: u64, why: StopReason) {
-        let until = why.lasts_secs().map(|secs| now.saturating_add(secs));
-        let longer = self.stopped(now).is_some_and(|kept| match kept.until {
-            None => true,
-            Some(kept) => until.is_some_and(|new| kept >= new),
-        });
-        if !longer {
-            self.stop = Some(Stop { why, until });
+        match why.lasts_secs() {
+            Some(secs) => {
+                let until = Some(now.saturating_add(secs));
+                self.cooldown_until = self.cooldown_until.max(until);
+            }
+            None => self.needs_login = true,
         }
     }
 }
@@ -166,7 +165,7 @@ impl Gate {
                 .starts
                 .iter()
                 .all(|at| at.saturating_add(MIN_GAP_SECS) <= now);
-            history.stopped(now).is_none()
+            !history.stopped(now)
                 && spaced
                 && recent(&history.starts, now) < MAX_STARTS
                 && recent(&history.licences, now) < MAX_LICENCES
@@ -206,11 +205,7 @@ impl Gate {
 
     /// A new sign-in lifts a stop without an end. A cool-down runs on.
     pub fn logged_in(&self) {
-        self.change(|history| {
-            if history.stop.is_some_and(|stop| stop.until.is_none()) {
-                history.stop = None;
-            }
-        });
+        self.change(|history| history.needs_login = false);
     }
 
     pub fn paused(&self) -> Option<Paused> {
@@ -219,11 +214,12 @@ impl Gate {
         let Some(history) = history.as_ref() else {
             return Some(Paused::History);
         };
-        Some(match history.stopped(now)?.until {
-            Some(until) => Paused::Until {
-                until_ms: until.saturating_mul(1_000),
-            },
-            None => Paused::Login,
+        // A needed sign-in is told first: it is the one the user can act on.
+        if history.needs_login {
+            return Some(Paused::Login);
+        }
+        history.cooling(now).map(|until| Paused::Until {
+            until_ms: until.saturating_mul(1_000),
         })
     }
 

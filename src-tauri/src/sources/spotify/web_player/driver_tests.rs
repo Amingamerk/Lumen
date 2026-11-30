@@ -26,6 +26,8 @@ struct Window {
     muted: bool,
     refuses_open: bool,
     refuses_mute: bool,
+    /// An unmute reports a failure and is carried out all the same.
+    late_unmute: bool,
     volumes: Vec<u8>,
 }
 
@@ -66,6 +68,9 @@ impl Page for FakePage {
             return Err(PageError);
         }
         window.muted = muted;
+        if window.late_unmute && !muted {
+            return Err(PageError);
+        }
         Ok(())
     }
 
@@ -372,7 +377,7 @@ async fn a_stop_closes_the_window_and_silences_the_engine() {
     rig.settle().await;
     rig.look(shown(ID, true, 4)).await;
 
-    assert_eq!(rig.calls(), ["close"]);
+    assert_eq!(rig.calls(), ["mute true", "close"]);
     assert_eq!(rig.engine.position(), Duration::ZERO);
     assert_eq!(rig.engine.duration(), Duration::ZERO);
 }
@@ -462,7 +467,87 @@ async fn a_window_that_cannot_be_muted_is_closed() {
     rig.page.0.lock().unwrap().refuses_mute = true;
     rig.events();
 
+    rig.calls();
     rig.look(advert()).await;
+
+    assert!(!rig.open());
+    // The mute that failed is not waited for a second time.
+    assert_eq!(rig.calls(), ["mute true", "close"]);
+    assert_eq!(rig.events(), [EngineEvent::Failed]);
+}
+
+#[tokio::test]
+async fn an_unmute_that_was_given_up_on_does_not_keep_a_later_mute_back() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.page.0.lock().unwrap().late_unmute = true;
+    rig.look(shown(ID, true, 0)).await;
+    assert!(!rig.muted());
+
+    rig.look(advert()).await;
+
+    assert!(rig.muted());
+}
+
+#[tokio::test]
+async fn a_stop_an_abort_and_a_watcher_stop_mute_the_window_before_closing_it() {
+    for way in ["stop", "abort", "watcher"] {
+        let mut rig = rig();
+        rig.load(ID).await;
+        rig.play(ID, 2).await;
+        assert!(!rig.muted());
+        rig.calls();
+
+        match way {
+            "stop" => rig.engine.stop(),
+            "abort" => rig.driver.handle().abort(),
+            _ => {
+                let seen = Seen {
+                    endpoint: Endpoint::Api,
+                    status: 401,
+                    licence_request: false,
+                    stop: Some(StopReason::SessionRejected),
+                };
+                rig.driver.heard(seen).await;
+            }
+        }
+        rig.settle().await;
+
+        assert_eq!(rig.calls(), ["mute true", "close"], "{way}");
+    }
+}
+
+#[tokio::test]
+async fn a_history_lost_on_a_licence_request_ends_the_song_as_failed() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.play(ID, 2).await;
+    rig.events();
+    *rig.store.unwritable.lock().unwrap() = true;
+    let licence = Seen {
+        endpoint: Endpoint::Licence,
+        status: 200,
+        licence_request: true,
+        stop: None,
+    };
+
+    rig.driver.heard(licence).await;
+
+    assert!(!rig.open());
+    assert_eq!(rig.events(), [EngineEvent::Failed]);
+    assert_eq!(rig.gate.paused(), Some(Paused::History));
+}
+
+#[tokio::test]
+async fn a_history_lost_elsewhere_ends_the_song_at_the_next_look() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.play(ID, 2).await;
+    rig.events();
+    *rig.store.unwritable.lock().unwrap() = true;
+    rig.gate.record_start();
+
+    rig.look(shown(ID, true, 3)).await;
 
     assert!(!rig.open());
     assert_eq!(rig.events(), [EngineEvent::Failed]);

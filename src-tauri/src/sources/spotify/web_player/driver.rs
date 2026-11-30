@@ -31,7 +31,7 @@ pub trait Page: Send {
 }
 
 /// How often the page is looked at while a song is loaded.
-const LOOK_EVERY: Duration = Duration::from_millis(500);
+pub const LOOK_EVERY: Duration = Duration::from_millis(500);
 /// And close to its end, where the page moves on to something of its own.
 const LOOK_NEAR_END: Duration = Duration::from_millis(150);
 
@@ -118,6 +118,11 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         let Some(generation) = self.live_generation() else {
             return;
         };
+        // No song plays on while nothing can be counted.
+        if self.handle.history_lost() {
+            self.fail().await;
+            return;
+        }
         let reading = self.page.read(self.volume).await;
         // The engine may have moved on while the page answered.
         if !self.handle.is_current(generation) {
@@ -164,7 +169,8 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
 
     /// Takes one response the watcher saw.
     pub async fn heard(&mut self, seen: Seen) {
-        if self.handle.gate().record(&seen).is_some() {
+        let stopped = self.handle.gate().record(&seen).is_some();
+        if stopped || self.handle.history_lost() {
             self.fail().await;
         }
     }
@@ -242,7 +248,14 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         (self.emit)(generation, EngineEvent::Failed);
     }
 
+    /// Mutes the window, then destroys it.
     async fn close(&mut self) {
+        // It goes whether or not it takes the mute.
+        self.mute().await;
+        self.destroy().await;
+    }
+
+    async fn destroy(&mut self) {
         self.playing = None;
         self.muted = None;
         if std::mem::take(&mut self.open) {
@@ -250,21 +263,42 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         }
     }
 
-    /// Mutes the window. One that will not be muted is closed; false then.
+    /// Mutes the window. One that will not be muted is closed, and its song has
+    /// failed; false then.
     async fn silence(&mut self) -> bool {
+        if self.mute().await {
+            return true;
+        }
+        let generation = self.live_generation();
+        self.destroy().await;
+        if let Some(generation) = generation {
+            (self.emit)(generation, EngineEvent::Failed);
+        }
+        false
+    }
+
+    /// Tells the window to mute, unless it is muted or there is none. False if
+    /// it would not.
+    async fn mute(&mut self) -> bool {
         if !self.open || self.muted == Some(true) {
             return true;
         }
-        if self.page.mute(true).await.is_err() {
-            self.fail().await;
-            return false;
+        // A change that is given up on may still be carried out, so until one
+        // succeeds the window counts as neither.
+        self.muted = None;
+        let taken = self.page.mute(true).await.is_ok();
+        if taken {
+            self.muted = Some(true);
         }
-        self.muted = Some(true);
-        true
+        taken
     }
 
     async fn unmute(&mut self) {
-        if self.open && self.muted != Some(false) && self.page.mute(false).await.is_ok() {
+        if !self.open || self.muted == Some(false) {
+            return;
+        }
+        self.muted = None;
+        if self.page.mute(false).await.is_ok() {
             self.muted = Some(false);
         }
     }

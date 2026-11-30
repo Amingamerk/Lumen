@@ -250,6 +250,31 @@ fn the_song_shown_paused_is_resumed_once() {
 }
 
 #[test]
+fn a_pause_and_resume_before_the_start_give_no_second_press() {
+    let mut rig = rig();
+    rig.hold(6, &track_page());
+    assert_eq!(rig.actions, [Action::Start]);
+
+    rig.set_playing(false);
+    rig.hold(1, &track_page());
+    rig.set_playing(true);
+    rig.hold(10, &track_page());
+
+    assert_eq!(rig.actions, [Action::Start]);
+}
+
+#[test]
+fn a_song_paused_between_the_press_and_the_start_is_still_paused_once() {
+    let mut rig = rig();
+    rig.hold(6, &track_page());
+    rig.set_playing(false);
+
+    rig.hold(5, &bar(ID, true, 0));
+
+    assert_eq!(rig.actions, [Action::Start, Action::Pause]);
+}
+
+#[test]
 fn nothing_is_pressed_during_an_ad_or_in_an_unclear_state() {
     let unclear = PageState {
         title: Some("Spotify".to_owned()),

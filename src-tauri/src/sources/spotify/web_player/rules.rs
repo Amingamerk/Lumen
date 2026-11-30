@@ -68,6 +68,7 @@ pub struct Session {
     /// Since when the first press has been possible.
     ready_since: Option<Duration>,
     /// The button for what is wanted now has been pressed: never a second time.
+    /// Until the song has started, that is the one press that starts it.
     pressed: bool,
     /// The page has done what is wanted now: its own changes are not undone.
     agreed: bool,
@@ -134,7 +135,10 @@ impl Session {
             return;
         }
         self.wanted = playing;
-        self.pressed = false;
+        // Play is never pressed twice to start a song.
+        if self.started {
+            self.pressed = false;
+        }
         self.agreed = false;
         self.agreeing_since = None;
         self.ready_since = None;
@@ -265,6 +269,8 @@ impl Session {
         let playing = page.playing();
         if shows && playing && !self.started {
             self.started = true;
+            // The press that was to start it does not stand for a pause.
+            self.pressed &= self.wanted;
             self.ends = page.ends;
             self.moved_at = now;
             look.started = true;

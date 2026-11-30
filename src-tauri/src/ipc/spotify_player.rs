@@ -17,6 +17,8 @@ use super::login_window;
 use super::spotify_playback::SpotifyPlaybackHandle;
 use crate::audio::EngineEvent;
 use crate::library::Library;
+#[cfg(test)]
+use crate::sources::spotify::web_player::LOOK_EVERY;
 use crate::sources::spotify::web_player::{
     Action, Command, Driver, Gate, GateStore, GateStoreError, LEAVE_CALL, Page, PageError, Paused,
     Reading, SCRIPT, Seen, WebEngine, WebHandle, action_call, classify, location, parse,
@@ -29,9 +31,10 @@ use crate::sources::youtube::{GateClock, SystemClock};
 const PLAYER_WINDOW: &str = "spotify-player";
 /// How long the window has to be ready to load a page.
 const SETUP_TIMEOUT: Duration = Duration::from_secs(10);
-/// A page that takes longer to answer counts as not answering: the window is
-/// muted meanwhile.
-const ANSWER_TIMEOUT: Duration = Duration::from_secs(1);
+/// A page that takes longer to answer counts as not answering, and the window is
+/// muted. With the half second between two looks, a change on the page is heard
+/// for about 600 ms at most.
+const ANSWER_TIMEOUT: Duration = Duration::from_millis(100);
 /// How often, and how many times, a destroyed window is looked for.
 const GONE_PAUSE: Duration = Duration::from_millis(50);
 const GONE_TRIES: u32 = 100;
@@ -369,6 +372,11 @@ mod tests {
         assert_ne!(PLAYER_WINDOW, "spotify-playback-login");
         let capability = include_str!("../../capabilities/default.json");
         assert!(!capability.contains(PLAYER_WINDOW) && !capability.contains('*'));
+    }
+
+    #[test]
+    fn a_change_on_the_page_is_heard_for_about_600_ms_at_most() {
+        assert!(LOOK_EVERY + ANSWER_TIMEOUT <= Duration::from_millis(600));
     }
 
     #[test]

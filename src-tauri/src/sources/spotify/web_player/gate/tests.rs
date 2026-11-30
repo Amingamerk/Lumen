@@ -209,6 +209,50 @@ fn a_later_stop_never_shortens_one_in_force() {
 }
 
 #[test]
+fn a_cooldown_and_a_needed_sign_in_are_kept_apart_in_either_order() {
+    let rate_limited = StopReason::RateLimited {
+        retry_after_secs: Some(9_000),
+    };
+    for stops in [
+        [rate_limited, StopReason::SessionRejected],
+        [StopReason::SessionRejected, rate_limited],
+        [rate_limited, StopReason::Challenge],
+        [StopReason::LicenceRefused { status: 403 }, rate_limited],
+    ] {
+        let mut rig = rig();
+        for why in stops {
+            rig.gate.stop(why);
+        }
+
+        rig.restart();
+        assert_eq!(rig.gate.paused(), Some(Paused::Login), "{stops:?}");
+        rig.gate.logged_in();
+
+        let until_ms = NOW_MS + 9_000_000;
+        let cooling = Some(Paused::Until { until_ms });
+        assert_eq!(rig.gate.paused(), cooling, "{stops:?}");
+        rig.restart();
+        assert_eq!(rig.gate.paused(), cooling, "{stops:?}");
+        rig.wait(8_999);
+        assert!(!rig.gate.allows_start(), "{stops:?}");
+        rig.wait(1);
+        assert!(rig.gate.allows_start(), "{stops:?}");
+    }
+}
+
+#[test]
+fn a_cooldown_that_runs_out_leaves_the_needed_sign_in() {
+    let rig = rig();
+    rig.gate.stop(StopReason::TooManyLicences);
+    rig.gate.stop(StopReason::Challenge);
+
+    rig.wait(1_800);
+
+    assert_eq!(rig.gate.paused(), Some(Paused::Login));
+    assert!(!rig.gate.allows_start());
+}
+
+#[test]
 fn a_history_that_cannot_be_read_turns_playback_off() {
     let mut rig = rig();
     *rig.store.unreadable.lock().unwrap() = true;
