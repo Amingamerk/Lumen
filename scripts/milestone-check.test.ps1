@@ -322,6 +322,122 @@ Test-Case 'the fallback search is read from the library rows' {
     Assert-Equal 'failed' (Get-FallbackState (& $row 0 1 $null)) 'bad reply'
 }
 
+# ---- Milestone 9 ----
+. (Join-Path $PSScriptRoot 'spotify-check.ps1')
+. (Join-Path $PSScriptRoot 'milestone-check-m9.ps1')
+
+Test-Case 'Milestone 9 has eight checks' {
+    Assert-Throws { Test-Only -Milestone 9 -Only 9 } 'checks 1 to 8'
+    Test-Only -Milestone 9 -Only 8
+    Test-Only -Milestone 9 -Only 0
+}
+
+Test-Case 'the seeded Spotify songs have track ids the web player takes' {
+    $songs = @(Get-SpotifySongs)
+    Assert-Equal 2 $songs.Count 'songs'
+    foreach ($s in $songs) { if ($s.SpotifyId -cnotmatch '^[0-9A-Za-z]{22}$') { throw "id $($s.SpotifyId)" } }
+}
+
+Test-Case 'the Spotify seed matches only the first song and leaves nothing to match' {
+    $match = [pscustomobject]@{ Id = 'video1'; Title = "It's"; DurationMs = 1000 }
+    $sql = (New-SpotifySeedSql $match 'track-y') -join "`n"
+    Assert-Equal 1 ([regex]::Matches($sql, 'INSERT INTO matches')).Count 'matched'
+    Assert-Equal 1 ([regex]::Matches($sql, 'INSERT INTO spotify_unmatched \(source_id, soundcloud_tried\) VALUES \(''3n3Ppam7vgaVa1iaRUc9Lp'', 1\)')).Count 'the second, searched for'
+    Assert-Equal 3 ([regex]::Matches($sql, 'INSERT INTO playlist_entries')).Count 'entries'
+    if ($sql -notmatch "2, 'track-y'\)") { throw 'the other song is not third' }
+    if ($sql -notmatch "'It''s'") { throw 'the match title is not quoted' }
+    if ($sql -match 'spotify_import|spotify_likes') { throw 'the seed pretends to be an import' }
+}
+
+Test-Case 'without a match or another song both Spotify songs are settled' {
+    $sql = (New-SpotifySeedSql $null '') -join "`n"
+    Assert-Equal 0 ([regex]::Matches($sql, 'INSERT INTO matches')).Count 'matched'
+    Assert-Equal 2 ([regex]::Matches($sql, 'INSERT INTO spotify_unmatched')).Count 'unmatched'
+    Assert-Equal 2 ([regex]::Matches($sql, 'INSERT INTO playlist_entries')).Count 'entries'
+}
+
+Test-Case 'the gate history is carried over only when there is one' {
+    Assert-Equal 0 @(New-GateRestoreSql '').Count 'none'
+    if ((New-GateRestoreSql '{"starts":[1]}') -notmatch 'spotify_gate .*''\{"starts":\[1\]\}''') { throw 'not restored' }
+}
+
+Test-Case 'the playback account needs its --list credential and its profile' {
+    $dir = [IO.Path]::GetTempPath()
+    $line = '    Target: LegacyGeneric:target=sp_dc.lumen-spotify-playback-list'
+    Assert-Equal True (Test-PlaybackAccount @($line) $dir) 'both'
+    Assert-Equal False (Test-PlaybackAccount @($line) (Join-Path $dir ([guid]::NewGuid()))) 'no profile'
+    Assert-Equal False (Test-PlaybackAccount @() $dir) 'no credential'
+    $others = 'target=sp_dc.lumen-spotify-playback', 'target=manifest.lumen-spotify-list'
+    Assert-Equal False (Test-PlaybackAccount $others $dir) "the user's and the import's"
+}
+
+function New-History([long[]]$Starts = @(), [long[]]$Licences = @(), $Cooldown = $null, [bool]$Login = $false) {
+    @{ starts = $Starts; licences = $Licences; cooldown_until = $Cooldown; needs_login = $Login } | ConvertTo-Json -Compress
+}
+
+Test-Case 'the gate wait follows the spacing between starts' {
+    Assert-Equal 0 (Get-GateWait '' 10000) 'no history'
+    Assert-Equal 61 (Get-GateWait (New-History -Starts 9970) 10000) '30 s ago'
+    Assert-Equal 0 (Get-GateWait (New-History -Starts 9910) 10000) '90 s ago'
+}
+
+Test-Case 'the gate wait covers the starts and licences of the window' {
+    $seven = New-History -Starts 8300, 8500, 8700, 8900, 9100, 9300, 9500
+    Assert-Equal 101 (Get-GateWait $seven 10000) 'seven starts'
+    $eight = New-History -Licences 8400, 8500, 8700, 8900, 9100, 9300, 9500, 9600
+    Assert-Equal 201 (Get-GateWait $eight 10000) 'eight licences'
+    Assert-Equal 0 (Get-GateWait (New-History -Licences 8400, 8500) 10000) 'two licences'
+}
+
+Test-Case 'a stopped gate allows nothing' {
+    Assert-Equal -1 (Get-GateWait (New-History -Login $true) 10000) 'sign-in'
+    Assert-Equal -1 (Get-GateWait (New-History -Cooldown 10001) 10000) 'cool-down'
+    Assert-Equal 0 (Get-GateWait (New-History -Cooldown 9999) 10000) 'over'
+    Assert-Throws { Wait-GateTurn (New-History -Login $true) } 'SKIP: .*stopped'
+}
+
+Test-Case 'a far-off turn skips instead of waiting' {
+    $now = Get-UnixNow
+    Assert-Throws { Wait-GateTurn (New-History -Starts $now) -LongestSeconds 5 } 'SKIP: .*allows the next start'
+}
+
+Test-Case 'the counted starts are at most three and well apart' {
+    Assert-Equal '' (Get-StartProblem (New-History -Starts 100, 1000, 1090) 1000) 'good'
+    if (-not (Get-StartProblem (New-History -Starts 100) 1000)) { throw 'none counted' }
+    if (-not (Get-StartProblem (New-History -Starts 1000, 1100, 1200, 1300) 1000)) { throw 'four' }
+    if (-not (Get-StartProblem (New-History -Starts 990, 1010) 1000)) { throw 'too close' }
+}
+
+Test-Case 'the player window is found by its title, hidden or not' {
+    $tops = '1|Tauri Window|True|Lumen', '2|Tauri Window|False|Lumen: Spotify player'
+    $found = @(Select-SpotifyWindows $tops)
+    Assert-Equal '2' $found[0].Handle 'handle'
+    Assert-Equal False $found[0].Visible 'hidden'
+    Assert-Equal 0 @(Select-SpotifyWindows @($tops[0])).Count 'none'
+}
+
+Test-Case 'the service is read from the player bar' {
+    Assert-Equal 'Spotify' (Select-Service @('0:12', 'From Spotify')) 'spotify'
+    Assert-Equal 'YouTube Music' (Select-Service @("From YouTube$([char]0x00A0)Music")) 'youtube'
+    Assert-Equal '' (Select-Service @('From the album', 'Loading')) 'none'
+}
+
+Test-Case '#176 is told from the commit messages' {
+    Assert-Equal True (Test-LogHas176 "feat: x (#190)`n`nCloses #176`n") 'there'
+    Assert-Equal False (Test-LogHas176 "Closes #1760`nfeat: needs #176 later") 'not there'
+}
+
+Test-Case 'a failure is a skip only in a build without #176' {
+    Assert-Equal 'broke' (Get-176Failure 'broke' $true) 'with'
+    Assert-Equal 'SKIP: this build lacks #176: broke' (Get-176Failure 'broke' $false) 'without'
+    Assert-Equal 'SKIP: stopped' (Get-176Failure 'SKIP: stopped' $false) 'already a skip'
+}
+
+Test-Case 'the seek goes well ahead of where the song is' {
+    Assert-Equal 60000 (Get-SeekTarget 12000) 'early'
+    Assert-Equal 80000 (Get-SeekTarget 50000) 'later'
+}
+
 Write-Host "$script:passed passed, $script:failed failed"
 if ($script:failed -gt 0) { exit 1 }
 exit 0
