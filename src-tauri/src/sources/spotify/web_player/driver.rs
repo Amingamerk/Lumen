@@ -32,6 +32,9 @@ pub trait Page: Send {
     fn mute(&mut self, muted: bool) -> impl Future<Output = Result<(), PageError>> + Send;
     /// Goes to an empty page, which plays nothing and asks nothing of anyone.
     fn leave(&mut self) -> impl Future<Output = Result<(), PageError>> + Send;
+    /// Asks the window's browser to give up the memory it can do without, as a
+    /// song's start leaves much behind (ADR 0004's cap).
+    fn save_memory(&mut self) -> impl Future<Output = ()> + Send;
     /// Destroys the window, if there is one.
     fn close(&mut self) -> impl Future<Output = ()> + Send;
 }
@@ -191,6 +194,10 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         }
         for event in look.events {
             (self.emit)(generation, event);
+        }
+        // After the sound is on, so that nothing waits for this.
+        if look.started {
+            self.page.save_memory().await;
         }
         match look.outcome {
             None => {}

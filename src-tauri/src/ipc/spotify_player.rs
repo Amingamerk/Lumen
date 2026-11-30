@@ -11,7 +11,10 @@ use tauri::{
     AppHandle, Emitter, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 use tokio::sync::{mpsc, oneshot};
-use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_2, ICoreWebView2_8};
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    ICoreWebView2_2, ICoreWebView2_8, ICoreWebView2_19,
+};
 use webview2_com::{WebResourceResponseReceivedEventHandler, take_pwstr};
 use windows_core::{Interface, PWSTR, w};
 
@@ -39,9 +42,12 @@ const BLANK_PAGE: &str = "about:blank";
 /// How the browser of both windows on the playback profile is started; two
 /// that share a profile must be started alike. Media keys and the Windows
 /// overlay are Lumen's alone: left on, Spotify's page would take them and play
-/// its own next song. The rest is what Tauri passes when nothing is asked for.
+/// its own next song. Scripts are compiled for size, as the player window has a
+/// memory cap (ADR 0004). The rest is what Tauri passes when nothing is asked
+/// for.
 pub(super) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,\
-msSmartScreenProtection,HardwareMediaKeyHandling --autoplay-policy=no-user-gesture-required";
+msSmartScreenProtection,HardwareMediaKeyHandling --autoplay-policy=no-user-gesture-required \
+--js-flags=--optimize-for-size";
 /// How long the window has to be ready to load a page.
 const SETUP_TIMEOUT: Duration = Duration::from_secs(10);
 /// A page that takes longer to answer counts as not answering, and the window is
@@ -305,6 +311,13 @@ impl<R: Runtime> Page for PlayerWindow<R> {
         window.navigate(blank).map_err(|_| PageError)
     }
 
+    async fn save_memory(&mut self) {
+        if let Some(window) = self.window() {
+            // A song plays on in a window that will not give anything up.
+            let _ = on_webview(&window, |platform| use_less_memory(&platform)).await;
+        }
+    }
+
     async fn close(&mut self) {
         self.prepared = false;
         // If this fails, the window is muted or about to be.
@@ -345,13 +358,35 @@ fn set_muted(platform: &tauri::webview::PlatformWebview, muted: bool) -> windows
     }
 }
 
-/// Mutes the new window and reports every Spotify response that matters, as
-/// endpoint kind and status.
+/// Sets the memory target of the window's browser to low, from which it gives
+/// up what it can. Setting it anew asks again.
+fn use_less_memory(platform: &tauri::webview::PlatformWebview) -> windows_core::Result<()> {
+    // SAFETY: COM calls on the thread that owns the webview.
+    unsafe {
+        let core: ICoreWebView2_19 = platform.controller().CoreWebView2()?.cast()?;
+        core.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL)?;
+        core.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW)
+    }
+}
+
+/// Tells the webview that nobody sees it, which a hidden window does not: it
+/// then draws nothing, and the page plays on as in a background tab.
+fn stay_unseen(platform: &tauri::webview::PlatformWebview) -> windows_core::Result<()> {
+    // SAFETY: a COM call on the thread that owns the webview.
+    unsafe { platform.controller().SetIsVisible(false) }
+}
+
+/// Mutes the new window, keeps its memory down and reports every Spotify
+/// response that matters, as endpoint kind and status.
 fn prepare(
     platform: &tauri::webview::PlatformWebview,
     seen: mpsc::UnboundedSender<Seen>,
 ) -> windows_core::Result<()> {
     set_muted(platform, true)?;
+    // Only memory rests on these two: a window that refuses one plays all the
+    // same.
+    let _ = stay_unseen(platform);
+    let _ = use_less_memory(platform);
     let handler = WebResourceResponseReceivedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
         let (mut uri, mut method) = (PWSTR::null(), PWSTR::null());
@@ -405,6 +440,11 @@ mod tests {
         assert_ne!(PLAYER_WINDOW, "spotify-playback-login");
         let capability = include_str!("../../capabilities/default.json");
         assert!(!capability.contains(PLAYER_WINDOW) && !capability.contains('*'));
+    }
+
+    #[test]
+    fn the_spotify_windows_compile_scripts_for_size() {
+        assert!(BROWSER_ARGS.ends_with(" --js-flags=--optimize-for-size"));
     }
 
     #[test]

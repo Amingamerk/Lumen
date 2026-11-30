@@ -93,6 +93,10 @@ impl Page for FakePage {
         Ok(())
     }
 
+    async fn save_memory(&mut self) {
+        self.0.lock().unwrap().calls.push("save memory".to_owned());
+    }
+
     async fn close(&mut self) {
         let mut window = self.0.lock().unwrap();
         window.calls.push("close".to_owned());
@@ -338,6 +342,24 @@ async fn a_press_goes_to_the_page_with_the_songs_id() {
     }
 
     assert_eq!(rig.calls(), [format!("press Resume {ID}")]);
+}
+
+#[tokio::test]
+async fn the_window_is_asked_for_memory_once_each_time_a_song_starts() {
+    let mut rig = rig();
+    let asked = |calls: Vec<String>| calls.iter().filter(|c| *c == "save memory").count();
+    rig.load(ID).await;
+    rig.look(shown(ID, false, 0)).await;
+    assert_eq!(asked(rig.calls()), 0);
+
+    rig.play(ID, 3).await;
+    assert_eq!(asked(rig.calls()), 1);
+
+    // The gate's gap between two starts.
+    rig.wait(90);
+    rig.load(NEXT).await;
+    rig.play(NEXT, 3).await;
+    assert_eq!(asked(rig.calls()), 1);
 }
 
 #[tokio::test]

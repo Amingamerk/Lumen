@@ -2,6 +2,63 @@
 
 Measured with [`scripts/measure-ram.ps1`](../scripts/measure-ram.ps1) (summed `WorkingSetPrivate` across the app and every descendant process). MB means 1,048,576 bytes.
 
+## Milestone 9: Spotify playback window (#197)
+
+Measured 2026-11-30 with [`scripts/ram-run.ps1`](../scripts/ram-run.ps1) on release builds, WebView2 158.0.4370.45.
+MB means 1,048,576 bytes.
+
+### Verdict
+
+**Not shown: the 550 MB cap of [ADR 0004](adr/0004-spotify-playback-web-player.md) has no measurement with a song
+playing under the change of #197.** No Spotify song started in any launch after the first one of the owner's run, so
+only launches without sound can be compared.
+
+The change: the player webview is told that nobody sees it (`SetIsVisible(false)`, as hiding the window does not),
+its memory usage target level is low from the start and set again when a song starts, and both windows of the
+playback profile run V8 with `--optimize-for-size`. Whether a song plays with it is unverified.
+
+### Spotify launches (sampled peak over the 30 s around the press)
+
+| Launch | Build | Song started | Peak |
+|---|---|---|---|
+| Owner run, launch 1 | `a46ebc3` | yes | 721.4 MB (about 670 MB held) |
+| Owner run, launch 2 | `a46ebc3` | no | 650.7 MB |
+| Trial 1 | unseen webview, low target, `--disable-gpu`, spare renderer off | no | 500.1 MB |
+| Trial 2 | unseen, low target, image requests blocked, process listing | no: the app crashed in `EmbeddedBrowserWebView.dll` | 504.0 MB until then |
+| Trial 3 | unseen, low target, `--optimize-for-size` | no | 472.0 MB |
+| Final run, launch 1 | the change, as committed | no; the phase stopped here | 424.6 MB |
+
+- The owner run's launch 1 went on to 526.7 MB playing with the 5,000-row playlist open, 527.4 MB sampled peak, and
+  106.6 MB after the window closed. None of these was measured again.
+- At the peak, Spotify's page renderer fell from 327.5 MB (owner, playing) to 152.8 MB (final, silent), and the
+  player's GPU process from 80.2 MB to about 14 MB without any GPU flag.
+- A launch that played peaked 70.7 MB above one that did not on `a46ebc3`. That gap under the change is unknown.
+- The image blocking and the process listing of trial 2 were experiments and are not in the code; which of them
+  crashed the app was not looked into.
+
+### Why a song does not start (open)
+
+- Trials 1 and 3 logged the page: the bar showed the song asked for, the last one the account had played, with no
+  media element behind it. Lumen pressed the bar's play button (trial 1) and, in a trial change since dropped, the
+  track page's own (trial 3: the page script reported the press, 4 s before the 15 s load limit). Nothing followed.
+- The final launch asked another song than that one (Never Gonna Give You Up, by a script change since dropped), and
+  it did not start either, so the restored last song does not explain it alone. It had no page log.
+- The gate saw one licence request all evening, for the owner run's launch 1. No 429, sign-in stop or ad was
+  counted. The unchanged build failed the same way (owner run, launch 2), which does not rule out that the change
+  also stops playback.
+
+### The 200 MB scenarios (final run, 3 launches)
+
+| Scenario | Run 1 | Run 2 | Run 3 | Median | Limit | Verdict |
+|---|---|---|---|---|---|---|
+| Idle, Home | 103.8 MB | 103.1 MB | 106.9 MB | **103.8 MB** | 200 MB | pass |
+| 5,000-row playlist open | 103.9 MB | 103.4 MB | 106.4 MB | **103.9 MB** | 200 MB | pass |
+| Search + resolve, sampled peak | 363.3 MB | 375.4 MB | 352.6 MB | **363.3 MB** | transient | accepted exception (#78) |
+| Playing, 5,000-row playlist open | 124.3 MB | 126.1 MB | 126.4 MB | **126.1 MB** | 200 MB | pass |
+| Playing, sampled peak over 30 s | 127.4 MB | 129.5 MB | 128.5 MB | **128.5 MB** | 200 MB | pass |
+| CPU, playing, minimized | 0.3 % | 0.2 % | 0.2 % | **0.2 %** | 2 % | pass |
+| Idle after playback ended | 122.3 MB | 127.5 MB | 123.4 MB | **123.4 MB** | 200 MB | pass |
+
 ## Milestone 7 (SoundCloud sign-in, search, playback, import, fallback for unmatched Spotify songs)
 
 Measured 2026-11-30 on a release build of `dev` at `7635bc2` (all of Milestone 7: #149 to #153, #158, #159, #164,
