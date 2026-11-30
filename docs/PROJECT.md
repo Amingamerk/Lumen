@@ -446,7 +446,9 @@ progress and the songs of the playlist being read; its last page writes the loca
 be deleted, not renamed or changed. One removed on Spotify stays here. A playlist Spotify will not show (403, gone
 or of an unknown kind) is passed over, and one whose page fails three times is too; its local copy stays. A reply
 or an item of an unknown shape writes nothing. `ipc/spotify.rs` owns the login window, the commands and the
-progress event.
+progress event. The separate playback account (ADR 0004) is `playback.rs`: the free-account check, its own
+credential and its own WebView2 profile folder (`spotify-playback-profile` in the app's local data folder);
+`ipc/spotify_playback.rs` owns its login window, commands and event. Neither side reads the other's session.
 
 `sources/soundcloud/` holds the SoundCloud account: the captured session (`session.rs`), finding the public
 `client_id` in the web player's bundles (`scrape.rs`), the web client's requests and what their replies mean

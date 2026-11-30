@@ -10,10 +10,12 @@
     Route,
     ServiceStatus,
     SoundcloudStatus,
+    SpotifyPlayback,
   } from '../ipc';
   import AccountControl from './AccountControl.svelte';
   import BrandMark from './BrandMark.svelte';
   import SoundcloudControl from './SoundcloudControl.svelte';
+  import SpotifyPlaybackControl from './SpotifyPlaybackControl.svelte';
   import { SOURCE_BADGES, SOURCE_NAMES } from '../sources';
   import SourceBadge from './SourceBadge.svelte';
 
@@ -37,6 +39,10 @@
     onsoundclouddisconnect: () => void;
     onsoundcloudcheck: () => void;
     onsoundcloudresume: () => void;
+    /** `null` until Rust has said. */
+    spotifyPlayback: SpotifyPlayback | null;
+    onplaybackconnect: () => void;
+    onplaybackdisconnect: () => void;
   }
 
   let {
@@ -54,6 +60,9 @@
     onsoundclouddisconnect,
     onsoundcloudcheck,
     onsoundcloudresume,
+    spotifyPlayback,
+    onplaybackconnect,
+    onplaybackdisconnect,
   }: Props = $props();
 
   const destinations = [
@@ -181,6 +190,13 @@
       ondisconnect={onsoundclouddisconnect}
       oncheck={onsoundcloudcheck}
       onresume={onsoundcloudresume}
+    />
+  {/if}
+  {#if spotifyPlayback}
+    <SpotifyPlaybackControl
+      status={spotifyPlayback}
+      onconnect={onplaybackconnect}
+      ondisconnect={onplaybackdisconnect}
     />
   {/if}
 </nav>

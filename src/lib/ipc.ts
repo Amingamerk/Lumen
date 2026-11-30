@@ -294,6 +294,18 @@ export interface SoundcloudStatus {
   gate: GateView;
 }
 
+// The Spotify playback account. Mirrors
+// src-tauri/src/sources/spotify/playback.rs. The webview never learns more
+// about the session than this.
+
+export interface SpotifyPlayback {
+  /** Rises with every change, so an older answer can be dropped. */
+  revision: number;
+  connected: boolean;
+  /** Why the latest login came to nothing, if there is something to say. */
+  problem: string | null;
+}
+
 // Likes and history. Mirrors src-tauri/src/ipc/library.rs.
 
 /** A song was liked or unliked. */
@@ -497,6 +509,16 @@ export interface Bridge {
   cancelSoundcloudImport(): Promise<void>;
   onSoundcloudImportChanged(handler: (status: SoundcloudImport) => void): Promise<() => void>;
 
+  getSpotifyPlayback(): Promise<SpotifyPlayback>;
+  /**
+   * Opens the login window of the separate playback account, or focuses it. The
+   * outcome arrives as events.
+   */
+  connectSpotifyPlayback(): Promise<void>;
+  /** Forgets the playback account. */
+  disconnectSpotifyPlayback(): Promise<void>;
+  onSpotifyPlaybackChanged(handler: (status: SpotifyPlayback) => void): Promise<() => void>;
+
   getSpotifyImport(): Promise<SpotifyImport>;
   /** Up to `limit` imported songs from `offset`, in Spotify's order. */
   getSpotifySlice(offset: number, limit: number): Promise<TrackSlice>;
@@ -547,6 +569,8 @@ const SOUNDCLOUD_CHANGED = 'soundcloud-changed';
 const SOUNDCLOUD_IMPORT_CHANGED = 'soundcloud-import-changed';
 /** Must match the name in src-tauri/src/ipc/spotify.rs. */
 const SPOTIFY_IMPORT_CHANGED = 'spotify-import-changed';
+/** Must match the name in src-tauri/src/ipc/spotify_playback.rs. */
+const SPOTIFY_PLAYBACK_CHANGED = 'spotify-playback-changed';
 /** Must match the name in src-tauri/src/ipc/matching.rs. */
 const MATCHING_CHANGED = 'matching-changed';
 
@@ -632,6 +656,11 @@ export const tauriBridge: Bridge = {
   cancelSoundcloudImport: () => invoke('cancel_soundcloud_import'),
   onSoundcloudImportChanged: (handler) =>
     listen<SoundcloudImport>(SOUNDCLOUD_IMPORT_CHANGED, (event) => handler(event.payload)),
+  getSpotifyPlayback: () => invoke<SpotifyPlayback>('get_spotify_playback'),
+  connectSpotifyPlayback: () => invoke('connect_spotify_playback'),
+  disconnectSpotifyPlayback: () => invoke('disconnect_spotify_playback'),
+  onSpotifyPlaybackChanged: (handler) =>
+    listen<SpotifyPlayback>(SPOTIFY_PLAYBACK_CHANGED, (event) => handler(event.payload)),
   getSpotifyImport: () => invoke<SpotifyImport>('get_spotify_import'),
   getSpotifySlice: (offset, limit) =>
     invoke<TrackSlice>('get_spotify_slice', { offset, limit }),
