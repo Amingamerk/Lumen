@@ -489,6 +489,22 @@ fn the_copy_from_youtube_music_stands_for_a_song() {
 }
 
 #[test]
+fn a_native_youtube_music_copy_stands_before_a_matched_spotify_one() {
+    let mut shelf = Shelf::new();
+    shelf.add(&twin(1, 7, SourceKind::YouTube));
+    let mut matched = twin(2, 7, SourceKind::Spotify);
+    matched.sources.push(SourceRef {
+        kind: SourceKind::YouTube,
+        id: "match2".to_owned(),
+    });
+    shelf.add(&matched);
+    shelf.finish(2);
+    shelf.later(24);
+
+    assert_eq!(shelf.all_picks(), [1]);
+}
+
+#[test]
 fn a_song_played_lately_holds_its_copies_back_too() {
     let mut shelf = Shelf::of(2);
     shelf.add(&twin(3, 1, SourceKind::SoundCloud));

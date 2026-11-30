@@ -81,7 +81,11 @@ fn read(library: &Library, latest: &Latest) {
     match library.listening() {
         Ok(listening) => {
             let snapshot = Arc::new(Snapshot::new(&WEIGHTS, &listening));
-            *latest.lock().unwrap_or_else(PoisonError::into_inner) = snapshot;
+            let mut held = latest.lock().unwrap_or_else(PoisonError::into_inner);
+            let old = std::mem::replace(&mut *held, snapshot);
+            drop(held);
+            // Freed after unlocking, so a pick never waits for it.
+            drop(old);
         }
         Err(error) => eprintln!("lumen: autoplay could not read the library: {error}"),
     }

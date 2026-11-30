@@ -174,9 +174,10 @@ impl Snapshot {
                 *played.entry(play.track_id).or_default() += 1;
             }
         }
-        // Of the copies that can be played: YouTube Music's first, then the one
-        // played most.
-        let mut playable: Vec<(bool, std::cmp::Reverse<u32>, Uuid)> = listening
+        // Of the copies that can be played: YouTube Music's first, one of its
+        // own before a matched Spotify song (which may open the web player),
+        // then the one played most.
+        let mut playable: Vec<(bool, bool, std::cmp::Reverse<u32>, Uuid)> = listening
             .songs
             .iter()
             .filter(|song| !song.barred)
@@ -185,11 +186,16 @@ impl Snapshot {
                 let source = song.track.playable_source().filter(|s| !s.is_sample())?;
                 let plays = played.get(&song.track.id).copied().unwrap_or(0);
                 let elsewhere = source.kind != SourceKind::YouTube;
-                Some((elsewhere, std::cmp::Reverse(plays), song.track.id))
+                let spotify = song
+                    .track
+                    .sources
+                    .iter()
+                    .any(|s| s.kind == SourceKind::Spotify);
+                Some((elsewhere, spotify, std::cmp::Reverse(plays), song.track.id))
             })
             .collect();
         playable.sort_unstable();
-        for (_, _, id) in playable {
+        for (_, _, _, id) in playable {
             let place = snapshot.tracks[&id].song;
             snapshot.songs[place].pick.get_or_insert(id);
         }
