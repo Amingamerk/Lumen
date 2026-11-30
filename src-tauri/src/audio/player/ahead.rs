@@ -21,9 +21,18 @@ enum Settled {
     Failed,
 }
 
-/// What each entry that was looked up plays from, by the entry's key; `None`
-/// for one with nothing.
-pub type Found = Vec<(u32, Option<SourceRef>)>;
+/// What one entry that was looked up plays from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Looked {
+    key: u32,
+    /// `None` for one with nothing to resolve.
+    pub(super) source: Option<SourceRef>,
+    /// Whether the web player has the song, when it may start one.
+    web: bool,
+}
+
+/// The entries that were looked up.
+pub type Found = Vec<Looked>;
 
 /// The library reads the entries to come still need, to be run away from the
 /// player.
@@ -44,18 +53,26 @@ impl fmt::Debug for Lookup {
 impl Lookup {
     /// Reads the library, so it belongs on a blocking thread.
     pub fn run(&self) -> Found {
-        let source = |id| {
-            let track = self.tracks.track(id)?;
-            let barred = self.tracks.unplayable(&track).is_some();
-            track.playable_source().filter(|_| !barred).cloned()
+        let looked = |&(key, id)| {
+            let track = self.tracks.track(id);
+            let source = track.as_ref().and_then(|track| {
+                let barred = self.tracks.unplayable(track).is_some();
+                track.playable_source().filter(|_| !barred).cloned()
+            });
+            let web = track.is_some_and(|track| self.tracks.web_media(&track).is_some());
+            Looked { key, source, web }
         };
-        let entries = self.entries.iter();
-        entries.map(|&(key, id)| (key, source(id))).collect()
+        self.entries.iter().map(looked).collect()
     }
 
     /// What to take if the lookup is lost: none of them has anything to play.
     pub fn unanswered(&self) -> Found {
-        self.entries.iter().map(|&(key, _)| (key, None)).collect()
+        let nothing = |&(key, _): &(u32, Uuid)| Looked {
+            key,
+            source: None,
+            web: false,
+        };
+        self.entries.iter().map(nothing).collect()
     }
 }
 
@@ -80,8 +97,15 @@ pub(super) struct Ahead {
 impl Ahead {
     /// What the entry `key` plays from, once it has been looked up.
     pub(super) fn source(&self, key: u32) -> Option<&Option<SourceRef>> {
-        let found = self.sources.iter().find(|(known, _)| *known == key);
-        found.map(|(_, source)| source)
+        let found = self.sources.iter().find(|looked| looked.key == key);
+        found.map(|looked| &looked.source)
+    }
+
+    /// Whether the web player has the song of the entry `key`.
+    pub(super) fn on_web(&self, key: u32) -> bool {
+        self.sources
+            .iter()
+            .any(|looked| looked.key == key && looked.web)
     }
 
     fn settled(&self, source: &SourceRef) -> Option<Settled> {
@@ -120,7 +144,9 @@ impl<E: Engine> Player<E> {
     /// what has had its turn or left the window. Called after every change.
     pub fn review_ahead(&mut self) {
         let keys: Vec<u32> = self.queue.coming(AHEAD).iter().map(|e| e.key).collect();
-        self.ahead.sources.retain(|(key, _)| keys.contains(key));
+        self.ahead
+            .sources
+            .retain(|looked| keys.contains(&looked.key));
         let current = self.direct.as_ref().and_then(|d| d.source.clone());
         let (coming, all_known) = self.coming_sources();
         // A failure is forgotten once its song is current: the usual rules

@@ -1,0 +1,446 @@
+//! Queued Spotify songs over a fake engine: when they play in Spotify's own web
+//! player, and when their match does.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use super::*;
+use crate::audio::{FakeEngine, FakeTracks};
+use crate::catalog::{Catalog, SourceKind, SourceRef, Track};
+use crate::library::{EndReason, PlayId, PlayLog};
+use crate::sources::youtube::testing::FakeClock;
+
+const NOW_S: u64 = 1_700_000_000;
+
+struct Silent;
+
+impl Recommender for Silent {
+    fn recommend(&self, _: &[Uuid], _: Uuid, _: &[Uuid]) -> Option<Uuid> {
+        None
+    }
+}
+
+/// The library, with a web player that may or may not start a song.
+#[derive(Clone)]
+struct Library {
+    tracks: FakeTracks,
+    ready: Arc<AtomicBool>,
+}
+
+fn spotify_id(n: u128) -> String {
+    format!("{n:022}")
+}
+
+fn web(n: u128) -> Media {
+    Media::Spotify {
+        track_id: spotify_id(n),
+    }
+}
+
+impl TrackLookup for Library {
+    fn track(&self, id: Uuid) -> Option<Track> {
+        self.tracks.track(id)
+    }
+
+    fn web_media(&self, track: &Track) -> Option<Media> {
+        let song = track
+            .sources
+            .iter()
+            .find(|s| s.kind == SourceKind::Spotify)?;
+        Some(Media::Spotify {
+            track_id: song.id.clone(),
+        })
+    }
+
+    fn web_ready(&self) -> bool {
+        self.ready.load(Ordering::SeqCst)
+    }
+}
+
+struct Rig {
+    player: Player<FakeEngine>,
+    engine: FakeEngine,
+    library: Library,
+}
+
+impl Library {
+    /// Track `n` as a Spotify song, matched to the video `v<n>` or not at all.
+    fn spotify(&self, n: u128, matched: bool) {
+        let mut track = FakeTracks::track(n);
+        let spotify = SourceRef {
+            kind: SourceKind::Spotify,
+            id: spotify_id(n),
+        };
+        if !matched {
+            track.sources.clear();
+        }
+        track.sources.insert(0, spotify);
+        self.tracks.add(track);
+    }
+}
+
+/// A queue of `count` songs, those in `matched` and `unmatched` from Spotify,
+/// with a web player that is ready.
+fn rig(count: u128, matched: &[u128], unmatched: &[u128]) -> Rig {
+    let engine = FakeEngine::default();
+    let library = Library {
+        tracks: FakeTracks::of(count),
+        ready: Arc::new(AtomicBool::new(true)),
+    };
+    for &n in matched {
+        library.spotify(n, true);
+    }
+    for &n in unmatched {
+        library.spotify(n, false);
+    }
+    let mut player = Player::new(engine.clone(), Arc::new(Catalog::empty()), Box::new(Silent))
+        .with_clock(FakeClock::at(NOW_S * 1_000));
+    player.set_tracks(Box::new(library.clone()));
+    Rig {
+        player,
+        engine,
+        library,
+    }
+}
+
+fn stream(video: &str) -> Media {
+    Media::Stream {
+        url: format!("https://a.googlevideo.com/{video}"),
+        headers: Vec::new(),
+        expires_at: Some(NOW_S + 21_600),
+    }
+}
+
+fn title(state: &PlayerState) -> &str {
+    &state.current.as_ref().unwrap().track.title
+}
+
+fn changed(event: Option<PlayerEvent>) -> PlayerState {
+    match event {
+        Some(PlayerEvent::Changed(state)) => state,
+        other => panic!("expected a change, got {other:?}"),
+    }
+}
+
+impl Rig {
+    fn play(&mut self, count: u128, start: usize) -> PlayerState {
+        self.player
+            .play_list(FakeTracks::ids(count), start)
+            .unwrap()
+    }
+
+    fn ready(&self, ready: bool) {
+        self.library.ready.store(ready, Ordering::SeqCst);
+    }
+
+    fn event(&mut self, event: EngineEvent) -> PlayerState {
+        changed(self.player.on_engine_event(event))
+    }
+
+    /// The loaded song opens, `secs` long.
+    fn opens(&mut self, secs: u64) -> PlayerState {
+        self.engine.fake().duration = Duration::from_secs(secs);
+        self.event(EngineEvent::Loaded)
+    }
+
+    fn at(&mut self, secs: u64) {
+        self.engine.fake().position = Duration::from_secs(secs);
+    }
+
+    fn due(&mut self) -> Option<(u32, String)> {
+        self.player.due_fetch().map(|f| (f.ticket, f.source.id))
+    }
+
+    /// The due fetch resolves.
+    fn resolve(&mut self) -> String {
+        let (ticket, video) = self.due().expect("a fetch is due");
+        self.player
+            .finish_fetch(ticket, Ok(stream(&video)))
+            .unwrap();
+        video
+    }
+
+    fn loads(&self) -> Vec<(Media, Duration)> {
+        self.engine.fake().loads.clone()
+    }
+
+    fn last_load(&self) -> (Media, u64) {
+        let (media, start) = self.loads().pop().expect("a load");
+        (media, start.as_secs())
+    }
+}
+
+#[test]
+fn a_queued_spotify_song_plays_in_the_web_player_and_asks_for_no_stream() {
+    let mut rig = rig(1, &[1], &[]);
+
+    let state = rig.play(1, 0);
+
+    assert_eq!(state.status, PlaybackStatus::Loading);
+    assert_eq!(rig.loads(), [(web(1), Duration::ZERO)]);
+    assert!(rig.engine.fake().playing);
+    assert_eq!(rig.due(), None);
+    assert_eq!(rig.opens(200).status, PlaybackStatus::Playing);
+}
+
+#[test]
+fn a_spotify_song_without_a_match_plays_in_the_web_player_too() {
+    let mut rig = rig(2, &[], &[1]);
+
+    let state = rig.play(2, 0);
+
+    assert_eq!(title(&state), "Track 1");
+    assert!(!state.current.unwrap().track.unmatched);
+    assert_eq!(rig.last_load(), (web(1), 0));
+}
+
+#[test]
+fn a_start_that_is_refused_plays_the_match_as_before() {
+    let mut rig = rig(1, &[1], &[]);
+    rig.ready(false);
+
+    rig.play(1, 0);
+
+    assert_eq!(rig.loads(), []);
+    assert_eq!(rig.resolve(), "v1");
+    assert_eq!(rig.last_load(), (stream("v1"), 0));
+}
+
+#[test]
+fn a_song_without_a_match_is_passed_over_when_the_start_is_refused() {
+    let mut rig = rig(2, &[], &[1]);
+    rig.ready(false);
+
+    let state = rig.play(2, 0);
+
+    assert_eq!(title(&state), "Track 2");
+    assert_eq!(state.skipped.unwrap().message, "No match for “Track 1”.");
+}
+
+#[test]
+fn a_refusal_by_the_engine_falls_back_to_the_match() {
+    let mut rig = rig(1, &[1], &[]);
+    rig.engine.fake().refuse = Some(EngineError::Unplayable);
+
+    let state = rig.play(1, 0);
+
+    assert_eq!(state.status, PlaybackStatus::Loading);
+    rig.engine.fake().refuse = None;
+    assert_eq!(rig.resolve(), "v1");
+    assert_eq!(rig.last_load(), (stream("v1"), 0));
+}
+
+#[test]
+fn a_failure_plays_the_match_from_where_the_song_had_come_to() {
+    let mut rig = rig(1, &[1], &[]);
+    rig.play(1, 0);
+    rig.opens(200);
+    rig.at(50);
+    let stops = rig.engine.fake().stops;
+
+    let state = rig.event(EngineEvent::Failed);
+
+    assert_eq!(state.status, PlaybackStatus::Loading);
+    assert_eq!(state.position_ms, 50_000);
+    assert_eq!(state.error, None);
+    assert!(rig.engine.fake().stops > stops, "the window is let go of");
+    rig.resolve();
+    assert_eq!(rig.last_load(), (stream("v1"), 50));
+    assert!(rig.engine.fake().playing);
+}
+
+#[test]
+fn the_web_player_is_not_tried_again_for_a_song_that_fell_back() {
+    let mut rig = rig(1, &[1], &[]);
+    rig.play(1, 0);
+    rig.event(EngineEvent::Failed);
+    rig.resolve();
+    rig.opens(200);
+
+    // The match fails too: its own recovery asks for a new stream.
+    rig.event(EngineEvent::Failed);
+
+    let web_loads = rig.loads().iter().filter(|(m, _)| *m == web(1)).count();
+    assert_eq!(web_loads, 1);
+}
+
+#[test]
+fn a_failure_while_paused_leaves_the_match_paused() {
+    let mut rig = rig(1, &[1], &[]);
+    rig.play(1, 0);
+    rig.opens(200);
+    rig.player.toggle_play();
+    rig.at(20);
+
+    let state = rig.event(EngineEvent::Failed);
+
+    assert_eq!(state.status, PlaybackStatus::Paused);
+    rig.resolve();
+    assert_eq!(rig.last_load(), (stream("v1"), 20));
+    assert!(!rig.engine.fake().playing);
+}
+
+#[test]
+fn a_failed_song_without_a_match_is_passed_over_with_a_notice() {
+    let mut rig = rig(2, &[], &[1]);
+    rig.play(2, 0);
+
+    let state = rig.event(EngineEvent::Failed);
+
+    assert_eq!(title(&state), "Track 2");
+    assert_eq!(state.skipped.unwrap().message, "No match for “Track 1”.");
+    assert_eq!(rig.due().unwrap().1, "v2");
+}
+
+#[test]
+fn a_paused_song_without_a_match_stays_current_and_can_be_asked_for_again() {
+    let mut rig = rig(2, &[], &[1]);
+    rig.play(2, 0);
+    rig.opens(200);
+    rig.player.toggle_play();
+
+    let state = rig.event(EngineEvent::Failed);
+
+    assert_eq!(title(&state), "Track 1");
+    assert_eq!(state.status, PlaybackStatus::Error);
+    assert_eq!(
+        state.error.as_deref(),
+        Some("Lumen could not play “Track 1”: Spotify's player stopped and it has no match.")
+    );
+    assert_eq!(rig.due(), None);
+    // The user asks again: the web player may be tried once more.
+    rig.player.toggle_play().unwrap();
+    assert_eq!(rig.last_load(), (web(1), 0));
+}
+
+#[test]
+fn a_song_that_ends_goes_on_to_the_next_spotify_song_in_the_same_window() {
+    let mut rig = rig(2, &[1, 2], &[]);
+    rig.play(2, 0);
+    rig.opens(200);
+    let stops = rig.engine.fake().stops;
+    rig.at(200);
+
+    let state = rig.event(EngineEvent::Ended);
+
+    assert_eq!(title(&state), "Track 2");
+    assert_eq!(rig.last_load(), (web(2), 0));
+    assert_eq!(rig.engine.fake().stops, stops);
+}
+
+#[test]
+fn moving_to_another_kind_of_song_lets_go_of_the_web_player() {
+    let mut rig = rig(2, &[1], &[]);
+    rig.play(2, 0);
+    rig.opens(200);
+    let stops = rig.engine.fake().stops;
+
+    rig.player.next_track().unwrap();
+
+    assert!(rig.engine.fake().stops > stops);
+    assert_eq!(rig.due().unwrap().1, "v2");
+}
+
+#[test]
+fn nothing_is_handed_over_ahead_of_a_song_the_web_player_will_play() {
+    for (ready, handed) in [(true, false), (false, true)] {
+        let mut rig = rig(2, &[2], &[]);
+        rig.ready(ready);
+        rig.play(2, 0);
+        rig.resolve();
+        rig.opens(200);
+        let found = rig.player.due_lookup().unwrap().run();
+        rig.player.learn(found);
+        let ahead = rig.player.due_ahead().expect("the match is made ready");
+        rig.player
+            .finish_ahead(ahead.ticket, Ok(Some(NOW_S + 21_600)));
+        rig.at(190);
+
+        assert_eq!(rig.player.due_next().is_some(), handed, "ready: {ready}");
+    }
+}
+
+#[test]
+fn previous_restarts_a_web_song_without_starting_it_anew() {
+    // Well into a song, and early in the first one, which has nothing before it.
+    for (position, start) in [(30, 1), (2, 0)] {
+        let mut rig = rig(2, &[1, 2], &[]);
+        rig.play(2, start);
+        rig.opens(200);
+        rig.at(position);
+        let loads = rig.loads().len();
+
+        let state = rig.player.previous_track().unwrap();
+
+        assert_eq!(rig.loads().len(), loads, "{position} s");
+        assert_eq!(rig.engine.fake().position, Duration::ZERO);
+        assert_eq!(state.status, PlaybackStatus::Playing);
+    }
+}
+
+#[test]
+fn previous_while_a_web_song_is_still_loading_does_not_load_it_again() {
+    let mut rig = rig(1, &[1], &[]);
+    rig.play(1, 0);
+
+    rig.player.previous_track().unwrap();
+
+    assert_eq!(rig.loads(), [(web(1), Duration::ZERO)]);
+}
+
+#[test]
+fn a_replay_the_web_player_refuses_plays_the_match() {
+    let mut rig = rig(1, &[1], &[]);
+    rig.player.set_repeat(Repeat::One);
+    rig.play(1, 0);
+    rig.opens(200);
+    rig.engine.fake().refuse = Some(EngineError::Unplayable);
+    rig.at(200);
+
+    let state = rig.event(EngineEvent::Ended);
+
+    assert_eq!(state.status, PlaybackStatus::Loading);
+    assert_eq!(state.position_ms, 0);
+    rig.engine.fake().refuse = None;
+    assert_eq!(rig.resolve(), "v1");
+}
+
+#[test]
+fn a_length_the_web_player_does_not_know_allows_no_seek() {
+    let mut rig = rig(1, &[1], &[]);
+    rig.play(1, 0);
+    rig.opens(0);
+    rig.at(30);
+
+    assert_eq!(rig.player.seek(60_000), None);
+    assert_eq!(rig.engine.fake().position, Duration::from_secs(30));
+}
+
+/// What the play log was told of.
+#[derive(Clone, Default)]
+struct Plays(Arc<Mutex<Vec<Track>>>);
+
+impl PlayLog for Plays {
+    fn started(&self, track: &Track, _: u64) -> PlayId {
+        self.0.lock().unwrap().push(track.clone());
+        0
+    }
+
+    fn ended(&self, _: PlayId, _: Duration, _: EndReason) {}
+}
+
+#[test]
+fn a_play_in_the_web_player_is_logged_as_the_spotify_song() {
+    let mut rig = rig(1, &[], &[1]);
+    let plays = Plays::default();
+    rig.player.set_log(Box::new(plays.clone()));
+    rig.play(1, 0);
+
+    rig.opens(200);
+
+    let logged = plays.0.lock().unwrap();
+    assert_eq!(logged.len(), 1);
+    assert_eq!(logged[0].sources.len(), 1);
+    assert_eq!(logged[0].sources[0].kind, SourceKind::Spotify);
+}

@@ -8,6 +8,23 @@
   }
 
   let { status, onconnect, ondisconnect }: Props = $props();
+
+  const clock = (ms: number) =>
+    new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+  const pause = $derived.by(() => {
+    const paused = status.connected ? status.paused : null;
+    switch (paused?.kind) {
+      case 'until':
+        return `Spotify playback paused until ${clock(paused.untilMs)}`;
+      case 'login':
+        return 'Spotify playback is paused. Disconnect and connect again to use it.';
+      case 'history':
+        return 'Spotify playback is off: Lumen cannot keep its pacing history.';
+      default:
+        return null;
+    }
+  });
 </script>
 
 <section class="account" aria-labelledby="spotify-playback-title">
@@ -26,6 +43,9 @@
   {/if}
   {#if status.problem}
     <p class="account-note" aria-live="polite">{status.problem}</p>
+  {/if}
+  {#if pause}
+    <p class="account-note" aria-live="polite">{pause}</p>
   {/if}
   <div class="mt-2.5 flex flex-wrap gap-1.5">
     {#if status.connected}

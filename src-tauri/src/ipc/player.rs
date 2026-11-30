@@ -13,15 +13,17 @@ use super::account::AccountHandle;
 use super::library::{LibraryHandle, blocking, find_track};
 use super::playback::{AppResolver, play_stream, resolve_in_background};
 use super::soundcloud::SoundCloudHandle;
-use super::{EventSink, IpcError, SharedState, lock, recovery};
+use super::{EventSink, IpcError, SharedState, lock, recovery, spotify_player};
 use crate::audio::{
     Engine, EngineEvent, Media, MpvEngine, MpvEvents, MpvShutdown, Placement, PlaybackStatus,
-    Player, PlayerError, PlayerEvent, PlayerState, QueueSlice, TrackLookup, file_media,
+    Player, PlayerError, PlayerEvent, PlayerState, QueueSlice, RoutingEngine, TrackLookup,
+    file_media,
 };
-use crate::catalog::{Catalog, SourceRef, Track, TrackRow, Unplayable};
+use crate::catalog::{Catalog, SourceKind, SourceRef, Track, TrackRow, Unplayable};
 use crate::library::{Library, PlayLog};
 use crate::queue::Repeat;
 use crate::recs::StaticRecommender;
+use crate::sources::spotify::web_player::is_track_id;
 
 /// Events sent to the UI. Mirrored in `src/lib/ipc.ts`.
 pub const PLAYER_CHANGED: &str = "player-changed";
@@ -83,19 +85,37 @@ impl PlayerHandle {
 }
 
 /// The library's Tracks, found by id for the Queue.
-struct LibraryTracks(Arc<Library>);
+struct LibraryTracks {
+    library: Arc<Library>,
+    /// Whether Spotify's web player may start a song now.
+    web_ready: Box<dyn Fn() -> bool + Send + Sync>,
+}
 
 impl TrackLookup for LibraryTracks {
     fn track(&self, id: Uuid) -> Option<Track> {
-        self.0.track(id).ok().flatten()
+        self.library.track(id).ok().flatten()
     }
 
     fn waiting(&self, id: Uuid) -> bool {
-        self.0.spotify_waiting(id).unwrap_or(false)
+        self.library.spotify_waiting(id).unwrap_or(false)
     }
 
     fn unplayable(&self, track: &Track) -> Option<Unplayable> {
-        self.0.unplayable(track).ok().flatten()
+        self.library.unplayable(track).ok().flatten()
+    }
+
+    fn web_media(&self, track: &Track) -> Option<Media> {
+        let song = track
+            .sources
+            .iter()
+            .find(|source| source.kind == SourceKind::Spotify && is_track_id(&source.id))?;
+        Some(Media::Spotify {
+            track_id: song.id.clone(),
+        })
+    }
+
+    fn web_ready(&self) -> bool {
+        (self.web_ready)()
     }
 }
 
@@ -300,15 +320,21 @@ impl AudioThread {
 /// and starts listening to mpv.
 pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::Result<()> {
     let catalog = lock(app.state::<SharedState>().inner()).catalog();
-    let (engine, events) = MpvEngine::new()?;
-    let shutdown = engine.shutdown_handle();
-    let handle = PlayerHandle::new(catalog, Box::new(engine));
+    let (mpv, events) = MpvEngine::new()?;
+    let shutdown = mpv.shutdown_handle();
+    // Spotify songs go to Spotify's web player, everything else to libmpv.
+    let (web, driving) = spotify_player::engine(app);
+    let handle = PlayerHandle::new(catalog, Box::new(RoutingEngine::new(mpv, web)));
     if let Some(writer) = super::library::play_log(app) {
         handle.log_to(Box::new(writer));
     }
     if let Some(library) = super::library::open_shared(app) {
         handle.restore_modes(&library);
-        lock(&handle.player).set_tracks(Box::new(LibraryTracks(library)));
+        let sink = app.clone();
+        lock(&handle.player).set_tracks(Box::new(LibraryTracks {
+            library,
+            web_ready: Box::new(move || spotify_player::ready(&sink)),
+        }));
     }
     if let Some(path) = file {
         handle.play_file(path);
@@ -332,6 +358,13 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
         let _ = relay(&player, event, &sink);
     })?;
     app.manage(AudioThread::new(shutdown, thread));
+    let player = Arc::clone(&app.state::<PlayerHandle>().player);
+    let sink = app.clone();
+    spotify_player::run(app, driving, move |web, generation, event| {
+        let current = || web.is_current(generation);
+        // A failure means the window is gone: nobody is left to tell.
+        let _ = relay_current(&player, current, event, &sink);
+    });
     Ok(())
 }
 
@@ -367,8 +400,22 @@ fn relay(
     event: EngineEvent,
     sink: &impl EventSink,
 ) -> Result<(), IpcError> {
+    relay_current(player, || true, event, sink)
+}
+
+/// As [`relay`], unless `current` says that the event is of a song the engine
+/// has let go of. It is asked under the player's lock, so no load comes between.
+fn relay_current(
+    player: &Mutex<AppPlayer>,
+    current: impl FnOnce() -> bool,
+    event: EngineEvent,
+    sink: &impl EventSink,
+) -> Result<(), IpcError> {
     // The lock is released before the event goes out. The revision keeps order.
-    let heard = lock(player).on_engine_event(event);
+    let heard = {
+        let mut player = lock(player);
+        current().then(|| player.on_engine_event(event)).flatten()
+    };
     match heard {
         Some(heard) => announce(&heard, sink),
         None => Ok(()),
@@ -741,6 +788,45 @@ mod tests {
         assert_eq!((states[0].history, states[0].upcoming), (1, 1));
         assert_eq!(states[0].status, PlaybackStatus::Loading);
         assert!(engine.fake().loads.is_empty());
+    }
+
+    #[test]
+    fn an_event_of_a_song_the_engine_let_go_of_is_dropped() {
+        let (handle, _) = real();
+        let sink = RecordingSink::default();
+        handle.play_file(PathBuf::from(r"C:\music	one.wav"));
+
+        relay_current(&handle.player, || false, EngineEvent::Failed, &sink).unwrap();
+
+        assert!(sink.states.borrow().is_empty());
+        assert_eq!(handle.state().status, PlaybackStatus::Loading);
+    }
+
+    #[test]
+    fn a_library_song_goes_to_the_web_player_by_its_spotify_id_only() {
+        let (library, _) = memory();
+        let tracks = LibraryTracks {
+            library: Arc::new(library),
+            web_ready: Box::new(|| false),
+        };
+        let mut track = FakeTracks::track(1);
+        assert_eq!(tracks.web_media(&track), None);
+
+        track.sources.push(SourceRef {
+            kind: SourceKind::Spotify,
+            id: "not an id".to_owned(),
+        });
+        assert_eq!(tracks.web_media(&track), None);
+
+        track.sources[1].id = "4uLU6hMCjMI75M1A2tKUQC".to_owned();
+        let media = tracks.web_media(&track);
+        assert_eq!(
+            media,
+            Some(Media::Spotify {
+                track_id: "4uLU6hMCjMI75M1A2tKUQC".to_owned()
+            })
+        );
+        assert!(!tracks.web_ready());
     }
 
     #[test]

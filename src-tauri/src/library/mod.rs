@@ -20,6 +20,7 @@ mod schema;
 mod settings;
 mod soundcloud;
 mod spotify;
+mod spotify_gate;
 mod streams;
 mod tracks;
 mod writer;

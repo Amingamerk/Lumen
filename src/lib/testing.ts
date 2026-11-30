@@ -82,7 +82,7 @@ export function spotifyImport(
 }
 
 export function spotifyPlayback(overrides: Partial<SpotifyPlayback> = {}): SpotifyPlayback {
-  return { revision: 0, connected: false, problem: null, ...overrides };
+  return { revision: 0, connected: false, problem: null, paused: null, ...overrides };
 }
 
 export function matching(

@@ -224,6 +224,14 @@ const STEPS: &[&str] = &[
         song_id TEXT PRIMARY KEY NOT NULL
     ) STRICT;
     ",
+    // 13: What the Spotify safety gate must not forget at a restart: when songs
+    // were started and why playback was stopped. One row.
+    "
+    CREATE TABLE spotify_gate (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        history TEXT NOT NULL
+    ) STRICT;
+    ",
 ];
 
 /// The version a fresh database ends at.

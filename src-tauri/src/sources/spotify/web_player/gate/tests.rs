@@ -1,0 +1,268 @@
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use super::super::safety::Endpoint;
+use super::*;
+use crate::sources::youtube::testing::FakeClock;
+
+const NOW_MS: u64 = 1_700_000_000_000;
+
+/// A saved history that outlives a gate, as the library does.
+#[derive(Clone, Default)]
+pub(crate) struct MemoryGate {
+    pub saved: Arc<Mutex<Option<String>>>,
+    pub unreadable: Arc<Mutex<bool>>,
+    pub unwritable: Arc<Mutex<bool>>,
+}
+
+impl GateStore for MemoryGate {
+    fn load(&self) -> Result<Option<String>, GateStoreError> {
+        if *self.unreadable.lock().unwrap() {
+            return Err(GateStoreError);
+        }
+        Ok(self.saved.lock().unwrap().clone())
+    }
+
+    fn save(&self, history: &str) -> Result<(), GateStoreError> {
+        if *self.unwritable.lock().unwrap() {
+            return Err(GateStoreError);
+        }
+        *self.saved.lock().unwrap() = Some(history.to_owned());
+        Ok(())
+    }
+}
+
+struct Rig {
+    gate: Gate,
+    store: MemoryGate,
+    clock: FakeClock,
+    changes: Arc<Mutex<usize>>,
+}
+
+fn open(store: &MemoryGate, clock: &FakeClock, changes: &Arc<Mutex<usize>>) -> Gate {
+    let heard = Arc::clone(changes);
+    Gate::open(store.clone(), clock.clone(), move || {
+        *heard.lock().unwrap() += 1;
+    })
+}
+
+fn rig() -> Rig {
+    let store = MemoryGate::default();
+    let clock = FakeClock::at(NOW_MS);
+    let changes = Arc::default();
+    let gate = open(&store, &clock, &changes);
+    Rig {
+        gate,
+        store,
+        clock,
+        changes,
+    }
+}
+
+impl Rig {
+    fn wait(&self, secs: u64) {
+        self.clock.advance(Duration::from_secs(secs));
+    }
+
+    fn restart(&mut self) {
+        self.gate = open(&self.store, &self.clock, &self.changes);
+    }
+}
+
+fn seen(endpoint: Endpoint, status: u16, licence_request: bool, stop: Option<StopReason>) -> Seen {
+    Seen {
+        endpoint,
+        status,
+        licence_request,
+        stop,
+    }
+}
+
+fn licence() -> Seen {
+    seen(Endpoint::Licence, 200, true, None)
+}
+
+#[test]
+fn starts_are_at_least_90_seconds_apart() {
+    let rig = rig();
+    assert!(rig.gate.allows_start());
+
+    rig.gate.record_start();
+
+    rig.wait(89);
+    assert!(!rig.gate.allows_start());
+    rig.wait(1);
+    assert!(rig.gate.allows_start());
+}
+
+#[test]
+fn at_most_7_starts_in_any_30_minutes() {
+    let rig = rig();
+    for _ in 0..7 {
+        assert!(rig.gate.allows_start());
+        rig.gate.record_start();
+        rig.wait(100);
+    }
+
+    assert!(!rig.gate.allows_start());
+    // The first one leaves the window 1800 s after it was made.
+    rig.wait(1_800 - 700 - 1);
+    assert!(!rig.gate.allows_start());
+    rig.wait(1);
+    assert!(rig.gate.allows_start());
+}
+
+#[test]
+fn the_history_is_kept_across_a_restart() {
+    let mut rig = rig();
+    rig.gate.record_start();
+
+    rig.restart();
+
+    assert!(!rig.gate.allows_start());
+    rig.wait(90);
+    assert!(rig.gate.allows_start());
+}
+
+#[test]
+fn eight_licence_requests_hold_new_starts_and_ten_stop_playback() {
+    let mut rig = rig();
+    for _ in 0..7 {
+        assert_eq!(rig.gate.record(&licence()), None);
+    }
+    assert!(rig.gate.allows_start());
+    assert_eq!(rig.gate.record(&licence()), None);
+    assert!(!rig.gate.allows_start());
+    assert_eq!(rig.gate.paused(), None);
+    assert_eq!(rig.gate.record(&licence()), None);
+
+    let stopped = rig.gate.record(&licence());
+
+    assert_eq!(stopped, Some(StopReason::TooManyLicences));
+    rig.restart();
+    assert!(!rig.gate.allows_start());
+    rig.wait(1_800);
+    assert!(rig.gate.allows_start());
+}
+
+#[test]
+fn a_429_pauses_for_retry_after_and_at_least_an_hour() {
+    for (retry_after, secs) in [(None, 3_600), (Some(30), 3_600), (Some(9_000), 9_000)] {
+        let mut rig = rig();
+        let reason = StopReason::RateLimited {
+            retry_after_secs: retry_after,
+        };
+        let response = seen(Endpoint::Api, 429, false, Some(reason));
+
+        assert_eq!(rig.gate.record(&response), Some(reason));
+
+        let until_ms = NOW_MS + secs * 1_000;
+        assert_eq!(rig.gate.paused(), Some(Paused::Until { until_ms }));
+        rig.restart();
+        rig.wait(secs - 1);
+        assert!(!rig.gate.allows_start());
+        // A new sign-in does not shorten a cool-down.
+        rig.gate.logged_in();
+        assert!(!rig.gate.allows_start());
+        rig.wait(1);
+        assert!(rig.gate.allows_start());
+        assert_eq!(rig.gate.paused(), None);
+    }
+}
+
+#[test]
+fn a_refusal_a_rejected_session_and_a_challenge_stay_until_a_new_sign_in() {
+    for reason in [
+        StopReason::LicenceRefused { status: 403 },
+        StopReason::SessionRejected,
+        StopReason::Challenge,
+    ] {
+        let mut rig = rig();
+
+        rig.gate.stop(reason);
+
+        rig.restart();
+        rig.wait(30 * 24 * 3_600);
+        assert!(!rig.gate.allows_start(), "{reason:?}");
+        assert_eq!(rig.gate.paused(), Some(Paused::Login), "{reason:?}");
+        rig.gate.logged_in();
+        assert!(rig.gate.allows_start(), "{reason:?}");
+        rig.restart();
+        assert!(rig.gate.allows_start(), "{reason:?}");
+    }
+}
+
+#[test]
+fn a_later_stop_never_shortens_one_in_force() {
+    let rig = rig();
+    rig.gate.stop(StopReason::SessionRejected);
+    rig.gate.stop(StopReason::TooManyLicences);
+    assert_eq!(rig.gate.paused(), Some(Paused::Login));
+
+    let rig = self::rig();
+    rig.gate.stop(StopReason::RateLimited {
+        retry_after_secs: Some(9_000),
+    });
+    rig.gate.stop(StopReason::TooManyLicences);
+    let until_ms = NOW_MS + 9_000_000;
+    assert_eq!(rig.gate.paused(), Some(Paused::Until { until_ms }));
+}
+
+#[test]
+fn a_history_that_cannot_be_read_turns_playback_off() {
+    let mut rig = rig();
+    *rig.store.unreadable.lock().unwrap() = true;
+    rig.restart();
+    assert!(!rig.gate.allows_start());
+    assert_eq!(rig.gate.paused(), Some(Paused::History));
+
+    *rig.store.unreadable.lock().unwrap() = false;
+    *rig.store.saved.lock().unwrap() = Some("{".to_owned());
+    rig.restart();
+    assert!(!rig.gate.allows_start());
+    // Neither a sign-in nor a stop writes over what could not be read.
+    rig.gate.logged_in();
+    rig.gate.stop(StopReason::Challenge);
+    assert!(!rig.gate.allows_start());
+    assert_eq!(rig.store.saved.lock().unwrap().as_deref(), Some("{"));
+}
+
+#[test]
+fn a_history_that_cannot_be_written_turns_playback_off() {
+    let rig = rig();
+    *rig.store.unwritable.lock().unwrap() = true;
+
+    rig.gate.record_start();
+
+    rig.wait(3_600);
+    assert!(!rig.gate.allows_start());
+    assert_eq!(rig.gate.paused(), Some(Paused::History));
+}
+
+#[test]
+fn every_change_of_the_pause_is_told_and_a_start_tells_nothing() {
+    let rig = rig();
+    rig.gate.record_start();
+    assert_eq!(*rig.changes.lock().unwrap(), 0);
+
+    rig.gate.stop(StopReason::Challenge);
+    assert_eq!(*rig.changes.lock().unwrap(), 1);
+
+    rig.gate.logged_in();
+    assert_eq!(*rig.changes.lock().unwrap(), 2);
+}
+
+#[test]
+fn the_pause_goes_to_the_ui_in_its_wire_shape() {
+    let wire = |paused: Paused| serde_json::to_value(paused).unwrap();
+
+    assert_eq!(
+        wire(Paused::Until { until_ms: 5 }),
+        serde_json::json!({"kind": "until", "untilMs": 5})
+    );
+    assert_eq!(wire(Paused::Login), serde_json::json!({"kind": "login"}));
+    assert_eq!(
+        wire(Paused::History),
+        serde_json::json!({"kind": "history"})
+    );
+}

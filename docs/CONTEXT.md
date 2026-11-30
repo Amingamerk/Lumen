@@ -130,7 +130,7 @@ Stream URL, headers or the Engine's own words.
 The metadata role of a service, behind the `Source` trait: `search` and `related` (radio seeds), returning
 Tracks. YouTube Music is the first one. `related` answers "unsupported" without sending anything until
 Milestone 6. Library import also belongs to the source module. A Source never produces audio. Spotify has
-no `Source` implementation: it only imports.
+no `Source` implementation: it only imports. Its songs play in the **Spotify web player**.
 
 ### Resolver
 The audio role: `SourceRef` -> `StreamInfo`. Only `YouTube` and `SoundCloud` refs can be resolved. The
@@ -179,7 +179,8 @@ already read and the sign-in.
 ### Spotify import
 "Import from Spotify" in the Library reads the liked songs and then the playlists the user owns or follows, once,
 a page of 50 at a time from the web player's Pathfinder queries. The liked songs go into **Imported from Spotify**: a list of its own in Spotify's order, apart from the user's
-likes. A song that only Spotify has is **not matched yet**: its row is switched off and cannot be played. A new
+likes. A song that only Spotify has is **not matched yet**: its row is switched off and cannot be pressed (the
+**Spotify web player** can still play it when the Queue reaches it). A new
 import adds nothing twice and lists its own songs first; songs unliked since stay at the end. Each playlist becomes
 an imported playlist once all its songs are read; one song is one Track however many lists hold it. Episodes and
 local files are left out. Pressing a matched row of the liked songs queues the list's songs that have had their
@@ -204,7 +205,27 @@ stores its `sp_dc` in Credential Manager (`lumen-spotify-playback`) and destroys
 is taken to be Premium and refused. It is **connected** while both the credential and the profile folder exist.
 **Disconnect** deletes both. A login that is closed, refused or times out (10 minutes) saves nothing and deletes
 the profile. It shares nothing with the read-only Spotify Session of the import. A `--list` run has a credential
-and a profile of its own. Nothing is played yet.
+and a profile of its own. Songs play on it in the **Spotify web player**.
+
+### Spotify web player
+Spotify's own player in a hidden WebView2 window on the playback account's profile, in no Tauri capability. A
+queued Track with a Spotify ref plays there when the account is connected and the **Spotify safety gate** allows a
+start; otherwise it plays its **Match** as any other Track does, and one without a Match is passed over. Lumen
+presses the player's own buttons (play at most once, and only if the page has not started the song itself within
+4 s) and reads what it shows. The window is muted unless the page clearly plays the requested track id with no sign
+of an ad. A song that does not play within 15 s, stands still for 15 s, shows another song, or whose page errs
+falls back to its Match once. The window is destroyed when the player moves to another kind of song or stops, at
+the end of a song with no Spotify song after it, and on a failure or a stop.
+
+### Spotify safety gate
+Paces the web player: at most 7 track starts per rolling 30 minutes, at least 90 s apart, no new start after 8
+licence requests in that time, and a stop at 10. A load left before it played counts as a start. It stops at the
+first `429` (for `Retry-After`, at least an hour), refused licence or certificate request, `401`, login or
+challenge page, log-in button or challenge frame; WebView2 reports each response's kind of endpoint and status,
+never its address. A refusal, a rejected session or a challenge holds until the playback account signs in again
+(**Disconnect**, then **Connect**); a cool-down cannot be shortened. Its history is one row in the library; if it
+cannot be read or written, Spotify playback is off. It never waits: a refused song plays its Match. It is not the
+**Account-safety gate**, which paces the requests Lumen sends itself.
 
 ### Match
 A cached mapping from a Spotify Track to a playable `YouTube` (else `SoundCloud`) `SourceRef`, with its

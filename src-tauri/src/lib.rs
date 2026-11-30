@@ -42,6 +42,7 @@ pub fn run() -> Result<(), tauri::Error> {
                 let _ = ipc::account::close_login(window.app_handle());
                 let _ = ipc::spotify::close_login(window.app_handle());
                 let _ = ipc::spotify_playback::close_login(window.app_handle());
+                let _ = ipc::spotify_player::close_window(window.app_handle());
                 let _ = ipc::soundcloud::close_login(window.app_handle());
             }
         })
@@ -62,6 +63,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::library::start(app.handle(), list, keep)?;
             ipc::spotify::start(app.handle(), list)?;
             ipc::spotify_playback::start(app.handle(), list)?;
+            ipc::spotify_player::start(app.handle());
             ipc::soundcloud::start(app.handle(), list)?;
             ipc::matching::start(app.handle());
             app.manage(ipc::review::ReviewHandle::default());
@@ -150,6 +152,7 @@ pub fn run() -> Result<(), tauri::Error> {
             if matches!(event, RunEvent::Exit) {
                 ipc::media::stop(app);
                 ipc::playback::stop(app);
+                ipc::spotify_player::stop(app);
                 ipc::player::stop(app);
                 ipc::library::stop(app);
             }

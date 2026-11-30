@@ -177,6 +177,10 @@ impl<E: Engine> Player<E> {
         if self.phase != Phase::Open || self.handover.refused == Some(place) {
             return None;
         }
+        // A song the web player will play at its turn is not handed over.
+        if self.ahead.on_web(entry) && self.tracks.web_ready() {
+            return None;
+        }
         let source = self.ahead.source(entry)?.clone()?;
         if self.shut.contains(&source.kind) || !self.ahead.ready(&source, self.clock.wall_ms()) {
             return None;

@@ -1,0 +1,594 @@
+//! The engine and its driver over a fake page and a clock moved by hand.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::sync::mpsc;
+
+use super::super::gate::tests::MemoryGate;
+use super::super::page::{Action, Location, Media as PageMedia, PageState, Reading};
+use super::super::safety::{Endpoint, Seen};
+use super::super::{Gate, Paused, StopReason, WebEngine, web_engine};
+use super::*;
+use crate::audio::{Engine, EngineError, EngineEvent, Media};
+use crate::sources::youtube::GateClock;
+use crate::sources::youtube::testing::FakeClock;
+
+const ID: &str = "4uLU6hMCjMI75M1A2tKUQC";
+const NEXT: &str = "7ouMYWpwJ422jRcDASZB7P";
+
+#[derive(Default)]
+struct Window {
+    /// Every call but the reads, in order.
+    calls: Vec<String>,
+    reading: Option<Reading>,
+    open: bool,
+    muted: bool,
+    refuses_open: bool,
+    refuses_mute: bool,
+    volumes: Vec<u8>,
+}
+
+/// A page the test shows what it likes on.
+#[derive(Clone, Default)]
+struct FakePage(Arc<Mutex<Window>>);
+
+impl Page for FakePage {
+    async fn open(&mut self, track: &str) -> Result<(), PageError> {
+        let mut window = self.0.lock().unwrap();
+        window.calls.push(format!("open {track}"));
+        if window.refuses_open {
+            return Err(PageError);
+        }
+        if !window.open {
+            // A new window is created muted.
+            window.open = true;
+            window.muted = true;
+        }
+        Ok(())
+    }
+
+    async fn read(&mut self, volume: u8) -> Option<Reading> {
+        let mut window = self.0.lock().unwrap();
+        window.volumes.push(volume);
+        window.reading.clone().filter(|_| window.open)
+    }
+
+    async fn press(&mut self, action: &Action, track: &str) {
+        let call = format!("press {action:?} {track}");
+        self.0.lock().unwrap().calls.push(call);
+    }
+
+    async fn mute(&mut self, muted: bool) -> Result<(), PageError> {
+        let mut window = self.0.lock().unwrap();
+        window.calls.push(format!("mute {muted}"));
+        if window.refuses_mute {
+            return Err(PageError);
+        }
+        window.muted = muted;
+        Ok(())
+    }
+
+    async fn close(&mut self) {
+        let mut window = self.0.lock().unwrap();
+        window.calls.push("close".to_owned());
+        window.open = false;
+        window.reading = None;
+    }
+}
+
+type Events = Arc<Mutex<Vec<(u64, EngineEvent)>>>;
+type Emit = Box<dyn FnMut(u64, EngineEvent) + Send>;
+
+struct Rig {
+    engine: WebEngine,
+    driver: Driver<FakePage, Emit>,
+    page: FakePage,
+    gate: Arc<Gate>,
+    store: MemoryGate,
+    clock: FakeClock,
+    events: Events,
+    connected: Arc<Mutex<bool>>,
+    /// Loaded into the engine as soon as a song is reported to have ended.
+    next: Arc<Mutex<Option<mpsc::UnboundedSender<Command>>>>,
+}
+
+fn spotify(id: &str) -> Media {
+    Media::Spotify {
+        track_id: id.to_owned(),
+    }
+}
+
+fn shown(id: &str, playing: bool, position: u64) -> Reading {
+    Reading {
+        location: Location::Player,
+        page: Some(PageState {
+            path: format!("/track/{id}"),
+            track_id: Some(id.to_owned()),
+            music_link: true,
+            title: Some("Song".to_owned()),
+            shown_position: Some(position as f64),
+            shown_duration: Some(200.0),
+            media: Some(PageMedia {
+                paused: !playing,
+                current_time: position as f64,
+                error_code: None,
+            }),
+            ..PageState::default()
+        }),
+    }
+}
+
+fn advert() -> Reading {
+    let mut reading = shown(NEXT, true, 1);
+    reading.page.as_mut().unwrap().ad.testids = vec!["ad-link".to_owned()];
+    reading
+}
+
+fn rig() -> Rig {
+    let store = MemoryGate::default();
+    let clock = FakeClock::at(1_700_000_000_000);
+    let gate = Arc::new(Gate::open(store.clone(), clock.clone(), || {}));
+    let connected = Arc::new(Mutex::new(true));
+    let account = Arc::clone(&connected);
+    let (engine, handle, commands) =
+        web_engine(Arc::clone(&gate), move || *account.lock().unwrap());
+    let events = Events::default();
+    let heard = Arc::clone(&events);
+    let next: Arc<Mutex<Option<mpsc::UnboundedSender<Command>>>> = Arc::default();
+    let queued = Arc::clone(&next);
+    let emit: Emit = Box::new(move |generation, event| {
+        heard.lock().unwrap().push((generation, event));
+        if event == EngineEvent::Ended
+            && let Some(commands) = queued.lock().unwrap().take()
+        {
+            let load = Command::Load {
+                generation: generation + 1,
+                track: NEXT.to_owned(),
+                start: Duration::ZERO,
+            };
+            commands.send(load).unwrap();
+        }
+    });
+    let page = FakePage::default();
+    let time = clock.clone();
+    let driver = Driver::new(page.clone(), handle, commands, emit, move || {
+        time.monotonic()
+    });
+    Rig {
+        engine,
+        driver,
+        page,
+        gate,
+        store,
+        clock,
+        events,
+        connected,
+        next,
+    }
+}
+
+impl Rig {
+    async fn load(&mut self, id: &str) {
+        self.engine.load(&spotify(id), Duration::ZERO).unwrap();
+        self.engine.set_playing(true);
+        self.settle().await;
+    }
+
+    /// The driver takes what the engine asked.
+    async fn settle(&mut self) {
+        self.driver.take_commands().await;
+    }
+
+    /// Half a second passes and the driver looks at `reading`.
+    async fn look(&mut self, reading: Reading) {
+        self.page.0.lock().unwrap().reading = Some(reading);
+        self.clock.advance(Duration::from_millis(500));
+        self.driver.tick().await;
+    }
+
+    async fn play(&mut self, id: &str, to: u64) {
+        for position in 0..=to {
+            self.look(shown(id, true, position)).await;
+        }
+    }
+
+    fn calls(&self) -> Vec<String> {
+        std::mem::take(&mut self.page.0.lock().unwrap().calls)
+    }
+
+    fn open(&self) -> bool {
+        self.page.0.lock().unwrap().open
+    }
+
+    fn muted(&self) -> bool {
+        self.page.0.lock().unwrap().muted
+    }
+
+    fn events(&self) -> Vec<EngineEvent> {
+        let mut events = self.events.lock().unwrap();
+        std::mem::take(&mut *events)
+            .into_iter()
+            .map(|(_, event)| event)
+            .collect()
+    }
+
+    fn driver_commands(&self) -> mpsc::UnboundedSender<Command> {
+        self.engine.commands()
+    }
+
+    fn wait(&self, secs: u64) {
+        self.clock.advance(Duration::from_secs(secs));
+    }
+}
+
+#[tokio::test]
+async fn a_load_opens_the_window_muted_before_anything_is_read() {
+    let mut rig = rig();
+
+    rig.load(ID).await;
+
+    assert_eq!(rig.calls(), [format!("open {ID}"), "mute true".to_owned()]);
+    assert!(rig.open() && rig.muted());
+}
+
+#[tokio::test]
+async fn it_is_heard_only_while_the_requested_song_plays_without_an_ad() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.look(advert()).await;
+    assert!(rig.muted());
+
+    rig.look(shown(ID, true, 0)).await;
+    assert!(!rig.muted());
+    rig.look(advert()).await;
+    assert!(rig.muted());
+    rig.look(shown(ID, true, 1)).await;
+    assert!(!rig.muted());
+    rig.look(shown(NEXT, true, 1)).await;
+    assert!(rig.muted());
+    rig.look(shown(ID, true, 2)).await;
+    // No answer from the page is not a clear page.
+    rig.page.0.lock().unwrap().reading = None;
+    rig.driver.tick().await;
+    assert!(rig.muted());
+}
+
+#[tokio::test]
+async fn a_pause_mutes_at_once() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.look(shown(ID, true, 0)).await;
+
+    rig.engine.set_playing(false);
+    rig.settle().await;
+
+    assert!(rig.muted());
+}
+
+#[tokio::test]
+async fn the_position_and_length_reach_the_engine_with_the_events() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    assert_eq!(rig.engine.duration(), Duration::ZERO);
+
+    rig.play(ID, 3).await;
+
+    assert_eq!(rig.engine.position(), Duration::from_secs(3));
+    assert_eq!(rig.engine.duration(), Duration::from_secs(200));
+    let events = rig.events();
+    assert_eq!(events[..2], [EngineEvent::Loaded, EngineEvent::Duration]);
+    assert!(events[2..].iter().all(|e| *e == EngineEvent::Progress));
+}
+
+#[tokio::test]
+async fn the_volume_set_before_or_during_a_song_goes_to_the_page() {
+    let mut rig = rig();
+    rig.engine.set_volume(40);
+    rig.load(ID).await;
+    rig.look(shown(ID, true, 0)).await;
+    rig.engine.set_volume(70);
+    rig.settle().await;
+    rig.look(shown(ID, true, 1)).await;
+
+    assert_eq!(rig.page.0.lock().unwrap().volumes, [40, 70]);
+}
+
+#[tokio::test]
+async fn a_press_goes_to_the_page_with_the_songs_id() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.calls();
+
+    for _ in 0..12 {
+        rig.look(shown(ID, false, 0)).await;
+    }
+
+    assert_eq!(rig.calls(), [format!("press Resume {ID}")]);
+}
+
+#[tokio::test]
+async fn the_start_is_recorded_when_the_page_reports_the_song_playing() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.look(shown(ID, false, 0)).await;
+    assert!(rig.gate.allows_start());
+
+    rig.look(shown(ID, true, 0)).await;
+
+    assert!(!rig.gate.allows_start());
+}
+
+#[tokio::test]
+async fn a_load_left_before_it_played_counts_as_a_start_too() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    assert!(rig.gate.allows_start());
+
+    rig.engine.stop();
+
+    assert!(!rig.gate.allows_start());
+}
+
+#[tokio::test]
+async fn a_second_song_right_after_the_first_is_refused_and_closes_the_window() {
+    let mut rig = rig();
+    rig.load(ID).await;
+
+    let refused = rig.engine.load(&spotify(NEXT), Duration::ZERO);
+    rig.settle().await;
+
+    assert_eq!(refused, Err(EngineError::Unplayable));
+    assert!(!rig.open());
+}
+
+#[tokio::test]
+async fn nothing_is_loaded_without_the_account_or_for_a_bad_id_or_other_media() {
+    let mut rig = rig();
+    let sample = Media::Sample {
+        duration: Duration::from_secs(1),
+    };
+    for media in [spotify("not-an-id"), sample] {
+        let refused = rig.engine.load(&media, Duration::ZERO);
+        assert_eq!(refused, Err(EngineError::Unplayable), "{media:?}");
+    }
+    *rig.connected.lock().unwrap() = false;
+    let refused = rig.engine.load(&spotify(ID), Duration::ZERO);
+    rig.settle().await;
+
+    assert_eq!(refused, Err(EngineError::Unplayable));
+    assert_eq!(rig.calls(), Vec::<String>::new());
+    assert!(rig.gate.allows_start(), "nothing was started");
+}
+
+#[tokio::test]
+async fn a_stop_closes_the_window_and_silences_the_engine() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.play(ID, 3).await;
+    rig.calls();
+
+    rig.engine.stop();
+    rig.settle().await;
+    rig.look(shown(ID, true, 4)).await;
+
+    assert_eq!(rig.calls(), ["close"]);
+    assert_eq!(rig.engine.position(), Duration::ZERO);
+    assert_eq!(rig.engine.duration(), Duration::ZERO);
+}
+
+#[tokio::test]
+async fn the_next_spotify_song_reuses_the_window_and_is_muted_first() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.play(ID, 2).await;
+    rig.wait(90);
+    rig.calls();
+
+    rig.load(NEXT).await;
+
+    assert_eq!(
+        rig.calls(),
+        ["mute true".to_owned(), format!("open {NEXT}")]
+    );
+}
+
+#[tokio::test]
+async fn at_the_end_the_window_closes_if_no_spotify_song_follows() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.play(ID, 3).await;
+    rig.look(shown(ID, true, 198)).await;
+    rig.events();
+    rig.calls();
+
+    rig.look(advert()).await;
+
+    assert_eq!(rig.events(), [EngineEvent::Ended]);
+    assert_eq!(rig.calls(), ["mute true", "close"]);
+    // The player bar keeps what it showed.
+    assert_eq!(rig.engine.duration(), Duration::from_secs(200));
+}
+
+#[tokio::test]
+async fn at_the_end_the_window_stays_for_a_spotify_song_that_follows() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.play(ID, 3).await;
+    rig.look(shown(ID, true, 198)).await;
+    rig.calls();
+    *rig.next.lock().unwrap() = Some(rig.driver_commands());
+
+    rig.look(advert()).await;
+
+    assert_eq!(
+        rig.calls(),
+        ["mute true".to_owned(), format!("open {NEXT}")]
+    );
+    assert!(rig.open() && rig.muted());
+}
+
+#[tokio::test]
+async fn a_failed_song_closes_the_window_and_is_reported_once() {
+    let mut rig = rig();
+    rig.load(ID).await;
+
+    for _ in 0..40 {
+        rig.look(advert()).await;
+    }
+
+    assert!(!rig.open());
+    assert_eq!(rig.events(), [EngineEvent::Failed]);
+    // A page that failed does not stop the account.
+    assert_eq!(rig.gate.paused(), None);
+}
+
+#[tokio::test]
+async fn a_window_that_cannot_be_opened_fails_the_song() {
+    let mut rig = rig();
+    rig.page.0.lock().unwrap().refuses_open = true;
+
+    rig.load(ID).await;
+
+    assert_eq!(rig.events(), [EngineEvent::Failed]);
+    assert_eq!(rig.calls().last().unwrap(), "close");
+}
+
+#[tokio::test]
+async fn a_window_that_cannot_be_muted_is_closed() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.look(shown(ID, true, 0)).await;
+    rig.page.0.lock().unwrap().refuses_mute = true;
+    rig.events();
+
+    rig.look(advert()).await;
+
+    assert!(!rig.open());
+    assert_eq!(rig.events(), [EngineEvent::Failed]);
+}
+
+#[tokio::test]
+async fn a_challenge_stops_the_gate_and_closes_the_window() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    let mut reading = shown(ID, true, 0);
+    reading.location = Location::Challenge;
+
+    rig.look(reading).await;
+
+    assert!(!rig.open());
+    assert_eq!(rig.events(), [EngineEvent::Failed]);
+    assert_eq!(rig.gate.paused(), Some(Paused::Login));
+}
+
+#[tokio::test]
+async fn a_refusal_the_watcher_sees_stops_the_gate_and_closes_the_window() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.play(ID, 2).await;
+    rig.events();
+    let stop = StopReason::LicenceRefused { status: 403 };
+    let seen = Seen {
+        endpoint: Endpoint::Licence,
+        status: 403,
+        licence_request: true,
+        stop: Some(stop),
+    };
+
+    rig.driver.heard(seen).await;
+
+    assert!(!rig.open());
+    assert_eq!(rig.events(), [EngineEvent::Failed]);
+    assert_eq!(rig.gate.paused(), Some(Paused::Login));
+    rig.wait(3_600);
+    let refused = rig.engine.load(&spotify(NEXT), Duration::ZERO);
+    assert_eq!(refused, Err(EngineError::Unplayable));
+}
+
+#[tokio::test]
+async fn an_unwritable_history_ends_playback_as_soon_as_it_shows() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    *rig.store.unwritable.lock().unwrap() = true;
+
+    rig.look(shown(ID, true, 0)).await;
+
+    assert!(!rig.open());
+    assert_eq!(rig.events(), [EngineEvent::Failed]);
+    assert_eq!(rig.gate.paused(), Some(Paused::History));
+}
+
+#[tokio::test]
+async fn forgetting_the_account_ends_the_song_as_failed_and_closes_the_window() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.play(ID, 2).await;
+    rig.events();
+
+    rig.driver.handle().abort();
+    rig.settle().await;
+
+    assert!(!rig.open());
+    assert_eq!(rig.events(), [EngineEvent::Failed]);
+}
+
+#[tokio::test]
+async fn an_event_of_a_song_that_was_replaced_is_told_apart() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.look(shown(ID, true, 0)).await;
+    let first = rig.events.lock().unwrap()[0].0;
+    assert!(rig.driver.handle().is_current(first));
+
+    rig.engine.stop();
+
+    assert!(!rig.driver.handle().is_current(first));
+}
+
+#[tokio::test]
+async fn a_reading_of_a_replaced_song_is_not_heard() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.look(shown(ID, true, 0)).await;
+    rig.look(advert()).await;
+    rig.events();
+
+    // The engine moved on; the driver has not taken that yet.
+    rig.engine.stop();
+    rig.look(shown(ID, true, 1)).await;
+
+    assert!(rig.muted());
+    assert_eq!(rig.events(), []);
+}
+
+#[tokio::test]
+async fn it_runs_on_its_own_until_the_engine_is_gone() {
+    let Rig {
+        mut engine,
+        driver,
+        page,
+        events,
+        ..
+    } = rig();
+    page.0.lock().unwrap().reading = Some(shown(ID, true, 0));
+    let (_seen, responses) = mpsc::unbounded_channel();
+    let running = tokio::spawn(driver.run(responses));
+
+    engine.load(&spotify(ID), Duration::ZERO).unwrap();
+    engine.set_playing(true);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while events.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("an event");
+    drop(engine);
+
+    tokio::time::timeout(Duration::from_secs(5), running)
+        .await
+        .expect("the driver ends")
+        .unwrap();
+    assert!(!page.0.lock().unwrap().open);
+}

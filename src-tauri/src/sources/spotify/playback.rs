@@ -9,6 +9,7 @@ use std::{fs, io};
 
 use serde::Serialize;
 
+use super::web_player::Paused;
 use crate::secrets::{SecretError, SecretStore};
 
 /// The Credential Manager name the playback account's cookie is stored under.
@@ -103,6 +104,8 @@ pub struct PlaybackStatus {
     pub connected: bool,
     /// Why the latest login came to nothing, if there is something to say.
     pub problem: Option<&'static str>,
+    /// Why no song can start for now.
+    pub paused: Option<Paused>,
 }
 
 /// One use of the login window. A later login or a disconnect ends it.
@@ -122,6 +125,7 @@ struct Inner {
     attempt: u64,
     revision: u64,
     problem: Option<&'static str>,
+    paused: Option<Paused>,
 }
 
 /// The playback account. The caller makes one of the `async` calls at a time,
@@ -148,6 +152,7 @@ impl<S: SecretStore> PlaybackAccount<S> {
                 attempt: 0,
                 revision: 0,
                 problem: None,
+                paused: None,
             }),
             announce: Box::new(announce),
         }
@@ -161,6 +166,18 @@ impl<S: SecretStore> PlaybackAccount<S> {
     /// Connected takes both: the stored cookie and the profile it signed in.
     pub fn status(&self) -> PlaybackStatus {
         self.view(&self.lock())
+    }
+
+    /// Takes what the safety gate says of playback. Whether that was news.
+    pub fn set_paused(&self, paused: Option<Paused>) -> bool {
+        let mut inner = self.lock();
+        if inner.paused == paused {
+            return false;
+        }
+        inner.paused = paused;
+        let problem = inner.problem;
+        self.change(&mut inner, problem);
+        true
     }
 
     pub fn is_current(&self, attempt: PlaybackAttempt) -> bool {
@@ -275,6 +292,7 @@ impl<S: SecretStore> PlaybackAccount<S> {
             revision: inner.revision,
             connected: stored && self.profile.is_dir(),
             problem: inner.problem,
+            paused: inner.paused,
         }
     }
 
@@ -747,9 +765,31 @@ mod tests {
 
         assert_eq!(
             serde_json::to_value(&status).unwrap(),
-            json!({ "revision": status.revision, "connected": true, "problem": null })
+            json!({
+                "revision": status.revision,
+                "connected": true,
+                "problem": null,
+                "paused": null,
+            })
         );
         let said = format!("{:?}", fixture.heard.lock().unwrap());
         assert!(!said.contains(COOKIE), "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_pause_of_playback_is_part_of_the_status_and_told_once() {
+        let fixture = fixture();
+        fixture.connect().await;
+        let before = fixture.last().revision;
+        let paused = Paused::Until { until_ms: 5_000 };
+
+        assert!(fixture.account.set_paused(Some(paused)));
+        assert!(!fixture.account.set_paused(Some(paused)));
+
+        assert_eq!(fixture.last().paused, Some(paused));
+        assert_eq!(fixture.last().revision, before + 1);
+        assert_eq!(fixture.account.status(), fixture.last());
+        assert!(fixture.account.set_paused(None));
+        assert_eq!(fixture.last().paused, None);
     }
 }

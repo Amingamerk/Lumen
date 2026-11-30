@@ -1,0 +1,289 @@
+//! Carries a load out on the page: one task owns the window, takes the engine's
+//! commands, looks at the page while a song is loaded and tells the player what
+//! came of it.
+
+use std::future::Future;
+use std::time::Duration;
+
+use tokio::sync::mpsc;
+use tokio::time::{Instant, sleep_until};
+
+use super::page::{Action, Reading};
+use super::rules::{Outcome, Session};
+use super::{Command, Seen, WebHandle};
+use crate::audio::EngineEvent;
+
+#[derive(Debug, Clone, Copy, thiserror::Error)]
+#[error("the Spotify player window could not be used")]
+pub struct PageError;
+
+/// The player window. Each call returns once it is done.
+pub trait Page: Send {
+    /// Shows the page of `track`, in a new window that is muted from the first
+    /// moment, or in the one that is open.
+    fn open(&mut self, track: &str) -> impl Future<Output = Result<(), PageError>> + Send;
+    /// What the window shows, if it can be read. Also sets the volume.
+    fn read(&mut self, volume: u8) -> impl Future<Output = Option<Reading>> + Send;
+    fn press(&mut self, action: &Action, track: &str) -> impl Future<Output = ()> + Send;
+    fn mute(&mut self, muted: bool) -> impl Future<Output = Result<(), PageError>> + Send;
+    /// Destroys the window, if there is one.
+    fn close(&mut self) -> impl Future<Output = ()> + Send;
+}
+
+/// How often the page is looked at while a song is loaded.
+const LOOK_EVERY: Duration = Duration::from_millis(500);
+/// And close to its end, where the page moves on to something of its own.
+const LOOK_NEAR_END: Duration = Duration::from_millis(150);
+
+/// The load in progress.
+struct Playing {
+    generation: u64,
+    session: Session,
+}
+
+pub struct Driver<P, E> {
+    page: P,
+    handle: WebHandle,
+    commands: mpsc::UnboundedReceiver<Command>,
+    /// Tells the player what the load of that generation came to.
+    emit: E,
+    clock: Box<dyn Fn() -> Duration + Send>,
+    playing: Option<Playing>,
+    volume: u8,
+    /// Whether there may be a window.
+    open: bool,
+    /// What the window was last told, once it has taken it.
+    muted: Option<bool>,
+}
+
+impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
+    pub fn new(
+        page: P,
+        handle: WebHandle,
+        commands: mpsc::UnboundedReceiver<Command>,
+        emit: E,
+        clock: impl Fn() -> Duration + Send + 'static,
+    ) -> Self {
+        Self {
+            page,
+            handle,
+            commands,
+            emit,
+            clock: Box::new(clock),
+            playing: None,
+            volume: 100,
+            open: false,
+            muted: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn handle(&self) -> &WebHandle {
+        &self.handle
+    }
+
+    /// Works until the engine is gone. `responses` is what the watcher saw.
+    pub async fn run(mut self, mut responses: mpsc::UnboundedReceiver<Seen>) {
+        let mut next = Instant::now();
+        loop {
+            let live = self.live();
+            tokio::select! {
+                command = self.commands.recv() => {
+                    let Some(command) = command else {
+                        break;
+                    };
+                    self.command(command).await;
+                    self.take_commands().await;
+                    next = Instant::now();
+                }
+                Some(seen) = responses.recv() => self.heard(seen).await,
+                () = sleep_until(next), if live => {
+                    self.tick().await;
+                    next = Instant::now() + self.interval();
+                }
+            }
+        }
+        self.close().await;
+    }
+
+    /// Takes every command that waits.
+    pub async fn take_commands(&mut self) {
+        while let Ok(command) = self.commands.try_recv() {
+            self.command(command).await;
+        }
+    }
+
+    /// One look at the page while a song is loaded.
+    pub async fn tick(&mut self) {
+        let Some(generation) = self.live_generation() else {
+            return;
+        };
+        let reading = self.page.read(self.volume).await;
+        // The engine may have moved on while the page answered.
+        if !self.handle.is_current(generation) {
+            self.silence().await;
+            return;
+        }
+        let now = (self.clock)();
+        let Some(playing) = &mut self.playing else {
+            return;
+        };
+        let look = playing.session.look(reading.as_ref(), now);
+        let (position, duration) = (playing.session.position(), playing.session.duration());
+        let track = playing.session.track().to_owned();
+        if !look.audible && !self.silence().await {
+            return;
+        }
+        if look.started {
+            self.handle.started(generation);
+            if self.handle.history_lost() {
+                self.fail().await;
+                return;
+            }
+        }
+        self.handle.report(generation, position, duration);
+        for action in &look.actions {
+            self.page.press(action, &track).await;
+        }
+        if look.audible {
+            self.unmute().await;
+        }
+        for event in look.events {
+            (self.emit)(generation, event);
+        }
+        match look.outcome {
+            None => {}
+            Some(Outcome::Ended) => self.end(generation).await,
+            Some(Outcome::Failed) => self.give_up(generation).await,
+            Some(Outcome::Stopped(why)) => {
+                self.handle.gate().stop(why);
+                self.give_up(generation).await;
+            }
+        }
+    }
+
+    /// Takes one response the watcher saw.
+    pub async fn heard(&mut self, seen: Seen) {
+        if self.handle.gate().record(&seen).is_some() {
+            self.fail().await;
+        }
+    }
+
+    async fn command(&mut self, command: Command) {
+        match command {
+            Command::Load {
+                generation,
+                track,
+                start,
+            } => self.load(generation, &track, start).await,
+            Command::Playing(wanted) => {
+                let now = (self.clock)();
+                if let Some(playing) = &mut self.playing {
+                    playing.session.set_playing(wanted, now);
+                }
+                if !wanted {
+                    self.silence().await;
+                }
+            }
+            Command::Seek(position) => {
+                let now = (self.clock)();
+                if let Some(playing) = &mut self.playing {
+                    playing.session.seek(position, now);
+                }
+            }
+            Command::Volume(volume) => self.volume = volume,
+            Command::Stop => self.close().await,
+            Command::Abort => self.fail().await,
+        }
+    }
+
+    async fn load(&mut self, generation: u64, track: &str, start: Duration) {
+        // The window that is open falls silent before it goes anywhere. One that
+        // will not is closed, and the new song gets a window of its own.
+        self.silence().await;
+        let session = Session::new(track, start, (self.clock)());
+        self.playing = Some(Playing {
+            generation,
+            session,
+        });
+        let new = !self.open;
+        self.open = true;
+        if self.page.open(track).await.is_err() {
+            self.fail().await;
+            return;
+        }
+        if new {
+            self.muted = None;
+            self.silence().await;
+        }
+    }
+
+    /// The song played to its end. Unless the player loads another Spotify song
+    /// now, the window goes.
+    async fn end(&mut self, generation: u64) {
+        (self.emit)(generation, EngineEvent::Ended);
+        self.take_commands().await;
+        if self.playing.as_ref().map(|p| p.generation) == Some(generation) {
+            self.close().await;
+        }
+    }
+
+    /// Closes the window and, if a song was loaded, tells the player that it
+    /// failed.
+    async fn fail(&mut self) {
+        match self.live_generation() {
+            Some(generation) => self.give_up(generation).await,
+            None => self.close().await,
+        }
+    }
+
+    async fn give_up(&mut self, generation: u64) {
+        self.close().await;
+        (self.emit)(generation, EngineEvent::Failed);
+    }
+
+    async fn close(&mut self) {
+        self.playing = None;
+        self.muted = None;
+        if std::mem::take(&mut self.open) {
+            self.page.close().await;
+        }
+    }
+
+    /// Mutes the window. One that will not be muted is closed; false then.
+    async fn silence(&mut self) -> bool {
+        if !self.open || self.muted == Some(true) {
+            return true;
+        }
+        if self.page.mute(true).await.is_err() {
+            self.fail().await;
+            return false;
+        }
+        self.muted = Some(true);
+        true
+    }
+
+    async fn unmute(&mut self) {
+        if self.open && self.muted != Some(false) && self.page.mute(false).await.is_ok() {
+            self.muted = Some(false);
+        }
+    }
+
+    fn live_generation(&self) -> Option<u64> {
+        let playing = self.playing.as_ref().filter(|p| !p.session.done())?;
+        Some(playing.generation)
+    }
+
+    fn live(&self) -> bool {
+        self.live_generation().is_some()
+    }
+
+    fn interval(&self) -> Duration {
+        let near = self.playing.as_ref().is_some_and(|p| p.session.near_end());
+        if near { LOOK_NEAR_END } else { LOOK_EVERY }
+    }
+}
+
+#[cfg(test)]
+#[path = "driver_tests.rs"]
+mod tests;

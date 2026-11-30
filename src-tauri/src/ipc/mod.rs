@@ -19,6 +19,7 @@ pub mod search;
 pub mod soundcloud;
 pub mod spotify;
 pub mod spotify_playback;
+pub mod spotify_player;
 pub mod youtube;
 
 use serde::{Serialize, Serializer};

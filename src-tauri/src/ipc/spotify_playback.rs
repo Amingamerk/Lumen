@@ -1,5 +1,6 @@
 //! The login window of the separate Spotify playback account, its commands and
-//! its event. Nothing here reads the import's session, and nothing is played.
+//! its event. Nothing here reads the import's session; what plays on the account
+//! is `spotify_player.rs`.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -12,12 +13,12 @@ use tauri::{
 use tokio::sync::Mutex;
 
 use super::spotify::{COOKIE_URL, LOGIN_URL};
-use super::{IpcError, MAIN_WINDOW, login_window};
+use super::{IpcError, MAIN_WINDOW, login_window, spotify_player};
 use crate::secrets::WindowsStore;
 use crate::sources::spotify::{
     AccountCheck, FreeCheck, PLAYBACK_CREDENTIAL_SERVICE, PLAYBACK_LIST_CREDENTIAL_SERVICE,
     PLAYBACK_LIST_PROFILE, PLAYBACK_PROFILE, PlaybackAccount, PlaybackAttempt, PlaybackStatus,
-    PlayerPage, session_cookie,
+    PlayerPage, session_cookie, web_player::Paused,
 };
 
 /// Sent on every change of the playback account. Mirrored in `src/lib/ipc.ts`.
@@ -58,6 +59,25 @@ pub struct SpotifyPlaybackHandle {
     /// Held while the login window or the profile is changed, so there is one
     /// window, and no profile is deleted under a newer one.
     turn: Arc<Mutex<()>>,
+}
+
+impl SpotifyPlaybackHandle {
+    /// Whether songs may play on the account now: it is connected, and no sign-in
+    /// or sign-out is changing it.
+    pub fn usable(&self) -> bool {
+        self.turn.try_lock().is_ok() && self.account.status().connected
+    }
+
+    /// The account's WebView2 data folder.
+    pub fn profile(&self) -> std::path::PathBuf {
+        self.account.profile().clone()
+    }
+
+    /// Puts what the safety gate says on the account's row. Whether that was
+    /// news.
+    pub fn show_paused(&self, paused: Option<Paused>) -> bool {
+        self.account.set_paused(paused)
+    }
 }
 
 /// Where this run keeps the account's cookie and profile. A `--list` run has
@@ -136,6 +156,8 @@ pub async fn disconnect_spotify_playback<R: Runtime>(
     handle: State<'_, SpotifyPlaybackHandle>,
 ) -> Result<(), IpcError> {
     let _turn = handle.turn.lock().await;
+    // A song playing on the account goes on from its match.
+    spotify_player::leave(&app);
     // First, so the window lets go of the profile.
     let closed = close_login(&app);
     // This also cancels the window's attempt, so it cannot save again.
@@ -207,11 +229,11 @@ async fn watch_login<R: Runtime>(
     // If this fails, the user can still close the window by hand.
     let _ = close_login(&app);
     match end {
-        End::SignedIn(sp_dc) => {
-            if account.complete_login(attempt, &sp_dc).is_err() {
-                account.save_failed(attempt).await;
-            }
-        }
+        End::SignedIn(sp_dc) => match account.complete_login(attempt, &sp_dc) {
+            Ok(true) => spotify_player::signed_in(&app),
+            Ok(false) => {}
+            Err(_) => account.save_failed(attempt).await,
+        },
         End::Nothing(problem) => account.abandon(attempt, problem).await,
     }
 }

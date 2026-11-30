@@ -73,6 +73,45 @@ describe('spotify playback account', () => {
     expect(buttons(region)).toEqual(['Connect']);
   });
 
+  it('says until when playback is paused, and says nothing once it is not', async () => {
+    const untilMs = new Date(2026, 10, 30, 14, 5).getTime();
+    const { bridge, region } = await openApp({ connected: true });
+    expect(text(region)).not.toContain('paused');
+
+    bridge.emitSpotifyPlayback(
+      spotifyPlayback({ revision: 2, connected: true, paused: { kind: 'until', untilMs } }),
+    );
+
+    await waitFor(() => expect(text(region)).toContain('Spotify playback paused until 14:05'));
+    expect(word(region)).toBe('Connected');
+
+    bridge.emitSpotifyPlayback(spotifyPlayback({ revision: 3, connected: true }));
+    await waitFor(() => expect(text(region)).not.toContain('paused'));
+  });
+
+  it('says what a pause without an end takes', async () => {
+    const { bridge, region } = await openApp({ connected: true, paused: { kind: 'login' } });
+    expect(text(region)).toContain(
+      'Spotify playback is paused. Disconnect and connect again to use it.',
+    );
+
+    bridge.emitSpotifyPlayback(
+      spotifyPlayback({ revision: 2, connected: true, paused: { kind: 'history' } }),
+    );
+
+    await waitFor(() =>
+      expect(text(region)).toContain(
+        'Spotify playback is off: Lumen cannot keep its pacing history.',
+      ),
+    );
+  });
+
+  it('says nothing of a pause while no account is connected', async () => {
+    const { region } = await openApp({ paused: { kind: 'login' } });
+
+    expect(text(region)).not.toContain('paused');
+  });
+
   it('shows an alert when a command fails', async () => {
     const { bridge, region } = await openApp();
     bridge.failCommands = 'the window failed';
