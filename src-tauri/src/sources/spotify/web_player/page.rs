@@ -86,6 +86,8 @@ pub enum Action {
     Start,
     Resume,
     Pause,
+    /// The player's own skip, while an ad is up.
+    SkipAd,
     /// To this fraction of the song.
     Seek(f64),
 }
@@ -104,9 +106,13 @@ impl PageState {
     /// Any sign of an ad. An empty player locks its skip button too, so that
     /// counts only with something up.
     pub fn ad(&self) -> bool {
-        !self.ad.testids.is_empty()
-            || self.ad.title_says_ad
-            || (self.title.is_some() && self.ad.skip_disabled)
+        self.names_ad() || (self.title.is_some() && self.ad.skip_disabled)
+    }
+
+    /// An ad that says it is one, by its own elements or in a title. Only such
+    /// a one is skipped and counted: a locked skip button alone only mutes.
+    pub fn names_ad(&self) -> bool {
+        !self.ad.testids.is_empty() || self.ad.title_says_ad
     }
 
     /// Whether the player clearly shows the song `id`, under its `title`, and
@@ -194,9 +200,17 @@ pub fn action_call(action: &Action, id: &str) -> String {
         Action::Start => format!("start('{id}')"),
         Action::Resume => format!("resume('{id}')"),
         Action::Pause => format!("pause('{id}')"),
+        Action::SkipAd => "skipAd()".to_owned(),
         Action::Seek(fraction) => format!("seek('{id}', {fraction:.5})"),
     };
     format!("window.__lumenPlayer?.{call}")
+}
+
+/// Tells the script that the song `id`, as read under `title`, may be heard. The
+/// title is the page's own text, so it goes in as a quoted string.
+pub fn hear_call(id: &str, title: &str) -> String {
+    let title = serde_json::Value::from(title);
+    format!("window.__lumenPlayer?.hear('{id}', {title})")
 }
 
 #[cfg(test)]

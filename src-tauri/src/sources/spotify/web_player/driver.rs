@@ -10,7 +10,7 @@ use tokio::time::{Instant, sleep_until};
 
 use super::page::{Action, Reading};
 use super::rules::{Outcome, Session};
-use super::{Command, Seen, WebHandle};
+use super::{AdStep, Command, Seen, WebHandle};
 use crate::audio::EngineEvent;
 
 #[derive(Debug, Clone, Copy, thiserror::Error)]
@@ -25,6 +25,9 @@ pub trait Page: Send {
     /// What the window shows, if it can be read. Also sets the volume.
     fn read(&mut self, volume: u8) -> impl Future<Output = Option<Reading>> + Send;
     fn press(&mut self, action: &Action, track: &str) -> impl Future<Output = ()> + Send;
+    /// Tells the page that the song `track`, as read under `title`, may be
+    /// heard. It mutes itself again as soon as it shows anything else.
+    fn hear(&mut self, track: &str, title: &str) -> impl Future<Output = ()> + Send;
     fn mute(&mut self, muted: bool) -> impl Future<Output = Result<(), PageError>> + Send;
     /// Destroys the window, if there is one.
     fn close(&mut self) -> impl Future<Output = ()> + Send;
@@ -54,6 +57,8 @@ pub struct Driver<P, E> {
     open: bool,
     /// What the window was last told, once it has taken it.
     muted: Option<bool>,
+    /// Told when an ad made Lumen leave a song.
+    ad_stopped: Box<dyn Fn() + Send>,
 }
 
 impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
@@ -74,7 +79,14 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
             volume: 100,
             open: false,
             muted: None,
+            ad_stopped: Box::new(|| {}),
         }
+    }
+
+    /// Has `told` called each time an ad makes Lumen leave a song.
+    pub fn on_ad_stop(mut self, told: impl Fn() + Send + 'static) -> Self {
+        self.ad_stopped = Box::new(told);
+        self
     }
 
     #[cfg(test)]
@@ -139,6 +151,18 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         if !look.audible && !self.silence().await {
             return;
         }
+        for step in &look.ads {
+            self.handle.gate().record_ad(*step);
+            if *step == AdStep::FellBack {
+                (self.ad_stopped)();
+            }
+        }
+        // The look may have given the song up already: the player is told all
+        // the same.
+        if self.handle.history_lost() {
+            self.give_up(generation).await;
+            return;
+        }
         if look.started {
             self.handle.started(generation);
             if self.handle.history_lost() {
@@ -151,6 +175,10 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
             self.page.press(action, &track).await;
         }
         if look.audible {
+            let page = reading.as_ref().and_then(|reading| reading.page.as_ref());
+            if let Some(title) = page.and_then(|page| page.title.as_deref()) {
+                self.page.hear(&track, title).await;
+            }
             self.unmute().await;
         }
         for event in look.events {

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
 import type { SpotifyPlayback } from './lib/ipc';
-import { appStores, fakeBridge, spotifyPlayback } from './lib/testing';
+import { appStores, fakeBridge, playerState, spotifyPlayback } from './lib/testing';
 
 const control = () => screen.findByRole('region', { name: 'Spotify playback' });
 const buttons = (region: HTMLElement) =>
@@ -20,6 +20,21 @@ async function openApp(status: Partial<SpotifyPlayback> = {}) {
   const region = await control();
   return { ...view, bridge, region };
 }
+
+describe('a Spotify ad', () => {
+  it('is told in the player bar when Rust says one was skipped', async () => {
+    const { bridge } = await openApp({ connected: true });
+    await waitFor(() => expect(bridge.calls).toContain('getPlayerState'));
+    const player = within(screen.getByRole('region', { name: 'Player' }));
+    bridge.emitPlayer(playerState());
+    await player.findByText('Harbor Lights');
+    expect(player.queryByText('Spotify ad skipped')).toBeNull();
+
+    bridge.emitSpotifyAdSkipped();
+
+    expect(await player.findByText('Spotify ad skipped')).toBeTruthy();
+  });
+});
 
 describe('spotify playback account', () => {
   it('sits in the sidebar, asks for a separate account and connects on request', async () => {

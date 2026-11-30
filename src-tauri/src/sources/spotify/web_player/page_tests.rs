@@ -181,9 +181,32 @@ fn the_volume_goes_to_the_page_on_the_same_curve_as_the_other_songs() {
 }
 
 #[test]
+fn only_what_names_itself_an_ad_is_one_to_skip() {
+    assert!(state(|s| s.ad.testids = vec!["ad-link".to_owned()]).names_ad());
+    assert!(state(|s| s.ad.title_says_ad = true).names_ad());
+    assert!(!state(|s| s.ad.skip_disabled = true).names_ad());
+    assert!(!state(|_| {}).names_ad());
+}
+
+#[test]
+fn the_word_to_be_heard_carries_the_title_as_the_page_showed_it() {
+    assert_eq!(
+        hear_call(ID, "Song"),
+        format!("window.__lumenPlayer?.hear('{ID}', \"Song\")")
+    );
+    // A title cannot get out of its quotes.
+    let call = hear_call(ID, "a\"); alert(1); (\"\\\n");
+    assert_eq!(
+        call,
+        format!(r#"window.__lumenPlayer?.hear('{ID}', "a\"); alert(1); (\"\\\n")"#)
+    );
+}
+
+#[test]
 fn every_press_names_the_song_it_is_meant_for() {
     let call = |action| action_call(&action, ID);
 
+    assert_eq!(call(Action::SkipAd), "window.__lumenPlayer?.skipAd()");
     assert_eq!(
         call(Action::Start),
         format!("window.__lumenPlayer?.start('{ID}')")

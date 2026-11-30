@@ -1,6 +1,12 @@
 // Runs in Spotify's web player before its own scripts. It reads what the player
 // shows and presses the player's own buttons. It reads no keys, stream addresses
-// or audio data, and no control does anything while an ad is up.
+// or audio data. While an ad is up the only button it presses is the player's
+// own skip.
+//
+// Every media element is muted here until Rust says the song asked for is what
+// plays, and again at once when the page shows an ad or anything else, so that
+// nothing is heard in the time between two of Rust's reads. Rust mutes the
+// window as well.
 (() => {
   if (window.top !== window || window.__lumenPlayer) return;
 
@@ -10,17 +16,55 @@
   let ends = 0;
   // The volume Lumen last asked for.
   let level = null;
+  // The song Rust last said may be heard, under the title it read; null once the
+  // page has shown anything else.
+  let allowed = null;
+  // The elements that word covers.
+  const covered = new WeakSet();
+  // The elements muted here, which alone are unmuted again.
+  const held = new WeakSet();
+
+  const silence = (element) => {
+    covered.delete(element);
+    if (element.muted) return;
+    held.add(element);
+    element.muted = true;
+  };
+  const release = (element) => {
+    covered.add(element);
+    if (held.delete(element)) element.muted = false;
+  };
   const watch = (element) => {
     if (seen.has(element)) return;
     seen.add(element);
+    silence(element);
     element.addEventListener('ended', () => (ends += 1));
+    // What starts or changes needs Rust's word again.
+    for (const name of ['play', 'loadstart', 'emptied']) {
+      element.addEventListener(name, () => silence(element));
+    }
+    for (const name of ['playing', 'timeupdate']) element.addEventListener(name, () => guard());
+    element.addEventListener('volumechange', () => {
+      if (!element.muted && !covered.has(element)) silence(element);
+    });
   };
   const play = HTMLMediaElement.prototype.play;
   HTMLMediaElement.prototype.play = function (...args) {
     watch(this);
+    if (this.paused) silence(this);
     if (level !== null) this.volume = level;
     return play.apply(this, args);
   };
+  // An element in the page can start without a call to play.
+  for (const name of ['play', 'loadstart', 'playing']) {
+    document.addEventListener(
+      name,
+      (event) => {
+        if (event.target instanceof HTMLMediaElement) watch(event.target);
+      },
+      true,
+    );
+  }
 
   const find = (id, root = document) => root.querySelector(`[data-testid="${id}"]`);
   const text = (element) => element?.textContent?.trim() || null;
@@ -116,6 +160,9 @@
     };
   };
 
+  // An ad that says it is one. A locked skip button alone does not.
+  const namesAd = (ad) => ad.testids.length > 0 || ad.title_says_ad;
+
   const adSignals = () => {
     const root = bar();
     const skip = root && find('control-button-skip-forward', root);
@@ -130,7 +177,8 @@
   const elements = () => [...new Set([...seen, ...document.querySelectorAll('audio, video')])];
 
   const media = () => {
-    const all = elements().filter((element) => !element.muted);
+    // One the page muted itself is not the one the sound comes from.
+    const all = elements().filter((element) => !element.muted || held.has(element));
     const decoded = (element) => element.webkitAudioDecodedByteCount || 0;
     const chosen =
       all.find((element) => !element.paused && decoded(element) > 0) ||
@@ -170,6 +218,25 @@
     );
   };
 
+  const hush = () => {
+    allowed = null;
+    for (const element of elements()) silence(element);
+  };
+  const clear = ({ id, title }) => {
+    const now = nowPlaying();
+    return onSong(id) && now.music_link && now.title === title;
+  };
+  // Runs on every change of the page and its media. It only ever mutes.
+  const guard = () => {
+    if (allowed && !clear(allowed)) hush();
+  };
+  new MutationObserver(guard).observe(document, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    characterData: true,
+  });
+
   const press = (button) => {
     if (!button || disabled(button)) return 'missing';
     button.click();
@@ -184,11 +251,29 @@
   window.__lumenPlayer = {
     leave() {
       left = true;
+      hush();
+    },
+    // Rust's word that the song it read, under that title, may be heard. The page
+    // is looked at again first, as it may have moved on since.
+    hear(id, title) {
+      if (left) return;
+      if (!clear({ id, title })) return hush();
+      allowed = { id, title };
+      for (const element of elements()) {
+        watch(element);
+        release(element);
+      }
+    },
+    // The player's own skip, for an ad only: never for a song.
+    skipAd() {
+      if (!namesAd(adSignals())) return 'unclear';
+      return press(bar() && find('control-button-skip-forward', bar()));
     },
     state(volume) {
       if (left) return null;
       level = volume;
       for (const element of elements()) element.volume = volume;
+      guard();
       return {
         path: location.pathname,
         logged_out: !!find('login-button'),
@@ -205,9 +290,8 @@
     // The track page's own play button. The page can start a song by itself, and
     // the button would pause it, so nothing is pressed while anything plays.
     start(id) {
-      const ad = adSignals();
       const now = nowPlaying();
-      if (ad.testids.length > 0 || ad.title_says_ad) return 'ad';
+      if (namesAd(adSignals())) return 'ad';
       if (!now.music_link && now.title !== null) return 'unclear';
       if (!location.pathname.endsWith(`/track/${id}`)) return 'elsewhere';
       return sounding() ? 'playing' : press(pageButton());

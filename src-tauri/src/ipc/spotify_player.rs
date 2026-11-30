@@ -7,24 +7,30 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
 use tokio::sync::{mpsc, oneshot};
 use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_2, ICoreWebView2_8};
 use webview2_com::{WebResourceResponseReceivedEventHandler, take_pwstr};
 use windows_core::{Interface, PWSTR, w};
 
-use super::login_window;
 use super::spotify_playback::SpotifyPlaybackHandle;
+use super::{MAIN_WINDOW, login_window};
 use crate::audio::EngineEvent;
 use crate::library::Library;
 #[cfg(test)]
 use crate::sources::spotify::web_player::LOOK_EVERY;
 use crate::sources::spotify::web_player::{
     Action, Command, Driver, Gate, GateStore, GateStoreError, LEAVE_CALL, Page, PageError, Paused,
-    Reading, SCRIPT, Seen, WebEngine, WebHandle, action_call, classify, location, parse,
+    Reading, SCRIPT, Seen, WebEngine, WebHandle, action_call, classify, hear_call, location, parse,
     state_call, track_url, web_engine,
 };
 use crate::sources::youtube::{GateClock, SystemClock};
+
+/// Told to the UI when an ad made Lumen leave a Spotify song for its match.
+/// Mirrored in `src/lib/ipc.ts`.
+pub const SPOTIFY_AD_SKIPPED: &str = "spotify-ad-skipped";
 
 /// The player window's label. No capability may name it, so Spotify's pages
 /// cannot call into Rust.
@@ -139,13 +145,18 @@ pub fn run<R: Runtime>(
     };
     let current = handle.clone();
     let clock = SystemClock::default();
+    let sink = app.clone();
     let driver = Driver::new(
         page,
         handle,
         commands,
         move |generation, event| heard(&current, generation, event),
         move || clock.monotonic(),
-    );
+    )
+    .on_ad_stop(move || {
+        // A failure means the window is gone: nobody is left to tell.
+        let _ = sink.emit_to(MAIN_WINDOW, SPOTIFY_AD_SKIPPED, ());
+    });
     tauri::async_runtime::spawn(driver.run(responses));
 }
 
@@ -264,6 +275,13 @@ impl<R: Runtime> Page for PlayerWindow<R> {
         if let Some(window) = self.window() {
             // A press that is lost shows in the next readings.
             let _ = window.eval(action_call(action, track));
+        }
+    }
+
+    async fn hear(&mut self, track: &str, title: &str) {
+        if let Some(window) = self.window() {
+            // A word that is lost is said again at the next look.
+            let _ = window.eval(hear_call(track, title));
         }
     }
 

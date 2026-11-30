@@ -159,6 +159,14 @@ Run 4 in numbers:
 
 Not measured: pause, resume, seek, "next", ads, and a run longer than two tracks.
 
+## Ads in the app (issue #177)
+
+Built and tested against stand-in ads only: no real ad has been seen, so whether a free account can skip one is
+**untested**. Lumen mutes an ad, presses the player's skip once and, if the ad is still up after 3 s, plays the
+song's match. The counts are in the library, in the one row of the table `spotify_gate`, as
+`"ads":{"seen":0,"skipped":0,"fell_back":0}`. If every ad falls back, skipping does not work on the free account;
+record that here.
+
 ## Long test log
 
 Starts only after a go. Weekly: tracks played, 429s, licence refusals, messages from Spotify, playback
