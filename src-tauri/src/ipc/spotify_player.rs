@@ -12,8 +12,9 @@ use tauri::{
 };
 use tokio::sync::{mpsc, oneshot};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-    ICoreWebView2_2, ICoreWebView2_8, ICoreWebView2_19,
+    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, ICoreWebView2_2, ICoreWebView2_8,
+    ICoreWebView2_19,
 };
 use webview2_com::{WebResourceResponseReceivedEventHandler, take_pwstr};
 use windows_core::{Interface, PWSTR, w};
@@ -311,10 +312,27 @@ impl<R: Runtime> Page for PlayerWindow<R> {
         window.navigate(blank).map_err(|_| PageError)
     }
 
+    async fn wake(&mut self) {
+        if let Some(window) = self.window() {
+            // One that stays asleep starts nothing: the load fails in time.
+            let _ = on_webview(&window, |platform| {
+                set_seen(&platform, true)?;
+                set_memory_target(&platform, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL)
+            })
+            .await;
+        }
+    }
+
     async fn save_memory(&mut self) {
         if let Some(window) = self.window() {
             // A song plays on in a window that will not give anything up.
-            let _ = on_webview(&window, |platform| use_less_memory(&platform)).await;
+            let _ = on_webview(&window, |platform| {
+                set_seen(&platform, true)?;
+                // Low anew, so that it gives up again what it holds by now.
+                set_memory_target(&platform, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL)?;
+                set_memory_target(&platform, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW)
+            })
+            .await;
         }
     }
 
@@ -358,22 +376,23 @@ fn set_muted(platform: &tauri::webview::PlatformWebview, muted: bool) -> windows
     }
 }
 
-/// Sets the memory target of the window's browser to low, from which it gives
-/// up what it can. Setting it anew asks again.
-fn use_less_memory(platform: &tauri::webview::PlatformWebview) -> windows_core::Result<()> {
+/// From a low target the window's browser gives up what memory it can.
+fn set_memory_target(
+    platform: &tauri::webview::PlatformWebview,
+    level: COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL,
+) -> windows_core::Result<()> {
     // SAFETY: COM calls on the thread that owns the webview.
     unsafe {
         let core: ICoreWebView2_19 = platform.controller().CoreWebView2()?.cast()?;
-        core.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL)?;
-        core.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW)
+        core.SetMemoryUsageTargetLevel(level)
     }
 }
 
-/// Tells the webview that nobody sees it, which a hidden window does not: it
-/// then draws nothing, and the page plays on as in a background tab.
-fn stay_unseen(platform: &tauri::webview::PlatformWebview) -> windows_core::Result<()> {
+/// Tells the webview whether anybody sees it, which hiding its window does not.
+/// An unseen page draws nothing and holds less, but starts no song.
+fn set_seen(platform: &tauri::webview::PlatformWebview, seen: bool) -> windows_core::Result<()> {
     // SAFETY: a COM call on the thread that owns the webview.
-    unsafe { platform.controller().SetIsVisible(false) }
+    unsafe { platform.controller().SetIsVisible(seen) }
 }
 
 /// Mutes the new window, keeps its memory down and reports every Spotify
@@ -383,10 +402,10 @@ fn prepare(
     seen: mpsc::UnboundedSender<Seen>,
 ) -> windows_core::Result<()> {
     set_muted(platform, true)?;
-    // Only memory rests on these two: a window that refuses one plays all the
-    // same.
-    let _ = stay_unseen(platform);
-    let _ = use_less_memory(platform);
+    // The page loads unseen and trimmed, until `wake`. Only memory rests on
+    // these two: a window that refuses one plays all the same.
+    let _ = set_seen(platform, false);
+    let _ = set_memory_target(platform, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
     let handler = WebResourceResponseReceivedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
         let (mut uri, mut method) = (PWSTR::null(), PWSTR::null());

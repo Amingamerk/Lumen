@@ -9,45 +9,53 @@ MB means 1,048,576 bytes.
 
 ### Verdict
 
-**Not shown: the 550 MB cap of [ADR 0004](adr/0004-spotify-playback-web-player.md) has no measurement with a song
-playing under the change of #197.** No Spotify song started in any launch after the first one of the owner's run, so
-only launches without sound can be compared.
+**One launch of the committed code passes the 550 MB cap of
+[ADR 0004](adr/0004-spotify-playback-web-player.md); the 3-launch Spotify run is still to be done.**
 
-The change: the player webview is told that nobody sees it (`SetIsVisible(false)`, as hiding the window does not),
-its memory usage target level is low from the start and set again when a song starts, and both windows of the
-playback profile run V8 with `--optimize-for-size`. Whether a song plays with it is unverified.
+| Scenario | `a46ebc3` (owner run, 1 launch) | #197 (1 launch) | Limit | Verdict |
+|---|---|---|---|---|
+| Spotify: start, sampled peak | 721.4 MB | **538.7 MB** | 550 MB | pass, 11.3 MB spare |
+| Spotify: playing, 5,000-row playlist open | 526.7 MB | **267.1 MB** | 550 MB | pass |
+| Spotify: playing, sampled peak over 30 s | 527.4 MB | **278.5 MB** | 550 MB | pass |
+| Spotify: after the window closed | 106.6 MB | **99.6 MB** | 200 MB | pass |
 
-### Spotify launches (sampled peak over the 30 s around the press)
+The song started, played on, took a seek to near its end, ended, and the window closed. The start was above 500 MB
+for about half a second. Whether playback sounds clean with the low memory target was not checked by ear (runs are
+at volume 0).
+
+The change: the player's webview loads unseen (`SetIsVisible(false)`, which hiding the window does not do) with a
+low memory usage target level; before the press that starts a song it is made seen at the normal level; once the
+song plays the level is set to low again. Both windows of the playback profile run V8 with `--optimize-for-size`.
+
+### Launches with a Spotify song (sampled peak over the 30 s around the press)
 
 | Launch | Build | Song started | Peak |
 |---|---|---|---|
 | Owner run, launch 1 | `a46ebc3` | yes | 721.4 MB (about 670 MB held) |
 | Owner run, launch 2 | `a46ebc3` | no | 650.7 MB |
-| Trial 1 | unseen webview, low target, `--disable-gpu`, spare renderer off | no | 500.1 MB |
+| Trial 1 | unseen throughout, low target, `--disable-gpu`, spare renderer off | no | 500.1 MB |
 | Trial 2 | unseen, low target, image requests blocked, process listing | no: the app crashed in `EmbeddedBrowserWebView.dll` | 504.0 MB until then |
-| Trial 3 | unseen, low target, `--optimize-for-size` | no | 472.0 MB |
-| Final run, launch 1 | the change, as committed | no; the phase stopped here | 424.6 MB |
+| Trial 3 | unseen throughout, low target, `--optimize-for-size` | no | 472.0 MB |
+| Trial run, launch 1 | the same, clean | no; the phase stopped here | 424.6 MB |
+| Trial 4 | the same with diagnostics, made seen 8 s after the press | yes, 1 s after it was seen | 530.8 MB |
+| #197 | the committed code | yes | 538.7 MB |
 
-- The owner run's launch 1 went on to 526.7 MB playing with the 5,000-row playlist open, 527.4 MB sampled peak, and
-  106.6 MB after the window closed. None of these was measured again.
-- At the peak, Spotify's page renderer fell from 327.5 MB (owner, playing) to 152.8 MB (final, silent), and the
-  player's GPU process from 80.2 MB to about 14 MB without any GPU flag.
-- A launch that played peaked 70.7 MB above one that did not on `a46ebc3`. That gap under the change is unknown.
-- The image blocking and the process listing of trial 2 were experiments and are not in the code; which of them
-  crashed the app was not looked into.
+The image blocking and the process listing of trial 2 were experiments and are not in the code; which of them
+crashed the app was not looked into.
 
-### Why a song does not start (open)
+### Why songs did not start
 
-- Trials 1 and 3 logged the page: the bar showed the song asked for, the last one the account had played, with no
-  media element behind it. Lumen pressed the bar's play button (trial 1) and, in a trial change since dropped, the
-  track page's own (trial 3: the page script reported the press, 4 s before the 15 s load limit). Nothing followed.
-- The final launch asked another song than that one (Never Gonna Give You Up, by a script change since dropped), and
-  it did not start either, so the restored last song does not explain it alone. It had no page log.
-- The gate saw one licence request all evening, for the owner run's launch 1. No 429, sign-in stop or ad was
-  counted. The unchanged build failed the same way (owner run, launch 2), which does not rule out that the change
-  also stops playback.
+- **An unseen webview starts no song.** In trial 4 the page reported itself hidden, and the press brought no licence
+  or audio request for 8 s. Both followed within 1 s of the webview being made seen (and its target set to normal;
+  the two were changed together, so which one it takes was not separated).
+- **Open:** launch 2 of the owner run failed on the unchanged build, which never made the webview unseen. Nothing
+  logged that page, and the cause is not known. The restored last song does not explain it: the passing launches
+  started the song the account had played last.
 
-### The 200 MB scenarios (final run, 3 launches)
+### The 200 MB scenarios (3 launches)
+
+From the trial run above, whose app code differs from the committed one only in when the Spotify window is made
+seen; these scenarios open no Spotify window.
 
 | Scenario | Run 1 | Run 2 | Run 3 | Median | Limit | Verdict |
 |---|---|---|---|---|---|---|

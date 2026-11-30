@@ -471,8 +471,9 @@ credential and its own WebView2 profile folder (`spotify-playback-profile` in th
 on the page's structure (`page.rs` and `player.js`), the rules for one load (`rules.rs`: mute, presses, end and
 failure), the `Engine` the player calls (`engine.rs`) and the task that carries a load out on a window behind the
 `Page` trait (`driver.rs`). `ipc/spotify_player.rs` is that window: hidden WebView2, muted and watched before it
-loads anything. To stay under its memory cap the webview is told that nobody sees it, and its memory target is set
-to low when it is made and again as each song starts.
+loads anything. To stay under its memory cap its webview loads unseen with a low memory target, is made seen at
+the normal level before the press that starts a song (an unseen page starts none), and is set to low again once the
+song plays.
 
 `sources/soundcloud/` holds the SoundCloud account: the captured session (`session.rs`), finding the public
 `client_id` in the web player's bundles (`scrape.rs`), the web client's requests and what their replies mean

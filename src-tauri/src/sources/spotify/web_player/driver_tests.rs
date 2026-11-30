@@ -93,6 +93,10 @@ impl Page for FakePage {
         Ok(())
     }
 
+    async fn wake(&mut self) {
+        self.0.lock().unwrap().calls.push("wake".to_owned());
+    }
+
     async fn save_memory(&mut self) {
         self.0.lock().unwrap().calls.push("save memory".to_owned());
     }
@@ -332,7 +336,7 @@ async fn the_volume_set_before_or_during_a_song_goes_to_the_page() {
 }
 
 #[tokio::test]
-async fn a_press_goes_to_the_page_with_the_songs_id() {
+async fn a_press_that_starts_a_song_wakes_the_window_and_names_the_song() {
     let mut rig = rig();
     rig.load(ID).await;
     rig.calls();
@@ -341,7 +345,11 @@ async fn a_press_goes_to_the_page_with_the_songs_id() {
         rig.look(shown(ID, false, 0)).await;
     }
 
-    assert_eq!(rig.calls(), [format!("press Resume {ID}")]);
+    // A window nobody sees loads a song and does not start it.
+    assert_eq!(
+        rig.calls(),
+        ["wake".to_owned(), format!("press Resume {ID}")]
+    );
 }
 
 #[tokio::test]
@@ -360,6 +368,27 @@ async fn the_window_is_asked_for_memory_once_each_time_a_song_starts() {
     rig.load(NEXT).await;
     rig.play(NEXT, 3).await;
     assert_eq!(asked(rig.calls()), 1);
+}
+
+#[tokio::test]
+async fn a_press_in_a_song_that_has_started_wakes_nothing() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.play(ID, 3).await;
+    rig.engine.set_playing(false);
+    rig.settle().await;
+    rig.look(shown(ID, true, 3)).await;
+    rig.engine.set_playing(true);
+    rig.settle().await;
+    rig.calls();
+
+    for _ in 0..6 {
+        rig.look(shown(ID, false, 3)).await;
+    }
+
+    let calls = rig.calls();
+    assert!(calls.contains(&format!("press Resume {ID}")), "{calls:?}");
+    assert!(!calls.contains(&"wake".to_owned()), "{calls:?}");
 }
 
 #[tokio::test]
@@ -444,7 +473,11 @@ async fn the_next_spotify_song_reuses_the_window_and_is_muted_first() {
 
     assert_eq!(
         rig.calls(),
-        ["mute true".to_owned(), format!("open {NEXT}")]
+        [
+            "mute true".to_owned(),
+            "wake".to_owned(),
+            format!("open {NEXT}")
+        ]
     );
 }
 
@@ -484,7 +517,11 @@ async fn at_the_end_the_window_stays_for_a_spotify_song_that_follows() {
 
     assert_eq!(
         rig.calls(),
-        ["mute true".to_owned(), format!("open {NEXT}")]
+        [
+            "mute true".to_owned(),
+            "wake".to_owned(),
+            format!("open {NEXT}")
+        ]
     );
     assert!(rig.open() && rig.muted());
 }
@@ -529,7 +566,7 @@ async fn the_song_that_was_to_come_takes_the_window_that_stayed() {
 
     rig.load(NEXT).await;
 
-    assert_eq!(rig.calls(), [format!("open {NEXT}")]);
+    assert_eq!(rig.calls(), ["wake".to_owned(), format!("open {NEXT}")]);
     assert!(rig.muted());
     rig.play(NEXT, 2).await;
     assert!(!rig.muted());
