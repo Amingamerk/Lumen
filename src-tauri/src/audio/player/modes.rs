@@ -49,6 +49,11 @@ impl<E: Engine> Player<E> {
             direct.recovery = Recovery::default();
         }
         self.set_playing(true);
+        let key = self.direct.as_ref().map(|direct| direct.key);
+        // After a failure the web player waits for the user to ask.
+        if !self.on_web() && self.web_failed != key && self.restart_on_web() {
+            return;
+        }
         if self.expired() {
             self.replace_expired(Duration::ZERO);
         } else {

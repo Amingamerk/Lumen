@@ -9,6 +9,7 @@
   import { releasePointerFocus } from '../focus';
   import { formatDuration, formatNumber, UNPLAYABLE } from '../format';
   import type { QueuePlacement, TrackRow } from '../ipc';
+  import { usePlayback } from '../playback';
   import type { TrackWindow } from '../stores/trackWindow.svelte';
   import { rowRange } from '../virtual';
   import LikeButton from './LikeButton.svelte';
@@ -33,6 +34,8 @@
   }
 
   let { tracks, labelledby, onplay, liked, onlike, onadd, onqueue, onremove }: Props = $props();
+
+  const connected = usePlayback();
 
   const ROW_HEIGHT = 56;
   const OVERSCAN = 8;
@@ -96,19 +99,21 @@
   <div class="track-body" role="rowgroup" style:height="{total * ROW_HEIGHT}px" {@attach follow}>
     {#each positions as position (position)}
       {@const track = tracks.row(position)}
+      <!-- A song waiting for its match plays only on the Spotify playback account. -->
+      {@const waiting = track?.unmatched === true && !connected()}
       <div
         class="track-line track-row"
         role="row"
         aria-rowindex={position + 2}
         style:height="{ROW_HEIGHT}px"
         style:transform="translateY({position * ROW_HEIGHT}px)"
-        data-unmatched={track?.unmatched || undefined}
+        data-unmatched={waiting || undefined}
         data-unplayable={track?.unplayable}
       >
         <span class="track-number" role="cell">{formatNumber(position + 1)}</span>
         {#if track}
           {@const artists = track.artists.join(', ')}
-          {@const playable = !track.unmatched && !track.unplayable}
+          {@const playable = !waiting && !track.unplayable}
           <span class="min-w-0" role="cell">
             <span class="block truncate text-[15px] font-semibold" title={track.title}>
               {track.title}

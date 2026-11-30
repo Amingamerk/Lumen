@@ -20,6 +20,7 @@ mod entries;
 mod handover;
 mod history;
 mod modes;
+mod on_demand;
 mod recovery;
 mod web;
 
@@ -28,6 +29,8 @@ pub use ahead::Lookup;
 use entries::NoTracks;
 pub use entries::{Placement, TrackLookup};
 use handover::Handover;
+pub use on_demand::MatchRequest;
+use on_demand::Wanted;
 use recovery::PlayerClock;
 use recovery::Recovery;
 pub use recovery::{Fetch, NoStream};
@@ -112,6 +115,13 @@ pub struct Player<E: Engine> {
     ahead: Ahead,
     /// The next song, handed to the engine before its turn.
     handover: Handover,
+    /// The match asked for the current song.
+    wanted: Option<Wanted>,
+    /// The songs asked about to no avail since the skips began to be counted.
+    unfound: Vec<Uuid>,
+    /// The key of the song the web player failed to play: a repeat leaves it to
+    /// its match.
+    web_failed: Option<u32>,
     /// Whose stream has just used up both recovery attempts.
     gave_up: Option<SourceKind>,
     /// The song whose stream was just let go of.
@@ -152,6 +162,9 @@ impl<E: Engine> Player<E> {
             tickets: 0,
             ahead: Ahead::default(),
             handover: Handover::default(),
+            wanted: None,
+            unfound: Vec::new(),
+            web_failed: None,
             gave_up: None,
             dropped: None,
             shut: Vec::new(),
@@ -234,6 +247,21 @@ impl<E: Engine> Player<E> {
             },
             skipped: self.skipped.clone(),
             current,
+            service: self.service(),
+        }
+    }
+
+    /// Whose audio the engine holds. A song that is still loading, or between
+    /// streams, plays on none.
+    fn service(&self) -> Option<SourceKind> {
+        let direct = self.direct.as_ref()?;
+        if !matches!(self.phase, Phase::Open | Phase::Ended) {
+            return None;
+        }
+        match direct.media.as_ref()? {
+            Media::Spotify { .. } => Some(SourceKind::Spotify),
+            Media::Stream { .. } => Some(direct.source.as_ref()?.kind),
+            Media::File(_) | Media::Sample { .. } => None,
         }
     }
 
@@ -354,7 +382,7 @@ impl<E: Engine> Player<E> {
         let failed = matches!(self.phase, Phase::Failed(_));
         if self.has_current() && unresolved && failed && self.is_queued() {
             // A queued song asks for its own stream again.
-            self.skips = 0;
+            self.end_skips();
             self.retry_entry();
             return Some(self.commit());
         }
@@ -364,6 +392,8 @@ impl<E: Engine> Player<E> {
         let restarts = matches!(self.phase, Phase::Ended | Phase::Failed(_));
         if self.phase == Phase::Broken {
             self.toggle_without_stream();
+        } else if restarts && !self.on_web() && self.restart_on_web() {
+            // A new play: it took the web player.
         } else if (restarts || !self.playing) && self.expired() {
             let start = if restarts {
                 Duration::ZERO
@@ -388,17 +418,20 @@ impl<E: Engine> Player<E> {
         }
         // Ended here: a repeating Queue of one comes back to the same entry.
         self.end_listen(EndReason::Skipped);
-        self.skips = 0;
+        self.end_skips();
         self.start_entry();
         Some(self.commit())
     }
 
     pub fn previous_track(&mut self) -> Option<PlayerState> {
         self.queue.current()?;
-        self.skips = 0;
         // On the first entry there is nowhere back to go, so it restarts.
         let early = self.engine.position() <= RESTART_THRESHOLD;
         let moved = early && self.queue.retreat();
+        // A search that goes on is still part of the skips that led to it.
+        if moved || !self.awaiting_match() {
+            self.end_skips();
+        }
         if early {
             self.end_reason = Some(EndReason::Skipped);
         }
@@ -409,9 +442,11 @@ impl<E: Engine> Player<E> {
             self.engine.seek(Duration::ZERO);
             self.set_playing(true);
             self.watch_from_now();
+        } else if self.awaiting_match() {
+            // It is on its way already: nothing is asked a second time.
         } else if early || self.direct.as_ref().is_some_and(|d| d.media.is_none()) {
             self.start_entry();
-        } else {
+        } else if self.on_web() || !self.restart_on_web() {
             self.play_current();
         }
         Some(self.commit())
@@ -519,7 +554,7 @@ impl<E: Engine> Player<E> {
                     return None;
                 }
                 self.phase = Phase::Open;
-                self.skips = 0;
+                self.end_skips();
                 self.skipped = None;
                 if let Some(direct) = &mut self.direct {
                     direct.recovery.reconnecting = false;
@@ -590,6 +625,7 @@ impl<E: Engine> Player<E> {
                     return None;
                 }
                 if self.on_web() {
+                    self.web_failed = self.direct.as_ref().map(|direct| direct.key);
                     self.fall_back(self.reached());
                 } else if self.recoverable() {
                     self.drop_failed(self.reached());

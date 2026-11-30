@@ -89,6 +89,8 @@ struct LibraryTracks {
     library: Arc<Library>,
     /// Whether Spotify's web player may start a song now.
     web_ready: Box<dyn Fn() -> bool + Send + Sync>,
+    /// Whether the playback account is connected.
+    web_connected: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
 impl TrackLookup for LibraryTracks {
@@ -117,6 +119,10 @@ impl TrackLookup for LibraryTracks {
 
     fn web_ready(&self) -> bool {
         (self.web_ready)()
+    }
+
+    fn web_connected(&self) -> bool {
+        (self.web_connected)()
     }
 }
 
@@ -332,9 +338,11 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
     if let Some(library) = super::library::open_shared(app) {
         handle.restore_modes(&library);
         let sink = app.clone();
+        let account = app.clone();
         lock(&handle.player).set_tracks(Box::new(LibraryTracks {
             library,
             web_ready: Box::new(move || spotify_player::ready(&sink)),
+            web_connected: Box::new(move || spotify_player::connected(&account)),
         }));
     }
     if let Some(path) = file {
@@ -809,6 +817,7 @@ mod tests {
         let tracks = LibraryTracks {
             library: Arc::new(library),
             web_ready: Box::new(|| false),
+            web_connected: Box::new(|| true),
         };
         let mut track = FakeTracks::track(1);
         assert_eq!(tracks.web_media(&track), None);
@@ -829,6 +838,7 @@ mod tests {
             })
         );
         assert!(!tracks.web_ready());
+        assert!(tracks.web_connected());
     }
 
     #[test]
@@ -987,6 +997,7 @@ mod tests {
                 track: track.clone(),
                 autoplay: false,
             }),
+            service: Some(SourceKind::Spotify),
             position_ms: 1_000,
             duration_ms: 201_000,
             volume: 80,
@@ -1010,6 +1021,7 @@ mod tests {
                 "revision": 4,
                 "status": "playing",
                 "current": { "key": 2, "track": wire_track, "autoplay": false },
+                "service": "spotify",
                 "positionMs": 1_000,
                 "durationMs": 201_000,
                 "volume": 80,

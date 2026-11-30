@@ -15,8 +15,8 @@ use super::playback::AppResolver;
 use super::player::AppPlayer;
 use super::soundcloud::Client;
 use super::youtube::Service;
-use super::{EventSink, lock};
-use crate::audio::{Fetch, Lookup, NoStream, PlayerState};
+use super::{EventSink, lock, matching};
+use crate::audio::{Fetch, Lookup, MatchRequest, NoStream, PlayerState};
 use crate::catalog::SourceKind;
 use crate::resolver::{ResolveError, Resolver};
 use crate::secrets::SecretStore;
@@ -34,6 +34,8 @@ enum Next {
     HandOver(Fetch),
     /// Read the library for the entries to come, then look again.
     LookUp(Lookup),
+    /// Search for the match the current song waits for, then look again.
+    Match(MatchRequest),
     /// Nothing to do until then, or until something changes.
     Sleep(Option<Duration>),
 }
@@ -59,11 +61,30 @@ pub async fn watch<R: Runtime>(
             fetch(&player, resolver.as_ref(), &app, request).await;
         });
     };
+    let search = |request: MatchRequest| {
+        let (app, player) = (app.clone(), Arc::clone(&player));
+        // On its own: it may wait its turn at the gate behind matching.
+        tauri::async_runtime::spawn(async move {
+            let wanted = || lock(&player).awaits_match(request.ticket);
+            matching::match_now(&app, request.track, wanted).await;
+            let finished = lock(&player).finish_match(request.ticket);
+            announce(finished, &app);
+        });
+    };
     let services = Services {
         youtube: youtube.as_ref(),
         soundcloud: soundcloud.as_ref(),
     };
-    look_after(&player, services, resolver.as_ref(), &app, &wake, start).await;
+    look_after(
+        &player,
+        services,
+        resolver.as_ref(),
+        &app,
+        &wake,
+        start,
+        search,
+    )
+    .await;
 }
 
 /// The accounts the streams come from.
@@ -80,7 +101,8 @@ impl<S, T, G, Ss, St, Sg> Clone for Services<'_, S, T, G, Ss, St, Sg> {
 
 impl<S, T, G, Ss, St, Sg> Copy for Services<'_, S, T, G, Ss, St, Sg> {}
 
-/// The watcher's loop. `start` runs a fetch for the current song.
+/// The watcher's loop. `start` runs a fetch for the current song, `search` the
+/// search for its match.
 async fn look_after<S, T, G, Ss, St, Sg>(
     player: &Mutex<AppPlayer>,
     services: Services<'_, S, T, G, Ss, St, Sg>,
@@ -88,6 +110,7 @@ async fn look_after<S, T, G, Ss, St, Sg>(
     sink: &impl EventSink,
     wake: &Notify,
     mut start: impl FnMut(Fetch),
+    mut search: impl FnMut(MatchRequest),
 ) where
     S: SecretStore,
     T: Transport,
@@ -129,6 +152,7 @@ async fn look_after<S, T, G, Ss, St, Sg>(
                 handing = Some(Box::pin(hand_over(player, resolver, request)));
             }
             Next::LookUp(lookup) => looking = Some(Box::pin(look_up(player, lookup))),
+            Next::Match(request) => search(request),
             Next::Sleep(wait) => tokio::select! {
                 () = wake.notified() => {}
                 changed = statuses.changed() => {
@@ -216,6 +240,9 @@ where
     player.review_ahead();
     if let Some(request) = player.due_fetch() {
         return Next::Fetch(request);
+    }
+    if let Some(request) = player.due_match() {
+        return Next::Match(request);
     }
     if let Some(request) = player.due_next() {
         return Next::HandOver(request);

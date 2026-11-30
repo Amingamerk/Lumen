@@ -124,6 +124,7 @@ export function playerState(overrides: Partial<PlayerState> = {}): PlayerState {
     repeat: 'off',
     error: null,
     skipped: null,
+    service: null,
     ...overrides,
   };
 }

@@ -142,6 +142,11 @@ impl<E: Engine> Player<E> {
         let Some(track) = self.tracks.track(entry.track) else {
             return false;
         };
+        // The web player was not allowed a start when the match was handed
+        // over. If it is by now, the song is its to play.
+        if self.tracks.web_media(&track).is_some() && self.tracks.web_ready() {
+            return false;
+        }
         if !self.engine.follow_next() {
             return false;
         }

@@ -11,6 +11,7 @@
   import SkipForwardIcon from 'phosphor-svelte/lib/SkipForwardIcon';
   import { releasePointerFocus } from '../focus';
   import type { PlaybackStatus, RepeatMode } from '../ipc';
+  import { SOURCE_NAMES } from '../sources';
   import type { LibraryStore } from '../stores/library.svelte';
   import type { PlayerStore } from '../stores/player.svelte';
   import CoverArt from './CoverArt.svelte';
@@ -43,6 +44,8 @@
 
   const current = $derived(player.state?.current ?? null);
   const idle = $derived(current === null);
+  /** Whose audio is playing, as Rust says. */
+  const service = $derived(player.state?.service ?? null);
   const status = $derived(player.state?.status ?? 'idle');
   /** A stream is on its way: there is nothing to seek in yet. */
   const waiting = $derived(status === 'loading' || status === 'reconnecting');
@@ -82,6 +85,9 @@
         {/if}
         <div class="flex items-center gap-2">
           <p class="text-ink-soft text-[12px]" role="status">{WORDS[status]}</p>
+          {#if service}
+            <p class="text-ink-soft truncate text-[12px]">From {SOURCE_NAMES[service]}</p>
+          {/if}
           {#if status === 'error'}
             <button
               type="button"

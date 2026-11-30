@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
+use uuid::Uuid;
 
 use super::{WEIGHTS, best, measure};
 use crate::catalog::{SourceKind, SourceRef, Track};
@@ -232,6 +233,59 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         }
     }
 
+    /// The one search a song gets at its turn to play while the queue has yet
+    /// to reach it: its title and artists, through YouTube Music's gate. It is
+    /// sent only if, when the gate lets it go, `wanted` still says so and the
+    /// song still waits. A match is kept as the queue keeps one, unless the song
+    /// got one meanwhile. Nothing else is, so a miss or a failure leaves the
+    /// song its full turn. True if the song has a match now.
+    pub async fn match_now(&self, track: Uuid, wanted: impl Fn() -> bool) -> bool {
+        match self.search_once(track, wanted).await {
+            Ok(matched) => matched,
+            Err(error) => {
+                eprintln!("lumen: matching could not use the library: {error}");
+                false
+            }
+        }
+    }
+
+    async fn search_once(
+        &self,
+        track: Uuid,
+        wanted: impl Fn() -> bool,
+    ) -> Result<bool, LibraryError> {
+        let Some(song) = self.library.song_to_match(track)? else {
+            // The queue may have come to it meanwhile.
+            let known = self.library.track(track)?;
+            return Ok(known.is_some_and(|track| track.playable_source().is_some()));
+        };
+        if self.youtube.ready().is_err() {
+            return Ok(false);
+        }
+        let query = query(&song.track);
+        // The queue runs on while the search waits at the gate.
+        let waits = || matches!(self.library.song_to_match(track), Ok(Some(_)));
+        let wanted = || wanted() && waits();
+        let hits = self.youtube.song_hits_if(&query, wanted).await;
+        let id = song.spotify_id.as_str();
+        // It may have come to this song meanwhile: its match stays.
+        if self.matched(id)? {
+            return Ok(true);
+        }
+        let Ok(hits) = hits else {
+            return Ok(false);
+        };
+        let explicit = self.library.spotify_meta(id)?.map(|meta| meta.explicit);
+        let found = best(&WEIGHTS, &song.track, explicit, &hits)
+            .and_then(|(hit, scores)| Some((found_match(id, hit, scores)?, hit)));
+        let Some((found, hit)) = found else {
+            return Ok(false);
+        };
+        self.library.keep_found(&found, &hit.track)?;
+        self.corrected();
+        Ok(true)
+    }
+
     /// Says how things stand once no song can be asked about.
     fn finish(&self) {
         let (_, total) = self.progress();
@@ -302,7 +356,9 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         if self.library.count_failed_match(spotify_id)? < MAX_SONG_TRIES {
             return Err(Halt::Stop(block, message));
         }
-        self.library.pass_over_matching(spotify_id)?;
+        if !self.matched(spotify_id)? {
+            self.library.pass_over_matching(spotify_id)?;
+        }
         self.spotify.release_unused();
         Ok(())
     }
@@ -353,7 +409,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         }
         match best(&WEIGHTS, track, explicit, &hits) {
             Some((hit, scores)) => self.keep(id, hit, scores),
-            None => Ok(self.library.give_up_matching(id)?),
+            None => self.give_up(id),
         }
     }
 
@@ -389,6 +445,8 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
             return Ok(self.library.end_soundcloud_search(id)?);
         };
         match found_match(id, hit, scores) {
+            // A search at the song's turn may have matched it meanwhile.
+            Some(_) if self.matched(id)? => Ok(()),
             Some(found) => Ok(self.library.keep_soundcloud_match(&found, &hit.track)?),
             None => Ok(self.library.end_soundcloud_search(id)?),
         }
@@ -408,10 +466,30 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
 
     fn keep(&self, spotify_id: &str, hit: &SongHit, scores: MatchScores) -> Result<(), Halt> {
         let Some(found) = found_match(spotify_id, hit, scores) else {
-            return Ok(self.library.give_up_matching(spotify_id)?);
+            return self.give_up(spotify_id);
         };
-        self.library.keep_found(&found, &hit.track)?;
+        // A search at the song's turn may have matched it meanwhile.
+        if !self.matched(spotify_id)? {
+            self.library.keep_found(&found, &hit.track)?;
+        }
         Ok(())
+    }
+
+    /// Gives up on the song, unless it got a match while it was searched for.
+    fn give_up(&self, spotify_id: &str) -> Result<(), Halt> {
+        if !self.matched(spotify_id)? {
+            self.library.give_up_matching(spotify_id)?;
+        }
+        Ok(())
+    }
+
+    /// Whether the Spotify song has a match by now.
+    fn matched(&self, spotify_id: &str) -> Result<bool, LibraryError> {
+        let song = SourceRef {
+            kind: SourceKind::Spotify,
+            id: spotify_id.to_owned(),
+        };
+        Ok(self.library.match_for(&song)?.is_some())
     }
 
     /// What an error from YouTube Music means for the queue.

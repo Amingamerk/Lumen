@@ -170,8 +170,6 @@ impl Library {
     }
 
     /// What is kept for `from`.
-    // Only tests ask for one match: playing reads it with the Track.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn match_for(&self, from: &SourceRef) -> Result<Option<Match>, LibraryError> {
         let row = self
             .conn()
@@ -227,6 +225,32 @@ impl Library {
             return Ok(None);
         };
         waiting_song(&conn, spotify_id, &id, isrc_missed)
+    }
+
+    /// The song `track`, if matching has yet to have its turn with it.
+    pub fn song_to_match(&self, track: Uuid) -> Result<Option<Waiting>, LibraryError> {
+        let conn = self.conn();
+        let next: Option<(String, bool)> = conn
+            .query_row(
+                "SELECT s.source_id, COALESCE(
+                    (SELECT isrc_missed FROM spotify_tries t WHERE t.source_id = s.source_id), 0)
+                 FROM track_sources s
+                 WHERE s.track_id = ?1 AND s.kind = 'spotify'
+                 AND s.source_id NOT IN (SELECT source_id FROM spotify_unmatched)
+                 AND NOT EXISTS (
+                    SELECT 1 FROM track_sources o
+                    JOIN matches m ON m.from_kind = o.kind AND m.from_id = o.source_id
+                    WHERE o.track_id = ?1
+                 )
+                 LIMIT 1",
+                [track.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((spotify_id, isrc_missed)) = next else {
+            return Ok(None);
+        };
+        waiting_song(&conn, spotify_id, &track.to_string(), isrc_missed)
     }
 
     /// Remembers that the song's ISRC search gave no single hit, so it is not
@@ -358,23 +382,36 @@ impl Library {
         Ok((count(matched), count(total)))
     }
 
-    /// The liked songs that have had their turn, in their list's order: the
-    /// matched ones, and those given up on, which the player passes over.
-    pub fn spotify_queue(&self) -> Result<Vec<Uuid>, LibraryError> {
+    /// The liked songs to queue, in their list's order: the ones that have had
+    /// their turn, matched or given up on (which the player passes over), and
+    /// with `every` also those still waiting.
+    pub fn spotify_queue(&self, every: bool) -> Result<Vec<Uuid>, LibraryError> {
         let conn = self.conn();
         let mut ask = conn.prepare(&format!(
             "SELECT track_id FROM spotify_likes
-             WHERE track_id NOT IN (SELECT l.track_id {})
+             WHERE ?1 OR track_id NOT IN (SELECT l.track_id {})
              ORDER BY run DESC, position, rowid",
             waiting()
         ))?;
         let ids: Vec<String> = ask
-            .query_map([], |row| row.get(0))?
+            .query_map([every], |row| row.get(0))?
             .collect::<Result<_, _>>()?;
         Ok(ids
             .iter()
             .filter_map(|id| Uuid::parse_str(id).ok())
             .collect())
+    }
+
+    /// Whether matching has given up on the song.
+    #[cfg(test)]
+    pub fn spotify_given_up(&self, spotify_id: &str) -> bool {
+        self.conn()
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM spotify_unmatched WHERE source_id = ?1)",
+                [spotify_id],
+                |row| row.get(0),
+            )
+            .unwrap()
     }
 
     pub fn spotify_meta(&self, spotify_id: &str) -> Result<Option<SpotifyMeta>, LibraryError> {
@@ -598,8 +635,10 @@ mod tests {
         assert_eq!(library.match_progress().unwrap(), (1, 3));
         // The queue holds what can play, and what will be skipped with a word
         // about it, but nothing still waiting.
-        let queued = library.spotify_queue().unwrap();
+        let queued = library.spotify_queue(false).unwrap();
         assert_eq!(queued, [Uuid::from_u128(1), Uuid::from_u128(2)]);
+        let every = library.spotify_queue(true).unwrap();
+        assert_eq!(every, [1, 2, 3].map(Uuid::from_u128));
         matched(&library, 3, "video000003");
         assert_eq!(next(&library), None);
     }
@@ -693,7 +732,7 @@ mod tests {
         assert_eq!(library.match_progress().unwrap(), (3, 3));
         assert!(!library.spotify_lookups_pending().unwrap());
         // The liked songs' queue holds the liked songs only.
-        assert_eq!(library.spotify_queue().unwrap(), [Uuid::from_u128(1)]);
+        assert_eq!(library.spotify_queue(false).unwrap(), [Uuid::from_u128(1)]);
     }
 
     #[test]

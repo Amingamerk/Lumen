@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+use uuid::Uuid;
 
 use super::account::AccountHandle;
 use super::soundcloud::SoundCloudHandle;
@@ -112,6 +113,17 @@ pub fn corrected<R: Runtime>(app: &AppHandle<R>) {
         .and_then(|handle| handle.0.clone())
     {
         service.corrected();
+    }
+}
+
+/// The one search a song gets at its turn to play. Sends nothing before
+/// [`start`], or without a library.
+pub async fn match_now<R: Runtime>(app: &AppHandle<R>, track: Uuid, wanted: impl Fn() -> bool) {
+    let service = app
+        .try_state::<MatchingHandle>()
+        .and_then(|handle| handle.0.clone());
+    if let Some(service) = service {
+        service.match_now(track, wanted).await;
     }
 }
 

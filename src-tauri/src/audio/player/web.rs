@@ -50,6 +50,20 @@ impl<E: Engine> Player<E> {
         true
     }
 
+    /// The current queued song starts over: in the web player, if it may start
+    /// it now. False leaves it as it is.
+    pub(super) fn restart_on_web(&mut self) -> bool {
+        let queued = self.direct.as_ref().filter(|direct| direct.queued);
+        let Some(entry) = self.queue.current().copied() else {
+            return false;
+        };
+        if queued.is_none_or(|direct| direct.key != entry.key) {
+            return false;
+        }
+        let track = self.tracks.track(entry.track);
+        track.is_some_and(|track| self.try_web(entry.key, &track))
+    }
+
     /// The web player did not play the current song, or lost it: its match does,
     /// from `at`. The web player is not tried again for it unless the user asks.
     pub(super) fn fall_back(&mut self, at: Duration) {
@@ -71,8 +85,10 @@ impl<E: Engine> Player<E> {
             return;
         }
         self.start_without_web(entry.key);
+        let asking = self.awaiting_match();
         let same = self.direct.as_mut();
-        let Some(direct) = same.filter(|d| d.key == entry.key && d.source.is_some()) else {
+        let goes_on = |d: &&mut Direct| d.key == entry.key && (asking || d.source.is_some());
+        let Some(direct) = same.filter(goes_on) else {
             return;
         };
         direct.recovery.resume_at = at;

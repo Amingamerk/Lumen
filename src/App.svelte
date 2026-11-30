@@ -19,6 +19,7 @@
   import { SoundcloudStore } from './lib/stores/soundcloud.svelte';
   import { SoundcloudImportStore } from './lib/stores/soundcloudImport.svelte';
   import { SpotifyStore } from './lib/stores/spotify.svelte';
+  import { providePlayback } from './lib/playback';
   import { SpotifyPlaybackStore } from './lib/stores/spotifyPlayback.svelte';
   import { YoutubeStore } from './lib/stores/youtube.svelte';
   import Home from './routes/Home.svelte';
@@ -55,6 +56,9 @@
     spotifyAccount = new SpotifyPlaybackStore(tauriBridge),
     soundcloudImport = new SoundcloudImportStore(tauriBridge),
   }: Props = $props();
+
+  // With it, songs still waiting for a match can be played.
+  providePlayback(() => spotifyAccount.status?.connected ?? false);
 
   const route = $derived(store.navigation?.route);
   const pageKey = $derived(route?.view === 'playlist' ? `playlist/${route.id}` : route?.view);

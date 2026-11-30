@@ -3,7 +3,14 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
 import type { SpotifyImport, TrackRow } from './lib/ipc';
-import { appStores, fakeBridge, matching, spotifyImport, tracks } from './lib/testing';
+import {
+  appStores,
+  fakeBridge,
+  matching,
+  spotifyImport,
+  spotifyPlayback,
+  tracks,
+} from './lib/testing';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
@@ -102,6 +109,36 @@ describe('the Spotify import', () => {
 
     expect(row.getByText('Not matched yet')).toBeTruthy();
     expect(row.queryAllByRole('button')).toEqual([]);
+    expect(title.closest('[data-unmatched]')).toBeTruthy();
+  });
+
+  it('lets a waiting song play and queue only while the playback account is connected', async () => {
+    const bridge = fakeBridge();
+    bridge.likedIds = ['s1'];
+    bridge.rowsById.set('s1', unmatched('Harbor Lights', 's1'));
+    render(App, { props: appStores(bridge) });
+    await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
+    await fireEvent.click(await screen.findByRole('radio', { name: 'Liked songs' }));
+
+    const title = await main().findByText('Harbor Lights');
+    const row = within(title.closest('[role="row"]') as HTMLElement);
+    const play = () => row.queryByRole('button', { name: /^Play Harbor Lights by/ });
+    const next = () => row.queryByRole('button', { name: /Harbor Lights.* next/i });
+    expect(play()).toBeNull();
+    expect(next()).toBeNull();
+    expect(title.closest('[data-unmatched]')).toBeTruthy();
+
+    bridge.emitSpotifyPlayback(spotifyPlayback({ revision: 2, connected: true }));
+
+    await waitFor(() => expect(play()).toBeTruthy());
+    expect(next()).toBeTruthy();
+    expect(title.closest('[data-unmatched]')).toBeNull();
+    await fireEvent.click(play() as HTMLElement);
+    expect(bridge.commands).toEqual([['playList', { kind: 'liked' }, 0, 's1']]);
+
+    bridge.emitSpotifyPlayback(spotifyPlayback({ revision: 3 }));
+
+    await waitFor(() => expect(play()).toBeNull());
     expect(title.closest('[data-unmatched]')).toBeTruthy();
   });
 
