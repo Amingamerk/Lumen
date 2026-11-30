@@ -18,6 +18,7 @@ pub enum Command {
         /// Names this load: what the driver hears of an earlier one is stale.
         generation: u64,
         track: String,
+        title: String,
         start: Duration,
     },
     Playing(bool),
@@ -146,7 +147,7 @@ impl Engine for WebEngine {
     /// refused.
     fn load(&mut self, media: &Media, start: Duration) -> Result<(), EngineError> {
         self.handle.settle();
-        let Media::Spotify { track_id } = media else {
+        let Media::Spotify { track_id, title } = media else {
             self.stop();
             return Err(EngineError::Unplayable);
         };
@@ -168,6 +169,7 @@ impl Engine for WebEngine {
         self.send(Command::Load {
             generation,
             track: track_id.clone(),
+            title: title.clone(),
             start,
         });
         Ok(())

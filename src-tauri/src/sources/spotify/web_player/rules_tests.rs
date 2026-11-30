@@ -60,7 +60,7 @@ fn rig() -> Rig {
 }
 
 fn rig_at(start: u64, playing: bool) -> Rig {
-    let mut session = Session::new(ID, Duration::from_secs(start), Duration::ZERO);
+    let mut session = Session::new(ID, "Song", Duration::from_secs(start), Duration::ZERO);
     session.set_playing(playing, Duration::ZERO);
     Rig {
         session,
@@ -131,6 +131,9 @@ fn the_window_is_heard_only_while_it_clearly_plays_the_requested_song() {
     unnamed.track_id = None;
     let mut logged_out = bar(ID, true, 11);
     logged_out.logged_out = true;
+    // The id is still the requested one, the title is already another song's.
+    let mut retitled = bar(ID, true, 11);
+    retitled.title = Some("Another song".to_owned());
     let unclear = [
         bar(ID, false, 11),
         bar(OTHER, true, 11),
@@ -138,6 +141,7 @@ fn the_window_is_heard_only_while_it_clearly_plays_the_requested_song() {
         track_page(),
         PageState::default(),
         skip_locked,
+        retitled,
         ad_title,
         ad_element,
         unnamed,

@@ -55,6 +55,8 @@ pub struct Look {
 /// One load of a song.
 pub struct Session {
     track: String,
+    /// The title the page must show with it.
+    title: String,
     /// Whether it should be playing.
     wanted: bool,
     /// Since when the load has had to come to something.
@@ -98,10 +100,12 @@ fn lasted(since: &mut Option<Duration>, now: Duration, limit: Duration) -> bool 
 }
 
 impl Session {
-    /// A load of `track` at `start`, paused until [`Self::set_playing`].
-    pub fn new(track: &str, start: Duration, now: Duration) -> Self {
+    /// A load of `track`, titled `title`, at `start`, paused until
+    /// [`Self::set_playing`].
+    pub fn new(track: &str, title: &str, start: Duration, now: Duration) -> Self {
         Self {
             track: track.to_owned(),
+            title: title.to_owned(),
             wanted: false,
             load_from: now,
             loaded: false,
@@ -238,6 +242,10 @@ impl Session {
         self.duration.saturating_sub(position)
     }
 
+    fn shown_on(&self, page: &PageState) -> bool {
+        page.shows(&self.track, &self.title)
+    }
+
     /// Whether this reading shows that the started song is over.
     fn ended(&mut self, page: &PageState, now: Duration) -> bool {
         let known = !self.duration.is_zero();
@@ -250,7 +258,7 @@ impl Session {
         if now < self.sought_until || self.seek.is_some() {
             return false;
         }
-        if !page.shows(&self.track) {
+        if !self.shown_on(page) {
             return near;
         }
         let Some(position) = page.position() else {
@@ -268,7 +276,7 @@ impl Session {
 
     /// Takes what a reading of the player page shows.
     fn follow(&mut self, page: &PageState, now: Duration, look: &mut Look) {
-        let shows = page.shows(&self.track);
+        let shows = self.shown_on(page);
         let playing = page.playing();
         if shows && playing && !self.started {
             self.started = true;

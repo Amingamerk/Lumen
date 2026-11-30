@@ -101,6 +101,7 @@ struct Rig {
 fn spotify(id: &str) -> Media {
     Media::Spotify {
         track_id: id.to_owned(),
+        title: "Song".to_owned(),
     }
 }
 
@@ -150,6 +151,7 @@ fn rig() -> Rig {
             let load = Command::Load {
                 generation: generation + 1,
                 track: NEXT.to_owned(),
+                title: "Song".to_owned(),
                 start: Duration::ZERO,
             };
             commands.send(load).unwrap();

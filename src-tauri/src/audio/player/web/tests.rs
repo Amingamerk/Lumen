@@ -35,6 +35,7 @@ fn spotify_id(n: u128) -> String {
 fn web(n: u128) -> Media {
     Media::Spotify {
         track_id: spotify_id(n),
+        title: format!("Track {n}"),
     }
 }
 
@@ -50,6 +51,7 @@ impl TrackLookup for Library {
             .find(|s| s.kind == SourceKind::Spotify)?;
         Some(Media::Spotify {
             track_id: song.id.clone(),
+            title: track.title.clone(),
         })
     }
 

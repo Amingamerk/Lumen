@@ -19,8 +19,9 @@ pub enum Media {
         expires_at: Option<u64>,
     },
     /// A Spotify song, played inside Spotify's own web player (ADR 0004). The
-    /// id is its public base62 track id.
-    Spotify { track_id: String },
+    /// id is its public base62 track id; the title is the one Spotify gave it,
+    /// which the page must show too.
+    Spotify { track_id: String, title: String },
 }
 
 /// Never shows a Stream URL or its headers, so neither can end up in a log.
@@ -30,7 +31,7 @@ impl fmt::Debug for Media {
             Self::Sample { duration } => f.debug_tuple("Sample").field(duration).finish(),
             Self::File(path) => f.debug_tuple("File").field(path).finish(),
             Self::Stream { .. } => f.write_str("Stream(..)"),
-            Self::Spotify { track_id } => f.debug_tuple("Spotify").field(track_id).finish(),
+            Self::Spotify { track_id, .. } => f.debug_tuple("Spotify").field(track_id).finish(),
         }
     }
 }

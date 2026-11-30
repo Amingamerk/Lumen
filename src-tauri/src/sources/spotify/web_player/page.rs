@@ -109,9 +109,14 @@ impl PageState {
             || (self.title.is_some() && self.ad.skip_disabled)
     }
 
-    /// Whether the player clearly shows the song `id` and no ad.
-    pub fn shows(&self, id: &str) -> bool {
-        !self.ad() && self.music_link && self.track_id.as_deref() == Some(id)
+    /// Whether the player clearly shows the song `id`, under its `title`, and
+    /// no ad.
+    pub fn shows(&self, id: &str, title: &str) -> bool {
+        let titled = |shown: &str| same_title(shown, title);
+        !self.ad()
+            && self.music_link
+            && self.track_id.as_deref() == Some(id)
+            && self.title.as_deref().is_some_and(titled)
     }
 
     /// Whether the page of the song `id` is up, with nothing playing and
@@ -133,6 +138,17 @@ impl PageState {
     pub fn duration(&self) -> Option<Duration> {
         self.shown_duration.and_then(time)
     }
+}
+
+/// Whether two titles read the same, whatever their case and spacing. An empty
+/// one names no song.
+fn same_title(shown: &str, asked: &str) -> bool {
+    let words = |title: &str| {
+        let lower = title.to_lowercase();
+        lower.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let shown = words(shown);
+    !shown.is_empty() && shown == words(asked)
 }
 
 /// A Spotify track id: 22 base62 characters.

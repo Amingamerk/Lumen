@@ -52,15 +52,41 @@
   ];
   const AD_WORDS = /advertisement|reklame|annonce/i;
 
+  // The fibers React shows now, from its host root down to the one of `node`, or
+  // null if that is not certain. The fiber kept on a node is not repointed on an
+  // update, so it and the parents it names can be the ones from before.
+  const shownPath = (node) => {
+    const key = Object.keys(node).find((name) => name.startsWith('__reactFiber$'));
+    // Both versions of the node's fiber and of each of its parents.
+    const kin = new Set();
+    let top = null;
+    for (let fiber = key ? node[key] : null; fiber; fiber = fiber.return) {
+      kin.add(fiber).add(fiber.alternate);
+      top = fiber;
+    }
+    // The root of the tree says which version of its host root is shown. Only
+    // child links lead down from there, never a parent link that may be old.
+    let fiber = top?.stateNode?.current;
+    if (!fiber || !kin.has(fiber)) return null;
+    const path = [fiber];
+    while (fiber.stateNode !== node) {
+      fiber = fiber.child;
+      while (fiber && !kin.has(fiber)) fiber = fiber.sibling;
+      if (!fiber) return null;
+      path.push(fiber);
+    }
+    return path;
+  };
+
   // The signed-in page links the song's title to its album. The id comes from
   // what React draws that title with: the nearest `uri` property above the link,
   // never one from outside the widget. For a song Spotify plays another copy of,
   // the player gives the address of the one that was asked for.
   const titleId = (widget) => {
     const link = find('context-item-link', widget);
-    const key = link && Object.keys(link).find((name) => name.startsWith('__reactFiber$'));
-    let fiber = key ? link[key] : null;
-    for (; fiber && fiber.stateNode !== widget; fiber = fiber.return) {
+    const path = (link && shownPath(link)) || [];
+    for (const fiber of path.reverse()) {
+      if (fiber.stateNode === widget) break;
       const uri = fiber.memoizedProps?.uri;
       if (uri === undefined) continue;
       const match = String(uri).match(/^spotify:track:([A-Za-z0-9]{22})$/);

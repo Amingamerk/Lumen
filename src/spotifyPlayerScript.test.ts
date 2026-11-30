@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import script from '../src-tauri/src/sources/spotify/web_player/player.js?raw';
 
 const ID = '4uLU6hMCjMI75M1A2tKUQC';
+const OTHER = '7ouMYWpwJ422jRcDASZB7P';
 const ALBUM = '/album/1AbbAD01UOkL5KQINxEfv4';
 
 interface Player {
@@ -27,18 +28,73 @@ function widget(titleHref = ALBUM): Element {
   return document.querySelector('[data-testid="context-item-link"]') as Element;
 }
 
+interface Fiber {
+  memoizedProps: object;
+  stateNode?: unknown;
+  return: Fiber | null;
+  child?: Fiber;
+  sibling?: Fiber;
+  alternate?: Fiber;
+}
+
+/** A fiber with these children, which point back to it. */
+function fiber(memoizedProps: object, children: Fiber[] = [], stateNode?: unknown): Fiber {
+  const made: Fiber = { memoizedProps, stateNode, return: null, child: children[0] };
+  children.forEach((child, index) => {
+    child.return = made;
+    child.sibling = children[index + 1];
+  });
+  return made;
+}
+
 /**
- * What React keeps on the elements it rendered: each fiber's props and its
- * parent. Above the link are the components of the real page's title, of which
- * only the outer one holds the song's address, and then the widget itself.
+ * One tree as React keeps it, from its host root down to the title link. Above
+ * the link are the components of the real page's title, of which only the outer
+ * one holds the song's address, and then the widget itself.
  */
+function tree(link: Element, title: object, root: { current?: Fiber }, above: object = {}) {
+  const anchor = fiber({}, [], link);
+  const router = fiber({ to: ALBUM }, [anchor]);
+  const marquee = fiber({ title: 'Song' }, [router]);
+  const owner = fiber(title, [marquee]);
+  const widgetFiber = fiber({}, [fiber({}), owner], link.parentElement);
+  const outside = fiber(above, [widgetFiber]);
+  const host = fiber({}, [outside], root);
+  return { host, outside, widgetFiber, owner, marquee, router, anchor };
+}
+
+type Tree = ReturnType<typeof tree>;
+
+/** Makes each fiber of one tree the other's alternate, as an update does. */
+function paired(before: Tree, after: Tree) {
+  for (const name of Object.keys(before) as (keyof Tree)[]) {
+    before[name].alternate = after[name];
+    after[name].alternate = before[name];
+  }
+}
+
+/** What React keeps on an element: the fiber it was first drawn with. */
+function keep(link: Element, kept: Fiber) {
+  Object.assign(link, { __reactFiber$k3j9: kept });
+}
+
+/** The link as React has drawn it once. */
 function rendered(link: Element, title: object, above: object = {}) {
-  const outside = { memoizedProps: above, return: null };
-  const root = { memoizedProps: {}, stateNode: link.parentElement, return: outside };
-  const owner = { memoizedProps: title, return: root };
-  const marquee = { memoizedProps: { title: 'Song' }, return: owner };
-  const router = { memoizedProps: { to: ALBUM }, return: marquee };
-  Object.assign(link, { __reactFiber$k3j9: { memoizedProps: {}, return: router } });
+  const root: { current?: Fiber } = {};
+  const drawn = tree(link, title, root, above);
+  root.current = drawn.host;
+  keep(link, drawn.anchor);
+}
+
+/** The link after an update from one song to another, and which tree is shown. */
+function updated(link: Element, shown: 'first' | 'second') {
+  const root: { current?: Fiber } = {};
+  const first = tree(link, { uri: `spotify:track:${ID}` }, root);
+  const second = tree(link, { uri: `spotify:track:${OTHER}` }, root);
+  paired(first, second);
+  root.current = shown === 'first' ? first.host : second.host;
+  keep(link, first.anchor);
+  return { root, first, second };
 }
 
 describe("the web player's page script", () => {
@@ -66,6 +122,41 @@ describe("the web player's page script", () => {
 
   it('takes no address from outside the widget', () => {
     rendered(widget(), {}, { uri: `spotify:track:${ID}` });
+
+    expect(player().state(1).track_id).toBeNull();
+  });
+
+  it('names the song shown now, not the one the link was first drawn with', () => {
+    updated(widget(), 'second');
+
+    expect(player().state(1).track_id).toBe(OTHER);
+  });
+
+  it('keeps to the first tree while that is the one shown', () => {
+    updated(widget(), 'first');
+
+    expect(player().state(1).track_id).toBe(ID);
+  });
+
+  it('is not misled by a part left as it was that points to its old parent', () => {
+    const { second, first } = updated(widget(), 'second');
+    // Below the title nothing changed: the new parent has the old child, which
+    // still names the old parent.
+    second.owner.child = first.marquee;
+
+    expect(player().state(1).track_id).toBe(OTHER);
+  });
+
+  it('names no song when it cannot tell which tree is shown', () => {
+    const { root } = updated(widget(), 'second');
+    root.current = fiber({});
+
+    expect(player().state(1).track_id).toBeNull();
+  });
+
+  it('names no song for a link that is no longer in what is shown', () => {
+    const { second } = updated(widget(), 'second');
+    second.widgetFiber.child = undefined;
 
     expect(player().state(1).track_id).toBeNull();
   });
