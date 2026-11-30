@@ -67,6 +67,8 @@ pub struct Session {
     done: bool,
     /// Since when the first press has been possible.
     ready_since: Option<Duration>,
+    /// The button that press was last for.
+    ready_for: Option<Action>,
     /// The button for what is wanted now has been pressed: never a second time.
     /// Until the song has started, that is the one press that starts it.
     pressed: bool,
@@ -106,6 +108,7 @@ impl Session {
             started: false,
             done: false,
             ready_since: None,
+            ready_for: None,
             pressed: false,
             agreed: false,
             agreeing_since: None,
@@ -351,6 +354,12 @@ impl Session {
             self.ready_since = None;
             return;
         };
+        // The song can show in the bar before it sounds. The page then gets its
+        // time again, so the press does not cross the page's own start.
+        if self.ready_for.as_ref() != Some(&button) {
+            self.ready_for = Some(button.clone());
+            self.ready_since = None;
+        }
         if lasted(&mut self.ready_since, now, PRESS_AFTER) {
             self.pressed = true;
             look.actions.push(button);

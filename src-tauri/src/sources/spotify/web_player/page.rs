@@ -48,7 +48,7 @@ pub struct PageState {
     pub challenge: bool,
     /// The track page's own play button is there.
     pub play_button: bool,
-    /// From a track link in the now-playing area.
+    /// From the now-playing area: a track link, or what its title is drawn with.
     pub track_id: Option<String>,
     /// The now-playing area links to a track or album page.
     pub music_link: bool,

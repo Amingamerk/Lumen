@@ -52,6 +52,23 @@
   ];
   const AD_WORDS = /advertisement|reklame|annonce/i;
 
+  // The signed-in page links the song's title to its album. The id comes from
+  // what React draws that title with: the nearest `uri` property above the link,
+  // never one from outside the widget. For a song Spotify plays another copy of,
+  // the player gives the address of the one that was asked for.
+  const titleId = (widget) => {
+    const link = find('context-item-link', widget);
+    const key = link && Object.keys(link).find((name) => name.startsWith('__reactFiber$'));
+    let fiber = key ? link[key] : null;
+    for (; fiber && fiber.stateNode !== widget; fiber = fiber.return) {
+      const uri = fiber.memoizedProps?.uri;
+      if (uri === undefined) continue;
+      const match = String(uri).match(/^spotify:track:([A-Za-z0-9]{22})$/);
+      return match ? match[1] : null;
+    }
+    return null;
+  };
+
   const nowPlaying = () => {
     // The logged-in page has the v2 widget, with other names inside it.
     const widget = find('now-playing-widget-v2') || find('now-playing-widget') || bar();
@@ -65,7 +82,7 @@
       if (match || /^\/(album|track)\//.test(href)) musicLink = true;
     }
     return {
-      track_id: trackId,
+      track_id: trackId ?? (widget && titleId(widget)),
       music_link: musicLink,
       title: text(
         widget && (find('context-item-info-title', widget) || find('context-item-link', widget)),

@@ -249,6 +249,21 @@ fn the_song_shown_paused_is_resumed_once() {
     assert_eq!(rig.actions, [Action::Resume]);
 }
 
+/// The signed-in page shows the song in its bar a moment before there is sound.
+#[test]
+fn a_song_that_has_just_shown_in_the_bar_is_given_time_to_sound() {
+    let mut rig = rig();
+    rig.hold(3, &track_page());
+    let mut shown = bar(ID, false, 0);
+    shown.media = None;
+    rig.hold(2, &shown);
+
+    let started = rig.look(bar(ID, true, 0));
+
+    assert!(started.started);
+    assert_eq!(rig.actions, [], "a press would pause the page's own start");
+}
+
 #[test]
 fn a_pause_and_resume_before_the_start_give_no_second_press() {
     let mut rig = rig();
