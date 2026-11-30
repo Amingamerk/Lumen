@@ -877,6 +877,6 @@ fn the_queue_marks_a_barred_song_and_never_looks_ahead_for_it() {
 
     let marks: Vec<_> = upcoming.iter().map(|item| item.track.unplayable).collect();
     assert_eq!(marks, [Some(Unplayable::Gone), None]);
-    let sources: Vec<_> = found.into_iter().map(|(_, source)| source).collect();
+    let sources: Vec<_> = found.into_iter().map(|looked| looked.source).collect();
     assert_eq!(sources, [None, Some(SourceRef::youtube("v3"))]);
 }

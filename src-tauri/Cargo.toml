@@ -49,6 +49,10 @@ time = "0.3"
 tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
 # Version 5 gives a live YouTube Music song the same id every time it is found.
 uuid = { version = "1", features = ["serde", "v4", "v5"] }
+# Mutes the Spotify player window and reads its response statuses; the versions
+# Tauri's webview uses.
+webview2-com = "0.39"
+windows-core = "0.62"
 windows-native-keyring-store = "1"
 # Empties the media overlay, which `souvlaki` cannot, and names the app there;
 # the version `souvlaki` uses.

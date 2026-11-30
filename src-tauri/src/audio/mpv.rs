@@ -378,7 +378,8 @@ type Source<'a> = (String, &'a [(String, String)]);
 
 fn source(media: &Media) -> Result<Source<'_>, EngineError> {
     let (target, headers) = match media {
-        Media::Sample { .. } => return Err(EngineError::Unplayable),
+        // A Spotify song is played by Spotify's own web player.
+        Media::Sample { .. } | Media::Spotify { .. } => return Err(EngineError::Unplayable),
         Media::File(path) => {
             let path = local_path(path)
                 .filter(|path| path.is_file())

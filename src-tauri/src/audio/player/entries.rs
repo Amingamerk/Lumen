@@ -17,6 +17,17 @@ pub trait TrackLookup: Send + Sync {
     fn unplayable(&self, _: &Track) -> Option<Unplayable> {
         None
     }
+
+    /// What plays `track` inside its own service's web player, if that service
+    /// has one.
+    fn web_media(&self, _: &Track) -> Option<Media> {
+        None
+    }
+
+    /// Whether the web player may start a song now. Asks nothing of any service.
+    fn web_ready(&self) -> bool {
+        false
+    }
 }
 
 /// Knows no Track.
@@ -140,17 +151,23 @@ impl<E: Engine> Player<E> {
     /// as loading and waits for its stream, which the watcher resolves; one that
     /// has no source to play from is passed over.
     pub(super) fn start_entry(&mut self) {
-        self.start(false);
+        self.start(false, None);
     }
 
     /// As [`Self::start_entry`], after a step back: songs with nothing to play
     /// from are passed over backwards, and forwards again once there is nothing
     /// further back.
     pub(super) fn start_entry_going_back(&mut self) {
-        self.start(true);
+        self.start(true, None);
     }
 
-    fn start(&mut self, mut back: bool) {
+    /// As [`Self::start_entry`], but the entry `key` plays from its match, not
+    /// in the web player.
+    pub(super) fn start_without_web(&mut self, key: u32) {
+        self.start(false, Some(key));
+    }
+
+    fn start(&mut self, mut back: bool, no_web: Option<u32>) {
         // Passing over such a song sends no request, so it does not count
         // towards `MAX_SKIPS`. One round of the Queue is the most it takes, also
         // when the Recommender keeps adding songs.
@@ -168,6 +185,10 @@ impl<E: Engine> Player<E> {
                 return;
             }
             let track = self.tracks.track(entry.track);
+            let web = track.as_ref().filter(|_| no_web != Some(entry.key));
+            if web.is_some_and(|track| self.try_web(entry.key, track)) {
+                return;
+            }
             let barred = track.as_ref().and_then(|t| self.tracks.unplayable(t));
             let source = track.as_ref().and_then(Track::playable_source);
             let source = source.filter(|_| barred.is_none()).cloned();

@@ -5,6 +5,7 @@ mod local;
 mod mpv;
 mod mpv_events;
 mod player;
+mod route;
 mod state;
 
 #[cfg(test)]
@@ -24,6 +25,7 @@ pub use fake::{FakeEngine, FakeTracks};
 pub use local::{file_media, play_file_arg};
 pub use mpv::{MpvEngine, MpvEvents, MpvShutdown};
 pub use player::{Fetch, Lookup, NoStream, Placement, Player, PlayerError, TrackLookup};
+pub use route::RoutingEngine;
 #[cfg(test)]
 pub use simulated::{SimulatedEngine, SystemClock};
 pub use state::{

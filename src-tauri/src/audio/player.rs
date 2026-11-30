@@ -21,6 +21,7 @@ mod handover;
 mod history;
 mod modes;
 mod recovery;
+mod web;
 
 use ahead::Ahead;
 pub use ahead::Lookup;
@@ -396,15 +397,19 @@ impl<E: Engine> Player<E> {
         self.queue.current()?;
         self.skips = 0;
         // On the first entry there is nowhere back to go, so it restarts.
-        if self.engine.position() <= RESTART_THRESHOLD {
-            let moved = self.queue.retreat();
+        let early = self.engine.position() <= RESTART_THRESHOLD;
+        let moved = early && self.queue.retreat();
+        if early {
             self.end_reason = Some(EndReason::Skipped);
-            if moved {
-                self.start_entry_going_back();
-            } else {
-                self.start_entry();
-            }
-        } else if self.direct.as_ref().is_some_and(|d| d.media.is_none()) {
+        }
+        if moved {
+            self.start_entry_going_back();
+        } else if self.on_web() && matches!(self.phase, Phase::Loading | Phase::Open) {
+            // Loading it again would count as another start.
+            self.engine.seek(Duration::ZERO);
+            self.set_playing(true);
+            self.watch_from_now();
+        } else if early || self.direct.as_ref().is_some_and(|d| d.media.is_none()) {
             self.start_entry();
         } else {
             self.play_current();
@@ -415,6 +420,10 @@ impl<E: Engine> Player<E> {
     pub fn seek(&mut self, position_ms: i64) -> Option<PlayerState> {
         // Media that is still opening, or never did, has nowhere to go.
         if !self.has_current() || matches!(self.phase, Phase::Loading | Phase::Failed(_)) {
+            return None;
+        }
+        // The web player can only seek in a song whose length it knows.
+        if self.on_web() && self.phase == Phase::Open && self.engine.duration().is_zero() {
             return None;
         }
         let wanted = Duration::from_millis(u64::try_from(position_ms).unwrap_or(0));
@@ -580,7 +589,9 @@ impl<E: Engine> Player<E> {
                 if self.phase == Phase::Ended && self.recoverable() {
                     return None;
                 }
-                if self.recoverable() {
+                if self.on_web() {
+                    self.fall_back(self.reached());
+                } else if self.recoverable() {
                     self.drop_failed(self.reached());
                 } else {
                     self.set_playing(false);
@@ -677,9 +688,13 @@ impl<E: Engine> Player<E> {
                 // A sample has nothing to open.
                 self.phase = match media {
                     Media::Sample { .. } => Phase::Open,
-                    Media::File(_) | Media::Stream { .. } => Phase::Loading,
+                    Media::File(_) | Media::Stream { .. } | Media::Spotify { .. } => Phase::Loading,
                 };
                 self.set_playing(playing);
+            }
+            Err(_) if matches!(media, Media::Spotify { .. }) => {
+                self.set_playing(playing);
+                self.fall_back(start);
             }
             Err(_) if self.recoverable() => {
                 self.set_playing(playing);

@@ -304,7 +304,17 @@ export interface SpotifyPlayback {
   connected: boolean;
   /** Why the latest login came to nothing, if there is something to say. */
   problem: string | null;
+  /** Why no song can start for now. Mirrors web_player/gate.rs. */
+  paused: SpotifyPause | null;
 }
+
+export type SpotifyPause =
+  /** A cool-down, in Unix milliseconds. */
+  | { kind: 'until'; untilMs: number }
+  /** Until the playback account signs in again. */
+  | { kind: 'login' }
+  /** The pacing history cannot be read or written. */
+  | { kind: 'history' };
 
 // Likes and history. Mirrors src-tauri/src/ipc/library.rs.
 

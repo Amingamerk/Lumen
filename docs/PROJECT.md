@@ -220,6 +220,8 @@ risk to my own accounts (warnings, rate blocks, in the worst case a ban). Use ac
 Spotify audio is never downloaded or recorded; it plays only inside Spotify's own web player on a
 separate account. Its licence requests are paced by the Spotify safety gate (to start: at most 7 track starts per
 rolling 30 minutes, at least 90 s apart, stop at the first 429 or refused licence) ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
+It also holds new starts after 8 licence requests in that window and stops at 10, stops at a 401, a login or a
+challenge page, counts a load left before it played as a start, and keeps its history in the library.
 
 ## 4. Architecture
 
@@ -263,7 +265,9 @@ struct Track {
 }
 ```
 
-Metadata and audio are **separate roles**. Spotify is a metadata source only; it never provides audio.
+Metadata and audio are **separate roles**. Spotify is a metadata source only to `Source` and `Resolver`; its songs
+become audio only inside its own web player ([ADR 0004](adr/0004-spotify-playback-web-player.md)), behind the same
+`Engine` seam as libmpv: a routing engine sends `Media::Spotify` there and everything else to libmpv.
 
 ```rust
 trait Source {
@@ -450,6 +454,13 @@ progress event. The separate playback account (ADR 0004) is `playback.rs`: the f
 credential and its own WebView2 profile folder (`spotify-playback-profile` in the app's local data folder);
 `ipc/spotify_playback.rs` owns its login window, commands and event. Neither side reads the other's session.
 
+`sources/spotify/web_player/` plays songs on that account: the safety gate (`gate.rs`, kept by
+`library/spotify_gate.rs`), what a response or address means for the account (`safety.rs`), everything that depends
+on the page's structure (`page.rs` and `player.js`), the rules for one load (`rules.rs`: mute, presses, end and
+failure), the `Engine` the player calls (`engine.rs`) and the task that carries a load out on a window behind the
+`Page` trait (`driver.rs`). `ipc/spotify_player.rs` is that window: hidden WebView2, muted and watched before it
+loads anything.
+
 `sources/soundcloud/` holds the SoundCloud account: the captured session (`session.rs`), finding the public
 `client_id` in the web player's bundles (`scrape.rs`), the web client's requests and what their replies mean
 (`web.rs`), the service that owns the session, the transport and a gate with a state of its own
@@ -476,7 +487,8 @@ progress event.
 Deno for one video at a time through that gate: the arguments (`args.rs`), the temporary cookie jar (`jar.rs`),
 the process tree (`process.rs`), reading the answer (`stream.rs`), the in-memory stream cache and the streams kept
 in the library (`kept.rs`, over `library/streams.rs`). `ipc/` connects these to the UI (`account.rs`, `search.rs`, `playback.rs`, `recovery.rs`),
-and `audio/` holds the engine and the player, including stream recovery.
+and `audio/` holds the engines (libmpv, and `route.rs` over it and the web player) and the player, including stream
+recovery and the fall back from the web player to a song's match (`player/web.rs`).
 
 ## 7. Milestones
 

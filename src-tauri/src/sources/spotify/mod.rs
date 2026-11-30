@@ -12,6 +12,7 @@ mod service;
 mod session;
 mod totp;
 mod web;
+pub mod web_player;
 
 pub use playback::{
     AccountCheck, FreeCheck, PLAYBACK_CREDENTIAL_SERVICE, PLAYBACK_LIST_CREDENTIAL_SERVICE,
