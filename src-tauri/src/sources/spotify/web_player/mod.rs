@@ -14,9 +14,11 @@ mod safety;
 pub use driver::LOOK_EVERY;
 pub use driver::{Driver, Page, PageError};
 pub use engine::{Command, WebEngine, WebHandle, web_engine};
-pub use gate::{Gate, GateStore, GateStoreError, Paused, StopReason};
+#[cfg(test)]
+pub use gate::AdCounts;
+pub use gate::{AdStep, Gate, GateStore, GateStoreError, Paused, StopReason};
 pub use page::{
-    Action, LEAVE_CALL, Reading, SCRIPT, action_call, is_track_id, location, parse, state_call,
-    track_url,
+    Action, LEAVE_CALL, Reading, SCRIPT, action_call, hear_call, is_track_id, location, parse,
+    state_call, track_url,
 };
 pub use safety::{Seen, classify, navigation_stop};

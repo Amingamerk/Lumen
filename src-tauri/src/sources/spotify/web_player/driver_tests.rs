@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 use super::super::gate::tests::MemoryGate;
 use super::super::page::{Action, Location, Media as PageMedia, PageState, Reading};
 use super::super::safety::{Endpoint, Seen};
-use super::super::{Gate, Paused, StopReason, WebEngine, web_engine};
+use super::super::{AdCounts, Gate, Paused, StopReason, WebEngine, web_engine};
 use super::*;
 use crate::audio::{Engine, EngineError, EngineEvent, Media};
 use crate::sources::youtube::GateClock;
@@ -29,6 +29,9 @@ struct Window {
     /// An unmute reports a failure and is carried out all the same.
     late_unmute: bool,
     volumes: Vec<u8>,
+    /// Each time the page was told it may be heard: the song, its title and
+    /// the epoch of the read.
+    heard: Vec<(String, String, u64)>,
 }
 
 /// A page the test shows what it likes on.
@@ -59,6 +62,11 @@ impl Page for FakePage {
     async fn press(&mut self, action: &Action, track: &str) {
         let call = format!("press {action:?} {track}");
         self.0.lock().unwrap().calls.push(call);
+    }
+
+    async fn hear(&mut self, track: &str, title: &str, epoch: u64) {
+        let told = (track.to_owned(), title.to_owned(), epoch);
+        self.0.lock().unwrap().heard.push(told);
     }
 
     async fn mute(&mut self, muted: bool) -> Result<(), PageError> {
@@ -94,6 +102,8 @@ struct Rig {
     clock: FakeClock,
     events: Events,
     connected: Arc<Mutex<bool>>,
+    /// How often an ad made Lumen leave a song.
+    ad_stops: Arc<Mutex<usize>>,
     /// Loaded into the engine as soon as a song is reported to have ended.
     next: Arc<Mutex<Option<mpsc::UnboundedSender<Command>>>>,
 }
@@ -159,9 +169,12 @@ fn rig() -> Rig {
     });
     let page = FakePage::default();
     let time = clock.clone();
+    let ad_stops: Arc<Mutex<usize>> = Arc::default();
+    let stops = Arc::clone(&ad_stops);
     let driver = Driver::new(page.clone(), handle, commands, emit, move || {
         time.monotonic()
-    });
+    })
+    .on_ad_stop(move || *stops.lock().unwrap() += 1);
     Rig {
         engine,
         driver,
@@ -171,6 +184,7 @@ fn rig() -> Rig {
         clock,
         events,
         connected,
+        ad_stops,
         next,
     }
 }
@@ -678,4 +692,136 @@ async fn it_runs_on_its_own_until_the_engine_is_gone() {
         .expect("the driver ends")
         .unwrap();
     assert!(!page.0.lock().unwrap().open);
+}
+
+#[tokio::test]
+async fn the_page_is_told_it_may_be_heard_only_while_the_window_is() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.look(advert()).await;
+    rig.look(shown(ID, false, 0)).await;
+    assert_eq!(rig.page.0.lock().unwrap().heard, []);
+
+    // Every such look says it again: the page may have muted itself since.
+    rig.look(shown(ID, true, 0)).await;
+    let mut later = shown(ID, true, 1);
+    later.page.as_mut().unwrap().epoch = 3;
+    rig.look(later).await;
+    rig.look(advert()).await;
+
+    // Each word names the read it rests on.
+    let told = |epoch| (ID.to_owned(), "Song".to_owned(), epoch);
+    assert_eq!(rig.page.0.lock().unwrap().heard, [told(0), told(3)]);
+}
+
+#[tokio::test]
+async fn an_ad_is_skipped_once_and_never_heard() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.play(ID, 3).await;
+    rig.calls();
+
+    rig.look(advert()).await;
+    assert!(rig.muted());
+    rig.look(advert()).await;
+    rig.look(shown(ID, true, 4)).await;
+
+    assert!(!rig.muted() && rig.open());
+    assert_eq!(
+        rig.calls(),
+        [
+            "mute true".to_owned(),
+            format!("press SkipAd {ID}"),
+            "mute false".to_owned()
+        ]
+    );
+    let counted = AdCounts {
+        seen: 1,
+        skipped: 1,
+        fell_back: 0,
+    };
+    assert_eq!(rig.gate.ads(), Some(counted));
+    assert_eq!(*rig.ad_stops.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn an_ad_that_stays_closes_the_window_and_leaves_the_song_to_its_match() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.play(ID, 3).await;
+    rig.events();
+    rig.calls();
+
+    for _ in 0..10 {
+        rig.look(advert()).await;
+        assert!(rig.muted() || !rig.open());
+    }
+
+    assert!(!rig.open());
+    assert_eq!(rig.events(), [EngineEvent::Failed]);
+    assert_eq!(
+        rig.calls(),
+        [
+            "mute true".to_owned(),
+            format!("press SkipAd {ID}"),
+            "close".to_owned()
+        ]
+    );
+    let counted = AdCounts {
+        seen: 1,
+        skipped: 0,
+        fell_back: 1,
+    };
+    assert_eq!(rig.gate.ads(), Some(counted));
+    assert_eq!(*rig.ad_stops.lock().unwrap(), 1);
+    assert_eq!(rig.gate.paused(), None);
+}
+
+#[tokio::test]
+async fn a_song_that_fails_without_an_ad_says_nothing_of_one() {
+    let mut rig = rig();
+    rig.load(ID).await;
+
+    for _ in 0..40 {
+        rig.look(shown(NEXT, false, 0)).await;
+    }
+
+    assert_eq!(rig.events(), [EngineEvent::Failed]);
+    assert_eq!(rig.gate.ads(), Some(AdCounts::default()));
+    assert_eq!(*rig.ad_stops.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn an_ad_that_cannot_be_counted_ends_the_song() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.play(ID, 2).await;
+    rig.events();
+    rig.calls();
+    *rig.store.unwritable.lock().unwrap() = true;
+
+    rig.look(advert()).await;
+
+    assert!(!rig.open());
+    assert_eq!(rig.events(), [EngineEvent::Failed]);
+    // Nothing is pressed once nothing can be counted.
+    assert_eq!(rig.calls(), ["mute true", "close"]);
+}
+
+#[tokio::test]
+async fn a_fall_back_that_cannot_be_counted_still_tells_the_player() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.play(ID, 2).await;
+    for _ in 0..6 {
+        rig.look(advert()).await;
+    }
+    rig.events();
+    *rig.store.unwritable.lock().unwrap() = true;
+
+    // The look that gives the song up.
+    rig.look(advert()).await;
+
+    assert!(!rig.open());
+    assert_eq!(rig.events(), [EngineEvent::Failed]);
 }

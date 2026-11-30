@@ -97,6 +97,9 @@
               Try again
             </button>
           {/if}
+          {#if player.adSkipped}
+            <p class="text-ink-soft truncate text-[12px]" role="status">Spotify ad skipped</p>
+          {/if}
         </div>
       </div>
       <!-- A local file belongs to no service, so there is nothing to keep. -->

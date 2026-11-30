@@ -258,6 +258,7 @@ export function fakeBridge({ announce = true } = {}) {
   const handlers = new Set<(navigation: NavigationState) => void>();
   const playerHandlers = new Set<(state: PlayerState) => void>();
   const positionHandlers = new Set<(position: PlayerPosition) => void>();
+  const adSkippedHandlers = new Set<() => void>();
   let revision = 0;
   let current: Route = { view: 'home' };
   let searchRevision = 0;
@@ -342,7 +343,7 @@ export function fakeBridge({ announce = true } = {}) {
       limit: number,
     ) => QueueSlice | Promise<QueueSlice>,
     get playerListeners() {
-      return playerHandlers.size + positionHandlers.size;
+      return playerHandlers.size + positionHandlers.size + adSkippedHandlers.size;
     },
     emitPlayer(state: PlayerState) {
       for (const handler of playerHandlers) handler(state);
@@ -362,6 +363,16 @@ export function fakeBridge({ announce = true } = {}) {
       positionHandlers.add(handler);
       return () => {
         positionHandlers.delete(handler);
+      };
+    },
+    emitSpotifyAdSkipped() {
+      for (const handler of adSkippedHandlers) handler();
+    },
+    async onSpotifyAdSkipped(handler: () => void) {
+      bridge.calls.push('onSpotifyAdSkipped');
+      adSkippedHandlers.add(handler);
+      return () => {
+        adSkippedHandlers.delete(handler);
       };
     },
     async getPlayerState(): Promise<PlayerState> {

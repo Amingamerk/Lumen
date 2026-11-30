@@ -52,6 +52,27 @@ impl StopReason {
     }
 }
 
+/// What one ad in the player came to. Nothing of the ad itself is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdStep {
+    /// It showed up.
+    Seen,
+    /// It went, and the song asked for was back.
+    Skipped,
+    /// The song was left for its match.
+    FellBack,
+}
+
+/// The ads of all time, for the long test (issue #79). An ad that was left
+/// before it came to anything is only among those seen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AdCounts {
+    pub seen: u32,
+    pub skipped: u32,
+    pub fell_back: u32,
+}
+
 /// Why no Spotify song can start for now. The wire shape is mirrored in
 /// `src/lib/ipc.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -91,6 +112,8 @@ struct History {
     cooldown_until: Option<u64>,
     /// Playback waits for a new sign-in.
     needs_login: bool,
+    #[serde(default)]
+    ads: AdCounts,
 }
 
 impl History {
@@ -201,6 +224,24 @@ impl Gate {
     pub fn stop(&self, why: StopReason) {
         let now = self.now();
         self.change(|history| history.stop(now, why));
+    }
+
+    /// Counts a step of an ad. It paces and pauses nothing.
+    pub fn record_ad(&self, step: AdStep) {
+        self.change(|history| {
+            let count = match step {
+                AdStep::Seen => &mut history.ads.seen,
+                AdStep::Skipped => &mut history.ads.skipped,
+                AdStep::FellBack => &mut history.ads.fell_back,
+            };
+            *count = count.saturating_add(1);
+        });
+    }
+
+    /// `None` once the history could not be used.
+    #[cfg(test)]
+    pub fn ads(&self) -> Option<AdCounts> {
+        self.lock().as_ref().map(|history| history.ads)
     }
 
     /// A new sign-in lifts a stop without an end. A cool-down runs on.

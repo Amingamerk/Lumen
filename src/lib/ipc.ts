@@ -457,6 +457,8 @@ export interface Bridge {
   toggleQueue(): Promise<void>;
   onPlayerChanged(handler: (state: PlayerState) => void): Promise<() => void>;
   onPlayerPosition(handler: (position: PlayerPosition) => void): Promise<() => void>;
+  /** Lumen left a Spotify song for its match because Spotify's player showed an ad. */
+  onSpotifyAdSkipped(handler: () => void): Promise<() => void>;
 
   getLibrarySummary(): Promise<LibrarySummary>;
   // The answer to each of these arrives as an event.
@@ -581,6 +583,8 @@ const SOUNDCLOUD_CHANGED = 'soundcloud-changed';
 const SOUNDCLOUD_IMPORT_CHANGED = 'soundcloud-import-changed';
 /** Must match the name in src-tauri/src/ipc/spotify.rs. */
 const SPOTIFY_IMPORT_CHANGED = 'spotify-import-changed';
+/** Must match the name in src-tauri/src/ipc/spotify_player.rs. */
+const SPOTIFY_AD_SKIPPED = 'spotify-ad-skipped';
 /** Must match the name in src-tauri/src/ipc/spotify_playback.rs. */
 const SPOTIFY_PLAYBACK_CHANGED = 'spotify-playback-changed';
 /** Must match the name in src-tauri/src/ipc/matching.rs. */
@@ -621,6 +625,7 @@ export const tauriBridge: Bridge = {
     listen<PlayerState>(PLAYER_CHANGED, (event) => handler(event.payload)),
   onPlayerPosition: (handler) =>
     listen<PlayerPosition>(PLAYER_POSITION, (event) => handler(event.payload)),
+  onSpotifyAdSkipped: (handler) => listen(SPOTIFY_AD_SKIPPED, () => handler()),
   getLibrarySummary: () => invoke<LibrarySummary>('get_library_summary'),
   likeTrack: (trackId) => invoke('like_track', { trackId }),
   unlikeTrack: (trackId) => invoke('unlike_track', { trackId }),

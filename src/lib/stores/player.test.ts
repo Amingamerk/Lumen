@@ -15,7 +15,12 @@ describe('player store', () => {
   it('subscribes before the snapshot', async () => {
     const { bridge, player } = await connected();
 
-    expect(bridge.calls).toEqual(['onPlayerChanged', 'onPlayerPosition', 'getPlayerState']);
+    expect(bridge.calls).toEqual([
+      'onPlayerChanged',
+      'onPlayerPosition',
+      'onSpotifyAdSkipped',
+      'getPlayerState',
+    ]);
     expect(player.state?.status).toBe('idle');
   });
 
@@ -189,11 +194,38 @@ describe('player store', () => {
 
   it('stops listening', async () => {
     const { bridge, disconnect } = await connected();
-    expect(bridge.playerListeners).toBe(2);
+    expect(bridge.playerListeners).toBe(3);
 
     disconnect();
 
     expect(bridge.playerListeners).toBe(0);
+  });
+
+  it('says for a few seconds that a Spotify ad was skipped, from the latest one', async () => {
+    vi.useFakeTimers();
+    const { bridge, player } = await connected();
+    expect(player.adSkipped).toBe(false);
+
+    bridge.emitSpotifyAdSkipped();
+    expect(player.adSkipped).toBe(true);
+    vi.advanceTimersByTime(4000);
+    bridge.emitSpotifyAdSkipped();
+    vi.advanceTimersByTime(4000);
+    expect(player.adSkipped).toBe(true);
+    vi.advanceTimersByTime(2000);
+
+    expect(player.adSkipped).toBe(false);
+  });
+
+  it('leaves no notice or timer behind once it stops listening', async () => {
+    vi.useFakeTimers();
+    const { bridge, player, disconnect } = await connected();
+    bridge.emitSpotifyAdSkipped();
+
+    disconnect();
+
+    expect(player.adSkipped).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('never polls', async () => {

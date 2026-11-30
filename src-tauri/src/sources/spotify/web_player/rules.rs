@@ -4,8 +4,8 @@
 
 use std::time::Duration;
 
-use super::StopReason;
 use super::page::{Action, Location, PageState, Reading};
+use super::{AdStep, StopReason};
 use crate::audio::EngineEvent;
 
 /// How long the page has to start a song by itself before play is pressed.
@@ -18,6 +18,9 @@ const LOAD_LIMIT: Duration = Duration::from_secs(15);
 const STALL_LIMIT: Duration = Duration::from_secs(15);
 /// How long the page may show another song before the one asked for is lost.
 const LOST_LIMIT: Duration = Duration::from_secs(3);
+/// How long an ad may stay, its skip pressed, before the song is left for its
+/// match. It is muted all along.
+const AD_LIMIT: Duration = Duration::from_secs(3);
 /// How long the login page may stay, as it can be passed on the way.
 const LOGIN_LIMIT: Duration = Duration::from_secs(10);
 /// How long the log-in button may show, as it can flash while the page loads.
@@ -48,6 +51,8 @@ pub struct Look {
     /// The page has just been seen to play the song for the first time.
     pub started: bool,
     pub actions: Vec<Action>,
+    /// What to count of an ad.
+    pub ads: Vec<AdStep>,
     pub events: Vec<EngineEvent>,
     pub outcome: Option<Outcome>,
 }
@@ -89,6 +94,8 @@ pub struct Session {
     moved_at: Duration,
     at_end_since: Option<Duration>,
     lost_since: Option<Duration>,
+    /// Since when an ad has been up, until the song asked for is back.
+    ad_since: Option<Duration>,
     login_since: Option<Duration>,
     logged_out_since: Option<Duration>,
 }
@@ -124,6 +131,7 @@ impl Session {
             moved_at: now,
             at_end_since: None,
             lost_since: None,
+            ad_since: None,
             login_since: None,
             logged_out_since: None,
         }
@@ -150,6 +158,8 @@ impl Session {
         self.agreeing_since = None;
         self.ready_since = None;
         self.at_end_since = None;
+        // An ad still followed has its time again.
+        self.ad_since = self.ad_since.map(|_| now);
         self.load_from = now;
         self.moved_at = now;
     }
@@ -209,6 +219,9 @@ impl Session {
             if self.started && self.ended(page, now) {
                 return self.finish(look, Outcome::Ended);
             }
+            if self.watch_ad(page, now, &mut look) {
+                return self.finish(look, Outcome::Failed);
+            }
             self.follow(page, now, &mut look);
         }
         // A login that may turn into a stop is not given up on before it does.
@@ -223,6 +236,9 @@ impl Session {
         self.done = true;
         look.audible = false;
         look.actions.clear();
+        if outcome == Outcome::Failed && self.ad_since.take().is_some() {
+            look.ads.push(AdStep::FellBack);
+        }
         look.outcome = Some(outcome);
         look
     }
@@ -231,7 +247,11 @@ impl Session {
     fn overdue(&mut self, now: Duration) -> bool {
         let loading = !self.loaded || (self.wanted && !self.started);
         let still = self.started && self.wanted;
-        (loading && now.saturating_sub(self.load_from) >= LOAD_LIMIT)
+        // An ad has its own time, in which the load is not judged.
+        let ad = self
+            .ad_since
+            .is_some_and(|since| now.saturating_sub(since) < AD_LIMIT);
+        (loading && !ad && now.saturating_sub(self.load_from) >= LOAD_LIMIT)
             || (still && now.saturating_sub(self.moved_at) >= STALL_LIMIT)
             || self
                 .lost_since
@@ -250,7 +270,9 @@ impl Session {
     fn ended(&mut self, page: &PageState, now: Duration) -> bool {
         let known = !self.duration.is_zero();
         let near = known && self.left(self.position) <= NEAR_END;
+        // An element that ends while an ad is up is the ad's.
         if page.ends > std::mem::replace(&mut self.ends, page.ends)
+            && self.ad_since.is_none()
             && (!known || self.position * 2 >= self.duration)
         {
             return true;
@@ -274,6 +296,34 @@ impl Session {
         false
     }
 
+    /// Follows an ad from its first look, when its skip is pressed, until the
+    /// song asked for is back. True once it has stayed too long, or has gone
+    /// and the song that is to play is still not back by then.
+    fn watch_ad(&mut self, page: &PageState, now: Duration, look: &mut Look) -> bool {
+        if self.shown_on(page) {
+            if self.ad_since.take().is_some() {
+                look.ads.push(AdStep::Skipped);
+                // The song gets its time again.
+                self.load_from = now;
+                self.moved_at = now;
+                // One the ad left paused is pressed again; the one press that
+                // starts a song stays spent.
+                self.pressed &= !self.started;
+                self.agreed = false;
+                self.agreeing_since = None;
+            }
+            return false;
+        }
+        if !page.names_ad() && (self.ad_since.is_none() || !self.wanted) {
+            return false;
+        }
+        if self.ad_since.is_none() {
+            look.actions.push(Action::SkipAd);
+            look.ads.push(AdStep::Seen);
+        }
+        lasted(&mut self.ad_since, now, AD_LIMIT)
+    }
+
     /// Takes what a reading of the player page shows.
     fn follow(&mut self, page: &PageState, now: Duration, look: &mut Look) {
         let shows = self.shown_on(page);
@@ -292,7 +342,8 @@ impl Session {
             look.events.push(EngineEvent::Loaded);
         }
         let other = page.music_link && page.track_id.is_some() && !page.ad();
-        if self.started && other && !shows {
+        // After an ad, another song means this one is not coming back.
+        if (self.started || self.ad_since.is_some()) && other && !shows {
             self.lost_since.get_or_insert(now);
         } else {
             self.lost_since = None;

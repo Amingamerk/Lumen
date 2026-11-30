@@ -221,7 +221,9 @@ Spotify audio is never downloaded or recorded; it plays only inside Spotify's ow
 separate account. Its licence requests are paced by the Spotify safety gate (to start: at most 7 track starts per
 rolling 30 minutes, at least 90 s apart, stop at the first 429 or refused licence) ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
 It also holds new starts after 8 licence requests in that window and stops at 10, stops at a 401, a login or a
-challenge page, counts a load left before it played as a start, and keeps its history in the library.
+challenge page, counts a load left before it played as a start, and keeps its history in the library. An ad is
+muted, gets one press of the player's skip and, if it stays, ends the Spotify song for its match; the history
+counts ads without their content.
 
 ## 4. Architecture
 
