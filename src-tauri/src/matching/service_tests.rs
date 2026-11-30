@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use tokio::sync::oneshot;
+
 use super::*;
 use crate::catalog::{SourceKind, SourceRef, Track};
 use crate::library::testing::{library_at, song};
@@ -379,6 +381,168 @@ async fn a_song_that_had_its_turn_is_not_asked_about_again() {
     assert!(!f.matcher.match_now(imported(2).id, || true).await);
 
     assert_eq!(f.youtube_http.sent(), 1);
+}
+
+/// A match of song `n` that something else kept meanwhile.
+fn kept(n: u32, video: &str) -> Match {
+    Match {
+        from: imported(n).sources.remove(0),
+        to: SourceRef {
+            kind: SourceKind::YouTube,
+            id: video.to_owned(),
+        },
+        scores: MatchScores {
+            artist: 100.0,
+            title: 100.0,
+            duration: 100.0,
+            overall: 100.0,
+        },
+    }
+}
+
+/// Keeps another match of song 1 while the request held back by `answer` is
+/// under way, then answers it with `reply`.
+async fn matched_meanwhile(
+    f: &Fixture,
+    http: &FakeTransport,
+    answer: oneshot::Sender<Result<Response, TransportError>>,
+    reply: Result<Response, TransportError>,
+) {
+    while http.sent() == 0 {
+        tokio::task::yield_now().await;
+    }
+    f.library.keep_match(&kept(1, "videokept01")).unwrap();
+    assert!(answer.send(reply).is_ok());
+}
+
+fn search_reply(videos: &[&str]) -> Result<Response, TransportError> {
+    let row = |video: &&str| song_reply::row(video, "Paper Lanterns", "Ada Brook");
+    ok(song_reply::reply(videos.iter().map(row).collect()))
+}
+
+/// Whether the queue has given up on song `n`.
+fn given_up(f: &Fixture, n: u32) -> bool {
+    f.library.spotify_given_up(&imported(n).sources[0].id)
+}
+
+#[tokio::test]
+async fn a_song_matched_while_its_search_waits_at_the_gate_is_not_searched() {
+    let f = fixture(1);
+    // Asked when the gate lets the search go: the queue got there first.
+    let wanted = || {
+        f.library.keep_match(&kept(1, "videokept01")).unwrap();
+        true
+    };
+
+    assert!(f.matcher.match_now(imported(1).id, wanted).await);
+
+    assert_eq!(f.youtube_http.sent(), 0);
+}
+
+#[tokio::test]
+async fn a_song_given_up_while_its_search_waits_at_the_gate_is_not_searched() {
+    let f = fixture(1);
+    let wanted = || {
+        let id = &imported(1).sources[0].id;
+        f.library.give_up_matching(id).unwrap();
+        true
+    };
+
+    assert!(!f.matcher.match_now(imported(1).id, wanted).await);
+
+    assert_eq!(f.youtube_http.sent(), 0);
+}
+
+#[tokio::test]
+async fn a_match_kept_while_the_search_at_its_turn_is_under_way_stays() {
+    for reply in [
+        search_reply(&["videosong01"]),
+        search_reply(&[]),
+        status(500),
+    ] {
+        let f = fixture(1);
+        let answer = f.youtube_http.hold();
+
+        let (matched, ()) = tokio::join!(
+            f.matcher.match_now(imported(1).id, || true),
+            matched_meanwhile(&f, &f.youtube_http, answer, reply),
+        );
+
+        assert!(matched);
+        assert_eq!(f.video(1).as_deref(), Some("videokept01"));
+    }
+}
+
+#[tokio::test]
+async fn the_queue_does_not_overwrite_or_give_up_a_song_matched_during_its_search() {
+    for reply in [search_reply(&["videosong01"]), search_reply(&[])] {
+        let f = fixture(1);
+        f.tokens();
+        f.metadata(None);
+        let answer = f.youtube_http.hold();
+
+        tokio::join!(
+            f.matcher.run(),
+            matched_meanwhile(&f, &f.youtube_http, answer, reply),
+        );
+
+        assert_eq!(f.video(1).as_deref(), Some("videokept01"));
+        assert!(!given_up(&f, 1));
+    }
+}
+
+#[tokio::test]
+async fn the_queue_does_not_overwrite_with_an_isrc_hit_a_song_matched_during_the_search() {
+    let f = fixture(1);
+    f.tokens();
+    f.metadata(Some(ISRC));
+    let answer = f.youtube_http.hold();
+    let reply = search_reply(&["videoisrc01"]);
+
+    tokio::join!(
+        f.matcher.run(),
+        matched_meanwhile(&f, &f.youtube_http, answer, reply),
+    );
+
+    assert_eq!(f.video(1).as_deref(), Some("videokept01"));
+}
+
+#[tokio::test]
+async fn the_queue_does_not_pass_over_a_song_matched_during_its_last_failing_try() {
+    let f = fixture(1);
+    f.tokens();
+    f.metadata(None);
+    let id = imported(1).sources.remove(0).id;
+    for _ in 1..MAX_SONG_TRIES {
+        f.library.count_failed_match(&id).unwrap();
+    }
+    let answer = f.youtube_http.hold();
+
+    tokio::join!(
+        f.matcher.run(),
+        matched_meanwhile(&f, &f.youtube_http, answer, ok("<html></html>")),
+    );
+
+    assert_eq!(f.video(1).as_deref(), Some("videokept01"));
+    assert!(!given_up(&f, 1));
+}
+
+#[tokio::test]
+async fn a_soundcloud_hit_does_not_overwrite_a_match_kept_during_its_search() {
+    let f = with_soundcloud(1);
+    f.library
+        .give_up_matching(&imported(1).sources[0].id)
+        .unwrap();
+    let answer = f.soundcloud_http.hold();
+    let song = soundcloud_fake::search_track(42, "Paper Lanterns");
+    let reply = ok(soundcloud_fake::search_reply(vec![song]));
+
+    tokio::join!(
+        f.matcher.run(),
+        matched_meanwhile(&f, &f.soundcloud_http, answer, reply),
+    );
+
+    assert_eq!(f.video(1).as_deref(), Some("videokept01"));
 }
 
 /// Idle: `run` returns, so there is no loop left to wake.

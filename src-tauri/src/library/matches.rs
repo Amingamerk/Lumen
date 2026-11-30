@@ -170,8 +170,6 @@ impl Library {
     }
 
     /// What is kept for `from`.
-    // Only tests ask for one match: playing reads it with the Track.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn match_for(&self, from: &SourceRef) -> Result<Option<Match>, LibraryError> {
         let row = self
             .conn()
@@ -402,6 +400,18 @@ impl Library {
             .iter()
             .filter_map(|id| Uuid::parse_str(id).ok())
             .collect())
+    }
+
+    /// Whether matching has given up on the song.
+    #[cfg(test)]
+    pub fn spotify_given_up(&self, spotify_id: &str) -> bool {
+        self.conn()
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM spotify_unmatched WHERE source_id = ?1)",
+                [spotify_id],
+                |row| row.get(0),
+            )
+            .unwrap()
     }
 
     pub fn spotify_meta(&self, spotify_id: &str) -> Result<Option<SpotifyMeta>, LibraryError> {

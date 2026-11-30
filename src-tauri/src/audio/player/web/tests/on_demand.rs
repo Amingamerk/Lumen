@@ -213,6 +213,50 @@ fn going_back_to_a_song_with_no_match_goes_further_back() {
 }
 
 #[test]
+fn a_song_that_went_unfound_on_the_way_back_is_not_asked_about_again() {
+    let mut rig = unmatched(3, &[1, 2]);
+    rig.play(3, 2);
+    rig.player.previous_track().unwrap();
+    let mut searched = Vec::new();
+
+    while let Some((ticket, song)) = rig.asked() {
+        searched.push(song);
+        rig.player.finish_match(ticket);
+    }
+
+    assert_eq!(searched, [2, 1]);
+    assert_eq!(title(&rig.player.state()), "Track 3");
+    assert_eq!(rig.due().unwrap().1, "v3");
+}
+
+#[test]
+fn previous_on_the_first_song_keeps_the_misses_of_the_search_under_way() {
+    let mut rig = unmatched(3, &[1, 2]);
+    rig.play(3, 2);
+    rig.player.previous_track().unwrap();
+    rig.finds_nothing();
+    let (ticket, song) = rig.asked().unwrap();
+    assert_eq!(song, 1);
+
+    rig.player.previous_track().unwrap();
+    rig.player.finish_match(ticket).unwrap();
+
+    assert_eq!(rig.asked(), None);
+    assert_eq!(title(&rig.player.state()), "Track 3");
+}
+
+#[test]
+fn asking_again_for_a_song_that_went_unfound_searches_it_again() {
+    let mut rig = unmatched(2, &[1]);
+    rig.play(2, 0);
+    rig.finds_nothing();
+
+    rig.player.previous_track().unwrap();
+
+    assert_eq!(rig.asked().unwrap().1, 1);
+}
+
+#[test]
 fn a_match_asked_for_after_a_failure_goes_on_from_where_the_song_had_come_to() {
     let mut rig = unmatched(1, &[1]);
     rig.ready(true);

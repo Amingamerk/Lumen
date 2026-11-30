@@ -54,6 +54,13 @@ impl<E: Engine> Player<E> {
             })
     }
 
+    /// A song plays, or the user asked for something: the songs passed over
+    /// from here on are counted, and asked about, afresh.
+    pub(super) fn end_skips(&mut self) {
+        self.skips = 0;
+        self.unfound.clear();
+    }
+
     /// The search to make, handed out once.
     pub fn due_match(&mut self) -> Option<MatchRequest> {
         if !self.awaiting_match() {
@@ -90,7 +97,10 @@ impl<E: Engine> Player<E> {
                 }
                 self.plan_replacement();
             }
-            None => self.pass_over_unfound(wanted.back),
+            None => {
+                self.unfound.push(wanted.request.track);
+                self.pass_over_unfound(wanted.back);
+            }
         }
         Some(self.commit())
     }

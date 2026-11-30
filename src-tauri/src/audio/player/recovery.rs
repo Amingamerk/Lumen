@@ -250,6 +250,10 @@ impl<E: Engine> Player<E> {
             self.start_entry();
             return;
         }
+        // A new play: the web player's, if it may start it now.
+        if self.restart_on_web() {
+            return;
+        }
         if let Some(direct) = &mut self.direct {
             direct.recovery.attempts = 0;
             direct.recovery.expired = false;

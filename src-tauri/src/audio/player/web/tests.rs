@@ -589,6 +589,43 @@ fn a_repeat_does_not_try_the_web_player_again_after_it_failed() {
     assert_eq!(rig.last_load(), (stream("v1"), 0));
 }
 
+/// A queued match whose stream could not be had.
+fn unresolved_match() -> Rig {
+    let mut rig = rig(1, &[1], &[]);
+    rig.ready(false);
+    rig.play(1, 0);
+    let (ticket, _) = rig.due().expect("a fetch is due");
+    let no = NoStream {
+        reason: "there is no stream".to_owned(),
+        retry: false,
+        skip: false,
+    };
+    let state = rig.player.finish_fetch(ticket, Err(no)).unwrap();
+    assert_eq!(state.status, PlaybackStatus::Error);
+    rig
+}
+
+#[test]
+fn retrying_a_match_that_did_not_resolve_goes_to_the_web_player_once_a_start_is_allowed() {
+    let mut rig = unresolved_match();
+    rig.ready(true);
+
+    rig.player.toggle_play().unwrap();
+
+    assert_eq!(rig.last_load(), (web(1), 0));
+    assert_eq!(rig.due(), None);
+}
+
+#[test]
+fn retrying_a_match_that_did_not_resolve_asks_for_it_again_while_no_start_is_allowed() {
+    let mut rig = unresolved_match();
+
+    rig.player.toggle_play().unwrap();
+
+    assert_eq!(rig.due().unwrap().1, "v1");
+    assert_eq!(rig.loads(), []);
+}
+
 #[test]
 fn the_state_names_the_service_the_engine_is_playing() {
     let mut rig = rig(1, &[1], &[]);

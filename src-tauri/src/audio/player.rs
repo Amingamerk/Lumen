@@ -117,6 +117,8 @@ pub struct Player<E: Engine> {
     handover: Handover,
     /// The match asked for the current song.
     wanted: Option<Wanted>,
+    /// The songs asked about to no avail since the skips began to be counted.
+    unfound: Vec<Uuid>,
     /// The key of the song the web player failed to play: a repeat leaves it to
     /// its match.
     web_failed: Option<u32>,
@@ -161,6 +163,7 @@ impl<E: Engine> Player<E> {
             ahead: Ahead::default(),
             handover: Handover::default(),
             wanted: None,
+            unfound: Vec::new(),
             web_failed: None,
             gave_up: None,
             dropped: None,
@@ -379,7 +382,7 @@ impl<E: Engine> Player<E> {
         let failed = matches!(self.phase, Phase::Failed(_));
         if self.has_current() && unresolved && failed && self.is_queued() {
             // A queued song asks for its own stream again.
-            self.skips = 0;
+            self.end_skips();
             self.retry_entry();
             return Some(self.commit());
         }
@@ -415,17 +418,20 @@ impl<E: Engine> Player<E> {
         }
         // Ended here: a repeating Queue of one comes back to the same entry.
         self.end_listen(EndReason::Skipped);
-        self.skips = 0;
+        self.end_skips();
         self.start_entry();
         Some(self.commit())
     }
 
     pub fn previous_track(&mut self) -> Option<PlayerState> {
         self.queue.current()?;
-        self.skips = 0;
         // On the first entry there is nowhere back to go, so it restarts.
         let early = self.engine.position() <= RESTART_THRESHOLD;
         let moved = early && self.queue.retreat();
+        // A search that goes on is still part of the skips that led to it.
+        if moved || !self.awaiting_match() {
+            self.end_skips();
+        }
         if early {
             self.end_reason = Some(EndReason::Skipped);
         }
@@ -548,7 +554,7 @@ impl<E: Engine> Player<E> {
                     return None;
                 }
                 self.phase = Phase::Open;
-                self.skips = 0;
+                self.end_skips();
                 self.skipped = None;
                 if let Some(direct) = &mut self.direct {
                     direct.recovery.reconnecting = false;

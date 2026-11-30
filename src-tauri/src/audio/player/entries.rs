@@ -73,7 +73,7 @@ impl<E: Engine> Player<E> {
     ) -> Result<PlayerState, PlayerError> {
         self.queue.replace(tracks, start)?;
         self.skipped = None;
-        self.skips = 0;
+        self.end_skips();
         self.start_entry();
         Ok(self.commit())
     }
@@ -223,7 +223,8 @@ impl<E: Engine> Player<E> {
                 return;
             }
             let waiting = track.is_some() && self.tracks.waiting(entry.track);
-            if waiting && barred.is_none() && self.tracks.web_connected() {
+            let askable = waiting && barred.is_none() && !self.unfound.contains(&entry.track);
+            if askable && self.tracks.web_connected() {
                 self.want_match(entry.key, entry.track, back);
                 return;
             }
