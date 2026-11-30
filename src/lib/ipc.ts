@@ -447,6 +447,12 @@ export interface Bridge {
   moveQueueEntry(key: number, before: number | null): Promise<void>;
   /** Adds a song to the Queue; nothing is asked of any service. */
   queueTrack(trackId: string, placement: QueuePlacement): Promise<void>;
+  /**
+   * Plays the song, or lets it play on, and fills the Queue with a radio from
+   * it. Answers once the songs are queued, with what to tell the user, if
+   * anything.
+   */
+  startRadio(trackId: string): Promise<string | null>;
   /** Takes one upcoming entry out. The playing one is refused. */
   removeQueueEntry(key: number): Promise<void>;
   /** Drops every upcoming entry. The playing song carries on. */
@@ -616,6 +622,7 @@ export const tauriBridge: Bridge = {
   changeVolume: (delta) => invoke('change_volume', { delta }),
   moveQueueEntry: (key, before) => invoke('move_queue_entry', { key, before }),
   queueTrack: (trackId, placement) => invoke('queue_track', { trackId, placement }),
+  startRadio: (trackId) => invoke<string | null>('start_radio', { trackId }),
   removeQueueEntry: (key) => invoke('remove_queue_entry', { key }),
   clearQueue: () => invoke('clear_queue'),
   toggleShuffle: () => invoke('toggle_shuffle'),

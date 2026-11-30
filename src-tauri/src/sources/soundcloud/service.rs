@@ -1762,7 +1762,7 @@ mod tests {
             .await;
         assert_eq!(found.unwrap().songs.len(), 1);
         assert_eq!(
-            f.service.related(&seed()).await,
+            f.service.related(&seed(), || true).await,
             Err(SourceError::Unsupported)
         );
         assert_eq!(f.transport.sent(), 4);

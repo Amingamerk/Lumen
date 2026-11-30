@@ -1,0 +1,122 @@
+//! Start radio: the seed plays at once, or goes on, and the songs picked for it
+//! take the place of the upcoming entries when they arrive. A newer radio or a
+//! new list replaces one that still waits, which then changes nothing.
+
+use super::*;
+
+/// One press of Start radio, while its songs are awaited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RadioTicket {
+    number: u64,
+    /// The key the first entry added after the press gets.
+    mark: u32,
+}
+
+/// What of the Queue a radio's songs are picked after.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RadioContext {
+    /// The entries before the current one, oldest first.
+    pub history: Vec<Uuid>,
+    pub current: Uuid,
+    /// The upcoming entries that stay: those queued since the press.
+    pub upcoming: Vec<Uuid>,
+}
+
+impl<E: Engine> Player<E> {
+    /// A radio has been asked for: any that still waits is replaced by it.
+    pub fn claim_radio(&mut self) -> RadioTicket {
+        self.drop_radio();
+        RadioTicket {
+            number: self.radio,
+            mark: self.queue.next_key(),
+        }
+    }
+
+    /// Ends a radio that still waits, as a new list does.
+    pub(super) fn drop_radio(&mut self) {
+        self.radio += 1;
+    }
+
+    /// Whether the radio of `ticket` is still the one to come.
+    pub fn awaits_radio(&self, ticket: RadioTicket) -> bool {
+        ticket.number == self.radio
+    }
+
+    /// The seed plays: it goes on if it is current, as a stand-alone song does
+    /// too, which becomes the Queue's first entry. Any other seed replaces the
+    /// Queue. `shown` is the id its row showed, where the library keeps the
+    /// song as `seed`. `None` for a radio that has been replaced.
+    pub fn start_radio(
+        &mut self,
+        ticket: RadioTicket,
+        seed: Uuid,
+        shown: Uuid,
+    ) -> Option<PlayerState> {
+        if !self.awaits_radio(ticket) {
+            return None;
+        }
+        let is_seed = |id: Uuid| id == seed || id == shown;
+        match self.queue.current().map(|entry| entry.track) {
+            Some(current) if is_seed(current) => {}
+            None if self.direct.as_ref().is_some_and(|d| is_seed(d.row.id)) => {
+                if let Some(direct) = &mut self.direct {
+                    self.queue.adopt(direct.key, seed);
+                    direct.queued = true;
+                }
+            }
+            // `seed` alone is never out of range.
+            _ => {
+                self.start_list(vec![seed], 0).ok()?;
+                return Some(self.commit());
+            }
+        }
+        let stopped = matches!(self.phase, Phase::Ended | Phase::Failed(_));
+        if (stopped || !self.playing)
+            && let Some(state) = self.toggle_play()
+        {
+            return Some(state);
+        }
+        Some(self.commit())
+    }
+
+    /// What the songs of `ticket`'s radio are picked after. `None` once it has
+    /// been replaced.
+    pub fn radio_context(&self, ticket: RadioTicket) -> Option<RadioContext> {
+        let current = self.queue.current()?.track;
+        self.awaits_radio(ticket).then(|| RadioContext {
+            history: self.queue.history().iter().map(|e| e.track).collect(),
+            current,
+            upcoming: self
+                .queue
+                .upcoming()
+                .iter()
+                .filter(|e| e.key >= ticket.mark && !e.autoplay)
+                .map(|e| e.track)
+                .collect(),
+        })
+    }
+
+    /// Makes `songs` the upcoming entries, behind those queued since the press.
+    /// `None` if the radio has been replaced, or there is nothing but the
+    /// current song: the Queue stays as it is.
+    pub fn finish_radio(
+        &mut self,
+        ticket: RadioTicket,
+        mut songs: Vec<Uuid>,
+    ) -> Option<PlayerState> {
+        if !self.awaits_radio(ticket) {
+            return None;
+        }
+        let current = self.queue.current()?.track;
+        songs.retain(|&song| song != current);
+        if songs.is_empty() {
+            return None;
+        }
+        self.drop_radio();
+        self.queue.replace_upcoming(songs, ticket.mark);
+        Some(self.commit())
+    }
+}
+
+#[cfg(test)]
+mod tests;

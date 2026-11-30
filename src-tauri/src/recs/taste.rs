@@ -241,22 +241,10 @@ impl Snapshot {
         let barred = self.run_artists(weights, &tail);
         let allowed = |place: usize| {
             let id = self.songs[place].pick?;
-            let artists = &self.tracks.get(&id)?.artists;
-            let run = artists.iter().any(|artist| barred.contains(artist));
-            (!run && !queued.contains(&place)).then_some(id)
+            (!self.is_by(id, &barred) && !queued.contains(&place)).then_some(id)
         };
-        // Held back, the one heard longest ago first. What the Queue has passed
-        // counts as heard, also a song that failed before it made a sound.
-        let mut lately: Vec<usize> = Vec::new();
-        let mut held = HashSet::new();
-        if weights.no_repeat > 0 {
-            let passed = history.iter().filter_map(song);
-            for place in self.recent.iter().rev().copied().chain(passed) {
-                if held.insert(place) {
-                    lately.push(place);
-                }
-            }
-        }
+        let lately = self.lately(weights, history);
+        let held: HashSet<usize> = lately.iter().copied().collect();
         let fresh = (0..self.songs.len())
             .filter(|place| !held.contains(place))
             .filter_map(|place| {
@@ -273,6 +261,87 @@ impl Snapshot {
             Some((_, _, id)) => Some(id),
             None => lately.into_iter().find_map(allowed),
         }
+    }
+
+    /// The songs of a radio, in the order they play behind `upcoming`: of those
+    /// `offered`, each song once and none that is current or queued. Those
+    /// played lately are left out, unless nothing else is left; then the one
+    /// heard longest ago comes first. The more often skipped a song is, the
+    /// further back it goes, and a third in a row by one artist waits for
+    /// another one, or is left out.
+    pub fn radio(
+        &self,
+        weights: &Weights,
+        history: &[Uuid],
+        current: Uuid,
+        upcoming: &[Uuid],
+        offered: &[Uuid],
+    ) -> Vec<Uuid> {
+        let song = |id: &Uuid| self.tracks.get(id).map(|entry| entry.song);
+        let mut seen: HashSet<usize> = upcoming.iter().chain([&current]).filter_map(song).collect();
+        let lately = self.lately(weights, history);
+        let mut fresh = Vec::new();
+        let mut held = Vec::new();
+        for place in offered.iter().filter_map(song) {
+            if !seen.insert(place) {
+                continue;
+            }
+            let Some(id) = self.songs[place].pick else {
+                continue;
+            };
+            match lately.iter().position(|&heard| heard == place) {
+                Some(age) => held.push((age, id)),
+                None => fresh.push((self.songs[place].signals.skips, id)),
+            }
+        }
+        // Stable: songs skipped equally often keep the order they came in.
+        fresh.sort_by_key(|&(skips, _)| skips);
+        held.sort_unstable();
+        let mut waiting: Vec<Uuid> = if fresh.is_empty() {
+            held.into_iter().map(|(_, id)| id).collect()
+        } else {
+            fresh.into_iter().map(|(_, id)| id).collect()
+        };
+        let mut tail: Vec<Uuid> = history
+            .iter()
+            .chain([&current])
+            .chain(upcoming)
+            .copied()
+            .collect();
+        let before = tail.len();
+        while let Some(at) = {
+            let barred = self.run_artists(weights, &tail);
+            waiting.iter().position(|id| !self.is_by(*id, &barred))
+        } {
+            tail.push(waiting.remove(at));
+        }
+        tail.split_off(before)
+    }
+
+    /// The songs held back from a pick, the one heard longest ago first. What
+    /// the Queue has passed counts as heard, also a song that failed before it
+    /// made a sound.
+    fn lately(&self, weights: &Weights, history: &[Uuid]) -> Vec<usize> {
+        let mut lately = Vec::new();
+        if weights.no_repeat > 0 {
+            let mut held = HashSet::new();
+            let passed = history
+                .iter()
+                .filter_map(|id| Some(self.tracks.get(id)?.song));
+            for place in self.recent.iter().rev().copied().chain(passed) {
+                if held.insert(place) {
+                    lately.push(place);
+                }
+            }
+        }
+        lately
+    }
+
+    /// Whether one of `artists` is on the Track `id`.
+    fn is_by(&self, id: Uuid, artists: &[u32]) -> bool {
+        self.tracks
+            .get(&id)
+            .is_some_and(|entry| entry.artists.iter().any(|a| artists.contains(a)))
     }
 
     /// The artists who may not come next: those on all of the last songs of the

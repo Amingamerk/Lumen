@@ -15,6 +15,7 @@
   import type { PlayerStore } from '../stores/player.svelte';
   import type { QueueStore } from '../stores/queue.svelte';
   import { rowRange } from '../virtual';
+  import RadioButton from './RadioButton.svelte';
 
   interface Props {
     player: PlayerStore;
@@ -287,6 +288,12 @@
                   {/if}{artists}
                 </p>
               </div>
+              {#if !item.track.unplayable}
+                <RadioButton
+                  title={item.track.title}
+                  onstart={() => void player.startRadio(item.track.id)}
+                />
+              {/if}
               {#if view === 'next'}
               <button
                 type="button"

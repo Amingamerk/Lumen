@@ -104,6 +104,15 @@ export class PlayerStore {
     return this.#send(() => this.#bridge.queueTrack(trackId, placement));
   }
 
+  /** The songs arrive as an event; what Rust says of the radio is given notice. */
+  async startRadio(trackId: string) {
+    let said: string | null = null;
+    const started = await this.#send(async () => {
+      said = await this.#bridge.startRadio(trackId);
+    });
+    if (started && said !== null) this.notice = { message: said, from: 'command' };
+  }
+
   removeQueueEntry(key: number) {
     return this.#send(() => this.#bridge.removeQueueEntry(key));
   }

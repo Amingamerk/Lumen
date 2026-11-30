@@ -232,6 +232,16 @@ const STEPS: &[&str] = &[
         history TEXT NOT NULL
     ) STRICT;
     ",
+    // 14: The radios YouTube Music answered, kept for a day for the login that
+    // asked.
+    "
+    CREATE TABLE radios (
+        video TEXT PRIMARY KEY NOT NULL,
+        login TEXT NOT NULL,
+        songs TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+    ) STRICT;
+    ",
 ];
 
 /// The version a fresh database ends at.

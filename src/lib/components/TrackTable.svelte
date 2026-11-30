@@ -10,10 +10,12 @@
   import { formatDuration, formatNumber, UNPLAYABLE } from '../format';
   import type { QueuePlacement, TrackRow } from '../ipc';
   import { usePlayback } from '../playback';
+  import { useRadio } from '../radio';
   import type { TrackWindow } from '../stores/trackWindow.svelte';
   import { rowRange } from '../virtual';
   import LikeButton from './LikeButton.svelte';
   import QueueButtons from './QueueButtons.svelte';
+  import RadioButton from './RadioButton.svelte';
   import SourceBadge from './SourceBadge.svelte';
 
   interface Props {
@@ -36,6 +38,7 @@
   let { tracks, labelledby, onplay, liked, onlike, onadd, onqueue, onremove }: Props = $props();
 
   const connected = usePlayback();
+  const radio = useRadio();
 
   const ROW_HEIGHT = 56;
   const OVERSCAN = 8;
@@ -159,6 +162,9 @@
                 title={track.title}
                 onqueue={(placement) => onqueue(track.id, placement)}
               />
+            {/if}
+            {#if radio && playable}
+              <RadioButton title={track.title} onstart={() => radio(track.id)} />
             {/if}
             {#if onadd}
               <button

@@ -16,6 +16,7 @@ mod likes;
 mod listening;
 mod matches;
 mod playlists;
+mod radio;
 mod review;
 mod schema;
 mod settings;

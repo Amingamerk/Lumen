@@ -3,7 +3,7 @@
 
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -15,6 +15,7 @@ use super::gate::{Gate, GateClock, GateError, GateView, Kind, PauseReason, Verdi
 use super::search::Cache;
 use super::session::Session;
 use super::transport::{Request, Transport};
+use crate::library::Library;
 use crate::secrets::{SecretError, SecretStore};
 
 /// Why a call gave nothing. Fixed texts only.
@@ -102,6 +103,10 @@ pub struct YouTube<S, T, C> {
     gate: Gate<C>,
     /// What recent searches found.
     searches: Mutex<Cache>,
+    /// Where radio answers are kept, once the library is open.
+    pub(super) radios: OnceLock<Arc<Library>>,
+    /// Held while a radio is written or all are dropped.
+    pub(super) radio_writes: Mutex<()>,
     /// The check, and the session it is about.
     check: Mutex<(Generation, Check)>,
     status: watch::Sender<ServiceStatus>,
@@ -129,6 +134,8 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
             transport,
             gate,
             searches: Mutex::default(),
+            radios: OnceLock::new(),
+            radio_writes: Mutex::default(),
             check: Mutex::default(),
             status,
             announce: Box::new(announce),
@@ -157,6 +164,9 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
         announce: impl FnOnce(AccountStatus),
     ) -> Result<bool, SecretError> {
         let stored = self.account.complete_login(attempt, session, announce);
+        if matches!(stored, Ok(true)) {
+            self.forget_radios();
+        }
         self.refresh();
         stored
     }
@@ -164,6 +174,7 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
     /// Removes the session and publishes the status. Sends nothing.
     pub fn disconnect(&self, announce: impl FnOnce(AccountStatus)) -> Result<(), SecretError> {
         let cleared = self.account.disconnect(announce);
+        self.forget_radios();
         self.refresh();
         cleared
     }

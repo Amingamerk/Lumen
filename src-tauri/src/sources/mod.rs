@@ -13,9 +13,7 @@ pub mod youtube;
 /// Why a source gave no tracks. Fixed texts only.
 #[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
 pub enum SourceError {
-    /// This source cannot do that yet. Nothing was sent.
-    // Nothing asks for radio seeds before Milestone 6.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// This source cannot do that. Nothing was sent.
     #[error("this service cannot do that yet")]
     Unsupported,
     #[error(transparent)]
@@ -36,12 +34,12 @@ pub trait Source: Send + Sync {
         wanted: impl Fn() -> bool + Send + Sync,
     ) -> impl Future<Output = Result<Results, SourceError>> + Send;
 
-    /// Songs like `reference`, as radio seeds.
-    // Nothing asks for them before Milestone 6.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Songs like `reference`, for a radio. Sends nothing for an answer it
+    /// still has, or if `wanted` says no once it is this request's turn.
     fn related(
         &self,
         reference: &SourceRef,
+        wanted: impl Fn() -> bool + Send + Sync,
     ) -> impl Future<Output = Result<Vec<Track>, SourceError>> + Send;
 }
 
@@ -89,7 +87,11 @@ pub(crate) mod testing {
             Ok(found)
         }
 
-        async fn related(&self, _reference: &SourceRef) -> Result<Vec<Track>, SourceError> {
+        async fn related(
+            &self,
+            _reference: &SourceRef,
+            _wanted: impl Fn() -> bool + Send + Sync,
+        ) -> Result<Vec<Track>, SourceError> {
             Err(SourceError::Unsupported)
         }
     }

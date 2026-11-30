@@ -71,11 +71,18 @@ impl<E: Engine> Player<E> {
         tracks: Vec<Uuid>,
         start: usize,
     ) -> Result<PlayerState, PlayerError> {
+        self.start_list(tracks, start)?;
+        self.drop_radio();
+        Ok(self.commit())
+    }
+
+    /// Replaces the Queue and starts the entry at `start`.
+    pub(super) fn start_list(&mut self, tracks: Vec<Uuid>, start: usize) -> Result<(), QueueError> {
         self.queue.replace(tracks, start)?;
         self.skipped = None;
         self.end_skips();
         self.start_entry();
-        Ok(self.commit())
+        Ok(())
     }
 
     /// Adds a song the library knows to the Queue. The current song is left
@@ -118,6 +125,7 @@ impl<E: Engine> Player<E> {
 
     /// Drops every upcoming entry, if there are any.
     pub fn clear_queue(&mut self) -> Option<PlayerState> {
+        self.drop_radio();
         self.queue.clear_upcoming().then(|| self.commit())
     }
 
