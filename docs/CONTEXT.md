@@ -214,16 +214,18 @@ start; otherwise it plays its **Match** as any other Track does, and one without
 presses the player's own buttons (play at most once, and only if the page has not started the song itself within
 4 s) and reads what it shows. The window is muted unless the page clearly plays the requested track id with no sign
 of an ad. Inside the page, Lumen's script also mutes every media element until Rust says the requested song may be
-heard, and again at once when the page shows an ad or anything else, without waiting for Rust's next read. A song
+heard, and again at once when a song ends, an element starts or changes, or the page shows an ad or anything else,
+without waiting for Rust's next read; a word that rests on a read made before such a change is refused. A song
 that does not play within 15 s, stands still for 15 s, shows another song, or whose page errs falls back to its
 Match once. The window is destroyed when the player moves to another kind of song or stops, at the end of a song
 with no Spotify song after it, and on a failure or a stop.
 
 ### Spotify ad
-Something the web player shows by an ad element in the player bar or an ad word in a title. It is never heard:
-Lumen presses the player's own skip once and waits muted. If the requested song is back, the ad was **skipped**.
-If the ad is still up after 3 s, or the song does not come back, Lumen leaves the Spotify song for its Match (it
-**fell back**) and the player bar says "Spotify ad skipped" for a few seconds. A locked skip button alone mutes
+Something the web player shows by an ad element in the player bar, or by an ad word in a title while it names no
+song. It is never heard: Lumen presses the player's own skip once and waits muted. If the requested song is back,
+the ad was **skipped**, and a song it left paused is resumed. If the ad is still up after 3 s, or is gone and the
+song that is to play is still not back by then, Lumen leaves the Spotify song for its Match (it **fell back**) and
+the player bar says "Spotify ad skipped" for a few seconds. A locked skip button alone mutes
 the window but is not counted as an ad. An ad that follows the end of a song only ends that song.
 
 ### Spotify safety gate

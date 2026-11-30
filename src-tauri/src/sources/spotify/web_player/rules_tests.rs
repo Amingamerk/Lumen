@@ -128,6 +128,7 @@ fn the_window_is_heard_only_while_it_clearly_plays_the_requested_song() {
     let mut skip_locked = bar(ID, true, 11);
     skip_locked.ad.skip_disabled = true;
     let mut ad_title = bar(ID, true, 11);
+    ad_title.track_id = None;
     ad_title.ad.title_says_ad = true;
     let mut ad_element = bar(ID, true, 11);
     ad_element.ad.testids = vec!["ad-link".to_owned()];
@@ -645,6 +646,74 @@ fn a_locked_skip_button_alone_mutes_but_is_no_ad_to_count() {
     assert!(!look.audible && look.outcome.is_none());
     assert_eq!(rig.actions, []);
     assert_eq!(rig.ads, []);
+}
+
+#[test]
+fn a_song_that_comes_back_paused_from_an_ad_is_resumed() {
+    let mut rig = Rig::playing_at(50);
+
+    // After one ad and after the next.
+    for _ in 0..2 {
+        rig.look(advert());
+        rig.look(bar(ID, false, 50));
+        rig.hold(3, &bar(ID, true, 51));
+    }
+
+    assert_eq!(
+        rig.actions,
+        [
+            Action::SkipAd,
+            Action::Resume,
+            Action::SkipAd,
+            Action::Resume
+        ]
+    );
+}
+
+#[test]
+fn an_ad_before_the_start_gives_no_second_press_to_start_the_song() {
+    let mut rig = rig();
+    rig.hold(5, &track_page());
+    rig.look(advert());
+
+    rig.hold(8, &bar(ID, false, 0));
+
+    assert_eq!(rig.actions, [Action::Start, Action::SkipAd]);
+}
+
+#[test]
+fn a_song_that_does_not_come_back_once_the_ad_is_gone_is_left_in_the_ads_time() {
+    let mut locked = bar(ID, false, 50);
+    locked.ad.skip_disabled = true;
+    for page in [PageState::default(), track_page(), locked] {
+        for mut rig in [rig(), Rig::playing_at(50)] {
+            rig.look(advert());
+
+            let before = rig.hold(2, &page);
+            let after = rig.hold(1, &page);
+
+            assert_eq!(before.outcome, None, "{page:?}");
+            assert_eq!(after.outcome, Some(Outcome::Failed), "{page:?}");
+            assert_eq!(rig.ads, [AdStep::Seen, AdStep::FellBack], "{page:?}");
+        }
+    }
+}
+
+#[test]
+fn the_ads_time_does_not_run_out_on_a_paused_song_once_the_ad_is_gone() {
+    let mut rig = Rig::playing_at(50);
+    rig.look(advert());
+    rig.set_playing(false);
+
+    assert_eq!(rig.hold(10, &PageState::default()).outcome, None);
+
+    // Playing again, it has that time once more.
+    rig.set_playing(true);
+    assert_eq!(rig.hold(2, &PageState::default()).outcome, None);
+    assert_eq!(
+        rig.hold(2, &PageState::default()).outcome,
+        Some(Outcome::Failed)
+    );
 }
 
 #[test]

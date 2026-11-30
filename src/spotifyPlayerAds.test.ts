@@ -9,19 +9,28 @@ const ID = '4uLU6hMCjMI75M1A2tKUQC';
 const OTHER = '7ouMYWpwJ422jRcDASZB7P';
 
 interface Player {
-  state(volume: number): { media: { paused: boolean } | null };
-  hear(id: string, title: string): void;
+  state(volume: number): { media: { paused: boolean } | null; epoch: number };
+  hear(id: string, title: string, epoch: number): void;
   skipAd(): string;
   leave(): void;
 }
 
 const player = () => (window as unknown as { __lumenPlayer: Player }).__lumenPlayer;
 
+/** Rust's word, on a read made just now. */
+const say = (title = 'Song') => player().hear(ID, title, player().state(1).epoch);
+
 /** Whether each element was muted as the browser was asked to play it. */
 const mutedAtPlay: boolean[] = [];
 let skipped = 0;
 
 const find = (id: string) => document.querySelector(`[data-testid="${id}"]`) as HTMLElement;
+
+/** The bar with a title and nothing that names a song. */
+function unnamed(title = 'Advertisement') {
+  find('now-playing-widget').innerHTML =
+    `<span data-testid="context-item-info-title">${title}</span>`;
+}
 
 /** The bar with the song `id` under `title`. */
 function show(id = ID, title = 'Song') {
@@ -52,7 +61,7 @@ const settled = () => new Promise((done) => setTimeout(done));
 function heard() {
   show();
   const element = playing();
-  player().hear(ID, 'Song');
+  say();
   expect(element.muted).toBe(false);
   return element;
 }
@@ -96,7 +105,7 @@ describe("the web player's own mute", () => {
     await settled();
     expect(element.muted).toBe(true);
 
-    player().hear(ID, 'Song');
+    say();
 
     expect(element.muted).toBe(false);
   });
@@ -112,13 +121,13 @@ describe("the web player's own mute", () => {
     ['an ad element', advertElement],
     ['another song', () => show(OTHER, 'Song')],
     ['another title', () => show(ID, 'Another song')],
-    ['an ad in the page title', () => (document.title = 'Advertisement')],
+    ['an unnamed ad', () => unnamed()],
   ])('does not take the word while the page shows %s', (_, change) => {
     show();
     const element = playing();
     change();
 
-    player().hear(ID, 'Song');
+    say();
 
     expect(element.muted).toBe(true);
   });
@@ -127,7 +136,7 @@ describe("the web player's own mute", () => {
     ['an ad element', advertElement],
     ['another song', () => show(OTHER, 'Song')],
     ['another title', () => show(ID, 'Another song')],
-    ['an ad in the page title', () => (document.title = 'Advertisement')],
+    ['an unnamed ad', () => unnamed()],
     ['an empty bar', () => (find('now-playing-widget').innerHTML = '')],
     [
       'a locked skip button',
@@ -152,17 +161,101 @@ describe("the web player's own mute", () => {
     fire(element, 'playing');
 
     expect(element.muted).toBe(true);
-    player().hear(ID, 'Song');
+    say();
     expect(element.muted).toBe(false);
   });
 
-  it.each(['playing', 'timeupdate'])('mutes on %s when only the media session says ad', (name) => {
+  it.each(['playing', 'timeupdate'])('mutes on %s before the observer has run', (name) => {
     const element = heard();
-    vi.stubGlobal('navigator', { mediaSession: { metadata: { title: 'Annonce' } } });
+    show(OTHER);
 
     fire(element, name);
 
     expect(element.muted).toBe(true);
+  });
+
+  it('falls silent as a song ends', () => {
+    const element = heard();
+
+    fire(element, 'ended');
+
+    expect(element.muted).toBe(true);
+  });
+
+  it.each<[string, (element: HTMLAudioElement) => unknown]>([
+    ['the song ends', (element) => fire(element, 'ended')],
+    ['the element starts over', (element) => fire(element, 'play')],
+    ['a new source loads', (element) => fire(element, 'loadstart')],
+    ['the source is dropped', (element) => fire(element, 'emptied')],
+    [
+      'a call to play again',
+      (element) => {
+        Object.defineProperty(element, 'paused', { configurable: true, get: () => true });
+        void element.play();
+      },
+    ],
+    ['a new element', () => new Audio()],
+    [
+      'an element the page wrote into the document',
+      () => document.body.insertAdjacentHTML('beforeend', '<audio></audio>'),
+    ],
+    [
+      'another song that has gone again',
+      async () => {
+        say();
+        show(OTHER);
+        await settled();
+        show();
+      },
+    ],
+  ])('refuses a word read before %s', async (_, change) => {
+    show();
+    const element = playing();
+    const { epoch } = player().state(1);
+
+    await change(element);
+    player().hear(ID, 'Song', epoch);
+
+    expect([...document.querySelectorAll('audio'), element].map((one) => one.muted)).not.toContain(
+      false,
+    );
+    say();
+    expect(element.muted).toBe(false);
+  });
+
+  it.each(['Reklame', 'Annonce', 'Advertisement'])(
+    'takes a named song called %s for a song',
+    async (title) => {
+      show(ID, title);
+      document.title = `${title} - Band`;
+      vi.stubGlobal('navigator', { mediaSession: { metadata: { title } } });
+      const element = playing();
+
+      say(title);
+      await settled();
+
+      expect(element.muted).toBe(false);
+      expect(player().skipAd()).toBe('unclear');
+      expect(skipped).toBe(0);
+    },
+  );
+
+  it('pays no heed to an ad title left over while the song is named', () => {
+    const element = heard();
+    document.title = 'Advertisement';
+
+    fire(element, 'timeupdate');
+
+    expect(element.muted).toBe(false);
+    expect(player().skipAd()).toBe('unclear');
+  });
+
+  it('presses skip for an ad word in a title while no song is named', () => {
+    unnamed('Spotify');
+    document.title = 'Advertisement';
+
+    expect(player().skipAd()).toBe('ok');
+    expect(skipped).toBe(1);
   });
 
   it.each(['play', 'loadstart', 'emptied'])('mutes an element on %s', (name) => {
@@ -213,15 +306,50 @@ describe("the web player's own mute", () => {
     expect(element.muted).toBe(true);
   });
 
-  it('leaves an element the page muted as it was, and does not count it', () => {
-    show();
-    const element = new Audio();
-    element.muted = true;
-    playing(element);
+  const made: [string, () => HTMLMediaElement][] = [
+    ['new Audio()', () => new Audio()],
+    ['an audio element', () => document.createElement('audio')],
+    ['a video element', () => document.createElement('video')],
+  ];
 
-    player().hear(ID, 'Song');
+  it.each(made)('mutes %s as it is made, before any call to play', (_, make) => {
+    show();
+
+    const element = make();
 
     expect(element.muted).toBe(true);
+    element.muted = false;
+    fire(element, 'volumechange');
+    expect(element.muted).toBe(true);
+    say();
+    expect(element.muted).toBe(false);
+  });
+
+  it.each(made)('leaves %s the page muted as it was', (_, make) => {
+    show();
+    const element = make();
+    element.muted = true;
+    playing(element as HTMLAudioElement);
+
+    say();
+
+    expect(element.muted).toBe(true);
+  });
+
+  it('unmutes an element it muted even if the page writes the mute back once it plays', () => {
+    show();
+    const element = playing();
+    element.muted = true;
+
+    say();
+
+    expect(element.muted).toBe(false);
+  });
+
+  it('makes other elements as before', () => {
+    expect(document.createElement('div')).toBeInstanceOf(HTMLDivElement);
+    expect(new Audio('about:blank')).toBeInstanceOf(HTMLAudioElement);
+    expect(new Audio()).toBeInstanceOf(Audio);
   });
 
   it('presses skip only while an ad is up', () => {
@@ -247,9 +375,11 @@ describe("the web player's own mute", () => {
   it('falls silent when the window goes to another page, for good', () => {
     const element = heard();
 
+    const { epoch } = player().state(1);
+
     player().leave();
     expect(element.muted).toBe(true);
-    player().hear(ID, 'Song');
+    player().hear(ID, 'Song', epoch + 1);
 
     expect(element.muted).toBe(true);
   });

@@ -59,6 +59,9 @@ pub struct PageState {
     pub media: Option<Media>,
     /// How many media elements have played to their end.
     pub ends: u32,
+    /// Goes up with each change the script has seen in what may be heard. A
+    /// word to be heard names the one it was read under.
+    pub epoch: u64,
     pub ad: AdSignals,
 }
 
@@ -109,10 +112,11 @@ impl PageState {
         self.names_ad() || (self.title.is_some() && self.ad.skip_disabled)
     }
 
-    /// An ad that says it is one, by its own elements or in a title. Only such
-    /// a one is skipped and counted: a locked skip button alone only mutes.
+    /// An ad that says it is one, by its own elements, or in a title while no
+    /// song is named: a song or artist may carry such a word. Only such an ad
+    /// is skipped and counted: a locked skip button alone only mutes.
     pub fn names_ad(&self) -> bool {
-        !self.ad.testids.is_empty() || self.ad.title_says_ad
+        !self.ad.testids.is_empty() || (self.track_id.is_none() && self.ad.title_says_ad)
     }
 
     /// Whether the player clearly shows the song `id`, under its `title`, and
@@ -206,11 +210,11 @@ pub fn action_call(action: &Action, id: &str) -> String {
     format!("window.__lumenPlayer?.{call}")
 }
 
-/// Tells the script that the song `id`, as read under `title`, may be heard. The
-/// title is the page's own text, so it goes in as a quoted string.
-pub fn hear_call(id: &str, title: &str) -> String {
+/// Tells the script that the song `id`, as read under `title` in `epoch`, may be
+/// heard. The title is the page's own text, so it goes in as a quoted string.
+pub fn hear_call(id: &str, title: &str, epoch: u64) -> String {
     let title = serde_json::Value::from(title);
-    format!("window.__lumenPlayer?.hear('{id}', {title})")
+    format!("window.__lumenPlayer?.hear('{id}', {title}, {epoch})")
 }
 
 #[cfg(test)]

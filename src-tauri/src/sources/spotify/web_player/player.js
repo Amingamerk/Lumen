@@ -7,6 +7,9 @@
 // plays, and again at once when the page shows an ad or anything else, so that
 // nothing is heard in the time between two of Rust's reads. Rust mutes the
 // window as well.
+//
+// Rust's word rests on a read, so it names the epoch of that read: it is refused
+// if anything that may be heard has changed since.
 (() => {
   if (window.top !== window || window.__lumenPlayer) return;
 
@@ -19,6 +22,8 @@
   // The song Rust last said may be heard, under the title it read; null once the
   // page has shown anything else.
   let allowed = null;
+  // Goes up with each such change.
+  let epoch = 0;
   // The elements that word covers.
   const covered = new WeakSet();
   // The elements muted here, which alone are unmuted again.
@@ -27,8 +32,8 @@
   const silence = (element) => {
     covered.delete(element);
     if (element.muted) return;
-    held.add(element);
     element.muted = true;
+    held.add(element);
   };
   const release = (element) => {
     covered.add(element);
@@ -37,11 +42,19 @@
   const watch = (element) => {
     if (seen.has(element)) return;
     seen.add(element);
+    epoch += 1;
     silence(element);
-    element.addEventListener('ended', () => (ends += 1));
-    // What starts or changes needs Rust's word again.
+    // What ends, starts or changes needs Rust's word again.
+    element.addEventListener('ended', () => {
+      ends += 1;
+      hush();
+    });
     for (const name of ['play', 'loadstart', 'emptied']) {
-      element.addEventListener(name, () => silence(element));
+      element.addEventListener(name, () => {
+        if (name === 'play') delete element.muted;
+        epoch += 1;
+        silence(element);
+      });
     }
     for (const name of ['playing', 'timeupdate']) element.addEventListener(name, () => guard());
     element.addEventListener('volumechange', () => {
@@ -51,9 +64,41 @@
   const play = HTMLMediaElement.prototype.play;
   HTMLMediaElement.prototype.play = function (...args) {
     watch(this);
-    if (this.paused) silence(this);
+    delete this.muted;
+    if (this.paused) {
+      epoch += 1;
+      silence(this);
+    }
     if (level !== null) this.volume = level;
     return play.apply(this, args);
+  };
+  // One set to start by itself needs no call to play, in the document or not, so
+  // a new element is muted as it is made. Until it first plays, a mute of the
+  // page's own is noted: such an element is not unmuted here.
+  const muted = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'muted');
+  const made = (element) => {
+    watch(element);
+    Object.defineProperty(element, 'muted', {
+      configurable: true,
+      get: () => muted.get.call(element),
+      set: (value) => {
+        if (value) held.delete(element);
+        muted.set.call(element, value);
+      },
+    });
+  };
+  window.Audio = new Proxy(window.Audio, {
+    construct(target, args, newTarget) {
+      const element = Reflect.construct(target, args, newTarget);
+      made(element);
+      return element;
+    },
+  });
+  const create = Document.prototype.createElement;
+  Document.prototype.createElement = function (...args) {
+    const element = create.apply(this, args);
+    if (element instanceof HTMLMediaElement) made(element);
+    return element;
   };
   // An element in the page can start without a call to play.
   for (const name of ['play', 'loadstart', 'playing']) {
@@ -160,9 +205,6 @@
     };
   };
 
-  // An ad that says it is one. A locked skip button alone does not.
-  const namesAd = (ad) => ad.testids.length > 0 || ad.title_says_ad;
-
   const adSignals = () => {
     const root = bar();
     const skip = root && find('control-button-skip-forward', root);
@@ -172,6 +214,14 @@
       title_says_ad: AD_WORDS.test(titles),
       skip_disabled: disabled(skip),
     };
+  };
+
+  // An ad that says it is one, by its own elements, or in a title while no song
+  // is named: a song or artist may carry such a word. A locked skip button alone
+  // does not.
+  const namesAd = () => {
+    const ad = adSignals();
+    return ad.testids.length > 0 || (ad.title_says_ad && !nowPlaying().track_id);
   };
 
   const elements = () => [...new Set([...seen, ...document.querySelectorAll('audio, video')])];
@@ -207,18 +257,15 @@
     return row && find('play-button', row);
   };
 
-  // True only when the player clearly shows this song and no sign of an ad.
+  // True only when the player clearly shows this song and no sign of an ad. With
+  // the song named, an ad word in a title does not count.
   const onSong = (id) => {
     const ad = adSignals();
-    return (
-      nowPlaying().track_id === id &&
-      ad.testids.length === 0 &&
-      !ad.title_says_ad &&
-      !ad.skip_disabled
-    );
+    return nowPlaying().track_id === id && ad.testids.length === 0 && !ad.skip_disabled;
   };
 
   const hush = () => {
+    epoch += 1;
     allowed = null;
     for (const element of elements()) silence(element);
   };
@@ -253,28 +300,32 @@
       left = true;
       hush();
     },
-    // Rust's word that the song it read, under that title, may be heard. The page
-    // is looked at again first, as it may have moved on since.
-    hear(id, title) {
+    // Rust's word that the song it read, under that title and in that epoch, may
+    // be heard. The page is looked at again first, as it may have moved on since.
+    hear(id, title, read) {
       if (left) return;
+      // An element not seen before is a change too.
+      elements().forEach(watch);
       if (!clear({ id, title })) return hush();
+      if (read !== epoch) return;
       allowed = { id, title };
-      for (const element of elements()) {
-        watch(element);
-        release(element);
-      }
+      elements().forEach(release);
     },
     // The player's own skip, for an ad only: never for a song.
     skipAd() {
-      if (!namesAd(adSignals())) return 'unclear';
+      if (!namesAd()) return 'unclear';
       return press(bar() && find('control-button-skip-forward', bar()));
     },
     state(volume) {
       if (left) return null;
       level = volume;
-      for (const element of elements()) element.volume = volume;
+      for (const element of elements()) {
+        watch(element);
+        element.volume = volume;
+      }
       guard();
       return {
+        epoch,
         path: location.pathname,
         logged_out: !!find('login-button'),
         challenge: challenge(),
@@ -291,7 +342,7 @@
     // the button would pause it, so nothing is pressed while anything plays.
     start(id) {
       const now = nowPlaying();
-      if (namesAd(adSignals())) return 'ad';
+      if (namesAd()) return 'ad';
       if (!now.music_link && now.title !== null) return 'unclear';
       if (!location.pathname.endsWith(`/track/${id}`)) return 'elsewhere';
       return sounding() ? 'playing' : press(pageButton());

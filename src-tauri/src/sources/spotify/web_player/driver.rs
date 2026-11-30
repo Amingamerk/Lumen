@@ -25,9 +25,10 @@ pub trait Page: Send {
     /// What the window shows, if it can be read. Also sets the volume.
     fn read(&mut self, volume: u8) -> impl Future<Output = Option<Reading>> + Send;
     fn press(&mut self, action: &Action, track: &str) -> impl Future<Output = ()> + Send;
-    /// Tells the page that the song `track`, as read under `title`, may be
-    /// heard. It mutes itself again as soon as it shows anything else.
-    fn hear(&mut self, track: &str, title: &str) -> impl Future<Output = ()> + Send;
+    /// Tells the page that the song `track`, as read under `title` in `epoch`,
+    /// may be heard. It takes no word from an epoch it has left, and mutes
+    /// itself again as soon as it shows anything else.
+    fn hear(&mut self, track: &str, title: &str, epoch: u64) -> impl Future<Output = ()> + Send;
     fn mute(&mut self, muted: bool) -> impl Future<Output = Result<(), PageError>> + Send;
     /// Destroys the window, if there is one.
     fn close(&mut self) -> impl Future<Output = ()> + Send;
@@ -176,8 +177,10 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         }
         if look.audible {
             let page = reading.as_ref().and_then(|reading| reading.page.as_ref());
-            if let Some(title) = page.and_then(|page| page.title.as_deref()) {
-                self.page.hear(&track, title).await;
+            if let Some(page) = page
+                && let Some(title) = page.title.as_deref()
+            {
+                self.page.hear(&track, title, page.epoch).await;
             }
             self.unmute().await;
         }

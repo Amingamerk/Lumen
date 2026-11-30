@@ -29,8 +29,9 @@ struct Window {
     /// An unmute reports a failure and is carried out all the same.
     late_unmute: bool,
     volumes: Vec<u8>,
-    /// Each time the page was told it may be heard: the song and its title.
-    heard: Vec<(String, String)>,
+    /// Each time the page was told it may be heard: the song, its title and
+    /// the epoch of the read.
+    heard: Vec<(String, String, u64)>,
 }
 
 /// A page the test shows what it likes on.
@@ -63,8 +64,8 @@ impl Page for FakePage {
         self.0.lock().unwrap().calls.push(call);
     }
 
-    async fn hear(&mut self, track: &str, title: &str) {
-        let told = (track.to_owned(), title.to_owned());
+    async fn hear(&mut self, track: &str, title: &str, epoch: u64) {
+        let told = (track.to_owned(), title.to_owned(), epoch);
         self.0.lock().unwrap().heard.push(told);
     }
 
@@ -703,11 +704,14 @@ async fn the_page_is_told_it_may_be_heard_only_while_the_window_is() {
 
     // Every such look says it again: the page may have muted itself since.
     rig.look(shown(ID, true, 0)).await;
-    rig.look(shown(ID, true, 1)).await;
+    let mut later = shown(ID, true, 1);
+    later.page.as_mut().unwrap().epoch = 3;
+    rig.look(later).await;
     rig.look(advert()).await;
 
-    let told = (ID.to_owned(), "Song".to_owned());
-    assert_eq!(rig.page.0.lock().unwrap().heard, [told.clone(), told]);
+    // Each word names the read it rests on.
+    let told = |epoch| (ID.to_owned(), "Song".to_owned(), epoch);
+    assert_eq!(rig.page.0.lock().unwrap().heard, [told(0), told(3)]);
 }
 
 #[tokio::test]

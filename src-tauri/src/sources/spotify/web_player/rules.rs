@@ -158,6 +158,8 @@ impl Session {
         self.agreeing_since = None;
         self.ready_since = None;
         self.at_end_since = None;
+        // An ad still followed has its time again.
+        self.ad_since = self.ad_since.map(|_| now);
         self.load_from = now;
         self.moved_at = now;
     }
@@ -295,7 +297,8 @@ impl Session {
     }
 
     /// Follows an ad from its first look, when its skip is pressed, until the
-    /// song asked for is back. True once it has stayed too long.
+    /// song asked for is back. True once it has stayed too long, or has gone
+    /// and the song that is to play is still not back by then.
     fn watch_ad(&mut self, page: &PageState, now: Duration, look: &mut Look) -> bool {
         if self.shown_on(page) {
             if self.ad_since.take().is_some() {
@@ -303,10 +306,15 @@ impl Session {
                 // The song gets its time again.
                 self.load_from = now;
                 self.moved_at = now;
+                // One the ad left paused is pressed again; the one press that
+                // starts a song stays spent.
+                self.pressed &= !self.started;
+                self.agreed = false;
+                self.agreeing_since = None;
             }
             return false;
         }
-        if !page.names_ad() {
+        if !page.names_ad() && (self.ad_since.is_none() || !self.wanted) {
             return false;
         }
         if self.ad_since.is_none() {

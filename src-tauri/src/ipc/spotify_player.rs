@@ -278,10 +278,10 @@ impl<R: Runtime> Page for PlayerWindow<R> {
         }
     }
 
-    async fn hear(&mut self, track: &str, title: &str) {
+    async fn hear(&mut self, track: &str, title: &str, epoch: u64) {
         if let Some(window) = self.window() {
             // A word that is lost is said again at the next look.
-            let _ = window.eval(hear_call(track, title));
+            let _ = window.eval(hear_call(track, title, epoch));
         }
     }
 
