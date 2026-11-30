@@ -156,6 +156,8 @@ fn open_login<R: Runtime>(app: &AppHandle<R>, profile: std::path::PathBuf) -> ta
         .title(TITLE)
         // Wide enough for the web player to show its upgrade button.
         .inner_size(1280.0, 800.0)
+        // Kept from shrinking, or the button could hide and a free account be refused.
+        .min_inner_size(1280.0, 600.0)
         .data_directory(profile)
         .on_navigation(login_window::allows_navigation)
         // A second window would hold the profile after this one is destroyed.
