@@ -60,7 +60,7 @@ fn rig() -> Rig {
 }
 
 fn rig_at(start: u64, playing: bool) -> Rig {
-    let mut session = Session::new(ID, Duration::from_secs(start), Duration::ZERO);
+    let mut session = Session::new(ID, "Song", Duration::from_secs(start), Duration::ZERO);
     session.set_playing(playing, Duration::ZERO);
     Rig {
         session,
@@ -131,6 +131,9 @@ fn the_window_is_heard_only_while_it_clearly_plays_the_requested_song() {
     unnamed.track_id = None;
     let mut logged_out = bar(ID, true, 11);
     logged_out.logged_out = true;
+    // The id is still the requested one, the title is already another song's.
+    let mut retitled = bar(ID, true, 11);
+    retitled.title = Some("Another song".to_owned());
     let unclear = [
         bar(ID, false, 11),
         bar(OTHER, true, 11),
@@ -138,6 +141,7 @@ fn the_window_is_heard_only_while_it_clearly_plays_the_requested_song() {
         track_page(),
         PageState::default(),
         skip_locked,
+        retitled,
         ad_title,
         ad_element,
         unnamed,
@@ -247,6 +251,21 @@ fn the_song_shown_paused_is_resumed_once() {
     rig.look(bar(ID, true, 0));
     rig.hold(5, &bar(ID, false, 0));
     assert_eq!(rig.actions, [Action::Resume]);
+}
+
+/// The signed-in page shows the song in its bar a moment before there is sound.
+#[test]
+fn a_song_that_has_just_shown_in_the_bar_is_given_time_to_sound() {
+    let mut rig = rig();
+    rig.hold(3, &track_page());
+    let mut shown = bar(ID, false, 0);
+    shown.media = None;
+    rig.hold(2, &shown);
+
+    let started = rig.look(bar(ID, true, 0));
+
+    assert!(started.started);
+    assert_eq!(rig.actions, [], "a press would pause the page's own start");
 }
 
 #[test]

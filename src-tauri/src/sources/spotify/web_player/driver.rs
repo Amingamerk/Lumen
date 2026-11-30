@@ -180,8 +180,9 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
             Command::Load {
                 generation,
                 track,
+                title,
                 start,
-            } => self.load(generation, &track, start).await,
+            } => self.load(generation, &track, &title, start).await,
             Command::Playing(wanted) => {
                 let now = (self.clock)();
                 if let Some(playing) = &mut self.playing {
@@ -203,11 +204,11 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         }
     }
 
-    async fn load(&mut self, generation: u64, track: &str, start: Duration) {
+    async fn load(&mut self, generation: u64, track: &str, title: &str, start: Duration) {
         // The window that is open falls silent before it goes anywhere. One that
         // will not is closed, and the new song gets a window of its own.
         self.silence().await;
-        let session = Session::new(track, start, (self.clock)());
+        let session = Session::new(track, title, start, (self.clock)());
         self.playing = Some(Playing {
             generation,
             session,

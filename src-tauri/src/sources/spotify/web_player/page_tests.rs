@@ -44,7 +44,7 @@ fn reads_what_the_script_sends_and_nothing_else() {
 
     let page = parse(&sent).unwrap();
 
-    assert!(page.shows(ID) && page.playing());
+    assert!(page.shows(ID, "Song") && page.playing());
     assert_eq!(page.position(), Some(Duration::from_secs(3)));
     assert_eq!(page.duration(), Some(Duration::from_secs(200)));
     for other in ["null", "", "\"ok\"", "[1]"] {
@@ -78,13 +78,33 @@ fn odd_numbers_from_the_page_are_not_taken() {
 
 #[test]
 fn the_requested_song_is_shown_only_without_any_ad_signal() {
-    assert!(state(|_| {}).shows(ID));
-    assert!(!state(|s| s.track_id = None).shows(ID));
-    assert!(!state(|s| s.track_id = Some("x".repeat(22))).shows(ID));
-    assert!(!state(|s| s.music_link = false).shows(ID));
-    assert!(!state(|s| s.ad.testids = vec!["ad-link".to_owned()]).shows(ID));
-    assert!(!state(|s| s.ad.title_says_ad = true).shows(ID));
-    assert!(!state(|s| s.ad.skip_disabled = true).shows(ID));
+    assert!(state(|_| {}).shows(ID, "Song"));
+    assert!(!state(|s| s.track_id = None).shows(ID, "Song"));
+    assert!(!state(|s| s.track_id = Some("x".repeat(22))).shows(ID, "Song"));
+    assert!(!state(|s| s.music_link = false).shows(ID, "Song"));
+    assert!(!state(|s| s.ad.testids = vec!["ad-link".to_owned()]).shows(ID, "Song"));
+    assert!(!state(|s| s.ad.title_says_ad = true).shows(ID, "Song"));
+    assert!(!state(|s| s.ad.skip_disabled = true).shows(ID, "Song"));
+}
+
+#[test]
+fn the_title_on_the_page_must_be_the_requested_songs() {
+    let titled = |shown: Option<&str>, asked: &str| {
+        state(|s| s.title = shown.map(str::to_owned)).shows(ID, asked)
+    };
+
+    assert!(titled(Some("Øde Ø - Remastered"), "Øde Ø - Remastered"));
+    // Neither case nor spacing tells two titles apart.
+    assert!(titled(
+        Some("ØDE  ø\u{a0}- remastered"),
+        " øde Ø - Remastered "
+    ));
+    for other in ["Another song", "Øde Ø", "Øde Ø - Remastered 2", ""] {
+        assert!(!titled(Some(other), "Øde Ø - Remastered"), "{other:?}");
+    }
+    assert!(!titled(None, "Song"));
+    assert!(!titled(None, ""));
+    assert!(!titled(Some(" "), ""));
 }
 
 #[test]

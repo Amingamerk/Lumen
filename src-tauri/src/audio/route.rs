@@ -125,6 +125,7 @@ mod tests {
     fn spotify() -> Media {
         Media::Spotify {
             track_id: "4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+            title: "Song".to_owned(),
         }
     }
 

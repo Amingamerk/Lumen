@@ -55,6 +55,8 @@ pub struct Look {
 /// One load of a song.
 pub struct Session {
     track: String,
+    /// The title the page must show with it.
+    title: String,
     /// Whether it should be playing.
     wanted: bool,
     /// Since when the load has had to come to something.
@@ -67,6 +69,8 @@ pub struct Session {
     done: bool,
     /// Since when the first press has been possible.
     ready_since: Option<Duration>,
+    /// The button that press was last for.
+    ready_for: Option<Action>,
     /// The button for what is wanted now has been pressed: never a second time.
     /// Until the song has started, that is the one press that starts it.
     pressed: bool,
@@ -96,16 +100,19 @@ fn lasted(since: &mut Option<Duration>, now: Duration, limit: Duration) -> bool 
 }
 
 impl Session {
-    /// A load of `track` at `start`, paused until [`Self::set_playing`].
-    pub fn new(track: &str, start: Duration, now: Duration) -> Self {
+    /// A load of `track`, titled `title`, at `start`, paused until
+    /// [`Self::set_playing`].
+    pub fn new(track: &str, title: &str, start: Duration, now: Duration) -> Self {
         Self {
             track: track.to_owned(),
+            title: title.to_owned(),
             wanted: false,
             load_from: now,
             loaded: false,
             started: false,
             done: false,
             ready_since: None,
+            ready_for: None,
             pressed: false,
             agreed: false,
             agreeing_since: None,
@@ -235,6 +242,10 @@ impl Session {
         self.duration.saturating_sub(position)
     }
 
+    fn shown_on(&self, page: &PageState) -> bool {
+        page.shows(&self.track, &self.title)
+    }
+
     /// Whether this reading shows that the started song is over.
     fn ended(&mut self, page: &PageState, now: Duration) -> bool {
         let known = !self.duration.is_zero();
@@ -247,7 +258,7 @@ impl Session {
         if now < self.sought_until || self.seek.is_some() {
             return false;
         }
-        if !page.shows(&self.track) {
+        if !self.shown_on(page) {
             return near;
         }
         let Some(position) = page.position() else {
@@ -265,7 +276,7 @@ impl Session {
 
     /// Takes what a reading of the player page shows.
     fn follow(&mut self, page: &PageState, now: Duration, look: &mut Look) {
-        let shows = page.shows(&self.track);
+        let shows = self.shown_on(page);
         let playing = page.playing();
         if shows && playing && !self.started {
             self.started = true;
@@ -351,6 +362,12 @@ impl Session {
             self.ready_since = None;
             return;
         };
+        // The song can show in the bar before it sounds. The page then gets its
+        // time again, so the press does not cross the page's own start.
+        if self.ready_for.as_ref() != Some(&button) {
+            self.ready_for = Some(button.clone());
+            self.ready_since = None;
+        }
         if lasted(&mut self.ready_since, now, PRESS_AFTER) {
             self.pressed = true;
             look.actions.push(button);

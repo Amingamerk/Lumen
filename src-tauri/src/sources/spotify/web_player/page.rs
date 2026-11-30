@@ -48,7 +48,7 @@ pub struct PageState {
     pub challenge: bool,
     /// The track page's own play button is there.
     pub play_button: bool,
-    /// From a track link in the now-playing area.
+    /// From the now-playing area: a track link, or what its title is drawn with.
     pub track_id: Option<String>,
     /// The now-playing area links to a track or album page.
     pub music_link: bool,
@@ -109,9 +109,14 @@ impl PageState {
             || (self.title.is_some() && self.ad.skip_disabled)
     }
 
-    /// Whether the player clearly shows the song `id` and no ad.
-    pub fn shows(&self, id: &str) -> bool {
-        !self.ad() && self.music_link && self.track_id.as_deref() == Some(id)
+    /// Whether the player clearly shows the song `id`, under its `title`, and
+    /// no ad.
+    pub fn shows(&self, id: &str, title: &str) -> bool {
+        let titled = |shown: &str| same_title(shown, title);
+        !self.ad()
+            && self.music_link
+            && self.track_id.as_deref() == Some(id)
+            && self.title.as_deref().is_some_and(titled)
     }
 
     /// Whether the page of the song `id` is up, with nothing playing and
@@ -133,6 +138,17 @@ impl PageState {
     pub fn duration(&self) -> Option<Duration> {
         self.shown_duration.and_then(time)
     }
+}
+
+/// Whether two titles read the same, whatever their case and spacing. An empty
+/// one names no song.
+fn same_title(shown: &str, asked: &str) -> bool {
+    let words = |title: &str| {
+        let lower = title.to_lowercase();
+        lower.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let shown = words(shown);
+    !shown.is_empty() && shown == words(asked)
 }
 
 /// A Spotify track id: 22 base62 characters.

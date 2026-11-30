@@ -111,6 +111,7 @@ impl TrackLookup for LibraryTracks {
             .find(|source| source.kind == SourceKind::Spotify && is_track_id(&source.id))?;
         Some(Media::Spotify {
             track_id: song.id.clone(),
+            title: track.title.clone(),
         })
     }
 
@@ -823,7 +824,8 @@ mod tests {
         assert_eq!(
             media,
             Some(Media::Spotify {
-                track_id: "4uLU6hMCjMI75M1A2tKUQC".to_owned()
+                track_id: "4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+                title: track.title.clone(),
             })
         );
         assert!(!tracks.web_ready());
