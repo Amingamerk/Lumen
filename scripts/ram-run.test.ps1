@@ -112,6 +112,18 @@ Test-Case 'track choice with no results is an error' {
     Assert-Throws { Select-Track @() -Run 1 } 'no results'
 }
 
+Test-Case 'the Spotify phase has the higher cap only while the window is open' {
+    Assert-Equal 550 (Get-SpotifyBudget 'Spotify: playing, 5,000-row playlist open') 'playing'
+    Assert-Equal 550 (Get-SpotifyBudget 'Spotify: start, sampled peak') 'start'
+    Assert-Equal 200 (Get-SpotifyBudget 'Spotify: after the window closed') 'after'
+}
+
+Test-Case 'the Spotify rows get their own verdicts' {
+    $collected = [ordered]@{ 'Spotify: playing, 5,000-row playlist open' = @(500.0); 'Spotify: after the window closed' = @(201.0) }
+    $rows = @(New-SpotifyRows $collected)
+    Assert-Equal @('pass', 'fail') @($rows.Verdict) 'verdicts'
+}
+
 Write-Host "$script:passed passed, $script:failed failed"
 if ($script:failed -gt 0) { exit 1 }
 exit 0
