@@ -216,7 +216,7 @@ fn without_features(title: &str) -> String {
 }
 
 /// The words of `text`, lower case, without accents and punctuation.
-fn words(text: &str) -> Vec<String> {
+pub fn words(text: &str) -> Vec<String> {
     let plain: String = text
         .chars()
         .flat_map(char::to_lowercase)

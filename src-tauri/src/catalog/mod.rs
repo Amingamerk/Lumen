@@ -289,8 +289,9 @@ pub struct ReviewSlice {
 #[derive(Debug)]
 pub struct Catalog {
     tracks: Vec<Track>,
-    /// How many of `tracks`, from the front, may be recommended. The generated
-    /// Tracks after them are only listed in their playlist.
+    /// How many of `tracks`, from the front, the tests' stand-in Recommender may
+    /// pick. The generated Tracks after them are only listed in their playlist.
+    #[cfg(test)]
     recommendable: usize,
     /// Where each Track sits in `tracks`, so a slice does not scan for its rows.
     positions: HashMap<Uuid, usize>,
@@ -313,6 +314,7 @@ impl Catalog {
             .map(|(at, t)| (t.id, at))
             .collect();
         Self {
+            #[cfg(test)]
             recommendable: tracks.len(),
             tracks,
             positions,
@@ -342,7 +344,8 @@ impl Catalog {
         Self::new(tracks, Vec::new(), Vec::new())
     }
 
-    /// The Tracks a Recommender may pick from.
+    /// The Tracks the stand-in Recommender may pick from.
+    #[cfg(test)]
     pub fn recommendable(&self) -> &[Track] {
         &self.tracks[..self.recommendable]
     }

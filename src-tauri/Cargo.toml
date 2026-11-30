@@ -32,7 +32,7 @@ regex = "1"
 # The Windows TLS stack, and the Windows system proxy as the login window uses it;
 # no cookie store or retries of its own.
 reqwest = { version = "0.13", default-features = false, features = ["gzip", "http2", "native-tls", "system-proxy"] }
-rusqlite = { version = "0.43.0", features = ["bundled"] }
+rusqlite = { version = "0.43.0", features = ["bundled", "hooks"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # `SAPISIDHASH`, the web client's request signature.

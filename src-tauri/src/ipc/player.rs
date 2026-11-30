@@ -22,7 +22,7 @@ use crate::audio::{
 use crate::catalog::{Catalog, SourceKind, SourceRef, Track, TrackRow, Unplayable};
 use crate::library::{Library, PlayLog};
 use crate::queue::Repeat;
-use crate::recs::StaticRecommender;
+use crate::recs::{LibraryRecommender, NoPicks, Recommender};
 use crate::sources::spotify::web_player::is_track_id;
 
 /// Events sent to the UI. Mirrored in `src/lib/ipc.ts`.
@@ -46,13 +46,23 @@ pub struct PlayerHandle {
 }
 
 impl PlayerHandle {
-    fn new(catalog: Arc<Catalog>, engine: Box<dyn Engine>) -> Self {
-        let recommender = Box::new(StaticRecommender::new(Arc::clone(&catalog)));
+    fn with_recommender(
+        catalog: Arc<Catalog>,
+        engine: Box<dyn Engine>,
+        recommender: Box<dyn Recommender>,
+    ) -> Self {
         let player = Arc::new(Mutex::new(Player::new(engine, catalog, recommender)));
         Self {
             player,
             saving: Arc::default(),
         }
+    }
+
+    /// A player that picks from the catalog.
+    #[cfg(test)]
+    fn new(catalog: Arc<Catalog>, engine: Box<dyn Engine>) -> Self {
+        let recommender = crate::recs::StaticRecommender::new(Arc::clone(&catalog));
+        Self::with_recommender(catalog, engine, Box::new(recommender))
     }
 
     /// A player whose Queue finds its songs in `tracks`.
@@ -327,6 +337,21 @@ impl AudioThread {
     }
 }
 
+/// What autoplay picks from: the library, if it can be read. Playback goes on
+/// without picks when it cannot.
+fn recommender(library: Option<&Arc<Library>>) -> Box<dyn Recommender> {
+    let Some(library) = library else {
+        return Box::new(NoPicks);
+    };
+    match LibraryRecommender::start(Arc::clone(library)) {
+        Ok(recommender) => Box::new(recommender),
+        Err(error) => {
+            eprintln!("lumen: autoplay is off: {error}");
+            Box::new(NoPicks)
+        }
+    }
+}
+
 /// Sets the player up over libmpv, plays `file` if the launch asked for one,
 /// and starts listening to mpv.
 pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::Result<()> {
@@ -335,11 +360,16 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
     let shutdown = mpv.shutdown_handle();
     // Spotify songs go to Spotify's web player, everything else to libmpv.
     let (web, driving) = spotify_player::engine(app);
-    let handle = PlayerHandle::new(catalog, Box::new(RoutingEngine::new(mpv, web)));
+    let library = super::library::open_shared(app);
+    let handle = PlayerHandle::with_recommender(
+        catalog,
+        Box::new(RoutingEngine::new(mpv, web)),
+        recommender(library.as_ref()),
+    );
     if let Some(writer) = super::library::play_log(app) {
         handle.log_to(Box::new(writer));
     }
-    if let Some(library) = super::library::open_shared(app) {
+    if let Some(library) = library {
         handle.restore_modes(&library);
         let sink = app.clone();
         let account = app.clone();

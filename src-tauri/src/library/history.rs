@@ -29,6 +29,19 @@ pub enum EndReason {
 }
 
 impl EndReason {
+    /// The reason kept as `name`. An interrupted play has none.
+    pub fn named(name: &str) -> Option<Self> {
+        [
+            Self::Finished,
+            Self::Skipped,
+            Self::Replaced,
+            Self::Failed,
+            Self::Exit,
+        ]
+        .into_iter()
+        .find(|reason| reason.name() == name)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Finished => "finished",
