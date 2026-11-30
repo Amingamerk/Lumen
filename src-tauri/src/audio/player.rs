@@ -627,6 +627,9 @@ impl<E: Engine> Player<E> {
                 if self.on_web() {
                     self.web_failed = self.direct.as_ref().map(|direct| direct.key);
                     self.fall_back(self.reached());
+                    if let Some(key) = self.web_failed {
+                        self.say_fell_back(key);
+                    }
                 } else if self.recoverable() {
                     self.drop_failed(self.reached());
                 } else {
@@ -643,6 +646,7 @@ impl<E: Engine> Player<E> {
     /// Marks a change and describes the result.
     fn commit(&mut self) -> PlayerState {
         self.review_handover();
+        self.review_web();
         self.track_listening();
         self.revision += 1;
         self.reported_second = self.position().as_secs();
@@ -673,6 +677,8 @@ impl<E: Engine> Player<E> {
 
     /// Lets go of the media, and of what was to follow it.
     fn stop_engine(&mut self) {
+        // First, as the web player acts on it at the stop.
+        self.review_web();
         self.handover.let_go();
         self.engine.stop();
     }
@@ -717,6 +723,7 @@ impl<E: Engine> Player<E> {
             direct.recovery.resume_at = start;
         }
         // Other media takes the place of what was to come, too.
+        self.review_web();
         self.handover.let_go();
         match self.engine.load(&media, start) {
             Ok(()) => {

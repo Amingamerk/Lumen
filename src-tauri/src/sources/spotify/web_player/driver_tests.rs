@@ -26,6 +26,7 @@ struct Window {
     muted: bool,
     refuses_open: bool,
     refuses_mute: bool,
+    refuses_leave: bool,
     /// An unmute reports a failure and is carried out all the same.
     late_unmute: bool,
     volumes: Vec<u8>,
@@ -82,6 +83,16 @@ impl Page for FakePage {
         Ok(())
     }
 
+    async fn leave(&mut self) -> Result<(), PageError> {
+        let mut window = self.0.lock().unwrap();
+        window.calls.push("leave".to_owned());
+        if window.refuses_leave {
+            return Err(PageError);
+        }
+        window.reading = None;
+        Ok(())
+    }
+
     async fn close(&mut self) {
         let mut window = self.0.lock().unwrap();
         window.calls.push("close".to_owned());
@@ -91,6 +102,7 @@ impl Page for FakePage {
 }
 
 type Events = Arc<Mutex<Vec<(u64, EngineEvent)>>>;
+type Queued = Arc<Mutex<Option<(mpsc::UnboundedSender<Command>, Command)>>>;
 type Emit = Box<dyn FnMut(u64, EngineEvent) + Send>;
 
 struct Rig {
@@ -104,8 +116,8 @@ struct Rig {
     connected: Arc<Mutex<bool>>,
     /// How often an ad made Lumen leave a song.
     ad_stops: Arc<Mutex<usize>>,
-    /// Loaded into the engine as soon as a song is reported to have ended.
-    next: Arc<Mutex<Option<mpsc::UnboundedSender<Command>>>>,
+    /// Sent as soon as a song is reported to have ended, as the player would.
+    next: Queued,
 }
 
 fn spotify(id: &str) -> Media {
@@ -151,20 +163,20 @@ fn rig() -> Rig {
         web_engine(Arc::clone(&gate), move || *account.lock().unwrap());
     let events = Events::default();
     let heard = Arc::clone(&events);
-    let next: Arc<Mutex<Option<mpsc::UnboundedSender<Command>>>> = Arc::default();
+    let next = Queued::default();
     let queued = Arc::clone(&next);
     let emit: Emit = Box::new(move |generation, event| {
         heard.lock().unwrap().push((generation, event));
         if event == EngineEvent::Ended
-            && let Some(commands) = queued.lock().unwrap().take()
+            && let Some((commands, mut command)) = queued.lock().unwrap().take()
         {
-            let load = Command::Load {
-                generation: generation + 1,
-                track: NEXT.to_owned(),
-                title: "Song".to_owned(),
-                start: Duration::ZERO,
-            };
-            commands.send(load).unwrap();
+            if let Command::Load {
+                generation: named, ..
+            } = &mut command
+            {
+                *named = generation + 1;
+            }
+            commands.send(command).unwrap();
         }
     });
     let page = FakePage::default();
@@ -438,7 +450,13 @@ async fn at_the_end_the_window_stays_for_a_spotify_song_that_follows() {
     rig.play(ID, 3).await;
     rig.look(shown(ID, true, 198)).await;
     rig.calls();
-    *rig.next.lock().unwrap() = Some(rig.driver_commands());
+    let load = Command::Load {
+        generation: 0,
+        track: NEXT.to_owned(),
+        title: "Song".to_owned(),
+        start: Duration::ZERO,
+    };
+    *rig.next.lock().unwrap() = Some((rig.driver_commands(), load));
 
     rig.look(advert()).await;
 
@@ -447,6 +465,170 @@ async fn at_the_end_the_window_stays_for_a_spotify_song_that_follows() {
         ["mute true".to_owned(), format!("open {NEXT}")]
     );
     assert!(rig.open() && rig.muted());
+}
+
+/// A song is playing, and a Spotify song comes after what is to play instead.
+async fn playing_with_one_to_come() -> Rig {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.play(ID, 3).await;
+    rig.engine.keep_web(true);
+    rig.settle().await;
+    rig.events();
+    rig.calls();
+    rig
+}
+
+/// As [`playing_with_one_to_come`], once the other song has taken over.
+async fn waiting() -> Rig {
+    let mut rig = playing_with_one_to_come().await;
+    rig.engine.stop();
+    rig.settle().await;
+    rig
+}
+
+#[tokio::test]
+async fn a_window_with_a_spotify_song_to_come_leaves_its_page_and_stays() {
+    let mut rig = waiting().await;
+
+    assert_eq!(rig.calls(), ["mute true", "leave"]);
+    assert!(rig.open() && rig.muted());
+    // Nothing more is read, pressed or reported.
+    rig.look(advert()).await;
+    assert_eq!(rig.calls(), Vec::<String>::new());
+    assert_eq!(rig.events(), []);
+}
+
+#[tokio::test]
+async fn the_song_that_was_to_come_takes_the_window_that_stayed() {
+    let mut rig = waiting().await;
+    rig.wait(90);
+    rig.calls();
+
+    rig.load(NEXT).await;
+
+    assert_eq!(rig.calls(), [format!("open {NEXT}")]);
+    assert!(rig.muted());
+    rig.play(NEXT, 2).await;
+    assert!(!rig.muted());
+}
+
+#[tokio::test]
+async fn the_window_that_stayed_goes_once_no_spotify_song_comes_next() {
+    let mut rig = waiting().await;
+    rig.calls();
+
+    rig.engine.keep_web(true);
+    rig.settle().await;
+    assert_eq!(rig.calls(), Vec::<String>::new());
+    rig.engine.keep_web(false);
+    rig.settle().await;
+
+    assert_eq!(rig.calls(), ["close"]);
+    assert!(!rig.open());
+}
+
+#[tokio::test]
+async fn what_comes_next_leaves_a_loaded_song_alone() {
+    let mut rig = playing_with_one_to_come().await;
+
+    rig.engine.keep_web(false);
+    rig.settle().await;
+    assert_eq!(rig.calls(), Vec::<String>::new());
+    rig.engine.stop();
+    rig.settle().await;
+
+    assert_eq!(rig.calls(), ["mute true", "close"]);
+}
+
+#[tokio::test]
+async fn no_window_is_made_for_a_song_to_come() {
+    let mut rig = rig();
+
+    rig.engine.keep_web(true);
+    rig.engine.stop();
+    rig.settle().await;
+
+    assert_eq!(rig.calls(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_page_that_cannot_be_left_is_closed() {
+    let mut rig = playing_with_one_to_come().await;
+    rig.page.0.lock().unwrap().refuses_leave = true;
+
+    rig.engine.stop();
+    rig.settle().await;
+
+    assert_eq!(rig.calls(), ["mute true", "leave", "close"]);
+}
+
+#[tokio::test]
+async fn at_the_end_the_page_is_left_when_a_spotify_song_comes_after_the_next() {
+    let mut rig = playing_with_one_to_come().await;
+    rig.look(shown(ID, true, 198)).await;
+    rig.calls();
+    // What the player asks as it goes on to a song from elsewhere.
+    *rig.next.lock().unwrap() = Some((rig.driver_commands(), Command::Stop));
+
+    rig.look(shown(NEXT, true, 0)).await;
+
+    assert_eq!(rig.calls(), ["mute true", "leave"]);
+    assert!(rig.open() && rig.muted());
+}
+
+#[tokio::test]
+async fn a_failure_closes_the_window_whatever_comes_next() {
+    let mut rig = playing_with_one_to_come().await;
+
+    for _ in 0..40 {
+        rig.look(advert()).await;
+    }
+
+    assert!(!rig.open());
+    assert_eq!(rig.events(), [EngineEvent::Failed]);
+}
+
+#[tokio::test]
+async fn a_stop_for_the_account_closes_the_window_that_stayed() {
+    let mut rig = waiting().await;
+    rig.calls();
+
+    rig.driver
+        .heard(Seen {
+            endpoint: Endpoint::Licence,
+            status: 429,
+            licence_request: true,
+            stop: Some(StopReason::RateLimited {
+                retry_after_secs: None,
+            }),
+        })
+        .await;
+
+    assert_eq!(rig.calls(), ["close"]);
+    assert_eq!(rig.events(), []);
+}
+
+#[tokio::test]
+async fn a_paused_account_keeps_no_window() {
+    let mut rig = playing_with_one_to_come().await;
+    rig.gate.stop(StopReason::Challenge);
+
+    rig.engine.stop();
+    rig.settle().await;
+
+    assert_eq!(rig.calls(), ["mute true", "close"]);
+}
+
+#[tokio::test]
+async fn forgetting_the_account_closes_the_window_that_stayed() {
+    let mut rig = waiting().await;
+    rig.calls();
+
+    rig.driver.handle().abort();
+    rig.settle().await;
+
+    assert_eq!(rig.calls(), ["close"]);
 }
 
 #[tokio::test]

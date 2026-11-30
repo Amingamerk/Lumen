@@ -17,6 +17,57 @@ impl<E: Engine> Player<E> {
         matches!(media, Some(Media::Spotify { .. }))
     }
 
+    /// Tells the engine whether the song that plays next is the web player's, so
+    /// that its window stays for it and goes once none is. Called before the
+    /// engine lets go of a song, and after every change.
+    pub(super) fn review_web(&mut self) {
+        let keep = self.web_comes_next();
+        self.engine.keep_web(keep);
+    }
+
+    fn web_comes_next(&self) -> bool {
+        if !self.tracks.web_connected() {
+            return false;
+        }
+        if let Some(next) = self.queue.coming(1).first() {
+            // Until the library has been read, it may be.
+            return self.catalog.track(next.track).is_none()
+                && (self.ahead.source(next.key).is_none() || self.ahead.on_web(next.key));
+        }
+        // Nothing else comes: on repeat the current song comes round to itself,
+        // unless the web player has failed it.
+        let current = self.queue.current();
+        let again = current.filter(|current| {
+            self.queue.repeat() != Repeat::Off && self.web_failed != Some(current.key)
+        });
+        let track = again.and_then(|current| self.tracks.track(current.track));
+        track.is_some_and(|track| self.tracks.web_media(&track).is_some())
+    }
+
+    /// Says that the song `key` went from the web player to its match, if it is
+    /// still current and has one to go to.
+    pub(super) fn say_fell_back(&mut self, key: u32) {
+        let asking = self.awaiting_match();
+        let moved = self
+            .direct
+            .as_ref()
+            .filter(|direct| direct.key == key && (asking || direct.source.is_some()));
+        if let Some(direct) = moved {
+            let then = if asking {
+                "looks for its match"
+            } else {
+                "plays its match"
+            };
+            self.skipped = Some(Box::new(Skipped {
+                key: direct.key,
+                message: format!(
+                    "Spotify's player stopped on “{}”, so Lumen {then}.",
+                    direct.row.title
+                ),
+            }));
+        }
+    }
+
     /// Plays the entry `key` in the web player, if its song has one and it may
     /// start now. False leaves the entry to its match.
     pub(super) fn try_web(&mut self, key: u32, track: &Track) -> bool {

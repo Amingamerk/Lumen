@@ -260,6 +260,11 @@ fn a_failure_plays_the_match_from_where_the_song_had_come_to() {
     assert_eq!(state.status, PlaybackStatus::Loading);
     assert_eq!(state.position_ms, 50_000);
     assert_eq!(state.error, None);
+    let told = state.skipped.expect("a notice").message;
+    assert_eq!(
+        told,
+        "Spotify's player stopped on “Track 1”, so Lumen plays its match."
+    );
     assert!(rig.engine.fake().stops > stops, "the window is let go of");
     rig.resolve();
     assert_eq!(rig.last_load(), (stream("v1"), 50));
@@ -661,4 +666,32 @@ fn the_state_names_soundcloud_for_its_stream_and_nothing_for_a_file() {
     assert_eq!(rig.opens(200).service, None);
 }
 
+#[test]
+fn a_start_that_is_refused_says_nothing_of_a_failure() {
+    let mut rig = rig(1, &[1], &[]);
+    rig.engine.fake().refuse = Some(EngineError::Unplayable);
+
+    let state = rig.play(1, 0);
+
+    assert_eq!(state.skipped, None);
+}
+
+#[test]
+fn a_stop_for_the_account_sends_the_later_songs_to_their_matches() {
+    let mut rig = rig(3, &[1, 2, 3], &[]);
+    rig.play(3, 0);
+    rig.opens(200);
+    // The gate stops, and the song with it.
+    rig.ready(false);
+    rig.event(EngineEvent::Failed);
+    assert_eq!(rig.resolve(), "v1");
+    rig.opens(200);
+
+    rig.player.next_track().unwrap();
+
+    assert_eq!(rig.resolve(), "v2");
+    assert_eq!(rig.loads().iter().filter(|(m, _)| *m == web(2)).count(), 0);
+}
+
 mod on_demand;
+mod window;

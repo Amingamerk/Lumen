@@ -165,6 +165,7 @@ pub fn press(
     match key {
         Key::Next => player.next(sink)?,
         Key::Previous => player.previous(sink)?,
+        Key::Seek(to) => player.seek(sink, i64::try_from(to.as_millis()).unwrap_or(i64::MAX))?,
         // Whether these change anything depends on the status.
         Key::Play | Key::Pause | Key::Toggle => {
             return player.toggle_if(sink, |status| {
@@ -178,6 +179,7 @@ pub fn press(
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use super::super::tests::RecordingSink;
     use super::*;
@@ -325,6 +327,18 @@ mod tests {
         assert_eq!(states.len(), 2);
         assert_eq!(states[1].status, PlaybackStatus::Paused);
         assert_eq!(rig.playing(), Some(false));
+    }
+
+    #[test]
+    fn a_seek_in_the_overlay_moves_the_song() {
+        let mut rig = Rig::samples();
+        rig.play();
+
+        rig.press(Key::Seek(Duration::from_secs(60)));
+
+        let states = rig.sink.states.borrow();
+        assert_eq!(states.last().unwrap().position_ms / 1_000, 60);
+        assert_eq!(states.last().unwrap().status, PlaybackStatus::Playing);
     }
 
     #[test]

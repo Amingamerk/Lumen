@@ -253,6 +253,7 @@ impl<E: Engine> Player<E> {
         if !std::mem::take(&mut self.ahead.outdated) {
             self.ahead.sources.extend(found);
         }
+        self.review_web();
     }
 
     /// What plays some songs has changed: the entries to come are read again,

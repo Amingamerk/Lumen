@@ -21,6 +21,10 @@ pub struct Fake {
     pub refuse: Option<EngineError>,
     pub plays_samples: bool,
     pub stops: usize,
+    /// Whether it was last told to keep the web player's window.
+    pub keep: bool,
+    /// What it had been told at each stop.
+    pub kept_at_stops: Vec<bool>,
     /// What it holds to go on to.
     pub next: Option<Media>,
     /// Every media it was given to go on to, in order.
@@ -61,6 +65,8 @@ impl Engine for FakeEngine {
     fn stop(&mut self) {
         let mut fake = self.fake();
         fake.stops += 1;
+        let keep = fake.keep;
+        fake.kept_at_stops.push(keep);
         fake.next = None;
         fake.playing = false;
         fake.position = Duration::ZERO;
@@ -69,6 +75,10 @@ impl Engine for FakeEngine {
 
     fn set_playing(&mut self, playing: bool) {
         self.fake().playing = playing;
+    }
+
+    fn keep_web(&mut self, keep: bool) {
+        self.fake().keep = keep;
     }
 
     fn set_next(&mut self, media: Option<&Media>) -> bool {

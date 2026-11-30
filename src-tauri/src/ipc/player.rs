@@ -233,6 +233,10 @@ impl PlayerHandle {
     pub fn previous(&self, sink: &impl EventSink) -> Result<(), IpcError> {
         command(self, sink, |p| Ok(p.previous_track()))
     }
+
+    pub fn seek(&self, sink: &impl EventSink, position_ms: i64) -> Result<(), IpcError> {
+        command(self, sink, |p| Ok(p.seek(position_ms)))
+    }
 }
 
 impl PlayerHandle {
@@ -514,7 +518,7 @@ pub fn seek<R: Runtime>(
     player: State<'_, PlayerHandle>,
     position_ms: i64,
 ) -> Result<(), IpcError> {
-    command(&player, &app, |p| Ok(p.seek(position_ms)))
+    player.seek(&app, position_ms)
 }
 
 #[tauri::command]

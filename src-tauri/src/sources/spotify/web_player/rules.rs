@@ -14,8 +14,8 @@ const PRESS_AFTER: Duration = Duration::from_secs(4);
 const AGREED: Duration = Duration::from_secs(2);
 /// How long a load may take to play.
 const LOAD_LIMIT: Duration = Duration::from_secs(15);
-/// How long a playing song may stand still.
-const STALL_LIMIT: Duration = Duration::from_secs(15);
+/// How long a playing song may stand still, or a paused one play on.
+const STALL_LIMIT: Duration = Duration::from_secs(10);
 /// How long the page may show another song before the one asked for is lost.
 const LOST_LIMIT: Duration = Duration::from_secs(3);
 /// How long an ad may stay, its skip pressed, before the song is left for its
@@ -82,6 +82,8 @@ pub struct Session {
     /// The page has done what is wanted now: its own changes are not undone.
     agreed: bool,
     agreeing_since: Option<Duration>,
+    /// Since when it has played on though it is to be paused, and never was.
+    deaf_since: Option<Duration>,
     /// Where it is still to be sought to.
     seek: Option<Duration>,
     /// Until when the page's clock may show what was before a seek.
@@ -123,6 +125,7 @@ impl Session {
             pressed: false,
             agreed: false,
             agreeing_since: None,
+            deaf_since: None,
             seek: (!start.is_zero()).then_some(start),
             sought_until: Duration::ZERO,
             position: start,
@@ -156,6 +159,7 @@ impl Session {
         }
         self.agreed = false;
         self.agreeing_since = None;
+        self.deaf_since = None;
         self.ready_since = None;
         self.at_end_since = None;
         // An ad still followed has its time again.
@@ -256,6 +260,9 @@ impl Session {
             || self
                 .lost_since
                 .is_some_and(|since| now.saturating_sub(since) >= LOST_LIMIT)
+            || self
+                .deaf_since
+                .is_some_and(|since| now.saturating_sub(since) >= STALL_LIMIT)
     }
 
     fn left(&self, position: Duration) -> Duration {
@@ -328,6 +335,10 @@ impl Session {
     fn follow(&mut self, page: &PageState, now: Duration, look: &mut Look) {
         let shows = self.shown_on(page);
         let playing = page.playing();
+        // One that stands has taken the pause, whatever else it shows.
+        if !playing {
+            self.deaf_since = None;
+        }
         if shows && playing && !self.started {
             self.started = true;
             // The press that was to start it does not stand for a pause.
@@ -387,6 +398,11 @@ impl Session {
 
     /// Presses play or pause once, if the song does not do what is wanted.
     fn agree(&mut self, playing: bool, now: Duration, look: &mut Look) {
+        if self.wanted || !playing || self.agreed {
+            self.deaf_since = None;
+        } else {
+            self.deaf_since.get_or_insert(now);
+        }
         if playing == self.wanted {
             self.agreed |= lasted(&mut self.agreeing_since, now, AGREED);
             return;

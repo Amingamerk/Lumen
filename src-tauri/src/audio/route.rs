@@ -75,6 +75,10 @@ impl<L: Engine, W: Engine> Engine for RoutingEngine<L, W> {
         !self.on_web && self.local.follow_next()
     }
 
+    fn keep_web(&mut self, keep: bool) {
+        self.web.keep_web(keep);
+    }
+
     fn seek(&mut self, position: Duration) {
         self.loaded().seek(position);
     }
@@ -262,6 +266,16 @@ mod tests {
         rig.engine.set_next(Some(&stream()));
 
         assert!(rig.engine.follow_next());
+    }
+
+    #[test]
+    fn what_comes_next_is_the_web_players_to_know() {
+        let mut rig = rig();
+
+        rig.engine.keep_web(true);
+
+        assert!(rig.web.fake().keep);
+        assert!(!rig.local.fake().keep);
     }
 
     #[test]
