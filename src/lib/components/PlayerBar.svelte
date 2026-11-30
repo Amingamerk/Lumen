@@ -16,6 +16,7 @@
   import type { PlayerStore } from '../stores/player.svelte';
   import CoverArt from './CoverArt.svelte';
   import LikeButton from './LikeButton.svelte';
+  import RadioButton from './RadioButton.svelte';
   import SeekBar from './SeekBar.svelte';
   import VolumeSlider from './VolumeSlider.svelte';
 
@@ -102,13 +103,16 @@
           {/if}
         </div>
       </div>
-      <!-- A local file belongs to no service, so there is nothing to keep. -->
+      <!-- A local file belongs to no service: nothing to keep or start from. -->
       {#if track.sources.length > 0}
         <LikeButton
           liked={library.isLiked(track.id)}
           title={track.title}
           ontoggle={() => void library.toggle(track.id)}
         />
+        {#if !track.unplayable}
+          <RadioButton title={track.title} onstart={() => void player.startRadio(track.id)} />
+        {/if}
       {/if}
     {:else}
       <div class="art-slot" aria-hidden="true">

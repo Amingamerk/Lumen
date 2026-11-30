@@ -115,6 +115,22 @@ The weights are data (`recs/taste.rs`). A thread of its own copies the library i
 read-only connection, at start and about a second after a change; a pick reads that copy only, so the player never
 waits for it. An empty library, or one that cannot be used, gives no picks.
 
+### Radio
+The songs **Start radio** puts behind a song, the **seed**: a button on every playable song row and in the player
+bar. The seed plays, or goes on if it is current (a stand-alone song becomes the Queue's first entry, a paused one
+resumes); any other seed replaces the Queue. When the songs arrive they take the place of the upcoming entries,
+marked as picks, behind whatever the user queued since the press. For a seed with a YouTube Music ref (its own or
+its **Match**'s) Rust asks `Source::related` for them: the kept answer, or one request through the **Account-safety
+gate**, never a further page. The answer is kept in the library for 24 hours for the login that asked; a new login
+and a disconnect drop it. A newer radio, or a new list (also **Clear queue**), ends one that still waits: it sends
+nothing more and never changes the Queue; moving on in the Queue does not. The songs pass the **Recommender**'s
+rules: each song once and not the seed or one queued behind it, none played lately unless nothing else is left (then
+the one heard longest ago first), the more often skipped the further back, and at most 2 by one artist in a row (one
+that would be a third waits for another artist, or is left out). A seed without a YouTube Music ref, or a radio that
+cannot be had or leaves no song, gives up to 25 picks from the library instead; if the service failed, a **Notice**
+says why. With no song at all the Queue is left as it is, and a Notice says so. The queued songs are kept in the
+library, and their streams are resolved only as for any queued song: the current one and the next 1-2.
+
 ### Engine
 What makes sound, behind the `Engine` trait: load, play or pause, seek, volume, position. The app's engine is
 libmpv; tests use stand-ins. An engine reports back only through engine events: loaded, duration, progress,
@@ -139,11 +155,12 @@ a song is chosen or resolved), with its start time, the time it actually sounded
 `skipped`, `replaced`, `failed`, `exit`, or `interrupted` after a crash). A pause, a seek, a stream recovery or
 a failed load adds no row and no listened time. The Library view's **Recently played** lists each song once, the
 latest play first. A file made by a newer Lumen, or a damaged one, is reported and left as it is; likes and
-history stay off until it is dealt with. It also holds the **kept streams** of the Resolver, the **match** cache and a
-few **settings** (shuffle and repeat). Pressing a song of the library, or a row of a local playlist, queues
-that whole list and plays from the row. A run with `--list` opens a **throwaway library** in the system's
-temp folder, holding one sample playlist of 5,000 songs, and never reads or writes the user's `library.db`.
-The sample songs count as never to be matched, so such a run searches for none of them. With `--keep-list` it
+history stay off until it is dealt with. It also holds the **kept streams** of the Resolver, the **match** cache, the
+kept **Radio** answers and a few **settings** (shuffle and repeat). Pressing a song of the library, or a row of a
+local playlist, queues that whole list and plays from the row. A run with `--list` opens a **throwaway library**
+in the system's temp folder, holding one sample playlist of 5,000 songs, and never reads or writes the user's
+`library.db`. The sample songs count as never to be matched, so such a run searches for none of them. With
+`--keep-list` it
 opens the throwaway library the last run left instead (`scripts/milestone-check.ps1` restarts the app that way).
 
 ### Notice
@@ -151,9 +168,9 @@ The small error message over the app, for a refused command or a failed load or 
 Stream URL, headers or the Engine's own words.
 
 ### Source
-The metadata role of a service, behind the `Source` trait: `search` and `related` (radio seeds), returning
-Tracks. YouTube Music is the first one. `related` answers "unsupported" without sending anything until
-Milestone 6. Library import also belongs to the source module. A Source never produces audio. Spotify has
+The metadata role of a service, behind the `Source` trait: `search` and `related` (a song's **Radio**), returning
+Tracks. YouTube Music is the first one, and the only one whose `related` gives songs: the others answer
+"unsupported" without sending anything. Library import also belongs to the source module. A Source never produces audio. Spotify has
 no `Source` implementation: it only imports. Its songs play in the **Spotify web player**.
 
 ### Resolver
@@ -369,7 +386,7 @@ YouTube, Spotify and SoundCloud each have a gate, with the same rules and a stat
 | `catalog` | Domain shapes, the static fixtures (tests and `--list` only), Home shelves, catalog search, Track slices | Call services, store data |
 | `resolver` | `SourceRef` -> `StreamInfo` | Decide queue order |
 | `queue` | Order, shuffle, repeat, pre-resolve timing | Talk to services directly |
-| `recs` | Autoplay picks from the library's likes and history | Play audio, send requests, make the player wait for the database |
+| `recs` | Autoplay picks and the rules a **Radio**'s songs pass, from the library's likes and history | Play audio, send requests, make the player wait for the database |
 | `audio` | Engine (libmpv), playback state, transport rules | Resolve URLs |
 | `library` | SQLite: Tracks, likes, history, local playlists (caches and Matches later) | Store secrets |
 | `art` | Artwork: fetch from allowlisted hosts, resize, cap and keep on disk, answer `lumen://art` | Send a remote address to the webview, send cookies, use the account gate |

@@ -123,10 +123,13 @@ describe('Search types', () => {
     expect(playlists.getByRole('listitem').querySelector('img')).toBeNull();
   });
 
-  it('has no Shuffle, Mix or Radio buttons', async () => {
+  it('has no Shuffle or Mix button, and a radio button on songs only', async () => {
     await openSearch();
 
-    expect(main().queryByRole('button', { name: /shuffle|mix|radio/i })).toBeNull();
+    expect(main().queryByRole('button', { name: /shuffle|mix/i })).toBeNull();
+    for (const button of main().getAllByRole('button', { name: /radio/i })) {
+      expect(button.closest('.track')).not.toBeNull();
+    }
   });
 
   it('lets a chip make Rust narrow the results, with no search sent from here', async () => {

@@ -36,6 +36,21 @@ describe('player store', () => {
     expect(player.positionMs).toBe(4000);
   });
 
+  it('starts a radio and gives notice of what Rust says of it', async () => {
+    const { bridge, player } = await connected();
+
+    await player.startRadio('t1');
+    expect(player.notice).toBeNull();
+    bridge.radioNotice = 'From your own history.';
+    await player.startRadio('t2');
+
+    expect(bridge.commands).toEqual([
+      ['startRadio', 't1'],
+      ['startRadio', 't2'],
+    ]);
+    expect(player.notice).toEqual({ message: 'From your own history.', from: 'command' });
+  });
+
   it('sends every command with its arguments', async () => {
     const { bridge, player } = await connected();
 

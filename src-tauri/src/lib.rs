@@ -69,6 +69,7 @@ pub fn run() -> Result<(), tauri::Error> {
             app.manage(ipc::review::ReviewHandle::default());
             ipc::playback::start(app.handle())?;
             ipc::player::start(app.handle(), play_file)?;
+            ipc::radio::start(app.handle());
             // Last: it follows the player, and needs the window.
             ipc::media::start(app.handle());
             Ok(())
@@ -103,6 +104,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::player::queue_track,
             ipc::player::remove_queue_entry,
             ipc::player::clear_queue,
+            ipc::radio::start_radio,
             ipc::library::get_library_summary,
             ipc::library::like_track,
             ipc::library::unlike_track,

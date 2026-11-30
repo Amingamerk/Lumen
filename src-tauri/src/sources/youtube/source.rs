@@ -4,7 +4,7 @@ use super::gate::GateClock;
 use super::search::Parsed;
 use super::service::YouTube;
 use super::transport::Transport;
-use crate::catalog::{Results, SearchKind, SourceRef, Track};
+use crate::catalog::{Results, SearchKind, SourceKind, SourceRef, Track};
 use crate::secrets::SecretStore;
 use crate::sources::{Source, SourceError};
 
@@ -24,10 +24,17 @@ impl<S: SecretStore + Send + Sync, T: Transport, C: GateClock> Source for YouTub
         Ok(found)
     }
 
-    /// YouTube Music's radio arrives with recommendations (Milestone 6). Until
-    /// then nothing is asked of the account.
-    async fn related(&self, _reference: &SourceRef) -> Result<Vec<Track>, SourceError> {
-        Err(SourceError::Unsupported)
+    /// The video's radio on YouTube Music. Other services' refs are not asked
+    /// about.
+    async fn related(
+        &self,
+        reference: &SourceRef,
+        wanted: impl Fn() -> bool + Send + Sync,
+    ) -> Result<Vec<Track>, SourceError> {
+        if reference.kind != SourceKind::YouTube {
+            return Err(SourceError::Unsupported);
+        }
+        Ok(self.radio(&reference.id, wanted).await?)
     }
 }
 
@@ -36,7 +43,6 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::catalog::SourceKind;
     use crate::secrets::fake::MemoryStore;
     use crate::sources::youtube::session::fake::{music_page, signed_in_cookies};
     use crate::sources::youtube::testing::{FakeClock, TempDir};
@@ -45,6 +51,7 @@ mod tests {
     use crate::sources::youtube::{Account, Session};
 
     const SONGS: &str = include_str!("fixtures/songs.json");
+    const RADIO: &str = include_str!("fixtures/radio.json");
 
     type Service = YouTube<MemoryStore, FakeTransport, FakeClock>;
 
@@ -82,12 +89,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn related_is_unsupported_and_sends_nothing() {
+    async fn the_songs_related_to_a_video_are_its_radio() {
+        let f = signed_in();
+        f.transport.answer(Ok(Response {
+            status: 200,
+            body: RADIO.to_owned(),
+            ..Response::default()
+        }));
+
+        let songs = f.service.related(&seed(), || true).await.unwrap();
+
+        assert_eq!(songs.len(), 4);
+        assert_eq!(f.transport.sent(), 1);
+    }
+
+    #[tokio::test]
+    async fn another_services_song_is_unsupported_and_sends_nothing() {
         let f = signed_in();
 
-        let outcome = f.service.related(&seed()).await;
+        for kind in [SourceKind::SoundCloud, SourceKind::Spotify] {
+            let seed = SourceRef { kind, ..seed() };
+            let outcome = f.service.related(&seed, || true).await;
 
-        assert_eq!(outcome, Err(SourceError::Unsupported));
+            assert_eq!(outcome, Err(SourceError::Unsupported));
+        }
         assert_eq!(f.transport.sent(), 0);
     }
 

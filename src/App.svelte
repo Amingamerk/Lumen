@@ -20,6 +20,7 @@
   import { SoundcloudImportStore } from './lib/stores/soundcloudImport.svelte';
   import { SpotifyStore } from './lib/stores/spotify.svelte';
   import { providePlayback } from './lib/playback';
+  import { provideRadio } from './lib/radio';
   import { SpotifyPlaybackStore } from './lib/stores/spotifyPlayback.svelte';
   import { YoutubeStore } from './lib/stores/youtube.svelte';
   import Home from './routes/Home.svelte';
@@ -59,6 +60,7 @@
 
   // With it, songs still waiting for a match can be played.
   providePlayback(() => spotifyAccount.status?.connected ?? false);
+  provideRadio((trackId) => void player.startRadio(trackId));
 
   const route = $derived(store.navigation?.route);
   const pageKey = $derived(route?.view === 'playlist' ? `playlist/${route.id}` : route?.view);

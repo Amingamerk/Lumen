@@ -13,6 +13,7 @@ pub mod media;
 pub mod playback;
 pub mod player;
 pub mod playlists;
+pub mod radio;
 mod recovery;
 pub mod review;
 pub mod search;

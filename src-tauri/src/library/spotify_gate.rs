@@ -60,7 +60,7 @@ mod tests {
         drop(library);
         Connection::open(&path)
             .unwrap()
-            .execute_batch("DROP TABLE spotify_gate; PRAGMA user_version = 12;")
+            .execute_batch("DROP TABLE spotify_gate; DROP TABLE radios; PRAGMA user_version = 12;")
             .unwrap();
 
         let library = reopen(&path);

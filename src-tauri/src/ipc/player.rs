@@ -16,8 +16,8 @@ use super::soundcloud::SoundCloudHandle;
 use super::{EventSink, IpcError, SharedState, lock, recovery, spotify_player};
 use crate::audio::{
     Engine, EngineEvent, Media, MpvEngine, MpvEvents, MpvShutdown, Placement, PlaybackStatus,
-    Player, PlayerError, PlayerEvent, PlayerState, QueueSlice, RoutingEngine, TrackLookup,
-    file_media,
+    Player, PlayerError, PlayerEvent, PlayerState, QueueSlice, RadioContext, RadioTicket,
+    RoutingEngine, TrackLookup, file_media,
 };
 use crate::catalog::{Catalog, SourceKind, SourceRef, Track, TrackRow, Unplayable};
 use crate::library::{Library, PlayLog};
@@ -178,6 +178,56 @@ impl PlayerHandle {
         placement: Placement,
     ) -> Result<(), IpcError> {
         command(self, sink, |p| p.enqueue(track, placement))
+    }
+
+    /// A radio has been asked for: any that still waits is replaced by it.
+    pub fn claim_radio(&self) -> RadioTicket {
+        lock(&self.player).claim_radio()
+    }
+
+    pub fn awaits_radio(&self, ticket: RadioTicket) -> bool {
+        lock(&self.player).awaits_radio(ticket)
+    }
+
+    /// The seed of a radio plays, or goes on, and that is announced. `false`
+    /// for a radio that has been replaced.
+    pub fn start_radio(
+        &self,
+        sink: &impl EventSink,
+        ticket: RadioTicket,
+        seed: Uuid,
+        shown: Uuid,
+    ) -> Result<bool, IpcError> {
+        // The lock is released before the event goes out. The revision keeps order.
+        let changed = lock(&self.player).start_radio(ticket, seed, shown);
+        if let Some(state) = &changed {
+            sink.player_changed(state)?;
+        }
+        Ok(changed.is_some())
+    }
+
+    pub fn radio_context(&self, ticket: RadioTicket) -> Option<RadioContext> {
+        lock(&self.player).radio_context(ticket)
+    }
+
+    /// Queues the songs of a radio and announces it. `false` if the radio has
+    /// been replaced or had nothing to add.
+    pub fn finish_radio(
+        &self,
+        sink: &impl EventSink,
+        ticket: RadioTicket,
+        songs: Vec<Uuid>,
+    ) -> Result<bool, IpcError> {
+        let changed = lock(&self.player).finish_radio(ticket, songs);
+        if let Some(state) = &changed {
+            sink.player_changed(state)?;
+        }
+        Ok(changed.is_some())
+    }
+
+    #[cfg(test)]
+    pub fn queue_slice(&self, offset: usize, limit: usize) -> QueueSlice {
+        lock(&self.player).queue_slice(offset, limit)
     }
 
     /// Shows `row` as loading and announces it.

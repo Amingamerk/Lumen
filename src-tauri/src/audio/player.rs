@@ -21,6 +21,7 @@ mod handover;
 mod history;
 mod modes;
 mod on_demand;
+mod radio;
 mod recovery;
 mod web;
 
@@ -31,6 +32,7 @@ pub use entries::{Placement, TrackLookup};
 use handover::Handover;
 pub use on_demand::MatchRequest;
 use on_demand::Wanted;
+pub use radio::{RadioContext, RadioTicket};
 use recovery::PlayerClock;
 use recovery::Recovery;
 pub use recovery::{Fetch, NoStream};
@@ -98,6 +100,9 @@ pub struct Player<E: Engine> {
     /// Songs passed over one after the other.
     skips: usize,
     phase: Phase,
+    /// Numbers the radios asked for: a newer one, or a new list, ends the one
+    /// that waits.
+    radio: u64,
     /// Whether it should be playing, also while still loading.
     playing: bool,
     volume: u8,
@@ -152,6 +157,7 @@ impl<E: Engine> Player<E> {
             skipped: None,
             skips: 0,
             phase: Phase::Open,
+            radio: 0,
             playing: false,
             volume: DEFAULT_VOLUME,
             revision: 0,
@@ -268,6 +274,7 @@ impl<E: Engine> Player<E> {
     /// Plays a file or stream by itself: the Queue is emptied, so nothing comes
     /// before or after it. A failure to load it shows in the state.
     pub fn play_media(&mut self, media: Media, row: TrackRow) -> PlayerState {
+        self.drop_radio();
         let key = self.queue.clear();
         self.skipped = None;
         self.direct = Some(Direct {
@@ -285,6 +292,7 @@ impl<E: Engine> Player<E> {
     /// Shows a song as loading while its stream is resolved: what played before
     /// is let go of, and the Queue is emptied. The key names this attempt.
     pub fn begin_stream(&mut self, source: SourceRef, row: TrackRow) -> (u32, PlayerState) {
+        self.drop_radio();
         let key = self.queue.clear();
         self.skipped = None;
         self.stop_engine();
@@ -369,6 +377,7 @@ impl<E: Engine> Player<E> {
             return Err(PlayerError::SampleTrack);
         }
         self.queue.replace(tracks, start)?;
+        self.drop_radio();
         self.skipped = None;
         self.direct = None;
         self.play_current();

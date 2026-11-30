@@ -132,7 +132,7 @@ pub(super) fn video_of(row: &Value) -> Option<&str> {
 /// artists and the album; any line may end with the duration. `typed` means the
 /// first line starts with a type word, as in the unfiltered reply, where the
 /// duration may be missing.
-pub(super) fn track(
+pub(crate) fn track(
     video: &str,
     title: String,
     lines: &[Vec<&Value>],
@@ -192,7 +192,7 @@ pub(super) fn artwork(item: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn is_video_id(id: &str) -> bool {
+pub(crate) fn is_video_id(id: &str) -> bool {
     id.len() == 11
         && id
             .bytes()
@@ -207,7 +207,7 @@ pub(super) fn runs(column: &Value) -> impl Iterator<Item = &Value> {
         .flatten()
 }
 
-pub(super) fn text(run: &Value) -> Option<&str> {
+pub(crate) fn text(run: &Value) -> Option<&str> {
     run["text"].as_str()
 }
 

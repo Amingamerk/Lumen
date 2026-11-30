@@ -53,6 +53,12 @@ describe('TrackList', () => {
     ).toBeTruthy();
   });
 
+  it('has no radio button where nothing can start one', () => {
+    render(TrackList, { tracks: tracks().slice(0, 1), labelledby: 'heading', onplay: () => {} });
+
+    expect(screen.queryByRole('button', { name: /^Start radio/ })).toBeNull();
+  });
+
   it('has no queue buttons without a handler', () => {
     render(TrackList, { tracks: tracks().slice(0, 1), labelledby: 'heading', onplay: () => {} });
 

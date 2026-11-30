@@ -399,6 +399,12 @@ export function fakeBridge({ announce = true } = {}) {
     cycleRepeat: () => command('cycleRepeat'),
     moveQueueEntry: (key: number, before: number | null) => command('moveQueueEntry', key, before),
     queueTrack: (trackId: string, placement: string) => command('queueTrack', trackId, placement),
+    /** What `startRadio` says. */
+    radioNotice: null as string | null,
+    async startRadio(trackId: string): Promise<string | null> {
+      await command('startRadio', trackId);
+      return bridge.radioNotice;
+    },
     removeQueueEntry: (key: number) => command('removeQueueEntry', key),
     clearQueue: () => command('clearQueue'),
     toggleQueue: () => command('toggleQueue'),

@@ -200,6 +200,13 @@ ordinary user's client and stay quiet.
 - **Cache everything cacheable:** metadata, search results, artwork, Spotify -> YouTube matches, stream URLs
   with their expiry. Never ask twice for something already known.
 - **Resolve only what is needed:** the current track and the next 1-2. No resolving whole playlists up front.
+- **A radio is one request, on a press.** **Start radio** asks YouTube Music once for the seed's radio, as
+  ytmusicapi's watch playlist does (`next`, with `RDAMVM` and the video id), through the YouTube gate, and never
+  reads a further page. The answer is kept in the library for 24 hours for that login, so the same seed sends
+  nothing, also after a restart; a new login and a disconnect drop it. A `429` or `Retry-After` starts the cool-down
+  without a retry, a bot check pauses, `401`/`403` expires the session, and while signed out, cooling down or
+  paused nothing is sent. A newer radio or a new list ends a request that still waits. Nothing asks for a radio by
+  itself, and its songs are resolved only as any queued songs are.
 - **Spotify import is paced.** Fetch pages slowly, once, and cache. Re-import only on request.
 - **No bulk scraping, no downloading, no mass searching.** Matching 2,000 imported tracks runs as a slow
   background queue, not a burst.
@@ -275,8 +282,8 @@ become audio only inside its own web player ([ADR 0004](adr/0004-spotify-playbac
 trait Source {
     // `wanted` is asked when the search's turn comes; false sends nothing.
     async fn search(&self, q: &str, limit: usize, wanted: impl Fn() -> bool) -> Result<Vec<Track>, SourceError>;
-    // Radio seeds. `Unsupported`, with nothing sent, until Milestone 6.
-    async fn related(&self, r: &SourceRef) -> Result<Vec<Track>, SourceError>;
+    // A song's radio: YouTube Music only; `Unsupported`, with nothing sent, for the others.
+    async fn related(&self, r: &SourceRef, wanted: impl Fn() -> bool) -> Result<Vec<Track>, SourceError>;
 }
 
 trait Resolver {
@@ -388,8 +395,15 @@ played. Liked, often-finished and rested songs and those heard at about this tim
 down; the weights are data. Copies of one song (a shared ref or ISRC, or the same title and artist within 3 s)
 count and are picked as one. None of the last 50 different songs played repeats, unless nothing else is left (then
 oldest first); at most 2 songs by one artist come in a row; a song with nothing to play from is never picked. A
-pick sends no request and reads a copy of the library held in memory. Radio, SoundCloud related tracks and the
-Home rows come later.
+pick sends no request and reads a copy of the library held in memory.
+
+**Radio** (the second part built) starts from any playable song row or the player bar. The seed plays, or goes on if it
+is current, and the upcoming entries become the radio. For a seed with a YouTube Music ref (its own or its Match)
+these are the songs of its YouTube Music radio (section 3c), under the same rules: each song once and not the seed,
+none played lately unless nothing else is left, often-skipped songs further back, at most 2 by one artist in a row.
+Songs queued after the press stay ahead of them. A seed without such a ref, or a radio that cannot be had or holds
+nothing, gives up to 25 picks from the own history instead, with a Notice if the service failed. The queued songs
+are kept in the library. SoundCloud related tracks and the Home rows come later.
 
 Note: Spotify's recommendation endpoints are not used; Spotify is only for importing my library.
 Last.fm is dropped to avoid needing an API key; it can return later as an optional extra.
@@ -402,11 +416,13 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
   - Home: horizontal rows of album/playlist cards (responsive grid).
   - Search: source chips (All / YouTube / SoundCloud) and type chips (All / Songs / Albums / Artists /
     Playlists). With the All type, a Top Result card (the best match and 3 quick-play songs) comes first, then
-    shelves of songs, albums, artists and playlists, each row led by its thumbnail. No Shuffle or Mix/Radio
-    button until the queue (Milestone 4) and recommendations (Milestone 6) exist.
+    shelves of songs, albums, artists and playlists, each row led by its thumbnail. No Shuffle or Mix button on
+    the page; each song has **Start radio** on its row.
   - Playlist / album page: header with large artwork and a **background gradient taken from the
     artwork's dominant color**, then a virtualized track list.
-- **Player bar (bottom)**: artwork + title, controls, seek bar, volume, queue button.
+- **Player bar (bottom)**: artwork + title, like and **Start radio**, controls, seek bar, volume, queue button.
+- **Start radio** is a button on every playable song row (search, library, playlists, import lists and the Queue)
+  and in the player bar.
 - **Queue panel** (right side, toggle) with drag-to-reorder.
 - Small **source badge** (YT / SC / SP) on each track.
 - Keyboard: Space play/pause, Ctrl+F search, Ctrl+Left/Right prev/next, Shift+Left/Right seek 5 s back or

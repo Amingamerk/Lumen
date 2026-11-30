@@ -77,6 +77,7 @@ mod tests {
                  DROP TABLE soundcloud_staging; DROP TABLE soundcloud_queue;
                  DROP INDEX playlists_by_soundcloud; DROP TABLE soundcloud_playability;
                  DROP TABLE soundcloud_asked; DROP TABLE spotify_gate;
+                 DROP TABLE radios;
                  ALTER TABLE playlists DROP COLUMN soundcloud_id;
                  PRAGMA user_version = 3;",
             )

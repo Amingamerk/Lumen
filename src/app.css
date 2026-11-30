@@ -938,6 +938,11 @@
     overflow-anchor: none;
   }
 
+  /* Up to six buttons and the length have to fit the last column. */
+  .track-row .track-end {
+    gap: 2px;
+  }
+
   .track-row {
     position: absolute;
     top: 0;

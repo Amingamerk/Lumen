@@ -33,7 +33,11 @@ where
 
     /// SoundCloud's related tracks arrive with recommendations (Milestone 6).
     /// Until then nothing is asked of the account.
-    async fn related(&self, _reference: &SourceRef) -> Result<Vec<Track>, SourceError> {
+    async fn related(
+        &self,
+        _reference: &SourceRef,
+        _wanted: impl Fn() -> bool + Send + Sync,
+    ) -> Result<Vec<Track>, SourceError> {
         Err(SourceError::Unsupported)
     }
 }
