@@ -463,6 +463,25 @@ fn a_pause_the_page_never_takes_ends_in_a_failure() {
 }
 
 #[test]
+fn a_pause_the_page_takes_unseen_ends_in_no_failure() {
+    let mut rig = Rig::playing_at(10);
+    rig.set_playing(false);
+    rig.look(bar(ID, true, 11));
+    // It stops, and its player shows no song from then on.
+    let cleared = PageState {
+        media: Some(Media {
+            paused: true,
+            ..Media::default()
+        }),
+        ..PageState::default()
+    };
+
+    let look = rig.hold(20, &cleared);
+
+    assert_eq!(look.outcome, None);
+}
+
+#[test]
 fn no_control_is_pressed_while_an_ad_signal_is_up() {
     let mut over_song = bar(ID, true, 50);
     over_song.ad.testids = vec!["ad-link".to_owned()];

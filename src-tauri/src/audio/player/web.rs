@@ -29,21 +29,19 @@ impl<E: Engine> Player<E> {
         if !self.tracks.web_connected() {
             return false;
         }
-        let next = match self.queue.repeat() {
-            // The current song comes round to itself, unless the web player
-            // has failed it.
-            Repeat::One => self.queue.current().copied().filter(|current| {
-                let failed = self.web_failed == Some(current.key);
-                let track = self.tracks.track(current.track);
-                !failed && track.is_some_and(|t| self.tracks.web_media(&t).is_some())
-            }),
-            Repeat::Off | Repeat::All => self.queue.coming(1).first().copied().filter(|next| {
-                // Until the library has been read, it may be.
-                self.catalog.track(next.track).is_none()
-                    && (self.ahead.source(next.key).is_none() || self.ahead.on_web(next.key))
-            }),
-        };
-        next.is_some()
+        if let Some(next) = self.queue.coming(1).first() {
+            // Until the library has been read, it may be.
+            return self.catalog.track(next.track).is_none()
+                && (self.ahead.source(next.key).is_none() || self.ahead.on_web(next.key));
+        }
+        // Nothing else comes: on repeat the current song comes round to itself,
+        // unless the web player has failed it.
+        let current = self.queue.current();
+        let again = current.filter(|current| {
+            self.queue.repeat() != Repeat::Off && self.web_failed != Some(current.key)
+        });
+        let track = again.and_then(|current| self.tracks.track(current.track));
+        track.is_some_and(|track| self.tracks.web_media(&track).is_some())
     }
 
     /// Says that the song `key` went from the web player to its match, if it is

@@ -335,6 +335,10 @@ impl Session {
     fn follow(&mut self, page: &PageState, now: Duration, look: &mut Look) {
         let shows = self.shown_on(page);
         let playing = page.playing();
+        // One that stands has taken the pause, whatever else it shows.
+        if !playing {
+            self.deaf_since = None;
+        }
         if shows && playing && !self.started {
             self.started = true;
             // The press that was to start it does not stand for a pause.

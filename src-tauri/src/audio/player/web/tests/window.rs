@@ -100,6 +100,15 @@ fn a_spotify_song_that_repeats_comes_next_itself() {
 }
 
 #[test]
+fn a_spotify_song_alone_in_a_repeating_queue_comes_next_itself() {
+    let mut rig = on_its_match(Repeat::Off);
+
+    rig.player.set_repeat(Repeat::All);
+
+    assert!(rig.keeps());
+}
+
+#[test]
 fn shuffle_changes_what_comes_next() {
     // With this seed the order changes; both states are checked against it.
     let mut rig = rig(6, &[2], &[]);
