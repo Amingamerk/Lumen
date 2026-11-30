@@ -71,6 +71,23 @@ impl Shelf {
     }
 
     fn after(&self, history: &[u128], upcoming: &[u128], offered: &[Track]) -> Radio {
+        let offered = Offered {
+            youtube: offered.to_vec(),
+            soundcloud: Vec::new(),
+        };
+        self.mix(history, upcoming, &offered)
+    }
+
+    /// The radio of song 1 over what both services offered.
+    fn both(&self, youtube: &[Track], soundcloud: &[Track]) -> Radio {
+        let offered = Offered {
+            youtube: youtube.to_vec(),
+            soundcloud: soundcloud.to_vec(),
+        };
+        self.mix(&[], &[], &offered)
+    }
+
+    fn mix(&self, history: &[u128], upcoming: &[u128], offered: &Offered) -> Radio {
         let ids = |list: &[u128]| list.iter().copied().map(id).collect::<Vec<_>>();
         pick(&self.library, &ids(history), id(1), &ids(upcoming), offered).unwrap()
     }
@@ -264,4 +281,209 @@ fn a_library_with_nothing_else_gives_no_songs() {
     let radio = shelf.radio(&[]);
 
     assert!(radio.songs.is_empty());
+}
+
+/// The song `n` as SoundCloud offers it.
+fn cloud(n: u128) -> Track {
+    Track {
+        sources: vec![SourceRef {
+            kind: SourceKind::SoundCloud,
+            id: n.to_string(),
+        }],
+        ..song(n)
+    }
+}
+
+/// The song `of` as SoundCloud offers it: the same title, artist and length,
+/// under an id and a ref of its own.
+fn cloud_copy(n: u128, of: u128) -> Track {
+    Track {
+        id: id(n),
+        sources: cloud(n).sources,
+        ..song(of)
+    }
+}
+
+fn kinds(shelf: &Shelf, song: Uuid) -> Vec<SourceKind> {
+    let track = shelf.library.track(song).unwrap().unwrap();
+    track.sources.iter().map(|source| source.kind).collect()
+}
+
+#[test]
+fn the_services_songs_are_interleaved_youtube_music_twice_as_often() {
+    let shelf = Shelf::new();
+    let youtube = [song(10), song(11), song(12), song(13)];
+
+    let radio = shelf.both(&youtube, &[cloud(20), cloud(21), cloud(22)]);
+
+    assert_eq!(numbers(&radio.songs), [10, 11, 20, 12, 13, 21, 22]);
+    assert!(!radio.own);
+    assert_eq!(shelf.library.track(id(20)).unwrap(), Some(cloud(20)));
+}
+
+#[test]
+fn soundcloud_alone_makes_a_radio_in_its_own_order() {
+    let shelf = Shelf::new();
+
+    let radio = shelf.both(&[], &[cloud(21), cloud(20)]);
+
+    assert_eq!(numbers(&radio.songs), [21, 20]);
+    assert!(!radio.own);
+}
+
+#[test]
+fn a_song_both_services_offer_is_queued_once_with_both_refs_and_moves_up() {
+    let shelf = Shelf::new();
+    let youtube = [song(10), song(11), song(12)];
+
+    let radio = shelf.both(&youtube, &[cloud_copy(30, 12), cloud(20)]);
+
+    assert_eq!(numbers(&radio.songs), [10, 12, 11, 20]);
+    assert_eq!(
+        kinds(&shelf, id(12)),
+        [SourceKind::YouTube, SourceKind::SoundCloud]
+    );
+    assert_eq!(shelf.library.track(id(30)).unwrap(), None);
+}
+
+#[test]
+fn a_shared_isrc_makes_two_offers_one_song() {
+    let shelf = Shelf::new();
+    let isrc = Some("ZZFAK2400001".to_owned());
+    let ours = Track {
+        isrc: isrc.clone(),
+        ..song(10)
+    };
+    let theirs = Track { isrc, ..cloud(20) };
+
+    let radio = shelf.both(&[ours], &[theirs]);
+
+    assert_eq!(numbers(&radio.songs), [10]);
+    assert_eq!(
+        kinds(&shelf, id(10)),
+        [SourceKind::YouTube, SourceKind::SoundCloud]
+    );
+}
+
+#[test]
+fn a_song_the_library_has_from_one_service_gains_the_others_ref() {
+    for known_is_youtube in [true, false] {
+        let shelf = Shelf::new();
+        let (ours, theirs) = (song(10), cloud_copy(30, 10));
+        let known = if known_is_youtube { &ours } else { &theirs };
+        shelf.library.keep(known).unwrap();
+        let (youtube, soundcloud): (&[Track], &[Track]) = if known_is_youtube {
+            (&[], std::slice::from_ref(&theirs))
+        } else {
+            (std::slice::from_ref(&ours), &[])
+        };
+
+        let radio = shelf.both(youtube, soundcloud);
+
+        assert_eq!(radio.songs, [known.id]);
+        let mut found = kinds(&shelf, known.id);
+        found.sort_by_key(|kind| kind.badge());
+        assert_eq!(found, [SourceKind::SoundCloud, SourceKind::YouTube]);
+    }
+}
+
+#[test]
+fn a_spotify_song_gains_no_ref_from_a_radio() {
+    let shelf = Shelf::new();
+    let spotify = Track {
+        sources: vec![
+            SourceRef {
+                kind: SourceKind::Spotify,
+                id: "sp".to_owned(),
+            },
+            SourceRef::youtube("matchedVid1"),
+        ],
+        ..song(10)
+    };
+    shelf.library.keep(&spotify).unwrap();
+
+    let radio = shelf.both(&[], &[cloud_copy(30, 10)]);
+
+    assert_eq!(radio.songs.len(), 1);
+    assert_eq!(
+        kinds(&shelf, id(10)),
+        [SourceKind::Spotify, SourceKind::YouTube]
+    );
+}
+
+#[test]
+fn the_users_own_history_is_mixed_in() {
+    let mut shelf = Shelf::new();
+    shelf.library.like(&song(2)).unwrap();
+    // Known, but never liked or heard: no sign of the user's taste.
+    shelf.library.keep(&song(3)).unwrap();
+    shelf.finish(4);
+    for n in 100..150 {
+        shelf.library.keep(&song(n)).unwrap();
+        shelf.play(&song(n), 1_000, EndReason::Skipped);
+    }
+
+    let radio = shelf.both(&[song(10), song(11), song(12)], &[cloud(20)]);
+
+    let songs = numbers(&radio.songs);
+    assert_eq!(songs[0], 10);
+    assert!(songs.contains(&2) && songs.contains(&4), "{songs:?}");
+    assert!(!songs.contains(&3), "{songs:?}");
+    assert!(!radio.own);
+}
+
+#[test]
+fn a_song_the_history_and_a_service_both_name_moves_up() {
+    let shelf = Shelf::new();
+    shelf.library.like(&song(12)).unwrap();
+
+    let radio = shelf.radio(&[song(10), song(11), song(12)]);
+
+    // Last as YouTube Music has it, but ahead of its second: both name it.
+    assert_eq!(numbers(&radio.songs), [10, 12, 11]);
+}
+
+#[test]
+fn the_artist_limit_holds_across_the_sources() {
+    let shelf = Shelf::new();
+    shelf.library.keep(&by(1, "Ada")).unwrap();
+    shelf.library.like(&by(2, "Ada")).unwrap();
+    let ada = Track {
+        sources: cloud(20).sources,
+        ..by(20, "Ada")
+    };
+
+    let radio = shelf.both(&[by(10, "Ada"), by(11, "Bo")], &[ada]);
+
+    let run: Vec<&str> = radio
+        .songs
+        .iter()
+        .map(|&song| {
+            let track = shelf.library.track(song).unwrap().unwrap();
+            if track.artists == ["Ada"] {
+                "Ada"
+            } else {
+                "other"
+            }
+        })
+        .collect();
+    // The seed is by Ada too: only one more may follow it.
+    assert_eq!(run[..2], ["Ada", "other"]);
+    assert!(
+        !run.windows(3).any(|three| three == ["Ada", "Ada", "Ada"]),
+        "{run:?}"
+    );
+}
+
+#[test]
+fn recent_songs_stay_out_of_every_source() {
+    let mut shelf = Shelf::new();
+    shelf.library.keep(&song(10)).unwrap();
+    shelf.finish(10);
+    shelf.library.keep(&cloud(20)).unwrap();
+    shelf.play(&cloud(20), 200_000, EndReason::Finished);
+
+    let radio = shelf.both(&[song(10), song(11)], &[cloud(20), cloud(21)]);
+
+    assert_eq!(numbers(&radio.songs), [11, 21]);
 }

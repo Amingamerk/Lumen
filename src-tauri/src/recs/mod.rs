@@ -10,7 +10,7 @@ mod stand_in;
 mod taste;
 
 pub use live::LibraryRecommender;
-pub use radio::pick as radio;
+pub use radio::{Offered, pick as radio};
 #[cfg(test)]
 pub use stand_in::StaticRecommender;
 

@@ -1,13 +1,13 @@
-//! The songs of a radio: those a service offers, or the library's own picks,
+//! The songs of a radio: those the services offer mixed with the library's own,
 //! under the rules of a pick. It sends nothing and reads the whole library, so
 //! it is not for the player.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use uuid::Uuid;
 
 use super::taste::{Snapshot, WEIGHTS};
-use crate::catalog::Track;
+use crate::catalog::{SourceKind, Track};
 use crate::library::{Library, LibraryError, LibrarySong};
 
 /// How many songs a radio from the library alone holds.
@@ -22,23 +22,32 @@ pub struct Radio {
     pub own: bool,
 }
 
-/// The songs to queue behind `current`: those `offered`, which are then kept in
-/// the library, or else picks from the library. `history` is what the Queue
-/// holds before `current` and `upcoming` what stays behind it.
+/// What the services offered for a radio, each in its own order.
+#[derive(Debug, Clone, Default)]
+pub struct Offered {
+    pub youtube: Vec<Track>,
+    pub soundcloud: Vec<Track>,
+}
+
+/// The songs to queue behind `current`: those `offered`, mixed with the user's
+/// own songs, or else picks from the library alone. The offered songs queued
+/// are kept in the library. `history` is what the Queue holds before `current`
+/// and `upcoming` what stays behind it.
 pub fn pick(
     library: &Library,
     history: &[Uuid],
     current: Uuid,
     upcoming: &[Uuid],
-    offered: &[Track],
+    offered: &Offered,
 ) -> Result<Radio, LibraryError> {
     let mut listening = library.listening()?;
     let known: HashSet<Uuid> = listening.songs.iter().map(|s| s.track.id).collect();
     // The offered songs the library has not under their ids: the rules see them
     // beside it, so that a copy of one it has counts as that song.
-    let mut new: HashMap<Uuid, &Track> = HashMap::new();
-    for track in offered {
-        if !known.contains(&track.id) && new.insert(track.id, track).is_none() {
+    let offers = || offered.youtube.iter().chain(&offered.soundcloud);
+    let mut new = HashSet::new();
+    for track in offers() {
+        if !known.contains(&track.id) && new.insert(track.id) {
             listening.songs.push(LibrarySong {
                 track: track.clone(),
                 liked: false,
@@ -47,11 +56,30 @@ pub fn pick(
         }
     }
     let snapshot = Snapshot::new(&WEIGHTS, &listening);
-    let ids: Vec<Uuid> = offered.iter().map(|track| track.id).collect();
-    let mut songs = snapshot.radio(&WEIGHTS, history, current, upcoming, &ids);
-    let own = songs.is_empty();
+    let now_ms = library.now_ms();
+    let ids = |tracks: &[Track]| tracks.iter().map(|track| track.id).collect::<Vec<_>>();
+    let youtube = ids(&offered.youtube);
+    let soundcloud = ids(&offered.soundcloud);
+    let favourites = snapshot.favourites(&WEIGHTS, now_ms, history, OWN_LENGTH);
+    let mut songs = snapshot.radio(
+        &WEIGHTS,
+        history,
+        current,
+        upcoming,
+        &[
+            (WEIGHTS.radio_youtube, &youtube),
+            (WEIGHTS.radio_soundcloud, &soundcloud),
+            (WEIGHTS.radio_history, &favourites),
+        ],
+    );
+    let theirs: HashSet<usize> = offers()
+        .filter_map(|track| snapshot.song_of(track.id))
+        .collect();
+    let own = !songs
+        .iter()
+        .filter_map(|&id| snapshot.song_of(id))
+        .any(|song| theirs.contains(&song));
     if own {
-        let now_ms = library.now_ms();
         let mut queued = upcoming.to_vec();
         while queued.len() - upcoming.len() < OWN_LENGTH {
             let next = snapshot.pick(&WEIGHTS, now_ms, history, current, &queued);
@@ -60,13 +88,59 @@ pub fn pick(
         }
         songs = queued.split_off(upcoming.len());
     }
-    // A queued song is one the library holds, under the id it is kept by.
+    // A queued song is one the library holds, under the id it is kept by, with
+    // the refs of every service that offered it.
+    let library_songs = &listening.songs[..known.len()];
     for id in &mut songs {
-        if let Some(track) = new.get(id) {
-            *id = library.keep(track)?;
+        let song = snapshot.song_of(*id);
+        let copies: Vec<&Track> = offers()
+            .filter(|track| snapshot.song_of(track.id) == song)
+            .collect();
+        if !copies.is_empty() {
+            *id = keep(library, &snapshot, library_songs, *id, &copies)?;
         }
     }
     Ok(Radio { songs, own })
+}
+
+/// Keeps the song picked as `id` with the refs `offers` have of it, and gives
+/// the id it is kept under. One the library has is added to, not rewritten. A
+/// Spotify song is left as it is: its Match alone says what else plays it.
+fn keep(
+    library: &Library,
+    snapshot: &Snapshot,
+    library_songs: &[LibrarySong],
+    id: Uuid,
+    offers: &[&Track],
+) -> Result<Uuid, LibraryError> {
+    let spotify = |track: &Track| {
+        let mut sources = track.sources.iter();
+        sources.any(|source| source.kind == SourceKind::Spotify)
+    };
+    let tracks = || library_songs.iter().map(|song| &song.track);
+    let picked = tracks().find(|track| track.id == id);
+    if picked.is_some_and(spotify) {
+        return Ok(id);
+    }
+    let song = snapshot.song_of(id);
+    let kept = picked
+        .or_else(|| tracks().find(|track| snapshot.song_of(track.id) == song && !spotify(track)));
+    let Some(mut merged) = kept
+        .or_else(|| offers.iter().copied().find(|track| track.id == id))
+        .cloned()
+    else {
+        return Ok(id);
+    };
+    let before = merged.sources.len();
+    for source in offers.iter().flat_map(|track| &track.sources) {
+        if !merged.sources.iter().any(|has| has.kind == source.kind) {
+            merged.sources.push(source.clone());
+        }
+    }
+    if kept.is_some() && merged.sources.len() == before {
+        return Ok(merged.id);
+    }
+    library.keep(&merged)
 }
 
 #[cfg(test)]

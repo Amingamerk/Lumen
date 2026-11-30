@@ -242,6 +242,19 @@ const STEPS: &[&str] = &[
         expires_at INTEGER NOT NULL
     ) STRICT;
     ",
+    // 15: SoundCloud's radios are kept too, apart from YouTube Music's. The
+    // rows of a day's cache are dropped.
+    "
+    DROP TABLE radios;
+    CREATE TABLE radios (
+        kind TEXT NOT NULL,
+        seed TEXT NOT NULL,
+        login TEXT NOT NULL,
+        songs TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        PRIMARY KEY (kind, seed)
+    ) STRICT;
+    ",
 ];
 
 /// The version a fresh database ends at.

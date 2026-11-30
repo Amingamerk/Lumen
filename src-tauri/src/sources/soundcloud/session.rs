@@ -2,6 +2,7 @@
 //! page's browser says about itself, and what was learned with them.
 
 use serde::{Deserialize, Serialize};
+use sha1::{Digest, Sha1};
 
 use crate::sources::headers::{accept_language, usable_user_agent};
 use crate::sources::youtube::Cookie;
@@ -89,6 +90,14 @@ impl Session {
             profile: None,
             expired: false,
         })
+    }
+
+    /// A name for this login that survives a restart: a digest of its token, so
+    /// nothing of it can be read back. Another login has another one.
+    pub(super) fn login_id(&self) -> String {
+        Sha1::digest(self.oauth_token.as_bytes())
+            .iter()
+            .fold(String::new(), |hex, byte| hex + &format!("{byte:02x}"))
     }
 
     /// The session with its token gone, kept only to say that it expired.

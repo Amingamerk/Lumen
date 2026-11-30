@@ -1,47 +1,46 @@
-//! The radios YouTube Music has answered, kept for a day. A row belongs to one
-//! login and is useless to another.
+//! The radios the services have answered, kept for a day. A row belongs to one
+//! service's login and is useless to another.
 
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Library, LibraryError, sql_int};
+use super::{Library, LibraryError, sql_int, tracks};
 use crate::catalog::{SourceKind, SourceRef, Track};
 
 /// How long an answer is used again.
 const LASTS_MS: u64 = 24 * 3_600 * 1_000;
 
-/// One song of a radio as it is stored. A radio is YouTube Music's, so each
-/// has one video.
+/// One song of a radio as it is stored. A radio is one service's, so each has
+/// one ref, of that service.
 #[derive(Serialize, Deserialize)]
 struct Kept {
     id: Uuid,
-    video: String,
+    source: String,
     title: String,
     artists: Vec<String>,
     album: Option<String>,
     duration_ms: u32,
     artwork_url: Option<String>,
+    isrc: Option<String>,
 }
 
 impl Kept {
-    fn of(track: &Track) -> Option<Self> {
-        let video = track
-            .sources
-            .iter()
-            .find(|source| source.kind == SourceKind::YouTube)?;
+    fn of(kind: SourceKind, track: &Track) -> Option<Self> {
+        let source = track.sources.iter().find(|source| source.kind == kind)?;
         Some(Self {
             id: track.id,
-            video: video.id.clone(),
+            source: source.id.clone(),
             title: track.title.clone(),
             artists: track.artists.clone(),
             album: track.album.clone(),
             duration_ms: track.duration_ms,
             artwork_url: track.artwork_url.clone(),
+            isrc: track.isrc.clone(),
         })
     }
 
-    fn track(self) -> Track {
+    fn track(self, kind: SourceKind) -> Track {
         Track {
             id: self.id,
             title: self.title,
@@ -49,25 +48,29 @@ impl Kept {
             album: self.album,
             duration_ms: self.duration_ms,
             artwork_url: self.artwork_url,
-            isrc: None,
+            isrc: self.isrc,
             sources: vec![SourceRef {
-                kind: SourceKind::YouTube,
-                id: self.video,
+                kind,
+                id: self.source,
             }],
         }
     }
 }
 
 impl Library {
-    /// Keeps `songs` as the radio of `video` for `login`, and drops the ones
-    /// that have expired.
+    /// Keeps `songs` as the radio the service `kind` gave `login` for its song
+    /// `seed`, and drops the ones that have expired.
     pub fn keep_radio(
         &self,
+        kind: SourceKind,
         login: &str,
-        video: &str,
+        seed: &str,
         songs: &[Track],
     ) -> Result<(), LibraryError> {
-        let kept: Vec<Kept> = songs.iter().filter_map(Kept::of).collect();
+        let kept: Vec<Kept> = songs
+            .iter()
+            .filter_map(|track| Kept::of(kind, track))
+            .collect();
         let kept = serde_json::to_string(&kept).unwrap_or_else(|_| "[]".to_owned());
         let now_ms = self.clock.wall_ms();
         let mut conn = self.conn();
@@ -77,32 +80,52 @@ impl Library {
             [sql_int(now_ms)],
         )?;
         tx.execute(
-            "INSERT OR REPLACE INTO radios (video, login, songs, expires_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![video, login, kept, sql_int(now_ms + LASTS_MS)],
+            "INSERT OR REPLACE INTO radios (kind, seed, login, songs, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                tracks::kind_name(kind),
+                seed,
+                login,
+                kept,
+                sql_int(now_ms + LASTS_MS)
+            ],
         )?;
         Ok(tx.commit()?)
     }
 
-    /// The radio kept for `video` by `login`, if it is less than a day old.
-    pub fn radio(&self, login: &str, video: &str) -> Result<Option<Vec<Track>>, LibraryError> {
+    /// The radio of `seed` kept for the `login` of `kind`, if it is less than a
+    /// day old.
+    pub fn radio(
+        &self,
+        kind: SourceKind,
+        login: &str,
+        seed: &str,
+    ) -> Result<Option<Vec<Track>>, LibraryError> {
         let songs: Option<String> = self
             .conn()
             .query_row(
                 "SELECT songs FROM radios
-                 WHERE video = ?1 AND login = ?2 AND expires_at > ?3",
-                params![video, login, sql_int(self.clock.wall_ms())],
+                 WHERE kind = ?1 AND seed = ?2 AND login = ?3 AND expires_at > ?4",
+                params![
+                    tracks::kind_name(kind),
+                    seed,
+                    login,
+                    sql_int(self.clock.wall_ms())
+                ],
                 |row| row.get(0),
             )
             .optional()?;
         // A row that cannot be read is asked for again.
         let kept: Option<Vec<Kept>> = songs.and_then(|songs| serde_json::from_str(&songs).ok());
-        Ok(kept.map(|kept| kept.into_iter().map(Kept::track).collect()))
+        Ok(kept.map(|kept| kept.into_iter().map(|song| song.track(kind)).collect()))
     }
 
-    /// Drops every kept radio.
-    pub fn forget_radios(&self) -> Result<(), LibraryError> {
-        self.conn().execute("DELETE FROM radios", [])?;
+    /// Drops every kept radio of the service `kind`.
+    pub fn forget_radios(&self, kind: SourceKind) -> Result<(), LibraryError> {
+        self.conn().execute(
+            "DELETE FROM radios WHERE kind = ?1",
+            [tracks::kind_name(kind)],
+        )?;
         Ok(())
     }
 }
@@ -115,6 +138,8 @@ mod tests {
     use super::*;
 
     const DAY: Duration = Duration::from_secs(24 * 3_600);
+    const YT: SourceKind = SourceKind::YouTube;
+    const SC: SourceKind = SourceKind::SoundCloud;
 
     fn songs() -> Vec<Track> {
         let full = Track {
@@ -131,10 +156,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("lumen.db");
         let (library, _) = library_at(&path);
-        library.keep_radio("login-a", "seed", &songs()).unwrap();
+        library.keep_radio(YT, "login-a", "seed", &songs()).unwrap();
         drop(library);
 
-        let kept = reopen(&path).radio("login-a", "seed").unwrap();
+        let kept = reopen(&path).radio(YT, "login-a", "seed").unwrap();
 
         assert_eq!(kept, Some(songs()));
     }
@@ -143,42 +168,47 @@ mod tests {
     fn an_empty_answer_is_kept_as_an_answer() {
         let (library, _) = memory();
 
-        library.keep_radio("login-a", "seed", &[]).unwrap();
+        library.keep_radio(YT, "login-a", "seed", &[]).unwrap();
 
-        assert_eq!(library.radio("login-a", "seed").unwrap(), Some(Vec::new()));
+        assert_eq!(
+            library.radio(YT, "login-a", "seed").unwrap(),
+            Some(Vec::new())
+        );
     }
 
     #[test]
     fn another_login_or_another_seed_finds_nothing() {
         let (library, _) = memory();
-        library.keep_radio("login-a", "seed", &songs()).unwrap();
+        library.keep_radio(YT, "login-a", "seed", &songs()).unwrap();
 
-        assert_eq!(library.radio("login-b", "seed").unwrap(), None);
-        assert_eq!(library.radio("login-a", "other").unwrap(), None);
+        assert_eq!(library.radio(YT, "login-b", "seed").unwrap(), None);
+        assert_eq!(library.radio(YT, "login-a", "other").unwrap(), None);
     }
 
     #[test]
     fn a_radio_lasts_a_day() {
         let (library, clock) = memory();
-        library.keep_radio("login-a", "seed", &songs()).unwrap();
+        library.keep_radio(YT, "login-a", "seed", &songs()).unwrap();
 
         clock.advance(DAY - Duration::from_secs(1));
-        assert!(library.radio("login-a", "seed").unwrap().is_some());
+        assert!(library.radio(YT, "login-a", "seed").unwrap().is_some());
         clock.advance(Duration::from_secs(1));
-        assert_eq!(library.radio("login-a", "seed").unwrap(), None);
+        assert_eq!(library.radio(YT, "login-a", "seed").unwrap(), None);
     }
 
     #[test]
     fn a_new_answer_replaces_the_old_one_and_clears_out_expired_ones() {
         let (library, clock) = memory();
-        library.keep_radio("login-a", "old", &songs()).unwrap();
-        library.keep_radio("login-a", "seed", &songs()).unwrap();
+        library.keep_radio(YT, "login-a", "old", &songs()).unwrap();
+        library.keep_radio(YT, "login-a", "seed", &songs()).unwrap();
         clock.advance(DAY);
 
-        library.keep_radio("login-a", "seed", &[song(3)]).unwrap();
+        library
+            .keep_radio(YT, "login-a", "seed", &[song(3)])
+            .unwrap();
 
         assert_eq!(
-            library.radio("login-a", "seed").unwrap(),
+            library.radio(YT, "login-a", "seed").unwrap(),
             Some(vec![song(3)])
         );
         let rows: i64 = library
@@ -192,20 +222,53 @@ mod tests {
     fn keeping_a_radio_adds_no_song_to_the_library() {
         let (library, _) = memory();
 
-        library.keep_radio("login-a", "seed", &songs()).unwrap();
+        library.keep_radio(YT, "login-a", "seed", &songs()).unwrap();
 
         assert_eq!(library.track(song(2).id).unwrap(), None);
     }
 
+    /// A SoundCloud song as a related songs reply gives it.
+    fn cloud(n: u128) -> Track {
+        Track {
+            isrc: Some("ZZFAK2400001".to_owned()),
+            sources: vec![SourceRef {
+                kind: SourceKind::SoundCloud,
+                id: n.to_string(),
+            }],
+            ..song(n)
+        }
+    }
+
     #[test]
-    fn forgetting_drops_every_radio() {
+    fn each_services_radios_are_kept_apart_even_of_one_seed_id() {
         let (library, _) = memory();
-        library.keep_radio("login-a", "one", &songs()).unwrap();
-        library.keep_radio("login-b", "two", &songs()).unwrap();
 
-        library.forget_radios().unwrap();
+        library.keep_radio(YT, "login", "seed", &songs()).unwrap();
+        library
+            .keep_radio(SC, "login", "seed", &[cloud(7)])
+            .unwrap();
 
-        assert_eq!(library.radio("login-a", "one").unwrap(), None);
-        assert_eq!(library.radio("login-b", "two").unwrap(), None);
+        assert_eq!(library.radio(YT, "login", "seed").unwrap(), Some(songs()));
+        assert_eq!(
+            library.radio(SC, "login", "seed").unwrap(),
+            Some(vec![cloud(7)])
+        );
+    }
+
+    #[test]
+    fn forgetting_drops_every_radio_of_that_service_alone() {
+        let (library, _) = memory();
+        library.keep_radio(YT, "login-a", "one", &songs()).unwrap();
+        library.keep_radio(YT, "login-b", "two", &songs()).unwrap();
+
+        library
+            .keep_radio(SC, "login-a", "one", &[cloud(7)])
+            .unwrap();
+
+        library.forget_radios(YT).unwrap();
+
+        assert_eq!(library.radio(YT, "login-a", "one").unwrap(), None);
+        assert_eq!(library.radio(YT, "login-b", "two").unwrap(), None);
+        assert!(library.radio(SC, "login-a", "one").unwrap().is_some());
     }
 }

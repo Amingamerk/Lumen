@@ -200,13 +200,16 @@ ordinary user's client and stay quiet.
 - **Cache everything cacheable:** metadata, search results, artwork, Spotify -> YouTube matches, stream URLs
   with their expiry. Never ask twice for something already known.
 - **Resolve only what is needed:** the current track and the next 1-2. No resolving whole playlists up front.
-- **A radio is one request, on a press.** **Start radio** asks YouTube Music once for the seed's radio, as
-  ytmusicapi's watch playlist does (`next`, with `RDAMVM` and the video id), through the YouTube gate, and never
-  reads a further page. The answer is kept in the library for 24 hours for that login, so the same seed sends
-  nothing, also after a restart; a new login and a disconnect drop it. A `429` or `Retry-After` starts the cool-down
-  without a retry, a bot check pauses, `401`/`403` expires the session, and while signed out, cooling down or
-  paused nothing is sent. A newer radio or a new list ends a request that still waits. Nothing asks for a radio by
-  itself, and its songs are resolved only as any queued songs are.
+- **A radio is one request per service, on a press.** **Start radio** asks YouTube Music once for the seed's radio, as
+  ytmusicapi's watch playlist does (`next`, with `RDAMVM` and the video id), and SoundCloud once for the first page
+  of the track's related songs (`tracks/{id}/related`), each only for a seed with a ref of that service and through
+  its own gate, and never reads a further page. SoundCloud first looks up the web player's id if it has none, as any
+  of its requests does. The answers are kept in the library for 24 hours for that login, so the same seed sends
+  nothing, also after a restart; a new login and a disconnect drop that service's. A `429` or `Retry-After` starts
+  the cool-down without a retry, a bot check (also a captcha) pauses, and while signed out, cooling down or paused
+  nothing is sent. `401`/`403` expires the YouTube Music session; SoundCloud first follows its one re-scrape and one
+  retry. A newer radio or a new list ends a request that still waits. Nothing asks for a radio by itself, and its
+  songs are resolved only as any queued songs are.
 - **Spotify import is paced.** Fetch pages slowly, once, and cache. Re-import only on request.
 - **No bulk scraping, no downloading, no mass searching.** Matching 2,000 imported tracks runs as a slow
   background queue, not a burst.
@@ -282,7 +285,7 @@ become audio only inside its own web player ([ADR 0004](adr/0004-spotify-playbac
 trait Source {
     // `wanted` is asked when the search's turn comes; false sends nothing.
     async fn search(&self, q: &str, limit: usize, wanted: impl Fn() -> bool) -> Result<Vec<Track>, SourceError>;
-    // A song's radio: YouTube Music only; `Unsupported`, with nothing sent, for the others.
+    // A song's radio from the ref's own service; `Unsupported`, with nothing sent, for another's ref.
     async fn related(&self, r: &SourceRef, wanted: impl Fn() -> bool) -> Result<Vec<Track>, SourceError>;
 }
 
@@ -398,12 +401,18 @@ oldest first); at most 2 songs by one artist come in a row; a song with nothing 
 pick sends no request and reads a copy of the library held in memory.
 
 **Radio** (the second part built) starts from any playable song row or the player bar. The seed plays, or goes on if it
-is current, and the upcoming entries become the radio. For a seed with a YouTube Music ref (its own or its Match)
-these are the songs of its YouTube Music radio (section 3c), under the same rules: each song once and not the seed,
-none played lately unless nothing else is left, often-skipped songs further back, at most 2 by one artist in a row.
-Songs queued after the press stay ahead of them. A seed without such a ref, or a radio that cannot be had or holds
-nothing, gives up to 25 picks from the own history instead, with a Notice if the service failed. The queued songs
-are kept in the library. SoundCloud related tracks and the Home rows come later.
+is current, and the upcoming entries become the radio. A seed with a YouTube Music ref asks for its YouTube Music
+radio, one with a SoundCloud ref (each its own or its Match's) for SoundCloud's related songs, both at once (section
+3c); no search is made to find the seed on another service, and blocked, preview and DRM-protected songs are left out.
+Once one service has brought songs, the other has 5 s before the radio goes on without it. The two lists and up to 25
+songs of the own history (liked or heard, not played lately) are mixed: each place in a list is worth that list's
+weight divided by the place (YouTube Music 2, SoundCloud 1, history 1, as data), a song's shares add up, and the
+highest come first. A song found on several services is listed once and keeps all its refs (a Spotify song gains none;
+two Tracks the library already holds stay two). The Autoplay rules then apply: each song once and not the seed, none
+played lately unless nothing else is left, often-skipped songs further back, at most 2 by one artist in a row. Songs
+queued after the press stay ahead of them. Without a song from either service, the radio is up to 25 picks from the
+own history, with a Notice naming each service that failed. The queued songs are kept in the library. The Home rows
+come later.
 
 Note: Spotify's recommendation endpoints are not used; Spotify is only for importing my library.
 Last.fm is dropped to avoid needing an API key; it can return later as an optional extra.

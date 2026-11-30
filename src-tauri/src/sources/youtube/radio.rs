@@ -13,7 +13,7 @@ use super::search::{is_video_id, text, track};
 use super::service::{ServiceError, YouTube};
 use super::session::Session;
 use super::transport::Transport;
-use crate::catalog::Track;
+use crate::catalog::{SourceKind, Track};
 use crate::library::Library;
 use crate::secrets::SecretStore;
 
@@ -125,13 +125,15 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
             .unwrap_or_else(PoisonError::into_inner);
         if let Some(library) = self.radios.get() {
             // A row that stays is of a login that is never asked about again.
-            let _ = library.forget_radios();
+            let _ = library.forget_radios(SourceKind::YouTube);
         }
     }
 
     /// A library that fails keeps nothing: the radio is asked for.
     fn kept_radio(&self, login: &str, video: &str) -> Option<Vec<Track>> {
-        self.radios.get()?.radio(login, video).ok().flatten()
+        let library = self.radios.get()?;
+        let kept = library.radio(SourceKind::YouTube, login, video);
+        kept.ok().flatten()
     }
 
     fn keep_radio(&self, generation: Generation, login: &str, video: &str, songs: &[Track]) {
@@ -144,7 +146,7 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
             return;
         }
         if let Some(library) = self.radios.get() {
-            let _ = library.keep_radio(login, video, songs);
+            let _ = library.keep_radio(SourceKind::YouTube, login, video, songs);
         }
     }
 }
@@ -159,7 +161,7 @@ mod tests {
     use tokio::task::yield_now;
 
     use super::*;
-    use crate::catalog::{SourceKind, SourceRef};
+    use crate::catalog::SourceRef;
     use crate::secrets::fake::MemoryStore;
     use crate::sources::youtube::account::{Account, AccountStatus};
     use crate::sources::youtube::gate::{FakeClock, TempDir};
@@ -573,11 +575,19 @@ mod tests {
         f.transport.answer(ok(RADIO));
         radio(&f).await.unwrap();
         let login = f.service.ready_login().unwrap().1;
-        assert!(f.library.radio(&login, SEED).unwrap().is_some());
+        assert!(
+            f.library
+                .radio(SourceKind::YouTube, &login, SEED)
+                .unwrap()
+                .is_some()
+        );
 
         sign_in(&f.service, other_cookies());
 
-        assert_eq!(f.library.radio(&login, SEED).unwrap(), None);
+        assert_eq!(
+            f.library.radio(SourceKind::YouTube, &login, SEED).unwrap(),
+            None
+        );
     }
 
     #[tokio::test]
@@ -595,6 +605,9 @@ mod tests {
         held.send(ok(RADIO)).unwrap();
         let _ = asked.await.unwrap();
 
-        assert_eq!(f.library.radio(&login, SEED).unwrap(), None);
+        assert_eq!(
+            f.library.radio(SourceKind::YouTube, &login, SEED).unwrap(),
+            None
+        );
     }
 }

@@ -2,6 +2,7 @@
 //! and YouTube Music behind a fake network.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::task::yield_now;
 
@@ -11,6 +12,7 @@ use crate::catalog::{Catalog, SourceRef};
 use crate::library::testing::{memory, song};
 use crate::library::{Match, MatchScores};
 use crate::secrets::fake::MemoryStore;
+use crate::sources::soundcloud::testing::{self as cloud, ok as cloud_ok, status as cloud_status};
 use crate::sources::youtube::testing::{
     FakeClock, FakeTransport, TempDir, music_page, signed_in_cookies,
 };
@@ -21,6 +23,12 @@ use super::super::tests::RecordingSink;
 type Service = YouTube<MemoryStore, FakeTransport, FakeClock>;
 
 const RADIO: &str = include_str!("../../sources/youtube/fixtures/radio.json");
+const RELATED: &str = include_str!("../../sources/soundcloud/fixtures/related.json");
+/// What the fixtures' replies queue.
+const YOUTUBE_SONGS: [&str; 4] = ["Paper Lanterns", "Salt Road", "Low Orbit", "Long Tide"];
+const CLOUD_SONGS: [&str; 3] = ["Harbour Lights", "Glass Garden", "Slow Ferry"];
+/// How long a test's slow service is waited for.
+const GRACE: Duration = Duration::from_millis(30);
 
 struct Kept(Arc<Library>);
 
@@ -34,6 +42,8 @@ struct Rig {
     _dir: TempDir,
     transport: FakeTransport,
     youtube: Arc<Service>,
+    cloud_transport: FakeTransport,
+    soundcloud: Arc<cloud::Service>,
     library: Arc<Library>,
     player: PlayerHandle,
     sink: RecordingSink,
@@ -73,6 +83,13 @@ fn signed_out(count: u128) -> Rig {
         library.keep(&other(n)).unwrap();
     }
     youtube.keep_radios_in(Arc::clone(&library));
+    let cloud_transport = FakeTransport::default();
+    let soundcloud = cloud::connected(
+        &dir,
+        &FakeClock::at(1_700_000_000_000),
+        cloud_transport.clone(),
+    );
+    soundcloud.keep_radios_in(Arc::clone(&library));
     let player = PlayerHandle::with_tracks(
         Arc::new(Catalog::empty()),
         Box::new(FakeEngine::default()),
@@ -82,6 +99,8 @@ fn signed_out(count: u128) -> Rig {
         _dir: dir,
         transport,
         youtube,
+        cloud_transport,
+        soundcloud,
         library,
         player,
         sink: RecordingSink::default(),
@@ -94,6 +113,10 @@ fn ok(body: &str) -> Result<Response, TransportError> {
         body: body.to_owned(),
         ..Response::default()
     })
+}
+
+fn cloud_answer(body: &str) -> Result<Response, TransportError> {
+    Ok(cloud_ok(body.to_owned()))
 }
 
 fn status(status: u16) -> Result<Response, TransportError> {
@@ -117,8 +140,13 @@ impl Rig {
     }
 
     async fn tune(&self, ticket: RadioTicket, seed: &Track) -> Option<String> {
+        let services = Services {
+            youtube: Arc::clone(&self.youtube),
+            soundcloud: Arc::clone(&self.soundcloud),
+            grace: GRACE,
+        };
         tune(
-            self.youtube.as_ref(),
+            services,
             &self.player,
             Arc::clone(&self.library),
             ticket,
@@ -132,6 +160,29 @@ impl Rig {
     fn upcoming(&self) -> Vec<String> {
         let slice = self.player.queue_slice(0, 50);
         slice.items.into_iter().map(|i| i.track.title).collect()
+    }
+
+    /// The song 10, known to the services these refs name.
+    fn seed(&self, youtube: bool, soundcloud: bool) {
+        let mut sources = Vec::new();
+        if youtube {
+            sources.push(SourceRef::youtube("ownSeedVid1"));
+        }
+        if soundcloud {
+            sources.push(SourceRef {
+                kind: SourceKind::SoundCloud,
+                id: "123".to_owned(),
+            });
+        }
+        let seed = Track {
+            sources,
+            ..other(10)
+        };
+        self.library.keep(&seed).unwrap();
+    }
+
+    fn sent(&self) -> (usize, usize) {
+        (self.transport.sent(), self.cloud_transport.sent())
     }
 
     fn current(&self) -> String {
@@ -218,22 +269,192 @@ async fn signed_out_sends_nothing_and_says_so() {
 }
 
 #[tokio::test]
-async fn a_seed_youtube_music_does_not_know_gets_the_history_without_a_notice() {
+async fn a_seed_neither_service_knows_gets_the_history_without_a_notice() {
     let rig = rig(2);
-    let cloud = Track {
+    let seed = Track {
         sources: vec![SourceRef {
-            kind: SourceKind::SoundCloud,
-            id: "77".to_owned(),
+            kind: SourceKind::Spotify,
+            id: "sp".to_owned(),
         }],
         ..other(10)
     };
-    rig.library.keep(&cloud).unwrap();
+    rig.library.keep(&seed).unwrap();
 
     let notice = rig.press(10).await;
 
     assert_eq!(notice, None);
     assert_eq!(rig.upcoming().len(), 2);
-    assert_eq!(rig.transport.sent(), 0);
+    assert_eq!(rig.sent(), (0, 0));
+}
+
+#[tokio::test]
+async fn a_soundcloud_seed_gets_soundclouds_related_songs_with_one_request() {
+    let rig = rig(1);
+    rig.seed(false, true);
+    rig.cloud_transport.answer(cloud_answer(RELATED));
+
+    let notice = rig.press(10).await;
+
+    assert_eq!(notice, None);
+    assert_eq!(rig.upcoming(), CLOUD_SONGS);
+    assert_eq!(rig.sent(), (0, 1));
+}
+
+#[tokio::test]
+async fn a_song_known_on_both_services_asks_each_once_and_mixes_their_songs() {
+    let rig = rig(1);
+    rig.seed(true, true);
+    rig.transport.answer(ok(RADIO));
+    rig.cloud_transport.answer(cloud_answer(RELATED));
+
+    let notice = rig.press(10).await;
+
+    assert_eq!(notice, None);
+    let first = rig.upcoming();
+    assert_eq!(
+        first,
+        [
+            "Paper Lanterns",
+            "Salt Road",
+            "Harbour Lights",
+            "Low Orbit",
+            "Long Tide",
+            "Glass Garden",
+            "Slow Ferry"
+        ]
+    );
+    assert_eq!(rig.sent(), (1, 1));
+
+    // Both answers are kept.
+    rig.press(10).await;
+
+    assert_eq!(rig.upcoming(), first);
+    assert_eq!(rig.sent(), (1, 1));
+}
+
+#[tokio::test]
+async fn one_service_failing_leaves_the_others_songs_and_says_which() {
+    let rig_of = || {
+        let rig = rig(1);
+        rig.seed(true, true);
+        rig
+    };
+    let youtube_fails = rig_of();
+    youtube_fails.transport.answer(status(429));
+    youtube_fails.cloud_transport.answer(cloud_answer(RELATED));
+
+    let notice = youtube_fails.press(10).await;
+
+    assert_eq!(
+        notice.as_deref(),
+        Some(
+            "No YouTube Music radio: YouTube Music asked Lumen to slow down. \
+             The radio goes on without it."
+        )
+    );
+    assert_eq!(youtube_fails.upcoming(), CLOUD_SONGS);
+
+    let cloud_fails = rig_of();
+    cloud_fails.transport.answer(ok(RADIO));
+    cloud_fails.cloud_transport.answer(Ok(cloud_status(429)));
+
+    let notice = cloud_fails.press(10).await;
+
+    assert_eq!(
+        notice.as_deref(),
+        Some(
+            "No SoundCloud related songs: SoundCloud asked Lumen to slow down. \
+             The radio goes on without it."
+        )
+    );
+    assert_eq!(cloud_fails.upcoming(), YOUTUBE_SONGS);
+    assert_eq!(cloud_fails.sent(), (1, 1));
+}
+
+#[tokio::test]
+async fn both_services_failing_leaves_a_radio_from_the_history_alone() {
+    let rig = rig(3);
+    rig.seed(true, true);
+    rig.transport.answer(Err(TransportError::Connect));
+    rig.cloud_transport.answer(Err(TransportError::Connect));
+
+    let notice = rig.press(10).await;
+
+    assert_eq!(
+        notice.as_deref(),
+        Some(
+            "No YouTube Music radio: could not reach YouTube Music. \
+             No SoundCloud related songs: could not reach SoundCloud. \
+             These songs come from your own history."
+        )
+    );
+    assert_eq!(rig.upcoming(), ["Song 1", "Song 2", "Song 3"]);
+    assert_eq!(rig.sent(), (1, 1));
+}
+
+#[tokio::test]
+async fn soundcloud_signed_out_sends_nothing_and_holds_nothing_back() {
+    let rig = rig(1);
+    rig.seed(true, true);
+    rig.soundcloud.disconnect().unwrap();
+    rig.transport.answer(ok(RADIO));
+
+    let notice = rig.press(10).await;
+
+    assert_eq!(
+        notice.as_deref(),
+        Some(
+            "No SoundCloud related songs: not signed in to SoundCloud. \
+             The radio goes on without it."
+        )
+    );
+    assert_eq!(rig.upcoming(), YOUTUBE_SONGS);
+    assert_eq!(rig.sent(), (1, 0));
+}
+
+#[tokio::test]
+async fn a_slow_service_is_not_waited_for_once_another_has_given_songs() {
+    let rig = rig(1);
+    rig.seed(true, true);
+    rig.transport.answer(ok(RADIO));
+    let held = rig.cloud_transport.hold();
+
+    let notice = rig.press(10).await;
+
+    assert_eq!(
+        notice.as_deref(),
+        Some(
+            "No SoundCloud related songs: SoundCloud took too long. \
+             The radio goes on without it."
+        )
+    );
+    assert_eq!(rig.upcoming(), YOUTUBE_SONGS);
+
+    // The request that is out is let finish, and its answer is kept.
+    held.send(cloud_answer(RELATED)).unwrap();
+    for _ in 0..10 {
+        yield_now().await;
+    }
+    rig.press(10).await;
+
+    assert_eq!(rig.upcoming().len(), 7);
+    assert_eq!(rig.sent(), (1, 1));
+}
+
+#[tokio::test]
+async fn a_slow_service_is_waited_for_while_there_are_no_songs_yet() {
+    let rig = rig(1);
+    rig.seed(true, true);
+    rig.transport.answer(status(500));
+    let held = rig.cloud_transport.hold();
+    let late = async {
+        tokio::time::sleep(GRACE * 3).await;
+        held.send(cloud_answer(RELATED)).unwrap();
+    };
+
+    let (_, ()) = tokio::join!(rig.press(10), late);
+
+    assert_eq!(rig.upcoming(), CLOUD_SONGS);
 }
 
 #[tokio::test]
