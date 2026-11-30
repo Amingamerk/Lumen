@@ -137,6 +137,7 @@ impl<R: Resolver> Rig<R> {
             &self.sink,
             &self.wake,
             |request| self.fetches.lock().unwrap().push_back(request),
+            |_| {},
         );
         tokio::select! {
             () = watcher => panic!("the watcher ended"),

@@ -305,6 +305,82 @@ async fn a_cached_match_starts_no_request() {
     assert_eq!(f.state(), MatchState::Done);
 }
 
+#[tokio::test]
+async fn a_song_asked_for_at_its_turn_gets_one_search_and_keeps_the_match() {
+    let f = fixture(2);
+    f.found("videosong01");
+
+    assert!(f.matcher.match_now(imported(2).id, || true).await);
+
+    assert_eq!(f.queries(), [TEXT]);
+    assert_eq!(f.spotify_http.sent(), 0);
+    assert_eq!(f.video(2).as_deref(), Some("videosong01"));
+    assert_eq!(f.video(1), None);
+    assert_eq!(f.heard.lock().unwrap().last().unwrap().matched, 1);
+}
+
+#[tokio::test]
+async fn a_search_at_its_turn_that_finds_nothing_leaves_the_song_to_the_queue() {
+    let f = fixture(1);
+    f.songs(&[("videocover1", "Another Song", "Nils Harbor")]);
+
+    assert!(!f.matcher.match_now(imported(1).id, || true).await);
+
+    assert_eq!(f.queries(), [TEXT]);
+    assert_eq!(f.video(1), None);
+    assert!(f.library.spotify_waiting(imported(1).id).unwrap());
+    let next = f.library.next_to_match().unwrap().unwrap();
+    assert!(!next.isrc_missed);
+}
+
+#[tokio::test]
+async fn a_search_at_its_turn_that_fails_is_not_counted_against_the_song() {
+    let f = fixture(1);
+    for _ in 0..MAX_SONG_TRIES {
+        f.youtube_http.answer(status(500));
+        assert!(!f.matcher.match_now(imported(1).id, || true).await);
+        f.clock.advance(Duration::from_secs(7_200));
+        f.youtube.resume();
+    }
+
+    assert_eq!(f.youtube_http.sent(), MAX_SONG_TRIES);
+    assert!(f.library.spotify_waiting(imported(1).id).unwrap());
+}
+
+#[tokio::test]
+async fn a_search_nobody_waits_for_any_more_is_not_sent() {
+    let f = fixture(1);
+
+    assert!(!f.matcher.match_now(imported(1).id, || false).await);
+
+    assert_eq!(f.youtube_http.sent(), 0);
+}
+
+#[tokio::test]
+async fn nothing_is_asked_at_a_songs_turn_while_youtube_music_is_signed_out() {
+    let f = signed_out(1);
+
+    assert!(!f.matcher.match_now(imported(1).id, || true).await);
+
+    assert_eq!(f.youtube_http.sent(), 0);
+}
+
+#[tokio::test]
+async fn a_song_that_had_its_turn_is_not_asked_about_again() {
+    let f = fixture(2);
+    f.found("videosong01");
+    assert!(f.matcher.match_now(imported(1).id, || true).await);
+    f.library
+        .give_up_matching(&imported(2).sources[0].id)
+        .unwrap();
+
+    // One has its match by now, the other none to be had.
+    assert!(f.matcher.match_now(imported(1).id, || true).await);
+    assert!(!f.matcher.match_now(imported(2).id, || true).await);
+
+    assert_eq!(f.youtube_http.sent(), 1);
+}
+
 /// Idle: `run` returns, so there is no loop left to wake.
 #[tokio::test]
 async fn with_nothing_to_match_no_timer_is_set() {

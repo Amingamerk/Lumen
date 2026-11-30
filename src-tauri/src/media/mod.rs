@@ -239,6 +239,7 @@ mod tests {
                 },
                 autoplay: false,
             }),
+            service: None,
             position_ms: 0,
             duration_ms: 200_000,
             volume: 80,

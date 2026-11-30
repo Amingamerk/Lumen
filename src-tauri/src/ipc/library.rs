@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager, Runtime, State};
 use uuid::Uuid;
 
 use super::player::PlayerHandle;
-use super::{EventSink, IpcError, SharedState, lock};
+use super::{EventSink, IpcError, SharedState, lock, spotify_player};
 use crate::audio::PlayerError;
 use crate::catalog::{Catalog, LONG_PLAYLIST_ID, Track, TrackSlice};
 use crate::library::{HistoryChange, HistoryWriter, Library, LibraryError, LikeChange};
@@ -363,14 +363,19 @@ pub enum PlayList {
     Soundcloud,
 }
 
-/// The songs of `list` by id, in the order the UI shows them.
-fn list_ids(handle: &LibraryHandle, list: &PlayList) -> Result<Vec<Uuid>, IpcError> {
+/// The songs of `list` by id, in the order the UI shows them. With `playback`,
+/// the playback account is connected, so songs waiting for a match play too.
+fn list_ids(
+    handle: &LibraryHandle,
+    list: &PlayList,
+    playback: bool,
+) -> Result<Vec<Uuid>, IpcError> {
     let library = handle.library()?;
     Ok(match list {
         PlayList::Playlist { id } => library.playlist_track_ids(id)?,
         PlayList::Liked => library.liked_list()?,
         PlayList::Recent => library.recent_list()?,
-        PlayList::Spotify => library.spotify_queue()?,
+        PlayList::Spotify => library.spotify_queue(playback)?,
         PlayList::Soundcloud => library.soundcloud_list()?,
     })
 }
@@ -398,8 +403,9 @@ pub async fn play_list<R: Runtime>(
     track_id: Uuid,
 ) -> Result<(), IpcError> {
     let handle = library.inner().clone();
+    let playback = spotify_player::connected(&app);
     let (ids, start) = blocking(move || {
-        let ids = list_ids(&handle, &list)?;
+        let ids = list_ids(&handle, &list, playback)?;
         let start = start_of(&ids, position, track_id)?;
         Ok((ids, start))
     })
@@ -634,7 +640,7 @@ mod tests {
         like_and_notify(&handle, &song(1), &sink).unwrap();
         library.begin_play(1, &song(2), 10).unwrap();
         library.begin_play(2, &song(3), 20).unwrap();
-        let ids = |list: PlayList| list_ids(&handle, &list).unwrap();
+        let ids = |list: PlayList| list_ids(&handle, &list, false).unwrap();
 
         assert_eq!(
             ids(PlayList::Playlist { id: mix.id }),
@@ -642,12 +648,10 @@ mod tests {
         );
         assert_eq!(ids(PlayList::Liked), [song(1).id, song(3).id]);
         assert_eq!(ids(PlayList::Recent), [song(3).id, song(2).id]);
-        let gone = list_ids(
-            &handle,
-            &PlayList::Playlist {
-                id: "nope".to_owned(),
-            },
-        );
+        let unknown = PlayList::Playlist {
+            id: "nope".to_owned(),
+        };
+        let gone = list_ids(&handle, &unknown, false);
         assert!(matches!(gone, Err(IpcError::Library(_))));
     }
 
@@ -681,10 +685,13 @@ mod tests {
             })
             .unwrap();
 
-        let ids = list_ids(&handle, &PlayList::Spotify).unwrap();
+        let ids = list_ids(&handle, &PlayList::Spotify, false).unwrap();
 
         // Song 2 still waits.
         assert_eq!(ids, [song(1).id, song(3).id]);
+        // With the playback account connected, it can be played too.
+        let ids = list_ids(&handle, &PlayList::Spotify, true).unwrap();
+        assert_eq!(ids, [song(1).id, song(2).id, song(3).id]);
     }
 
     #[test]

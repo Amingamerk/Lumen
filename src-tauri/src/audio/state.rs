@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-use crate::catalog::TrackRow;
+use crate::catalog::{SourceKind, TrackRow};
 use crate::queue::Repeat;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -39,6 +39,9 @@ pub struct PlayerState {
     pub revision: u64,
     pub status: PlaybackStatus,
     pub current: Option<NowPlaying>,
+    /// The service whose audio the engine holds: none while nothing is loaded,
+    /// or for a file or a sample.
+    pub service: Option<SourceKind>,
     pub position_ms: u32,
     /// 0 while idle.
     pub duration_ms: u32,

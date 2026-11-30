@@ -28,6 +28,12 @@ pub trait TrackLookup: Send + Sync {
     fn web_ready(&self) -> bool {
         false
     }
+
+    /// Whether the web player's account is connected. A song matching has yet
+    /// to reach is then asked about at its turn to play.
+    fn web_connected(&self) -> bool {
+        false
+    }
 }
 
 /// Knows no Track.
@@ -51,7 +57,7 @@ pub enum Placement {
 
 /// Songs passed over one after the other before playback stops, so a list of
 /// songs that all fail does not send a request for each.
-const MAX_SKIPS: usize = 5;
+pub(super) const MAX_SKIPS: usize = 5;
 
 impl<E: Engine> Player<E> {
     pub fn set_tracks(&mut self, tracks: Box<dyn TrackLookup>) {
@@ -173,6 +179,8 @@ impl<E: Engine> Player<E> {
         // when the Recommender keeps adding songs.
         let limit = self.queue.history().len() + 1 + self.queue.upcoming().len() + MAX_SKIPS;
         let mut passed = 0;
+        // A search asked for an earlier start says nothing of this one.
+        self.wanted = None;
         // Songs passed over in this call, told in one notice.
         let mut skips = 0;
         loop {
@@ -215,6 +223,10 @@ impl<E: Engine> Player<E> {
                 return;
             }
             let waiting = track.is_some() && self.tracks.waiting(entry.track);
+            if waiting && barred.is_none() && self.tracks.web_connected() {
+                self.want_match(entry.key, entry.track, back);
+                return;
+            }
             let message = match &track {
                 Some(track) if barred.is_some() => barred_message(&track.title, barred),
                 Some(track) if waiting => format!("“{}” is not matched yet.", track.title),

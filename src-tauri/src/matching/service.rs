@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
+use uuid::Uuid;
 
 use super::{WEIGHTS, best, measure};
 use crate::catalog::{SourceKind, SourceRef, Track};
@@ -230,6 +231,50 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
                 }
             }
         }
+    }
+
+    /// The one search a song gets at its turn to play while the queue has yet
+    /// to reach it: its title and artists, through YouTube Music's gate,
+    /// `wanted` being asked when the gate lets it go. A match is kept as the
+    /// queue keeps one. Nothing else is, so a miss or a failure leaves the song
+    /// its full turn. True if the song has a match now.
+    pub async fn match_now(&self, track: Uuid, wanted: impl Fn() -> bool) -> bool {
+        match self.search_once(track, wanted).await {
+            Ok(matched) => matched,
+            Err(error) => {
+                eprintln!("lumen: matching could not use the library: {error}");
+                false
+            }
+        }
+    }
+
+    async fn search_once(
+        &self,
+        track: Uuid,
+        wanted: impl Fn() -> bool,
+    ) -> Result<bool, LibraryError> {
+        let Some(song) = self.library.song_to_match(track)? else {
+            // The queue may have come to it meanwhile.
+            let known = self.library.track(track)?;
+            return Ok(known.is_some_and(|track| track.playable_source().is_some()));
+        };
+        if self.youtube.ready().is_err() {
+            return Ok(false);
+        }
+        let query = query(&song.track);
+        let Ok(hits) = self.youtube.song_hits_if(&query, wanted).await else {
+            return Ok(false);
+        };
+        let id = song.spotify_id.as_str();
+        let explicit = self.library.spotify_meta(id)?.map(|meta| meta.explicit);
+        let found = best(&WEIGHTS, &song.track, explicit, &hits)
+            .and_then(|(hit, scores)| Some((found_match(id, hit, scores)?, hit)));
+        let Some((found, hit)) = found else {
+            return Ok(false);
+        };
+        self.library.keep_found(&found, &hit.track)?;
+        self.corrected();
+        Ok(true)
     }
 
     /// Says how things stand once no song can be asked about.

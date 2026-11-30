@@ -189,6 +189,8 @@ export interface PlayerState {
   revision: number;
   status: PlaybackStatus;
   current: NowPlaying | null;
+  /** The service whose audio is loaded: none while it loads, or for a file. */
+  service: SourceKind | null;
   positionMs: number;
   durationMs: number;
   /** From 0 to 100. */

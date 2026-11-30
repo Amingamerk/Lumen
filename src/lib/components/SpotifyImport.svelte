@@ -9,7 +9,7 @@
 
   interface Props {
     spotify: SpotifyStore;
-    /** Called with a matched row's position in the list and its song. */
+    /** Called with a playable row's position in the list and its song. */
     onplay: (position: number, trackId: string) => void;
   }
 
