@@ -26,6 +26,7 @@ import type {
   SourceFilter,
   SoundcloudImport,
   SpotifyImport,
+  SpotifyPlayback,
   TrackRow,
   TrackSlice,
 } from './ipc';
@@ -39,6 +40,7 @@ import { QueueStore } from './stores/queue.svelte';
 import { SoundcloudStore } from './stores/soundcloud.svelte';
 import { SoundcloudImportStore } from './stores/soundcloudImport.svelte';
 import { SpotifyStore } from './stores/spotify.svelte';
+import { SpotifyPlaybackStore } from './stores/spotifyPlayback.svelte';
 import { YoutubeStore } from './stores/youtube.svelte';
 
 /** Every store the app takes, mirroring the same fake. */
@@ -54,6 +56,7 @@ export function appStores(bridge: Bridge) {
     youtube: new YoutubeStore(bridge),
     soundcloud: new SoundcloudStore(bridge),
     spotify: new SpotifyStore(bridge),
+    spotifyAccount: new SpotifyPlaybackStore(bridge),
     soundcloudImport: new SoundcloudImportStore(bridge),
   };
 }
@@ -76,6 +79,10 @@ export function spotifyImport(
     signInKept: false,
     ...change,
   } as SpotifyImport;
+}
+
+export function spotifyPlayback(overrides: Partial<SpotifyPlayback> = {}): SpotifyPlayback {
+  return { revision: 0, connected: false, problem: null, ...overrides };
 }
 
 export function matching(
@@ -258,6 +265,7 @@ export function fakeBridge({ announce = true } = {}) {
   const signInFailureHandlers = new Set<(reason: string) => void>();
   const youtubeHandlers = new Set<(status: ServiceStatus) => void>();
   const soundcloudHandlers = new Set<(status: SoundcloudStatus) => void>();
+  const spotifyPlaybackHandlers = new Set<(status: SpotifyPlayback) => void>();
   const likesHandlers = new Set<(change: LikesChanged) => void>();
   const historyHandlers = new Set<(change: HistoryChanged) => void>();
   const playlistHandlers = new Set<(change: PlaylistsChanged) => void>();
@@ -516,6 +524,27 @@ export function fakeBridge({ announce = true } = {}) {
       youtubeHandlers.add(handler);
       return () => {
         youtubeHandlers.delete(handler);
+      };
+    },
+    /** What `getSpotifyPlayback` answers. */
+    spotifyPlayback: spotifyPlayback(),
+    get spotifyPlaybackListeners() {
+      return spotifyPlaybackHandlers.size;
+    },
+    emitSpotifyPlayback(status: SpotifyPlayback) {
+      for (const handler of spotifyPlaybackHandlers) handler(status);
+    },
+    async getSpotifyPlayback(): Promise<SpotifyPlayback> {
+      bridge.calls.push('getSpotifyPlayback');
+      return bridge.spotifyPlayback;
+    },
+    connectSpotifyPlayback: () => command('connectSpotifyPlayback'),
+    disconnectSpotifyPlayback: () => command('disconnectSpotifyPlayback'),
+    async onSpotifyPlaybackChanged(handler: (status: SpotifyPlayback) => void) {
+      bridge.calls.push('onSpotifyPlaybackChanged');
+      spotifyPlaybackHandlers.add(handler);
+      return () => {
+        spotifyPlaybackHandlers.delete(handler);
       };
     },
     /** What `getSoundcloudStatus` answers. */

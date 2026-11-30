@@ -18,6 +18,7 @@ pub mod review;
 pub mod search;
 pub mod soundcloud;
 pub mod spotify;
+pub mod spotify_playback;
 pub mod youtube;
 
 use serde::{Serialize, Serializer};
@@ -28,7 +29,7 @@ use crate::catalog::{CollectionDetail, Library, SearchView, TrackSlice};
 use crate::library::HomeView;
 use crate::library::LibraryError;
 use crate::secrets::SecretError;
-use crate::sources::spotify::ImportError;
+use crate::sources::spotify::{ImportError, PlaybackError};
 use crate::sources::youtube::ServiceError;
 use crate::state::{AppSnapshot, AppState, NavigationState, Route, StateError};
 
@@ -54,6 +55,8 @@ pub enum IpcError {
     Library(#[from] LibraryError),
     #[error(transparent)]
     Spotify(#[from] ImportError),
+    #[error(transparent)]
+    Playback(#[from] PlaybackError),
     #[error("that song is not on offer any more; search again")]
     NotOffered,
     #[error(transparent)]

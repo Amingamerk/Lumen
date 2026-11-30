@@ -196,6 +196,16 @@ whose ISRC Matching has not looked up yet. After the last of either, or a cancel
 Manager. A new import always asks for a new login. An expired one keeps no cookie. A `--list` run stores its
 Session under a name of its own (`lumen-spotify-list`).
 
+### Spotify playback account
+A separate free Spotify account on which Spotify Tracks will play in Spotify's own web player
+([ADR 0004](adr/0004-spotify-playback-web-player.md)). **Connect** in the sidebar's **Spotify playback** row opens
+a login window on that account's own WebView2 profile. Once the signed-in player shows an upgrade button, Lumen
+stores its `sp_dc` in Credential Manager (`lumen-spotify-playback`) and destroys the window; a player without one
+is taken to be Premium and refused. It is **connected** while both the credential and the profile folder exist.
+**Disconnect** deletes both. A login that is closed, refused or times out (10 minutes) saves nothing and deletes
+the profile. It shares nothing with the read-only Spotify Session of the import. A `--list` run has a credential
+and a profile of its own. Nothing is played yet.
+
 ### Match
 A cached mapping from a Spotify Track to a playable `YouTube` (else `SoundCloud`) `SourceRef`, with its
 scores (artist, title, duration and overall), kept in the library. ISRC search first, then title/artist/duration scoring. With no match anywhere, the Track is greyed

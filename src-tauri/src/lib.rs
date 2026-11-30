@@ -41,6 +41,7 @@ pub fn run() -> Result<(), tauri::Error> {
                 // If this fails, the user can still close it by hand.
                 let _ = ipc::account::close_login(window.app_handle());
                 let _ = ipc::spotify::close_login(window.app_handle());
+                let _ = ipc::spotify_playback::close_login(window.app_handle());
                 let _ = ipc::soundcloud::close_login(window.app_handle());
             }
         })
@@ -60,6 +61,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::youtube::start(app.handle())?;
             ipc::library::start(app.handle(), list, keep)?;
             ipc::spotify::start(app.handle(), list)?;
+            ipc::spotify_playback::start(app.handle(), list)?;
             ipc::soundcloud::start(app.handle(), list)?;
             ipc::matching::start(app.handle());
             app.manage(ipc::review::ReviewHandle::default());
@@ -123,6 +125,9 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::spotify::import_from_spotify,
             ipc::spotify::cancel_spotify_import,
             ipc::spotify::get_spotify_slice,
+            ipc::spotify_playback::get_spotify_playback,
+            ipc::spotify_playback::connect_spotify_playback,
+            ipc::spotify_playback::disconnect_spotify_playback,
             ipc::soundcloud::get_soundcloud_status,
             ipc::soundcloud::connect_soundcloud,
             ipc::soundcloud::disconnect_soundcloud,

@@ -19,6 +19,7 @@
   import { SoundcloudStore } from './lib/stores/soundcloud.svelte';
   import { SoundcloudImportStore } from './lib/stores/soundcloudImport.svelte';
   import { SpotifyStore } from './lib/stores/spotify.svelte';
+  import { SpotifyPlaybackStore } from './lib/stores/spotifyPlayback.svelte';
   import { YoutubeStore } from './lib/stores/youtube.svelte';
   import Home from './routes/Home.svelte';
   import Library from './routes/Library.svelte';
@@ -36,6 +37,7 @@
     youtube?: YoutubeStore;
     soundcloud?: SoundcloudStore;
     spotify?: SpotifyStore;
+    spotifyAccount?: SpotifyPlaybackStore;
     soundcloudImport?: SoundcloudImportStore;
   }
 
@@ -50,6 +52,7 @@
     youtube = new YoutubeStore(tauriBridge),
     soundcloud = new SoundcloudStore(tauriBridge),
     spotify = new SpotifyStore(tauriBridge),
+    spotifyAccount = new SpotifyPlaybackStore(tauriBridge),
     soundcloudImport = new SoundcloudImportStore(tauriBridge),
   }: Props = $props();
 
@@ -65,7 +68,8 @@
       queue.error ??
       account.error ??
       youtube.error ??
-      soundcloud.error,
+      soundcloud.error ??
+      spotifyAccount.error,
   );
 
   /** Rust decides whether the playlist exists. */
@@ -135,6 +139,7 @@
       youtube.connect(),
       soundcloud.connect(),
       spotify.connect(),
+      spotifyAccount.connect(),
       soundcloudImport.connect(),
     ];
     return () => {
@@ -163,6 +168,9 @@
     onsoundclouddisconnect={() => void soundcloud.disconnect()}
     onsoundcloudcheck={() => void soundcloud.check()}
     onsoundcloudresume={() => void soundcloud.resume()}
+    spotifyPlayback={spotifyAccount.status}
+    onplaybackconnect={() => void spotifyAccount.logIn()}
+    onplaybackdisconnect={() => void spotifyAccount.disconnect()}
   />
 
   <MainFrame view={route?.view} {pageKey}>

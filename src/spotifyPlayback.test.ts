@@ -1,0 +1,94 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { describe, expect, it } from 'vitest';
+import App from './App.svelte';
+import type { SpotifyPlayback } from './lib/ipc';
+import { appStores, fakeBridge, spotifyPlayback } from './lib/testing';
+
+const control = () => screen.findByRole('region', { name: 'Spotify playback' });
+const buttons = (region: HTMLElement) =>
+  within(region)
+    .queryAllByRole('button')
+    .map((button) => button.textContent?.trim());
+const word = (region: HTMLElement) =>
+  region.querySelector('.account-status')?.textContent?.trim();
+const text = (region: HTMLElement) => region.textContent?.replace(/\s+/g, ' ') ?? '';
+
+async function openApp(status: Partial<SpotifyPlayback> = {}) {
+  const bridge = fakeBridge();
+  bridge.spotifyPlayback = spotifyPlayback(status);
+  const view = render(App, { props: appStores(bridge) });
+  const region = await control();
+  return { ...view, bridge, region };
+}
+
+describe('spotify playback account', () => {
+  it('sits in the sidebar, asks for a separate account and connects on request', async () => {
+    const { bridge, region } = await openApp();
+
+    expect(screen.getByRole('navigation', { name: 'Main' }).contains(region)).toBe(true);
+    expect(word(region)).toBe('Not connected');
+    expect(text(region)).toContain('Use a separate free Spotify account, never your main one.');
+    expect(buttons(region)).toEqual(['Connect']);
+
+    await fireEvent.click(within(region).getByRole('button', { name: 'Connect' }));
+
+    expect(bridge.commands).toEqual([['connectSpotifyPlayback']]);
+    // Rust says when that changes anything.
+    expect(word(region)).toBe('Not connected');
+  });
+
+  it('says that an account is connected and disconnects on request', async () => {
+    const { bridge, region } = await openApp({ connected: true });
+
+    expect(word(region)).toBe('Connected');
+    expect(text(region)).not.toContain('Use a separate free Spotify account');
+    expect(buttons(region)).toEqual(['Disconnect']);
+
+    await fireEvent.click(within(region).getByRole('button', { name: 'Disconnect' }));
+
+    expect(bridge.commands).toEqual([['disconnectSpotifyPlayback']]);
+  });
+
+  it('follows Rust events, drops an older answer and asks only once', async () => {
+    const { bridge, region } = await openApp();
+
+    bridge.emitSpotifyPlayback(spotifyPlayback({ revision: 3, connected: true }));
+    await waitFor(() => expect(word(region)).toBe('Connected'));
+
+    bridge.emitSpotifyPlayback(spotifyPlayback({ revision: 2 }));
+    await new Promise((done) => setTimeout(done));
+
+    expect(word(region)).toBe('Connected');
+    expect(bridge.calls.filter((call) => call === 'getSpotifyPlayback')).toHaveLength(1);
+  });
+
+  it('says why a login came to nothing', async () => {
+    const problem = 'That account looks like Spotify Premium.';
+    const { bridge, region } = await openApp();
+
+    bridge.emitSpotifyPlayback(spotifyPlayback({ revision: 2, problem }));
+
+    await waitFor(() => expect(text(region)).toContain(problem));
+    expect(word(region)).toBe('Not connected');
+    expect(buttons(region)).toEqual(['Connect']);
+  });
+
+  it('shows an alert when a command fails', async () => {
+    const { bridge, region } = await openApp();
+    bridge.failCommands = 'the window failed';
+
+    await fireEvent.click(within(region).getByRole('button', { name: 'Connect' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('the window failed');
+  });
+
+  it('stops listening when the app closes', async () => {
+    const { bridge, unmount } = await openApp();
+    await waitFor(() => expect(bridge.spotifyPlaybackListeners).toBe(1));
+
+    unmount();
+
+    await waitFor(() => expect(bridge.spotifyPlaybackListeners).toBe(0));
+  });
+});
