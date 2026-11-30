@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use super::*;
 use crate::audio::{EngineEvent, FakeEngine, FakeTracks};
 use crate::catalog::SourceRef;
+use crate::library::HistoryWriter;
 use crate::recs::StaticRecommender;
 use crate::sources::youtube::testing::FakeClock;
 
@@ -444,6 +445,81 @@ fn next_on_a_repeating_queue_of_one_ends_the_play_as_skipped_and_starts_another(
     );
     assert_eq!(rig.journal.starts(), 2);
     assert_eq!(plays.len(), 3);
+}
+
+/// What the Recommender later reads: the rows in a real library.
+#[test]
+fn next_previous_finishing_and_choosing_leave_their_marks_in_the_library() {
+    let (library, _) = crate::library::testing::memory();
+    let library = Arc::new(library);
+    let writer = Arc::new(HistoryWriter::start(Arc::clone(&library), |_| {}).unwrap());
+    let mut rig = rig();
+    rig.player.set_log(Box::new(Arc::clone(&writer)));
+    // Library songs: no sample has their ids.
+    let tracks = FakeTracks::default();
+    let ids: Vec<Uuid> = (900_001..=900_003)
+        .map(|n| {
+            let track = FakeTracks::track(n);
+            let id = track.id;
+            tracks.add(track);
+            id
+        })
+        .collect();
+    rig.player.set_tracks(Box::new(tracks));
+    rig.player.play_list(ids, 0).unwrap();
+    rig.resolve();
+    // A pause and a seek count nothing and add nothing.
+    rig.listen(secs(5));
+    rig.player.toggle_play().unwrap();
+    rig.listen(secs(60));
+    rig.player.toggle_play().unwrap();
+    rig.player.seek(90_000).unwrap();
+    rig.listen(secs(5));
+    rig.player.next_track().unwrap();
+    rig.resolve();
+    // Nor does recovering the stream.
+    rig.listen(secs(8));
+    rig.engine.fake().position = secs(8);
+    rig.player.on_engine_event(EngineEvent::Failed).unwrap();
+    rig.listen(secs(2));
+    rig.resolve();
+    rig.listen(secs(4));
+    rig.engine.fake().position = Duration::ZERO;
+    rig.player.previous_track().unwrap();
+    rig.resolve();
+    rig.listen(secs(200));
+    rig.engine.fake().position = secs(200);
+    rig.player.on_engine_event(EngineEvent::Ended).unwrap();
+    rig.resolve();
+    rig.listen(secs(7));
+    rig.play("Stone", 900_009);
+    rig.listen(secs(3));
+    rig.player.shutdown();
+
+    assert!(writer.finish());
+
+    let plays: Vec<(u128, u64, Option<String>)> = library
+        .plays()
+        .into_iter()
+        .map(|play| {
+            (
+                play.track_id.as_u128(),
+                play.listened_ms / 1_000,
+                play.end_reason,
+            )
+        })
+        .collect();
+    let row = |n, listened, why: &str| (n, listened, Some(why.to_owned()));
+    assert_eq!(
+        plays,
+        [
+            row(900_001, 10, "skipped"),
+            row(900_002, 12, "skipped"),
+            row(900_001, 200, "finished"),
+            row(900_002, 7, "replaced"),
+            row(900_009, 3, "exit"),
+        ]
+    );
 }
 
 impl Rig {

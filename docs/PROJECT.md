@@ -381,6 +381,16 @@ Rules: de-duplicate across sources, max 2 tracks per artist in a row, never repe
 played in the last N tracks, down-rank skipped tracks. Home screen = "Because you played X",
 "More from artists you like", "Rediscover" (old favorites not played recently).
 
+**Autoplay** (the first part built) uses the own history only. Per song: play count, finished plays, skips (a play
+moved on from with under 30 s listened; a replaced, failed, interrupted or app-closed play never is), likes
+(Lumen's own and the imported Spotify and SoundCloud ones), when it was last played and the time of day it is
+played. Liked, often-finished and rested songs and those heard at about this time of day rank up, skipped ones
+down; the weights are data. Copies of one song (a shared ref or ISRC, or the same title and artist within 3 s)
+count and are picked as one. None of the last 50 different songs played repeats, unless nothing else is left (then
+oldest first); at most 2 songs by one artist come in a row; a song with nothing to play from is never picked. A
+pick sends no request and reads a copy of the library held in memory. Radio, SoundCloud related tracks and the
+Home rows come later.
+
 Note: Spotify's recommendation endpoints are not used; Spotify is only for importing my library.
 Last.fm is dropped to avoid needing an API key; it can return later as an optional extra.
 
@@ -484,6 +494,9 @@ window, the commands and the status event; `ipc/login_window.rs` holds what read
 `sources/youtube/search/songs.rs` finds, and `service.rs` is the background queue. `library/matches.rs` keeps the
 matches, the looked-up ISRCs, the tries and the songs given up on; `ipc/matching.rs` owns its commands and
 progress event.
+
+`recs/` picks the autoplay songs: `taste.rs` holds the weights and the rules over a copy of the library held in
+memory, and `live.rs` keeps that copy on a thread of its own, read through `library/listening.rs`.
 
 `resolver/` holds the `Resolver` trait, the `SoundCloudResolver` (`soundcloud.rs`) and `YtDlpResolver`, which runs the bundled yt-dlp and
 Deno for one video at a time through that gate: the arguments (`args.rs`), the temporary cookie jar (`jar.rs`),

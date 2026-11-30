@@ -93,6 +93,28 @@ on. The Recommender adds picks only with repeat off. Both settings are kept betw
 One place in the Queue: a Track plus a `key` that is unique and never reused, so the same Track twice is two
 entries. Reordering moves an upcoming entry before another, by key.
 
+### Recommender
+What picks the **autoplay** songs, from the library and nothing else: no request is sent for a pick. It reads each
+song's **signals** from the history and the likes: its plays, those that finished, its **skips** (a play moved on
+from, `skipped`, with less than 30 s listened; `replaced`, `failed`, `exit` and `interrupted` plays never are),
+whether it is liked (in Lumen, or among the imported Spotify or SoundCloud likes), when it was last played and at
+what time of day it is played. Liked, often-finished and rested songs and songs heard at about this time of day
+rank up; skipped songs rank down. Rules:
+
+- One **song** is all the library's Tracks that share a ref or an ISRC, or have the same title and an artist in
+  common with lengths within 3 s (compared without case, accents and punctuation; an unknown length matches
+  nothing). Their signals are added up and the song is picked once, from its YouTube Music copy if it has one.
+- Never the current or an upcoming song.
+- None of the last 50 different songs played, nor one among the latest Queue entries before the current one. When
+  nothing else is left, they come back, the one heard longest ago first.
+- At most 2 songs by one artist in a row, counted over the end of the Queue. This limit is never relaxed.
+- Only songs with something to play from: not a Spotify song without a Match, one SoundCloud will not stream or a
+  made-up sample of a `--list` run's library.
+
+The weights are data (`recs/taste.rs`). A thread of its own copies the library into memory through a separate
+read-only connection, at start and about a second after a change; a pick reads that copy only, so the player never
+waits for it. An empty library, or one that cannot be used, gives no picks.
+
 ### Engine
 What makes sound, behind the `Engine` trait: load, play or pause, seek, volume, position. The app's engine is
 libmpv; tests use stand-ins. An engine reports back only through engine events: loaded, duration, progress,
@@ -347,7 +369,7 @@ YouTube, Spotify and SoundCloud each have a gate, with the same rules and a stat
 | `catalog` | Domain shapes, the static fixtures (tests and `--list` only), Home shelves, catalog search, Track slices | Call services, store data |
 | `resolver` | `SourceRef` -> `StreamInfo` | Decide queue order |
 | `queue` | Order, shuffle, repeat, pre-resolve timing | Talk to services directly |
-| `recs` | Autoplay picks (static until Milestone 6) | Play audio |
+| `recs` | Autoplay picks from the library's likes and history | Play audio, send requests, make the player wait for the database |
 | `audio` | Engine (libmpv), playback state, transport rules | Resolve URLs |
 | `library` | SQLite: Tracks, likes, history, local playlists (caches and Matches later) | Store secrets |
 | `art` | Artwork: fetch from allowlisted hosts, resize, cap and keep on disk, answer `lumen://art` | Send a remote address to the webview, send cookies, use the account gate |
