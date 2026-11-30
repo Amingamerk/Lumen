@@ -310,3 +310,55 @@ fn the_pause_goes_to_the_ui_in_its_wire_shape() {
         serde_json::json!({"kind": "history"})
     );
 }
+
+#[test]
+fn ads_are_counted_by_how_they_ended_and_kept() {
+    let mut rig = rig();
+    for step in [
+        AdStep::Seen,
+        AdStep::Skipped,
+        AdStep::Seen,
+        AdStep::FellBack,
+    ] {
+        rig.gate.record_ad(step);
+    }
+    rig.restart();
+    rig.gate.record_ad(AdStep::Seen);
+
+    let counted = AdCounts {
+        seen: 3,
+        skipped: 1,
+        fell_back: 1,
+    };
+    assert_eq!(rig.gate.ads(), Some(counted));
+    // Counts only: an ad paces and pauses nothing.
+    assert!(rig.gate.allows_start());
+    assert_eq!(rig.gate.paused(), None);
+    let saved = rig.store.saved.lock().unwrap().clone().unwrap();
+    assert!(
+        saved.contains(r#""ads":{"seen":3,"skipped":1,"fell_back":1}"#),
+        "{saved}"
+    );
+}
+
+#[test]
+fn a_history_saved_before_ads_were_counted_is_still_read() {
+    let mut rig = rig();
+    let old = r#"{"starts":[],"licences":[],"cooldown_until":null,"needs_login":true}"#;
+    *rig.store.saved.lock().unwrap() = Some(old.to_owned());
+
+    rig.restart();
+
+    assert_eq!(rig.gate.paused(), Some(Paused::Login));
+    assert_eq!(rig.gate.ads(), Some(AdCounts::default()));
+}
+
+#[test]
+fn an_ad_that_cannot_be_counted_turns_playback_off() {
+    let rig = rig();
+    *rig.store.unwritable.lock().unwrap() = true;
+
+    rig.gate.record_ad(AdStep::Seen);
+
+    assert_eq!(rig.gate.paused(), Some(Paused::History));
+}

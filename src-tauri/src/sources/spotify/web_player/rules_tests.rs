@@ -1,3 +1,4 @@
+use super::super::AdStep;
 use super::super::page::{AdSignals, Location, Media, PageState};
 use super::*;
 
@@ -52,6 +53,7 @@ struct Rig {
     session: Session,
     now: Duration,
     actions: Vec<Action>,
+    ads: Vec<AdStep>,
 }
 
 /// A load that is to play from the start.
@@ -66,6 +68,7 @@ fn rig_at(start: u64, playing: bool) -> Rig {
         session,
         now: Duration::ZERO,
         actions: Vec::new(),
+        ads: Vec::new(),
     }
 }
 
@@ -74,6 +77,7 @@ impl Rig {
         self.now += Duration::from_millis(500);
         let look = self.session.look(reading.as_ref(), self.now);
         self.actions.extend(look.actions.clone());
+        self.ads.extend(look.ads.clone());
         look
     }
 
@@ -124,6 +128,7 @@ fn the_window_is_heard_only_while_it_clearly_plays_the_requested_song() {
     let mut skip_locked = bar(ID, true, 11);
     skip_locked.ad.skip_disabled = true;
     let mut ad_title = bar(ID, true, 11);
+    ad_title.track_id = None;
     ad_title.ad.title_says_ad = true;
     let mut ad_element = bar(ID, true, 11);
     ad_element.ad.testids = vec!["ad-link".to_owned()];
@@ -303,18 +308,20 @@ fn nothing_is_pressed_during_an_ad_or_in_an_unclear_state() {
     elsewhere.path = "/".to_owned();
     let mut ad_over_song = bar(ID, false, 0);
     ad_over_song.ad.testids = vec!["ad-link".to_owned()];
-    for page in [
-        advert(),
-        unclear,
-        elsewhere,
-        ad_over_song,
-        bar(OTHER, true, 5),
-    ] {
+    for page in [unclear, elsewhere, bar(OTHER, true, 5)] {
         let mut rig = rig();
 
         rig.hold(20, &page);
 
         assert_eq!(rig.actions, [], "{page:?}");
+    }
+    // An ad gets its skip and nothing else.
+    for page in [advert(), ad_over_song] {
+        let mut rig = rig();
+
+        rig.hold(20, &page);
+
+        assert_eq!(rig.actions, [Action::SkipAd], "{page:?}");
     }
 }
 
@@ -326,15 +333,15 @@ fn the_wait_before_a_press_starts_over_after_an_unclear_look() {
 
     rig.hold(3, &track_page());
 
-    assert_eq!(rig.actions, []);
+    assert_eq!(rig.actions, [Action::SkipAd]);
 }
 
 #[test]
 fn a_load_that_does_not_play_within_15_seconds_fails() {
     let mut rig = rig();
 
-    let before = rig.hold(14, &advert());
-    let after = rig.hold(2, &advert());
+    let before = rig.hold(14, &PageState::default());
+    let after = rig.hold(2, &PageState::default());
 
     assert_eq!(before.outcome, None);
     assert_eq!(after.outcome, Some(Outcome::Failed));
@@ -457,11 +464,11 @@ fn a_seek_is_made_once_and_waits_out_an_unclear_page() {
     rig.session.seek(Duration::from_secs(100), rig.now);
     assert_eq!(rig.session.position(), Duration::from_secs(100));
     rig.hold(2, &advert());
-    assert_eq!(rig.actions, []);
+    assert_eq!(rig.actions, [Action::SkipAd]);
     rig.look(bar(ID, true, 10));
     rig.play(100, 102);
 
-    assert_eq!(rig.actions, [Action::Seek(0.5)]);
+    assert_eq!(rig.actions, [Action::SkipAd, Action::Seek(0.5)]);
 }
 
 #[test]
@@ -531,15 +538,182 @@ fn a_page_that_moves_to_another_song_mid_way_fails() {
 }
 
 #[test]
-fn an_ad_in_the_middle_is_muted_left_alone_and_given_up_on() {
+fn an_ad_is_muted_at_the_first_look_and_its_skip_pressed_once() {
     let mut rig = Rig::playing_at(50);
 
-    let during = rig.hold(10, &advert());
-    assert!(!during.audible && during.outcome.is_none());
-    let after = rig.hold(10, &advert());
+    let first = rig.look(advert());
 
-    assert_eq!(after.outcome, Some(Outcome::Failed));
+    assert!(!first.audible);
+    assert_eq!(first.actions, [Action::SkipAd]);
+    assert_eq!(first.ads, [AdStep::Seen]);
+    let held = rig.hold(2, &advert());
+    assert!(!held.audible && held.outcome.is_none());
+    assert_eq!(rig.actions, [Action::SkipAd]);
+    assert_eq!(rig.ads, [AdStep::Seen]);
+}
+
+#[test]
+fn an_ad_that_stays_is_left_for_the_match() {
+    for mut rig in [rig(), Rig::playing_at(50)] {
+        let before = rig.hold(3, &advert());
+        let after = rig.hold(1, &advert());
+
+        assert_eq!(before.outcome, None);
+        assert_eq!(after.outcome, Some(Outcome::Failed));
+        assert!(!after.audible);
+        assert_eq!(rig.actions, [Action::SkipAd]);
+        assert_eq!(rig.ads, [AdStep::Seen, AdStep::FellBack]);
+    }
+}
+
+#[test]
+fn an_ad_that_goes_for_the_requested_song_counts_as_skipped() {
+    let mut rig = Rig::playing_at(50);
+    rig.hold(2, &advert());
+
+    let back = rig.look(bar(ID, true, 51));
+
+    assert!(back.audible);
+    assert_eq!(rig.ads, [AdStep::Seen, AdStep::Skipped]);
+    // The next one is an ad of its own.
+    rig.look(advert());
+    assert_eq!(rig.actions, [Action::SkipAd, Action::SkipAd]);
+    assert_eq!(rig.ads[2..], [AdStep::Seen]);
+}
+
+#[test]
+fn a_song_gets_its_full_time_to_start_after_a_skipped_ad() {
+    let mut rig = rig();
+    rig.hold(13, &PageState::default());
+    rig.hold(2, &advert());
+
+    let look = rig.hold(3, &bar(ID, false, 0));
+
+    assert_eq!(look.outcome, None);
+    assert_eq!(rig.ads, [AdStep::Seen, AdStep::Skipped]);
+    assert!(rig.look(bar(ID, true, 0)).audible);
+}
+
+#[test]
+fn nothing_but_the_requested_song_ends_an_ad_well() {
+    let unclear = [
+        // Another song, as after a skip that went too far.
+        bar(OTHER, true, 1),
+        // Nothing at all.
+        PageState::default(),
+    ];
+    for page in unclear {
+        for mut rig in [rig(), Rig::playing_at(50)] {
+            rig.look(advert());
+
+            let look = rig.hold(20, &page);
+
+            assert!(!look.audible, "{page:?}");
+            assert_eq!(look.outcome, Some(Outcome::Failed), "{page:?}");
+            assert_eq!(rig.ads, [AdStep::Seen, AdStep::FellBack], "{page:?}");
+        }
+    }
+}
+
+#[test]
+fn another_song_after_an_ad_is_given_up_on_soon_even_before_the_start() {
+    let mut rig = rig();
+    rig.look(advert());
+
+    let look = rig.hold(4, &bar(OTHER, true, 1));
+
+    assert_eq!(look.outcome, Some(Outcome::Failed));
+}
+
+#[test]
+fn an_ad_that_ends_part_way_through_does_not_end_the_song() {
+    let mut rig = Rig::playing_at(150);
+    rig.look(advert());
+    let mut over = advert();
+    over.ends = 1;
+
+    assert_eq!(rig.look(over).outcome, None);
+}
+
+#[test]
+fn a_locked_skip_button_alone_mutes_but_is_no_ad_to_count() {
+    let mut rig = Rig::playing_at(50);
+    let mut locked = bar(ID, true, 51);
+    locked.ad.skip_disabled = true;
+
+    let look = rig.hold(5, &locked);
+
+    assert!(!look.audible && look.outcome.is_none());
     assert_eq!(rig.actions, []);
+    assert_eq!(rig.ads, []);
+}
+
+#[test]
+fn a_song_that_comes_back_paused_from_an_ad_is_resumed() {
+    let mut rig = Rig::playing_at(50);
+
+    // After one ad and after the next.
+    for _ in 0..2 {
+        rig.look(advert());
+        rig.look(bar(ID, false, 50));
+        rig.hold(3, &bar(ID, true, 51));
+    }
+
+    assert_eq!(
+        rig.actions,
+        [
+            Action::SkipAd,
+            Action::Resume,
+            Action::SkipAd,
+            Action::Resume
+        ]
+    );
+}
+
+#[test]
+fn an_ad_before_the_start_gives_no_second_press_to_start_the_song() {
+    let mut rig = rig();
+    rig.hold(5, &track_page());
+    rig.look(advert());
+
+    rig.hold(8, &bar(ID, false, 0));
+
+    assert_eq!(rig.actions, [Action::Start, Action::SkipAd]);
+}
+
+#[test]
+fn a_song_that_does_not_come_back_once_the_ad_is_gone_is_left_in_the_ads_time() {
+    let mut locked = bar(ID, false, 50);
+    locked.ad.skip_disabled = true;
+    for page in [PageState::default(), track_page(), locked] {
+        for mut rig in [rig(), Rig::playing_at(50)] {
+            rig.look(advert());
+
+            let before = rig.hold(2, &page);
+            let after = rig.hold(1, &page);
+
+            assert_eq!(before.outcome, None, "{page:?}");
+            assert_eq!(after.outcome, Some(Outcome::Failed), "{page:?}");
+            assert_eq!(rig.ads, [AdStep::Seen, AdStep::FellBack], "{page:?}");
+        }
+    }
+}
+
+#[test]
+fn the_ads_time_does_not_run_out_on_a_paused_song_once_the_ad_is_gone() {
+    let mut rig = Rig::playing_at(50);
+    rig.look(advert());
+    rig.set_playing(false);
+
+    assert_eq!(rig.hold(10, &PageState::default()).outcome, None);
+
+    // Playing again, it has that time once more.
+    rig.set_playing(true);
+    assert_eq!(rig.hold(2, &PageState::default()).outcome, None);
+    assert_eq!(
+        rig.hold(2, &PageState::default()).outcome,
+        Some(Outcome::Failed)
+    );
 }
 
 #[test]

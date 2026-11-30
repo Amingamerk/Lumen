@@ -1,6 +1,9 @@
 import { describeError } from '../errors';
 import type { Bridge, PlayerPosition, PlayerState, QueuePlacement } from '../ipc';
 
+/** How long the player bar says that an ad was skipped. */
+const AD_NOTICE_MS = 6000;
+
 /** Something to tell the user. A new object each time it should be said. */
 export interface Notice {
   message: string;
@@ -19,8 +22,11 @@ export class PlayerStore {
   /** Why mirroring could not start, if it could not. */
   error = $state.raw<string | null>(null);
   notice = $state.raw<Notice | null>(null);
+  /** Rust has just left a Spotify song because of an ad: true for a few seconds. */
+  adSkipped = $state.raw(false);
 
   readonly #bridge: Bridge;
+  #adTimer: ReturnType<typeof setTimeout> | undefined;
   // `state` again, outside the reactive graph, for ordering what arrives.
   #revision = -1;
   /** The playback failure already given notice of. */
@@ -39,11 +45,15 @@ export class PlayerStore {
       // Listen first, so a change made while the snapshot is in flight still arrives.
       stops.push(await this.#bridge.onPlayerChanged((state) => this.#apply(state)));
       stops.push(await this.#bridge.onPlayerPosition((position) => this.#tick(position)));
+      stops.push(await this.#bridge.onSpotifyAdSkipped(() => this.#sayAdSkipped()));
       this.#apply(await this.#bridge.getPlayerState());
     } catch (error) {
       this.error = describeError(error);
     }
-    return () => stops.forEach((stop) => stop());
+    return () => {
+      stops.forEach((stop) => stop());
+      this.#endAdNotice();
+    };
   }
 
   playSearchResult(trackId: string) {
@@ -147,6 +157,17 @@ export class PlayerStore {
     this.#failure = failure;
     if (error !== null) this.notice = { message: error, from: 'playback' };
     else if (this.notice?.from === 'playback') this.notice = null;
+  }
+
+  #sayAdSkipped() {
+    this.#endAdNotice();
+    this.adSkipped = true;
+    this.#adTimer = setTimeout(() => this.#endAdNotice(), AD_NOTICE_MS);
+  }
+
+  #endAdNotice() {
+    clearTimeout(this.#adTimer);
+    this.adSkipped = false;
   }
 
   #tick(position: PlayerPosition) {

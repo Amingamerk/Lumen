@@ -37,7 +37,7 @@ fn only_a_base62_track_id_may_reach_an_address_or_a_script() {
 fn reads_what_the_script_sends_and_nothing_else() {
     let sent = format!(
         r#"{{"path":"/track/{ID}","play_button":true,"track_id":"{ID}","music_link":true,
-        "title":"Song","shown_position":3,"shown_duration":200,"ends":1,
+        "title":"Song","shown_position":3,"shown_duration":200,"ends":1,"epoch":4,
         "media":{{"paused":false,"current_time":3.5,"error_code":null}},
         "ad":{{"testids":[],"title_says_ad":false,"skip_disabled":false}}}}"#
     );
@@ -45,6 +45,7 @@ fn reads_what_the_script_sends_and_nothing_else() {
     let page = parse(&sent).unwrap();
 
     assert!(page.shows(ID, "Song") && page.playing());
+    assert_eq!(page.epoch, 4);
     assert_eq!(page.position(), Some(Duration::from_secs(3)));
     assert_eq!(page.duration(), Some(Duration::from_secs(200)));
     for other in ["null", "", "\"ok\"", "[1]"] {
@@ -83,7 +84,8 @@ fn the_requested_song_is_shown_only_without_any_ad_signal() {
     assert!(!state(|s| s.track_id = Some("x".repeat(22))).shows(ID, "Song"));
     assert!(!state(|s| s.music_link = false).shows(ID, "Song"));
     assert!(!state(|s| s.ad.testids = vec!["ad-link".to_owned()]).shows(ID, "Song"));
-    assert!(!state(|s| s.ad.title_says_ad = true).shows(ID, "Song"));
+    // An ad word beside a named song is the song's own, or left over.
+    assert!(state(|s| s.ad.title_says_ad = true).shows(ID, "Song"));
     assert!(!state(|s| s.ad.skip_disabled = true).shows(ID, "Song"));
 }
 
@@ -181,9 +183,38 @@ fn the_volume_goes_to_the_page_on_the_same_curve_as_the_other_songs() {
 }
 
 #[test]
+fn only_what_names_itself_an_ad_is_one_to_skip() {
+    assert!(state(|s| s.ad.testids = vec!["ad-link".to_owned()]).names_ad());
+    let unnamed = state(|s| {
+        s.track_id = None;
+        s.ad.title_says_ad = true;
+    });
+    assert!(unnamed.names_ad() && unnamed.ad());
+    let song = state(|s| s.ad.title_says_ad = true);
+    assert!(!song.names_ad() && !song.ad());
+    assert!(!state(|s| s.ad.skip_disabled = true).names_ad());
+    assert!(!state(|_| {}).names_ad());
+}
+
+#[test]
+fn the_word_to_be_heard_carries_the_title_as_the_page_showed_it() {
+    assert_eq!(
+        hear_call(ID, "Song", 7),
+        format!("window.__lumenPlayer?.hear('{ID}', \"Song\", 7)")
+    );
+    // A title cannot get out of its quotes.
+    let call = hear_call(ID, "a\"); alert(1); (\"\\\n", 0);
+    assert_eq!(
+        call,
+        format!(r#"window.__lumenPlayer?.hear('{ID}', "a\"); alert(1); (\"\\\n", 0)"#)
+    );
+}
+
+#[test]
 fn every_press_names_the_song_it_is_meant_for() {
     let call = |action| action_call(&action, ID);
 
+    assert_eq!(call(Action::SkipAd), "window.__lumenPlayer?.skipAd()");
     assert_eq!(
         call(Action::Start),
         format!("window.__lumenPlayer?.start('{ID}')")
