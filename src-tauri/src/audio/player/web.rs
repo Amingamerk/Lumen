@@ -53,10 +53,15 @@ impl<E: Engine> Player<E> {
             .as_ref()
             .filter(|direct| direct.key == key && (asking || direct.source.is_some()));
         if let Some(direct) = moved {
+            let then = if asking {
+                "looks for its match"
+            } else {
+                "plays its match"
+            };
             self.skipped = Some(Box::new(Skipped {
                 key: direct.key,
                 message: format!(
-                    "Spotify's player stopped on “{}”, so Lumen plays its match.",
+                    "Spotify's player stopped on “{}”, so Lumen {then}.",
                     direct.row.title
                 ),
             }));
