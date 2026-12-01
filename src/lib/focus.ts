@@ -26,6 +26,7 @@ export function dialogFocus(node: HTMLElement, options: DialogFocus) {
 
   function onkeydown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
+      if (event.defaultPrevented || event.isComposing) return;
       event.stopPropagation();
       current.onclose();
       return;
@@ -47,15 +48,21 @@ export function dialogFocus(node: HTMLElement, options: DialogFocus) {
       first.focus();
     }
   }
-  node.addEventListener('keydown', onkeydown);
+  // On the document, so the keys still work when the focused button disables
+  // itself and the focus falls to the body.
+  document.addEventListener('keydown', onkeydown, true);
 
   return {
     update(next: DialogFocus) {
       current = next;
     },
     destroy() {
-      node.removeEventListener('keydown', onkeydown);
-      if (opener instanceof HTMLElement) opener.focus();
+      document.removeEventListener('keydown', onkeydown, true);
+      const back =
+        opener instanceof HTMLElement && opener !== document.body && opener.isConnected
+          ? opener
+          : document.getElementById('main');
+      back?.focus();
     },
   };
 }

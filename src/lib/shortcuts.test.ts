@@ -110,4 +110,12 @@ describe('shortcuts with a dialog open', () => {
       expect(press(init, button)).toBeNull();
     }
   });
+
+  it('leaves every key to a text input inside the dialog', () => {
+    document.body.innerHTML = '<div role="dialog" aria-modal="true"><input type="search" /></div>';
+    const input = document.querySelector('input') as Element;
+    for (const init of [find, ctrl('ArrowUp'), ctrl('ArrowLeft'), shift('ArrowRight')]) {
+      expect(press(init, input)).toBeNull();
+    }
+  });
 });

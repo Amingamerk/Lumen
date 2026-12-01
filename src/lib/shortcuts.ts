@@ -49,10 +49,7 @@ export function shortcutFor(event: KeyboardEvent): Shortcut | null {
     return { action: 'seek', deltaMs: forward ? SEEK_MS : -SEEK_MS };
   }
   if (ctrl && (key === 'ArrowUp' || key === 'ArrowDown')) {
-    return {
-      action: 'volume',
-      delta: key === 'ArrowUp' ? VOLUME_STEP : -VOLUME_STEP,
-    };
+    return { action: 'volume', delta: key === 'ArrowUp' ? VOLUME_STEP : -VOLUME_STEP };
   }
   return null;
 }
