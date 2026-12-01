@@ -13,8 +13,6 @@ use crate::library::WallClock;
 const WINDOW_SECS: u64 = 1_800;
 /// Track starts allowed in one window.
 const MAX_STARTS: usize = 7;
-/// The least time between two starts.
-const MIN_GAP_SECS: u64 = 90;
 /// No new start once this many licence requests are in the window.
 const MAX_LICENCES: usize = 8;
 /// Playback stops when the page itself reaches this many.
@@ -184,12 +182,7 @@ impl Gate {
     pub fn allows_start(&self) -> bool {
         let now = self.now();
         self.lock().as_ref().is_some_and(|history| {
-            let spaced = history
-                .starts
-                .iter()
-                .all(|at| at.saturating_add(MIN_GAP_SECS) <= now);
             !history.stopped(now)
-                && spaced
                 && recent(&history.starts, now) < MAX_STARTS
                 && recent(&history.licences, now) < MAX_LICENCES
         })

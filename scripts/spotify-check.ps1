@@ -14,7 +14,6 @@ $script:MaxSpotifyStarts = 3
 # The gate's limits (src-tauri/src/sources/spotify/web_player/gate.rs).
 $script:GateWindowSeconds = 1800
 $script:GateMaxStarts = 7
-$script:GateGapSeconds = 90
 $script:GateMaxLicences = 8
 $script:NotConnected = 'the Spotify playback account is not connected for --list runs: start lumen.exe --list, connect Spotify playback, close it and rerun'
 
@@ -83,8 +82,6 @@ function Get-GateWait([string]$History, [long]$Now) {
     if ($h.PSObject.Properties['needs_login'] -and $h.needs_login) { return -1 }
     if ($h.PSObject.Properties['cooldown_until'] -and $h.cooldown_until -and [long]$h.cooldown_until -gt $Now) { return -1 }
     $until = $Now
-    $all = @(Get-HistoryList $h 'starts' | Sort-Object)
-    if ($all.Count) { $until = [Math]::Max($until, $all[-1] + $script:GateGapSeconds) }
     foreach ($limit in @(@('starts', $script:GateMaxStarts), @('licences', $script:GateMaxLicences))) {
         $recent = @(Get-HistoryList $h $limit[0] | Where-Object { $_ + $script:GateWindowSeconds -gt $Now } | Sort-Object)
         # Free again once enough of the oldest have left the window.
@@ -99,11 +96,6 @@ function Get-StartProblem([string]$History, [long]$Since) {
     $new = @($all | Where-Object { $_ -ge $Since })
     if (-not $new.Count) { return 'the gate counted no start' }
     if ($new.Count -gt $script:MaxSpotifyStarts) { return "$($new.Count) starts, more than $($script:MaxSpotifyStarts)" }
-    for ($i = 1; $i -lt $all.Count; $i++) {
-        if ($all[$i] -ge $Since -and $all[$i] - $all[$i - 1] -lt $script:GateGapSeconds) {
-            return "two starts $($all[$i] - $all[$i - 1]) s apart, under $($script:GateGapSeconds) s"
-        }
-    }
     ''
 }
 

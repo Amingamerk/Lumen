@@ -35,9 +35,9 @@ closed. The owner was told and decided **go** on 2026-11-29.
   200 MB cap applies again.
 - The playback window keeps its WebView2 profile, including the playback account's cookies, on disk, because
   the web player needs them. Its `sp_dc` stays in Credential Manager. No other secret goes to disk.
-- Licence requests are paced by the Spotify safety gate (spike limits to start: at most 7 track starts per
-  rolling 30 minutes, at least 90 s apart, stop at the first 429 or refused licence). The long daily-use test on
-  issue #79 sets the final limits.
+- Licence requests are paced by the Spotify safety gate (at most 7 track starts per rolling 30 minutes, stop at
+  the first 429 or refused licence; the initial 90 s minimum gap between starts was removed on 2026-12-01 by the
+  owner). The long daily-use test on issue #79 sets the final limits.
 - Matching on YouTube Music, then SoundCloud, stays as the fallback when playback is off, paused by the gate,
   or fails.
 - The work is its own milestone (9), after SoundCloud (7) and before Recommendations (6), so every source

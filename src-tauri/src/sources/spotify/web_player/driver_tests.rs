@@ -363,7 +363,6 @@ async fn the_window_is_asked_for_memory_once_each_time_a_song_starts() {
     rig.play(ID, 3).await;
     assert_eq!(asked(rig.calls()), 1);
 
-    // The gate's gap between two starts.
     rig.wait(90);
     rig.load(NEXT).await;
     rig.play(NEXT, 3).await;
@@ -394,6 +393,9 @@ async fn a_press_in_a_song_that_has_started_wakes_nothing() {
 #[tokio::test]
 async fn the_start_is_recorded_when_the_page_reports_the_song_playing() {
     let mut rig = rig();
+    for _ in 0..6 {
+        rig.gate.record_start();
+    }
     rig.load(ID).await;
     rig.look(shown(ID, false, 0)).await;
     assert!(rig.gate.allows_start());
@@ -406,6 +408,9 @@ async fn the_start_is_recorded_when_the_page_reports_the_song_playing() {
 #[tokio::test]
 async fn a_load_left_before_it_played_counts_as_a_start_too() {
     let mut rig = rig();
+    for _ in 0..6 {
+        rig.gate.record_start();
+    }
     rig.load(ID).await;
     assert!(rig.gate.allows_start());
 
@@ -415,8 +420,11 @@ async fn a_load_left_before_it_played_counts_as_a_start_too() {
 }
 
 #[tokio::test]
-async fn a_second_song_right_after_the_first_is_refused_and_closes_the_window() {
+async fn a_song_past_the_window_limit_is_refused_and_closes_the_window() {
     let mut rig = rig();
+    for _ in 0..6 {
+        rig.gate.record_start();
+    }
     rig.load(ID).await;
 
     let refused = rig.engine.load(&spotify(NEXT), Duration::ZERO);
@@ -424,6 +432,18 @@ async fn a_second_song_right_after_the_first_is_refused_and_closes_the_window() 
 
     assert_eq!(refused, Err(EngineError::Unplayable));
     assert!(!rig.open());
+}
+
+#[tokio::test]
+async fn a_second_song_right_after_the_first_is_allowed_within_the_window() {
+    let mut rig = rig();
+    rig.load(ID).await;
+
+    let allowed = rig.engine.load(&spotify(NEXT), Duration::ZERO);
+    rig.settle().await;
+
+    assert_eq!(allowed, Ok(()));
+    assert!(rig.open());
 }
 
 #[tokio::test]

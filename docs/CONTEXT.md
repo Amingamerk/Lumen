@@ -283,7 +283,8 @@ asks again: Next, Previous, a replay and the change from one song to the next, a
 resolved or handed to libmpv ahead; only a repeat of a song the web player failed on stays on its Match. The player
 bar names the service whose audio is loaded, as Rust reports it. Lumen
 presses the player's own buttons (play at most once, and only if the page has not started the song itself within
-4 s) and reads what it shows. The window is muted unless the page clearly plays the requested track id with no sign
+4 s) and reads what it shows. Lumen locks the page's media element volume to its own cubic curve and holds the web
+player's volume slider at 100% so Spotify matches YouTube Music and SoundCloud loudness. The window is muted unless the page clearly plays the requested track id with no sign
 of an ad. Inside the page, Lumen's script also mutes every media element until Rust says the requested song may be
 heard, and again at once when a song ends, an element starts or changes, or the page shows an ad or anything else,
 without waiting for Rust's next read; a word that rests on a read made before such a change is refused. A song
@@ -305,7 +306,7 @@ the player bar says "Spotify ad skipped" for a few seconds. A locked skip button
 the window but is not counted as an ad. An ad that follows the end of a song only ends that song.
 
 ### Spotify safety gate
-Paces the web player: at most 7 track starts per rolling 30 minutes, at least 90 s apart, no new start after 8
+Paces the web player: at most 7 track starts per rolling 30 minutes (no minimum spacing between starts), no new start after 8
 licence requests in that time, and a stop at 10. A load left before it played counts as a start. It stops at the
 first `429` (for `Retry-After`, at least an hour), refused licence or certificate request, `401`, login or
 challenge page, log-in button or challenge frame; WebView2 reports each response's kind of endpoint and status,
