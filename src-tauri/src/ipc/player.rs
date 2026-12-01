@@ -15,9 +15,9 @@ use super::playback::{AppResolver, play_stream, resolve_in_background};
 use super::soundcloud::SoundCloudHandle;
 use super::{EventSink, IpcError, SharedState, lock, radio, recovery, spotify_player};
 use crate::audio::{
-    Engine, EngineEvent, Media, MpvEngine, MpvEvents, MpvShutdown, Placement, PlaybackStatus,
-    Player, PlayerError, PlayerEvent, PlayerState, QueueSlice, RadioContext, RadioTicket, Refill,
-    RefillTicket, RoutingEngine, TrackLookup, file_media,
+    DEFAULT_VOLUME, Engine, EngineEvent, Media, MpvEngine, MpvEvents, MpvShutdown, Placement,
+    PlaybackStatus, Player, PlayerError, PlayerEvent, PlayerState, QueueSlice, RadioContext,
+    RadioTicket, Refill, RefillTicket, RoutingEngine, TrackLookup, file_media,
 };
 use crate::catalog::{Catalog, SourceKind, SourceRef, Track, TrackRow, Unplayable};
 use crate::library::{Library, PlayLog};
@@ -35,6 +35,8 @@ pub(super) type AppPlayer = Player<Box<dyn Engine>>;
 /// The settings shuffle and repeat are kept under.
 const SHUFFLE_SETTING: &str = "shuffle";
 const REPEAT_SETTING: &str = "repeat";
+/// The volume is kept under this setting too.
+const VOLUME_SETTING: &str = "volume";
 
 /// The player behind its own lock, so playback never waits for a search. Clones
 /// share it, so one can move to a blocking thread.
@@ -396,6 +398,39 @@ impl PlayerHandle {
         player.set_repeat(repeat);
     }
 
+    /// Takes up the volume as the last run left it. A setting that is missing,
+    /// not a number or above 100 means the default.
+    fn restore_volume(&self, library: &Library) {
+        let volume = library
+            .setting(VOLUME_SETTING)
+            .ok()
+            .flatten()
+            .and_then(|kept| kept.parse::<u8>().ok())
+            .filter(|volume| *volume <= 100)
+            .unwrap_or(DEFAULT_VOLUME);
+        lock(&self.player).set_volume(i64::from(volume));
+    }
+
+    /// Changes the volume, announces it and keeps it for the next launch.
+    /// Writes to the database, so it belongs on a blocking thread.
+    fn change_volume_kept(
+        &self,
+        sink: &impl EventSink,
+        library: Option<&Library>,
+        act: impl FnOnce(&mut AppPlayer) -> Option<PlayerState>,
+    ) -> Result<(), IpcError> {
+        let announced = command(self, sink, |p| Ok(act(p)));
+        if let Some(library) = library {
+            // Read once it is this write's turn, so the last write is the latest.
+            let _turn = lock(&self.saving);
+            let volume = lock(&self.player).state().volume;
+            if let Err(error) = library.set_setting(VOLUME_SETTING, &volume.to_string()) {
+                eprintln!("lumen: could not keep the volume: {error}");
+            }
+        }
+        announced
+    }
+
     /// Changes shuffle or repeat, announces it and keeps both for the next
     /// launch. Writes to the database, so it belongs on a blocking thread.
     fn change_modes(
@@ -503,6 +538,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
     let refill_library = library.clone();
     if let Some(library) = library {
         handle.restore_modes(&library);
+        handle.restore_volume(&library);
         let sink = app.clone();
         let account = app.clone();
         lock(&handle.player).set_tracks(Box::new(LibraryTracks {
@@ -729,21 +765,33 @@ pub fn seek_by<R: Runtime>(
 }
 
 #[tauri::command]
-pub fn set_volume<R: Runtime>(
+pub async fn set_volume<R: Runtime>(
     app: AppHandle<R>,
     player: State<'_, PlayerHandle>,
+    library: State<'_, LibraryHandle>,
     volume: i64,
 ) -> Result<(), IpcError> {
-    command(&player, &app, |p| Ok(p.set_volume(volume)))
+    let (player, library) = (player.inner().clone(), library.inner().clone());
+    blocking(move || {
+        let library = library.library().ok().map(Arc::as_ref);
+        player.change_volume_kept(&app, library, |p| p.set_volume(volume))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn change_volume<R: Runtime>(
+pub async fn change_volume<R: Runtime>(
     app: AppHandle<R>,
     player: State<'_, PlayerHandle>,
+    library: State<'_, LibraryHandle>,
     delta: i64,
 ) -> Result<(), IpcError> {
-    command(&player, &app, |p| Ok(p.change_volume(delta)))
+    let (player, library) = (player.inner().clone(), library.inner().clone());
+    blocking(move || {
+        let library = library.library().ok().map(Arc::as_ref);
+        player.change_volume_kept(&app, library, |p| p.change_volume(delta))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1183,6 +1231,53 @@ mod tests {
 
         assert_eq!(lock(&fresh.player).modes(), (false, Repeat::Off));
         assert_eq!(lock(&fresh.player).state().revision, 0);
+    }
+
+    #[test]
+    fn the_volume_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lumen.db");
+        let (library, _) = library_at(&path);
+        let before = handle();
+        let sink = RecordingSink::default();
+
+        before
+            .change_volume_kept(&sink, Some(&library), |p| p.set_volume(35))
+            .unwrap();
+        before
+            .change_volume_kept(&sink, Some(&library), |p| p.change_volume(-5))
+            .unwrap();
+        drop(library);
+
+        let after = handle();
+        after.restore_volume(&reopen(&path));
+
+        assert_eq!(lock(&after.player).state().volume, 30);
+    }
+
+    #[test]
+    fn a_missing_or_invalid_volume_falls_back_to_80() {
+        let (library, _) = memory();
+        let fresh = handle();
+        fresh.restore_volume(&library);
+        assert_eq!(lock(&fresh.player).state().volume, 80);
+
+        for bad in ["loud", "-3", "101", "", "35.5"] {
+            library.set_setting("volume", bad).unwrap();
+            fresh.restore_volume(&library);
+            assert_eq!(lock(&fresh.player).state().volume, 80, "{bad:?}");
+        }
+        assert_eq!(lock(&fresh.player).state().revision, 0);
+    }
+
+    #[test]
+    fn a_restored_volume_reaches_the_engine() {
+        let (library, _) = memory();
+        library.set_setting("volume", "0").unwrap();
+        let (handle, engine) = real();
+        handle.restore_volume(&library);
+        assert_eq!(lock(&handle.player).state().volume, 0);
+        assert_eq!(engine.fake().volume, 0);
     }
 
     #[test]
