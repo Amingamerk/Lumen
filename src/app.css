@@ -619,6 +619,15 @@
     background: var(--color-lit);
   }
 
+  /* A song that cannot be played reads as switched off, and does not react. */
+  .card-off {
+    opacity: 0.5;
+  }
+
+  .card-off:hover {
+    background: transparent;
+  }
+
   .card-title {
     overflow: hidden;
     margin-top: 10px;

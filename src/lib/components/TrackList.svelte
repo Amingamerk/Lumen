@@ -24,7 +24,7 @@
     /** Without it, rows have no button for adding to a playlist. */
     onadd?: (track: TrackRow) => void;
     /** Without it, rows have no buttons for the queue. */
-    onqueue?: (trackId: string, placement: QueuePlacement) => void;
+    onqueue?: (trackId: string, placement: QueuePlacement, title: string) => void;
     /** Cover and title line only, for a small space such as the Top Result card. */
     compact?: boolean;
   }
@@ -65,7 +65,7 @@
         <LikeButton liked={liked(track.id)} title={track.title} ontoggle={() => onlike(track.id)} />
       {/if}
       {#if onqueue && !track.unplayable}
-        <QueueButtons title={track.title} onqueue={(placement) => onqueue(track.id, placement)} />
+        <QueueButtons title={track.title} onqueue={(placement) => onqueue(track.id, placement, track.title)} />
       {/if}
       {#if radio && !track.unplayable && !spotifyOnly(track)}
         <RadioButton title={track.title} onstart={() => radio(track.id)} />

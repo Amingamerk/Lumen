@@ -21,7 +21,7 @@
     id: string;
     /** How many imported songs have a match. */
     matched: number;
-    onqueue: (trackId: string, placement: QueuePlacement) => void;
+    onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
   }
 
   let { playlists, library, id, matched, onqueue }: Props = $props();

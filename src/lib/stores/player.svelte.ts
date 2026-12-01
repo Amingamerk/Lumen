@@ -3,12 +3,17 @@ import type { Bridge, PlayerPosition, PlayerState, QueuePlacement, SourceKind } 
 
 /** How long the player bar says that an ad was skipped. */
 const AD_NOTICE_MS = 6000;
+/** How long a short confirmation, such as "Added to the queue", stays. */
+const INFO_NOTICE_MS = 4000;
 
 /** Something to tell the user. A new object each time it should be said. */
 export interface Notice {
   message: string;
-  /** A refused command is over with the next one; a failure with the failed state. */
-  from: 'command' | 'playback';
+  /**
+   * A refused command is over with the next one; a failure with the failed
+   * state; a confirmation (`info`) after a few seconds.
+   */
+  from: 'command' | 'playback' | 'info';
 }
 
 /**
@@ -27,6 +32,7 @@ export class PlayerStore {
 
   readonly #bridge: Bridge;
   #adTimer: ReturnType<typeof setTimeout> | undefined;
+  #infoTimer: ReturnType<typeof setTimeout> | undefined;
   // `state` again, outside the reactive graph, for ordering what arrives.
   #revision = -1;
   /** The playback failure already given notice of. */
@@ -52,6 +58,7 @@ export class PlayerStore {
     }
     return () => {
       stops.forEach((stop) => stop());
+      clearTimeout(this.#infoTimer);
       this.#endAdNotice();
     };
   }
@@ -132,6 +139,16 @@ export class PlayerStore {
 
   cycleRepeat() {
     return this.#send(() => this.#bridge.cycleRepeat());
+  }
+
+  /** A short confirmation. It goes by itself, and only if nothing newer replaced it. */
+  say(message: string) {
+    clearTimeout(this.#infoTimer);
+    const notice: Notice = { message, from: 'info' };
+    this.notice = notice;
+    this.#infoTimer = setTimeout(() => {
+      if (this.notice === notice) this.notice = null;
+    }, INFO_NOTICE_MS);
   }
 
   dismissNotice() {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DisconnectButton from './DisconnectButton.svelte';
   import type { AccountStatus, SoundcloudStatus } from '../ipc';
   import GateNotice from './GateNotice.svelte';
 
@@ -55,7 +56,7 @@
       <button type="button" class="chip" onclick={oncheck}>Check again</button>
     {/if}
     {#if status.account !== 'disconnected'}
-      <button type="button" class="chip" onclick={ondisconnect}>Disconnect</button>
+      <DisconnectButton {ondisconnect} />
     {/if}
   </div>
 </section>

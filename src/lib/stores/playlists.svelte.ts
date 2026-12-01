@@ -78,19 +78,20 @@ export class PlaylistsStore {
     }
   }
 
-  rename(id: string, name: string): Promise<void> {
+  rename(id: string, name: string): Promise<boolean> {
     return this.#send(() => this.#bridge.renamePlaylist(id, name));
   }
 
-  remove(id: string): Promise<void> {
+  remove(id: string): Promise<boolean> {
     return this.#send(() => this.#bridge.deletePlaylist(id));
   }
 
-  add(id: string, trackId: string): Promise<void> {
+  /** Whether Rust took the song in. */
+  add(id: string, trackId: string): Promise<boolean> {
     return this.#send(() => this.#bridge.addToPlaylist(id, trackId));
   }
 
-  removeEntry(id: string, position: number, trackId: string): Promise<void> {
+  removeEntry(id: string, position: number, trackId: string): Promise<boolean> {
     return this.#send(() => this.#bridge.removeFromPlaylist(id, position, trackId));
   }
 
@@ -111,12 +112,14 @@ export class PlaylistsStore {
     if (change.changed !== null) this.#versions.set(change.changed, change.revision);
   }
 
-  async #send(command: () => Promise<void>): Promise<void> {
+  async #send(command: () => Promise<void>): Promise<boolean> {
     try {
       await command();
       this.error = null;
+      return true;
     } catch (error) {
       this.error = describeError(error);
+      return false;
     }
   }
 }
