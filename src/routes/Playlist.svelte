@@ -13,6 +13,7 @@
   import type { LibraryStore } from '../lib/stores/library.svelte';
   import type { QueuePlacement } from '../lib/ipc';
   import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
+  import { successiveWindows } from '../lib/stores/trackWindow.svelte';
 
   interface Props {
     playlists: PlaylistsStore;
@@ -27,9 +28,10 @@
 
   const playlist = $derived(playlists.find(id));
   /** A new window whenever the playlist's name or entries change. */
+  const nextTracks = successiveWindows();
   const tracks = $derived.by(() => {
     void playlists.version(id);
-    return playlists.windowOf(id);
+    return nextTracks((total) => playlists.windowOf(id, total));
   });
 
   // A song that has been matched can be played, so the rows in view are asked

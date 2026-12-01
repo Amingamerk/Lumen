@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TrackSlice } from '../ipc';
 import { deferred, trackSlice } from '../testing';
-import { MAX_PAGES, PAGE_SIZE, TrackWindow } from './trackWindow.svelte';
+import { MAX_PAGES, PAGE_SIZE, successiveWindows, TrackWindow } from './trackWindow.svelte';
 
 /** A window over a list of `total` rows that records what it asks for. */
 function setUp(total = 5000) {
@@ -182,5 +182,67 @@ describe('TrackWindow', () => {
     await settled();
 
     expect(asked).toEqual([0, 0]);
+  });
+});
+
+describe('successiveWindows', () => {
+  /** A maker of windows over a list whose length the test can change. */
+  function setUpSuccessive(total: number) {
+    const list = { total };
+    const asked: number[] = [];
+    const next = successiveWindows();
+    const replace = () =>
+      next(
+        (known) =>
+          new TrackWindow(async (offset, limit) => {
+            asked.push(offset);
+            return trackSlice(offset, limit, list.total);
+          }, known),
+      );
+    return { list, asked, replace };
+  }
+
+  it('starts the first window knowing nothing', () => {
+    const { replace } = setUpSuccessive(5000);
+
+    expect(replace().total).toBeNull();
+  });
+
+  it('keeps the old total until the new one arrives, and asks for the rows in view', async () => {
+    const { list, asked, replace } = setUpSuccessive(5000);
+    replace().show(0, 20);
+    await settled();
+    list.total = 4999;
+
+    const second = replace();
+
+    expect(second.total).toBe(5000);
+    second.show(300, 320);
+    expect(asked).toEqual([0, 300]);
+    await settled();
+    expect(second.total).toBe(4999);
+  });
+
+  it('passes the total on through a window that never heard a new one', async () => {
+    const { replace } = setUpSuccessive(5000);
+    replace().show(0, 20);
+    await settled();
+    replace();
+
+    expect(replace().total).toBe(5000);
+  });
+
+  it('does not keep the length of an empty list, so the next window asks', async () => {
+    const { list, asked, replace } = setUpSuccessive(0);
+    replace().show(0, 0);
+    await settled();
+    list.total = 1;
+
+    const second = replace();
+    second.show(0, 0);
+    await settled();
+
+    expect(asked).toEqual([0, 0]);
+    expect(second.total).toBe(1);
   });
 });
