@@ -8,11 +8,13 @@ use uuid::Uuid;
 
 mod fixtures;
 mod found;
+mod page;
 mod search;
 mod slice;
 
 pub use fixtures::LONG_PLAYLIST_ID;
 pub use found::{Hit, HitKind, HitRow, QUICK_SONGS, Results, SearchKind, Top, TopView};
+pub use page::{HitPageView, PageStatus};
 pub use search::{SearchStatus, SearchView, SourceFilter};
 pub use slice::{CollectionDetail, MAX_SLICE, TrackSlice};
 

@@ -1,6 +1,7 @@
 import { describeError } from '../errors';
 import type {
   Bridge,
+  HitPage,
   HomeRecs,
   HomeView,
   SearchKind,
@@ -17,12 +18,15 @@ export class CatalogStore {
   /** Home's recommendation rows, as they were when this visit began. */
   recs = $state.raw<HomeRecs | null>(null);
   search = $state.raw<SearchView | null>(null);
+  /** The page the last opened search hit has, as Rust answered. */
+  hitPage = $state.raw<HitPage | null>(null);
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
 
   readonly #bridge: Bridge;
   #homeAsks = 0;
   #recAsks = 0;
+  #pageAsks = 0;
 
   constructor(bridge: Bridge) {
     this.#bridge = bridge;
@@ -70,6 +74,21 @@ export class CatalogStore {
       (answer) => (found = answer),
     );
     if (ask === this.#recAsks) this.recs = found;
+  }
+
+  /**
+   * Asks Rust for the page of the hit `id`. Rust sends one request to the service at most, and
+   * none for a page it holds. Another page's answer, arriving late, is dropped.
+   */
+  async loadHitPage(id: string): Promise<void> {
+    const ask = ++this.#pageAsks;
+    if (this.hitPage?.hit.id !== id) this.hitPage = null;
+    await this.#ask(
+      () => this.#bridge.getHitPage(id),
+      (page) => {
+        if (ask === this.#pageAsks) this.hitPage = page;
+      },
+    );
   }
 
   /** Fetches the search Rust remembers. */

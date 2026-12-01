@@ -217,6 +217,10 @@ ordinary user's client and stay quiet.
   restart does not reset it) and only while a song plays with repeat off. Skipping quickly sends nothing more. A
   request that is no longer wanted at its turn (paused, repeat on, a new list) is not sent. A `429`, a cool-down, a
   paused gate or any other failure is not retried and not told: autoplay goes on from the library.
+- **A hit page is one `browse` request**, sent only when the user opens an album, artist or playlist from a search
+  result, through the YouTube Music gate like any other request. It reads the first page of songs only, is cached for
+  an hour, and sends nothing for a page that is held, that is no longer wanted at its turn, or while the gate or the
+  account lets nothing through. Nothing is retried.
 - **Spotify import is paced.** Fetch pages slowly, once, and cache. Re-import only on request.
 - **Spotify search is one query per search**, on the playback account only, after whatever of the token flow is
   missing (tokens are reused). It is sent on Enter or a type chip, never retried, cached for an hour, at least 1 s
@@ -460,7 +464,8 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
   - Search: source chips (All / YouTube / SoundCloud / Spotify) and type chips (All / Songs / Albums / Artists /
     Playlists). With the All type, a Top Result card (the best match and 3 quick-play songs) comes first, then
     shelves of songs, albums, artists and playlists, each row led by its thumbnail. No Shuffle or Mix button on
-    the page; each song has **Start radio** on its row.
+    the page; each song has **Start radio** on its row. An album, artist or playlist row (and the Top Result card)
+    opens its hit page, a list of its songs that play and queue; a hit that cannot open is not pressable.
   - Playlist / album page: header with large artwork and a **background gradient taken from the
     artwork's dominant color**, then a virtualized track list.
 - **Player bar (bottom)**: artwork + title, like and **Start radio**, controls, seek bar, volume, queue button.

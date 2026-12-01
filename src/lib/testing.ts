@@ -19,6 +19,7 @@ import type {
   ReviewSlice,
   Route,
   SearchKind,
+  HitPage,
   SearchView,
   ServiceStatus,
   SoundcloudStatus,
@@ -798,6 +799,20 @@ export function fakeBridge({ announce = true } = {}) {
       return () => {
         spotifyHandlers.delete(handler);
       };
+    },
+    /** The pages Rust would list, by hit id. A hit not here has no page. */
+    pages: {} as Record<string, HitPage>,
+    hitPageAsks: [] as string[],
+    failHitPage: null as string | null,
+    beforeHitPage: null as (() => Promise<void>) | null,
+    async getHitPage(id: string): Promise<HitPage> {
+      catalogCall('getHitPage');
+      bridge.hitPageAsks.push(id);
+      await bridge.beforeHitPage?.();
+      if (bridge.failHitPage) throw new Error(bridge.failHitPage);
+      const page = bridge.pages[id];
+      if (!page) throw new Error(`the result ${id} has no page to open`);
+      return page;
     },
     async getSearch(): Promise<SearchView> {
       catalogCall('getSearch');

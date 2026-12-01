@@ -119,6 +119,18 @@ export interface HitRow {
   /** What else the service said, such as an album's year or a playlist's size. */
   detail: string | null;
   hasArt: boolean;
+  /** Whether a page of its songs can be opened. A hit that cannot is not pressable. */
+  openable: boolean;
+}
+
+/** Where an opened page stands. */
+export type HitPageStatus = 'loading' | 'ready' | 'empty' | 'offline' | 'unexpected' | 'blocked';
+
+/** The page of an album, artist or playlist that a search hit opened. */
+export interface HitPage {
+  hit: HitRow;
+  status: HitPageStatus;
+  tracks: TrackRow[];
 }
 
 /** The best match with the songs that play from its card. */
@@ -162,7 +174,9 @@ export type Route =
   | { view: 'home' }
   | { view: 'search' }
   | { view: 'library' }
-  | { view: 'playlist'; id: string };
+  | { view: 'playlist'; id: string }
+  /** The page a search hit opened. */
+  | { view: 'hit'; id: string };
 
 export interface NavigationState {
   route: Route;
@@ -444,6 +458,11 @@ export interface Bridge {
    * request; the outcome arrives as events.
    */
   setSearchKind(kind: SearchKind): Promise<void>;
+  /**
+   * The page of the hit the Hit route shows, with its songs, from what Rust holds or from one
+   * request to the service, which only Rust makes.
+   */
+  getHitPage(id: string): Promise<HitPage>;
   onSearchChanged(handler: (view: SearchView) => void): Promise<() => void>;
   /** Resolves with a function that stops listening. */
   onNavigationChanged(handler: (navigation: NavigationState) => void): Promise<() => void>;
@@ -634,6 +653,7 @@ export const tauriBridge: Bridge = {
   submitSearch: (query, filter) => invoke('submit_search', { query, filter }),
   setSearchFilter: (filter) => invoke('set_search_filter', { filter }),
   setSearchKind: (kind) => invoke('set_search_kind', { kind }),
+  getHitPage: (id) => invoke<HitPage>('get_hit_page', { id }),
   onSearchChanged: (handler) =>
     listen<SearchView>(SEARCH_CHANGED, (event) => handler(event.payload)),
   onNavigationChanged: (handler) =>

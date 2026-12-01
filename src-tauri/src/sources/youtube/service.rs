@@ -12,7 +12,7 @@ use tokio::sync::watch;
 use super::account::{Account, AccountStatus, Generation, LoginAttempt, Unusable};
 use super::client::{self, Fault};
 use super::gate::{Gate, GateClock, GateError, GateView, Kind, PauseReason, Verdict};
-use super::search::Cache;
+use super::search::{Cache, Pages};
 use super::session::Session;
 use super::transport::{Request, Transport};
 use crate::library::Library;
@@ -107,6 +107,8 @@ pub struct YouTube<S, T, C> {
     gate: Gate<C>,
     /// What recent searches found.
     searches: Mutex<Cache>,
+    /// What recent page opens listed.
+    pages: Mutex<Pages>,
     /// Where radio answers are kept, once the library is open.
     pub(super) radios: OnceLock<Arc<Library>>,
     /// Held while a radio is written or all are dropped.
@@ -138,6 +140,7 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
             transport,
             gate,
             searches: Mutex::default(),
+            pages: Mutex::default(),
             radios: OnceLock::new(),
             radio_writes: Mutex::default(),
             check: Mutex::default(),
@@ -157,6 +160,10 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
     pub(super) fn searches(&self) -> MutexGuard<'_, Cache> {
         // A panic elsewhere must not lose search for good.
         self.searches.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn pages(&self) -> MutexGuard<'_, Pages> {
+        self.pages.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Stores the session a login captured, as [`Account::complete_login`]
