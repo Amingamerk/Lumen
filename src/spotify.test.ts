@@ -132,6 +132,7 @@ describe('the Spotify import', () => {
 
     await waitFor(() => expect(play()).toBeTruthy());
     expect(next()).toBeTruthy();
+    expect(row.getByRole('button', { name: 'Start radio from Harbor Lights' })).toBeTruthy();
     expect(title.closest('[data-unmatched]')).toBeNull();
     expect(row.queryByText('Not matched yet')).toBeNull();
     await fireEvent.click(play() as HTMLElement);

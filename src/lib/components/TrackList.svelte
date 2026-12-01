@@ -5,6 +5,7 @@
   import { formatDuration, UNPLAYABLE } from '../format';
   import type { QueuePlacement, TrackRow } from '../ipc';
   import { useRadio } from '../radio';
+  import { spotifyOnly } from '../sources';
   import CoverArt from './CoverArt.svelte';
   import LikeButton from './LikeButton.svelte';
   import QueueButtons from './QueueButtons.svelte';
@@ -66,7 +67,7 @@
       {#if onqueue && !track.unplayable}
         <QueueButtons title={track.title} onqueue={(placement) => onqueue(track.id, placement)} />
       {/if}
-      {#if radio && !track.unplayable}
+      {#if radio && !track.unplayable && !spotifyOnly(track)}
         <RadioButton title={track.title} onstart={() => radio(track.id)} />
       {/if}
       {#if onadd && !track.unplayable}

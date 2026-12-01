@@ -217,6 +217,8 @@
         account={account.status}
         youtube={youtube.status}
         soundcloud={soundcloud.status}
+        spotifyPlayback={spotifyAccount.status}
+        onspotifyconnect={() => void spotifyAccount.logIn()}
         onsignin={() => void account.signIn()}
         onresume={() => void youtube.resume()}
         onsoundcloudlogin={() => void soundcloud.logIn()}

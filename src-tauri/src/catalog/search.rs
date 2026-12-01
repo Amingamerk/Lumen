@@ -4,8 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{HitRow, SearchKind, TopView, TrackRow};
 
-/// The source chip chosen on the Search view. Spotify has no chip of its own:
-/// it shows up under `All`.
+/// The source chip chosen on the Search view.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SourceFilter {
@@ -13,6 +12,7 @@ pub enum SourceFilter {
     All,
     YouTube,
     SoundCloud,
+    Spotify,
 }
 
 /// Where a search stands.
@@ -29,6 +29,8 @@ pub enum SearchStatus {
     Unexpected,
     /// The account or the gate lets nothing through; their stores say why.
     Blocked,
+    /// Spotify only: search stands still after repeated errors.
+    Paused,
 }
 
 /// A search and what it found.
@@ -48,6 +50,8 @@ pub struct SearchView {
     pub youtube: SearchStatus,
     /// Where SoundCloud's share stands, in the same way.
     pub soundcloud: SearchStatus,
+    /// Where Spotify's share stands, in the same way.
+    pub spotify: SearchStatus,
     /// The best match and its songs, when the service named one.
     pub top: Option<TopView>,
     pub tracks: Vec<TrackRow>,
@@ -68,6 +72,7 @@ mod tests {
             (SourceFilter::All, "all"),
             (SourceFilter::YouTube, "youtube"),
             (SourceFilter::SoundCloud, "soundcloud"),
+            (SourceFilter::Spotify, "spotify"),
         ];
 
         for (filter, wire) in cases {
@@ -77,6 +82,6 @@ mod tests {
                 filter
             );
         }
-        assert!(serde_json::from_value::<SourceFilter>(json!("spotify")).is_err());
+        assert!(serde_json::from_value::<SourceFilter>(json!("deezer")).is_err());
     }
 }

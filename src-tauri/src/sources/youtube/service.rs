@@ -43,6 +43,10 @@ pub enum ServiceError {
     NoClientId,
     #[error("Lumen could not save the SoundCloud sign-in")]
     Unsaved,
+    /// Spotify's search only: too many unexpected answers in a row, so nothing
+    /// more is searched for in this run.
+    #[error("Spotify search is paused after repeated errors")]
+    SearchPaused,
 }
 
 impl From<Fault> for ServiceError {

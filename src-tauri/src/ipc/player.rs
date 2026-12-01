@@ -644,15 +644,33 @@ pub fn play_collection<R: Runtime>(
 }
 
 #[tauri::command]
-pub fn play_search_result<R: Runtime>(
+pub async fn play_search_result<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, SharedState>,
     player: State<'_, PlayerHandle>,
+    library: State<'_, LibraryHandle>,
     track_id: Uuid,
 ) -> Result<(), IpcError> {
     // The app's lock is released before the player's is taken.
+    let on_spotify = lock(&state).web_pick(track_id);
+    if let Some(track) = on_spotify {
+        let (player, library) = (player.inner().clone(), library.inner().clone());
+        return blocking(move || play_on_spotify(&player, library.library()?, &app, &track)).await;
+    }
     let (source, row) = lock(&state).search_pick(track_id)?;
     play_stream(&app, &player, source, row)
+}
+
+/// Keeps a search hit that only Spotify plays, and plays it as a Queue of its
+/// own in the web player.
+fn play_on_spotify(
+    player: &PlayerHandle,
+    library: &Library,
+    sink: &impl EventSink,
+    track: &Track,
+) -> Result<(), IpcError> {
+    let kept = library.keep(track)?;
+    player.play_list(sink, vec![kept], 0, Some(SourceKind::Spotify))
 }
 
 #[tauri::command]
@@ -1025,6 +1043,43 @@ mod tests {
         );
         assert!(!tracks.web_ready());
         assert!(tracks.web_connected());
+    }
+
+    #[test]
+    fn a_spotify_hit_is_kept_and_plays_by_itself_in_the_web_player() {
+        let library = Arc::new(memory().0);
+        let engine = FakeEngine::default();
+        let handle = PlayerHandle::with_tracks(
+            Arc::new(Catalog::empty()),
+            Box::new(engine.clone()),
+            Box::new(LibraryTracks {
+                library: Arc::clone(&library),
+                web_ready: Box::new(|| true),
+                web_connected: Box::new(|| true),
+            }),
+        );
+        let sink = RecordingSink::default();
+        let mut hit = FakeTracks::track(1);
+        hit.sources = vec![SourceRef {
+            kind: SourceKind::Spotify,
+            id: "4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+        }];
+
+        play_on_spotify(&handle, &library, &sink, &hit).unwrap();
+
+        assert_eq!(library.track(hit.id).unwrap(), Some(hit.clone()));
+        let state = handle.state();
+        assert_eq!((state.history, state.upcoming), (0, 0));
+        assert_eq!(state.current.unwrap().track.title, hit.title);
+        let loaded: Vec<Media> = engine.fake().loads.iter().map(|l| l.0.clone()).collect();
+        assert_eq!(
+            loaded,
+            [Media::Spotify {
+                track_id: "4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+                title: hit.title,
+            }]
+        );
+        assert_eq!(sink.states.borrow().len(), 1);
     }
 
     #[test]

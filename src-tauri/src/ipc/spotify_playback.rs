@@ -13,13 +13,14 @@ use tauri::{
 use tokio::sync::Mutex;
 
 use super::spotify::{COOKIE_URL, LOGIN_URL};
-use super::{IpcError, MAIN_WINDOW, login_window, spotify_player};
+use super::{IpcError, MAIN_WINDOW, login_window, search, spotify_player};
 use crate::secrets::WindowsStore;
 use crate::sources::spotify::{
-    AccountCheck, FreeCheck, PLAYBACK_CREDENTIAL_SERVICE, PLAYBACK_LIST_CREDENTIAL_SERVICE,
+    AccountCheck, FreeCheck, Login, PLAYBACK_CREDENTIAL_SERVICE, PLAYBACK_LIST_CREDENTIAL_SERVICE,
     PLAYBACK_LIST_PROFILE, PLAYBACK_PROFILE, PlaybackAccount, PlaybackAttempt, PlaybackStatus,
     PlayerPage, session_cookie, web_player::Paused,
 };
+use crate::state::Service;
 
 /// Sent on every change of the playback account. Mirrored in `src/lib/ipc.ts`.
 pub const SPOTIFY_PLAYBACK_CHANGED: &str = "spotify-playback-changed";
@@ -66,6 +67,17 @@ impl SpotifyPlaybackHandle {
     /// or sign-out is changing it.
     pub fn usable(&self) -> bool {
         self.turn.try_lock().is_ok() && self.account.status().connected
+    }
+
+    /// The sign-in a search goes out with, from a browser that says this about
+    /// itself.
+    pub fn search_login(&self, user_agent: &str, languages: &[String]) -> Option<Login> {
+        self.account.search_login(user_agent, languages)
+    }
+
+    /// Rises with every login and disconnect.
+    pub fn generation(&self) -> u64 {
+        self.account.generation()
     }
 
     /// The account's WebView2 data folder.
@@ -155,13 +167,17 @@ pub async fn disconnect_spotify_playback<R: Runtime>(
     app: AppHandle<R>,
     handle: State<'_, SpotifyPlaybackHandle>,
 ) -> Result<(), IpcError> {
-    let _turn = handle.turn.lock().await;
+    let turn = handle.turn.lock().await;
     // A song playing on the account goes on from its match.
     spotify_player::leave(&app);
     // First, so the window lets go of the profile.
     let closed = close_login(&app);
     // This also cancels the window's attempt, so it cannot save again.
-    handle.account.disconnect().await?;
+    let disconnected = handle.account.disconnect().await;
+    drop(turn);
+    // What its searches found goes with it.
+    search::account_changed(&app, Service::Spotify);
+    disconnected?;
     Ok(closed?)
 }
 
@@ -222,7 +238,7 @@ async fn watch_login<R: Runtime>(
         }
     };
     let handle = app.state::<SpotifyPlaybackHandle>();
-    let _turn = handle.turn.lock().await;
+    let turn = handle.turn.lock().await;
     // A replaced or cancelled attempt leaves the window to the one after it.
     if !account.is_current(attempt) {
         return;
@@ -237,6 +253,8 @@ async fn watch_login<R: Runtime>(
         },
         End::Nothing(problem) => account.abandon(attempt, problem).await,
     }
+    drop(turn);
+    search::account_changed(&app, Service::Spotify);
 }
 
 /// What one look at the login window settles, if anything.

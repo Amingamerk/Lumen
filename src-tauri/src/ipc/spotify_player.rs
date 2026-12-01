@@ -20,7 +20,7 @@ use webview2_com::{WebResourceResponseReceivedEventHandler, take_pwstr};
 use windows_core::{Interface, PWSTR, w};
 
 use super::spotify_playback::SpotifyPlaybackHandle;
-use super::{MAIN_WINDOW, login_window};
+use super::{MAIN_WINDOW, login_window, spotify_search};
 use crate::audio::EngineEvent;
 use crate::library::Library;
 #[cfg(test)]
@@ -94,8 +94,10 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
         let app = sink.clone();
         tauri::async_runtime::spawn(async move { tell(app) });
     });
+    let gate = Arc::new(gate);
+    spotify_search::start(app, Arc::clone(&gate));
     app.manage(SpotifyPlayer {
-        gate: Arc::new(gate),
+        gate,
         web: std::sync::OnceLock::new(),
     });
     tell(app.clone());

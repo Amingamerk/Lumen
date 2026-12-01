@@ -14,6 +14,7 @@
     ServiceStatus,
     SoundcloudStatus,
     SourceFilter,
+    SpotifyPlayback,
   } from '../lib/ipc';
   import type { CatalogStore } from '../lib/stores/catalog.svelte';
   import type { LibraryStore } from '../lib/stores/library.svelte';
@@ -30,6 +31,9 @@
     youtube: ServiceStatus | null;
     /** `null` until Rust has said. */
     soundcloud: SoundcloudStatus | null;
+    /** The playback account Spotify is searched on; `null` until Rust has said. */
+    spotifyPlayback: SpotifyPlayback | null;
+    onspotifyconnect: () => void;
     onsignin: () => void;
     onresume: () => void;
     onsoundcloudlogin: () => void;
@@ -49,6 +53,8 @@
     account,
     youtube,
     soundcloud,
+    spotifyPlayback,
+    onspotifyconnect,
     onsignin,
     onresume,
     onsoundcloudlogin,
@@ -65,6 +71,7 @@
     { value: 'all', label: 'All' },
     { value: 'youtube', label: 'YouTube' },
     { value: 'soundcloud', label: 'SoundCloud' },
+    { value: 'spotify', label: 'Spotify' },
   ];
 
   const kinds: { value: SearchKind; label: string }[] = [
@@ -83,12 +90,14 @@
   const query = $derived(typed ?? results?.query ?? '');
   const filter = $derived(chosen ?? results?.filter ?? 'all');
   const kind = $derived(chosenKind ?? results?.kind ?? 'all');
-  /** Whose type chips show: SoundCloud finds songs only. */
-  const typedSearch = $derived(results !== null && results.filter !== 'soundcloud');
+  /** Whether this search would ask YouTube Music. */
+  const asksYoutube = $derived(results?.filter === 'all' || results?.filter === 'youtube');
+  /** Whose type chips show: SoundCloud and Spotify find songs only. */
+  const typedSearch = $derived(asksYoutube);
 
   /** Why YouTube Music cannot be asked, if this search would ask it. */
   const youtubeBlock = $derived.by(() => {
-    if (!results || results.filter === 'soundcloud') return null;
+    if (!asksYoutube) return null;
     if (account === 'disconnected' || account === 'expired') return account;
     return youtube && youtube.gate.state !== 'ready' ? 'gate' : null;
   });
@@ -100,29 +109,62 @@
     return soundcloud.gate.state !== 'ready' ? 'gate' : null;
   });
 
-  /** SoundCloud's songs keep the page while YouTube Music cannot be asked. */
-  const youtubeAlone = $derived(youtubeBlock !== null && results?.soundcloud !== 'results');
+  /** The same for Spotify, which is searched on the playback account. */
+  const spotifyBlock = $derived.by(() => {
+    if (results?.filter !== 'spotify' || !spotifyPlayback) return null;
+    if (!spotifyPlayback.connected) return 'disconnected';
+    return spotifyPlayback.paused ? 'paused' : null;
+  });
+
+  const clock = (ms: number) =>
+    new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+  /** Why Spotify search stands still. The pause is playback's too. */
+  const spotifyPause = $derived.by(() => {
+    const paused = spotifyPlayback?.paused;
+    switch (paused?.kind) {
+      case 'until':
+        return `It starts again at ${clock(paused.untilMs)}.`;
+      case 'login':
+        return 'Disconnect and connect again under Spotify playback in the sidebar.';
+      case 'history':
+        return 'Lumen cannot keep its pacing history.';
+      default:
+        return '';
+    }
+  });
+
+  /** Where the services besides YouTube Music stand. */
+  const others = $derived(results ? [results.soundcloud, results.spotify] : []);
+  /** Their songs keep the page while YouTube Music cannot be asked. */
+  const youtubeAlone = $derived(youtubeBlock !== null && !others.includes('results'));
   const found = $derived(
-    results?.status === 'results' && !soundcloudBlock && !youtubeAlone ? results : null,
+    results?.status === 'results' && !soundcloudBlock && !spotifyBlock && !youtubeAlone
+      ? results
+      : null,
   );
-  /** A block fills the page unless the other service still has something to say. */
+  /** A block fills the page unless another service still has something to say. */
   const youtubeFills = $derived(
     youtubeBlock !== null &&
       !found &&
-      results?.soundcloud !== 'loading' &&
-      results?.soundcloud !== 'noResults',
+      !others.includes('loading') &&
+      !others.includes('noResults'),
   );
 
   /** The service whose answer the one status is. */
-  const speaker = $derived(
-    results && results.youtube === results.status ? 'YouTube Music' : 'SoundCloud',
-  );
+  const speaker = $derived.by(() => {
+    if (results?.youtube === results?.status) return 'YouTube Music';
+    return results?.soundcloud === results?.status ? 'SoundCloud' : 'Spotify';
+  });
 
   /** What one service's trouble adds to a page that shows the other's answer. */
   function trouble(service: string, status: SearchStatus, silent: boolean): string | null {
     if (status === 'loading') return `Searching ${service}…`;
     if (status === 'offline') return `Could not reach ${service}.`;
     if (status === 'unexpected') return `${service} gave an unexpected answer.`;
+    if (status === 'paused') {
+      return `${service} search is paused after repeated errors. Restart Lumen to search again.`;
+    }
     return status === 'blocked' && !silent
       ? `${service} is not searched right now. The sidebar says why.`
       : null;
@@ -132,8 +174,9 @@
     if (results?.filter !== 'all' || !(found || results.status === 'noResults')) return [];
     return [
       trouble('YouTube Music', youtubeBlock ? 'blocked' : results.youtube, false),
-      // A SoundCloud that was never connected is not missed.
+      // An account that was never connected is not missed.
       trouble('SoundCloud', results.soundcloud, soundcloud?.account === 'disconnected'),
+      trouble('Spotify', results.spotify, spotifyPlayback?.connected === false),
     ].filter((note) => note !== null);
   });
 
@@ -272,6 +315,16 @@
           onresume={onsoundcloudresume}
         />
       </div>
+    {:else if spotifyBlock === 'disconnected'}
+      <EmptyState Icon={MagnifyingGlassIcon} title="Connect Spotify playback to search it">
+        Use a separate free Spotify account, never your main one.
+        <br />
+        {@render action('Connect', onspotifyconnect)}
+      </EmptyState>
+    {:else if spotifyBlock === 'paused'}
+      <EmptyState Icon={MagnifyingGlassIcon} title="Spotify search is paused">
+        {spotifyPause}
+      </EmptyState>
     {:else if youtubeFills && youtubeBlock === 'disconnected'}
       <EmptyState Icon={MagnifyingGlassIcon} title="Sign in to search YouTube Music">
         Lumen searches with your own account.
@@ -308,9 +361,14 @@
       </EmptyState>
     {:else if results?.status === 'unexpected'}
       <EmptyState Icon={MagnifyingGlassIcon} title="{speaker} gave an unexpected answer">
-        Three in a row pause {speaker}.
+        {speaker === 'Spotify' ? 'Three of these pause Spotify search.' : `Three in a row pause ${speaker}.`}
         <br />
         {@render action('Try again', () => void catalog.submitSearch(results.query, results.filter))}
+      </EmptyState>
+    {:else if results?.status === 'paused'}
+      <!-- Only Spotify search stands still like this. -->
+      <EmptyState Icon={MagnifyingGlassIcon} title="Spotify search is paused">
+        It gave an unexpected answer three times. Songs still play. Restart Lumen to search again.
       </EmptyState>
     {/if}
     {#each notes as note (note)}

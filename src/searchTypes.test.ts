@@ -3,7 +3,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import type { HitRow, SearchKind, SearchView } from './lib/ipc';
+import type { HitRow, SearchKind, SearchView, SourceFilter } from './lib/ipc';
 import { appStores, fakeBridge, searchView, tracks } from './lib/testing';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
@@ -40,7 +40,7 @@ const playlist = hit({
 });
 
 /** What Rust sends for each chip: the top card and every shelf, or just the chip's own. */
-function answer(query: string, filter: 'all' | 'youtube' | 'soundcloud', kind: SearchKind) {
+function answer(query: string, filter: SourceFilter, kind: SearchKind) {
   const songs = [...tracks(), { ...tracks()[0], id: 't3', title: 'Third Song' }];
   const view: Partial<SearchView> = { kind, tracks: [], albums: [], artists: [], playlists: [] };
   if (kind === 'all') {

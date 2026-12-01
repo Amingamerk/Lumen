@@ -102,7 +102,7 @@ export interface HomeRecs {
   rediscover: TrackRow[];
 }
 
-export type SourceFilter = 'all' | 'youtube' | 'soundcloud';
+export type SourceFilter = 'all' | 'youtube' | 'soundcloud' | 'spotify';
 
 /** The type chip: which kind of result a live search asks for. */
 export type SearchKind = 'all' | 'songs' | 'albums' | 'artists' | 'playlists';
@@ -134,7 +134,8 @@ export type SearchStatus =
   | 'noResults'
   | 'offline'
   | 'unexpected'
-  | 'blocked';
+  | 'blocked'
+  | 'paused';
 
 /** A search and what Rust found for it. */
 export interface SearchView {
@@ -149,6 +150,7 @@ export interface SearchView {
   /** Where each service stands; `idle` when it is not part of this search. */
   youtube: SearchStatus;
   soundcloud: SearchStatus;
+  spotify: SearchStatus;
   top: TopView | null;
   tracks: TrackRow[];
   albums: HitRow[];

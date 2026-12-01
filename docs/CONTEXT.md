@@ -62,17 +62,18 @@ the artists' songs. Pressing a card queues its row and plays from that card.
   never played in Lumen counts), the highest score first. The 30 days stand in for the last-50 rule here.
 
 ### Search
-A query plus a source chip (`All`, `YouTube` or `SoundCloud`) and a type chip (`All`, `Songs`, `Albums`, `Artists`
+A query plus a source chip (`All`, `YouTube`, `SoundCloud` or `Spotify`) and a type chip (`All`, `Songs`, `Albums`, `Artists`
 or `Playlists`). Rust does the searching and remembers the last query and chips.
 
-- `All` searches YouTube Music and SoundCloud, `YouTube` and `SoundCloud` one of them. Only Enter and a type
+- `All` searches YouTube Music, SoundCloud and, while the **Spotify playback account** is connected, Spotify;
+  each other source chip searches that one. Only Enter and a type
   chip send a search, and only for a query that is not blank; changing the source chip sends nothing. One search
   makes at most one YouTube Music request through its gate and one SoundCloud search through its gate (which
   first looks up the `client_id` if none is stored). What each found is kept in memory for an hour (50 searches at
   most each), for that one Session. A search that was already answered shows its answer without a request. A
   replaced search sends nothing more.
 - Each service answers on its own: what arrives shows at once, and one that fails or may not be asked never hides
-  the other's results. Their songs take turns in one list, each row with its source badge.
+  the others' results. Their songs take turns in one list, each row with its source badge.
 - The `All` type chip finds a **top result** (the best match, with up to 3 quick-play songs), songs, albums,
   artists and playlists. The other type chips ask for one type only. Albums, artists and playlists are listed with
   their pictures; opening their pages comes later. Unknown shelves in a reply are skipped. All but songs come from
@@ -81,6 +82,20 @@ or `Playlists`). Rust does the searching and remembers the last query and chips.
   own source chip, which hides the type chips. A song that is blocked, DRM-protected or only a preview is listed
   as one that cannot be played. The others play and queue like any song; a song both services know plays from
   YouTube Music.
+- Spotify finds songs only (the first 20, those the account can play), so it is asked like SoundCloud: under the
+  `All` and `Songs` type chips and its own source chip. It is asked on the playback account alone, never with the
+  import's Session: one search query per search, no retry, answers kept for an hour; a search under way sends
+  nothing more once the account changes. The **Spotify safety gate** covers it: while stopped nothing more is
+  searched, and a `429`, `401`, `403` or challenge met by a search stops playback too. A chip change or Enter then
+  shows no Spotify results; rows already under `All` when the web player met the stop stay until then. After 3
+  unexpected answers with no search that worked between them, search alone is paused until Lumen is restarted:
+  answers already kept still show, and playback goes on. Without the account, while stopped or while paused, the
+  Spotify chip says so. A hit is the same Track the import would make of it. Pressing one keeps it in the library
+  and plays it as a Queue of its own in the **Spotify web player**; it can be liked, queued and put in a playlist
+  like any kept Track. In a playlist it is matched like any other Spotify song, except that a song no import has
+  brought is matched by its title and artists, counted as not explicit: its ISRC is never asked for, so the
+  import's sign-in is neither used nor kept for it, also if an import brings the song later. Its result row has no
+  **Start radio** button.
 
 ### Queue
 The ordered list of what plays. Starting a Collection or a catalog search result replaces it with all of their
@@ -137,7 +152,7 @@ waits for it. An empty library, or one that cannot be used, gives no picks.
 
 ### Radio
 The songs **Start radio** puts behind a song, the **seed**: a button on every playable song row and in the player
-bar. The seed plays, or goes on if it is current (a stand-alone song becomes the Queue's first entry, a paused one
+bar, except on a Search result only Spotify has. The seed plays, or goes on if it is current (a stand-alone song becomes the Queue's first entry, a paused one
 resumes); any other seed replaces the Queue. When the songs arrive they take the place of the upcoming entries,
 marked as picks, behind whatever the user queued since the press. Rust asks `Source::related` of each service the
 seed has a ref of (its own or its **Match**'s), YouTube Music and SoundCloud, side by side: the kept answer, or one
@@ -210,7 +225,8 @@ Stream URL, headers or the Engine's own words.
 The metadata role of a service, behind the `Source` trait: `search` and `related` (a song's **Radio**; `kept_related`
 gives only a kept answer), returning Tracks. YouTube Music is the first one, SoundCloud the second; `related` for a ref of another service answers
 "unsupported" without sending anything. Library import also belongs to the source module. A Source never produces
-audio. Spotify has no `Source` implementation: it only imports. Its songs play in the **Spotify web player**.
+audio. Spotify has no `Source` implementation: it imports, and its live search is a module of its own with no
+`related`. Its songs play in the **Spotify web player**.
 
 ### Resolver
 The audio role: `SourceRef` -> `StreamInfo`. Only `YouTube` and `SoundCloud` refs can be resolved. The
@@ -273,19 +289,20 @@ songs already read. After the import, **Forget Spotify sign-in** does the same w
 for lookups; if it expired during them, logging in again only saves the new one.
 
 The Spotify Session is read-only and kept only while import work is pending: a page still to read, or a song
-whose ISRC Matching has not looked up yet. After the last of either, or a cancel, it is removed from Credential
+whose ISRC Matching has not looked up yet (never one a Search hit brought into a playlist). After the last of either, or a cancel, it is removed from Credential
 Manager. A new import always asks for a new login. An expired one keeps no cookie. A `--list` run stores its
 Session under a name of its own (`lumen-spotify-list`).
 
 ### Spotify playback account
-A separate free Spotify account on which Spotify Tracks will play in Spotify's own web player
-([ADR 0004](adr/0004-spotify-playback-web-player.md)). **Connect** in the sidebar's **Spotify playback** row opens
+A separate free Spotify account on which Spotify Tracks play in Spotify's own web player and live **Search**
+asks Spotify ([ADR 0004](adr/0004-spotify-playback-web-player.md)). **Connect** in the sidebar's **Spotify playback** row opens
 a login window on that account's own WebView2 profile. Once the signed-in player shows an upgrade button, Lumen
 stores its `sp_dc` in Credential Manager (`lumen-spotify-playback`) and destroys the window; a player without one
 is taken to be Premium and refused. It is **connected** while both the credential and the profile folder exist.
 **Disconnect** deletes both. A login that is closed, refused or times out (10 minutes) saves nothing and deletes
 the profile. It shares nothing with the read-only Spotify Session of the import. A `--list` run has a credential
-and a profile of its own. Songs play on it in the **Spotify web player**.
+and a profile of its own. Songs play on it in the **Spotify web player**. The first search keeps a device id
+beside the cookie (deleted with it) and sends the user agent and language of Lumen's own webview.
 
 ### Spotify web player
 Spotify's own player in a hidden WebView2 window on the playback account's profile, in no Tauri capability. A queued
@@ -335,7 +352,7 @@ the player bar says "Spotify ad skipped" for a few seconds. A locked skip button
 the window but is not counted as an ad. An ad that follows the end of a song only ends that song.
 
 ### Spotify safety gate
-Stops the web player for the account's sake. Listening has no limit of Lumen's own on track starts or licence
+Stops the web player and Spotify search for the account's sake. Listening has no limit of Lumen's own on track starts or licence
 requests. It stops at the first `429` (for `Retry-After`, at least an hour), refused licence or certificate request,
 `401`, login or challenge page, log-in button or challenge frame; WebView2 reports each response's kind of endpoint
 and status, never its address. A refusal, a rejected session or a challenge holds until the playback account signs
@@ -453,7 +470,7 @@ YouTube, Spotify and SoundCloud each have a gate, with the same rules and a stat
 
 ## Invariants
 
-- Spotify is metadata only. It never resolves or plays audio.
+- Spotify is never resolved to a stream. Its audio plays only inside its own web player.
 - Player state lives in Rust. The UI mirrors it through events and does not poll.
 - Secrets stay in Rust and Windows Credential Manager. They are never sent to the UI, logged or committed.
   The only plain-file copy is the temporary cookie jar for `yt-dlp` (ADR 0001).

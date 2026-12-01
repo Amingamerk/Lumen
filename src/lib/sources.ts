@@ -14,6 +14,14 @@ export const SOURCE_BADGES: Record<SourceKind, SourceTag['badge']> = {
 };
 
 /**
+ * Whether Spotify alone has the song. A Search result like that offers no radio;
+ * an imported song that waits for its match does elsewhere.
+ */
+export function spotifyOnly(track: TrackRow): boolean {
+  return track.sources.length > 0 && track.sources.every(({ source }) => source === 'spotify');
+}
+
+/**
  * The sources a song can play from now: Spotify while the playback account is
  * connected, the others unless Rust says no service streams the song.
  */

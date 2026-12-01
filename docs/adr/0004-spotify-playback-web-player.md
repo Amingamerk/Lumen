@@ -42,6 +42,14 @@ closed. The owner was told and decided **go** on 2026-11-29.
   playback at the first 429 (for at least an hour), refused licence or certificate request, rejected session or
   challenge. The first limits (a 90 s gap between starts, 7 starts per rolling 30 minutes, a stop at 10 licence
   requests) were removed on 2026-12-01. Unattended check scripts still cap themselves.
+- **Search** (since 2026-12-01, issue #207): the playback account is also searched live. Lumen's own Rust
+  code becomes a second client on that session: it takes the web player's token flow with the playback `sp_dc`
+  and asks the web player's persisted `searchTracks` query (not REST `/v1/search`), with the user agent and
+  language of Lumen's own webview and a device id kept beside the cookie. The import account is never used.
+  One search query per submit or chip, no retry, answers kept for an hour, at least 1 s between searches and a
+  growing wait after failed ones. Search and playback share the safety gate: a stopped gate sends no search, and
+  a `429`, `401`, `403` or challenge met by a search stops playback too. Repeated unexpected answers (3, with no
+  search that worked between them) pause search alone until Lumen is restarted.
 - Matching on YouTube Music, then SoundCloud, is also the fallback when playback is off, paused by the gate,
   or fails.
 - The work is its own milestone (9), after SoundCloud (7) and before Recommendations (6), so every source
@@ -51,6 +59,8 @@ closed. The owner was told and decided **go** on 2026-11-29.
 
 - Peak memory while a Spotify track plays is about 2.5 times the normal cap. Everything else keeps the 200 MB
   cap, and Milestone 9 measures the real figure with Lumen and the web player together.
+- Search adds requests from a second client, with a TLS and header profile that is not the browser's, to the
+  session the web player uses. That raises the risk to that account.
 - The account risk grows: one more unofficial use, on an account the owner can afford to lose. Without a cap
   on starts, heavy use of Spotify's own songs raises it further; matched songs staying on their Match keeps
   that use lower.

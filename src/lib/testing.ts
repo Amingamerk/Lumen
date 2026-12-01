@@ -221,6 +221,7 @@ export function searchView(
     status: 'results',
     youtube: overrides.status ?? 'results',
     soundcloud: 'idle',
+    spotify: 'idle',
     top: null,
     tracks: tracks(),
     albums: [],
