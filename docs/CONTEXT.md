@@ -124,7 +124,7 @@ seed has a ref of (its own or its **Match**'s), YouTube Music and SoundCloud, si
 request through that service's **Account-safety gate**, never a further page. No search is made to find the seed on
 another service. SoundCloud's blocked, preview and DRM-only songs are left out. An answer is kept in the library for
 24 hours for the login that asked; a new login and a disconnect drop that service's. Each service answers on its own:
-once one has brought songs the other has 5 seconds left (its request is not cut off, and its answer is still kept). A
+once one has brought songs the other has 5 seconds left (a request already sent is let finish, and its answer is still kept). A
 newer radio, or a new list (also **Clear queue**), ends one that still waits: it sends nothing more and never changes
 the Queue; moving on in the Queue does not. The services' songs are mixed with up to 25 of the user's own (liked or
 heard, not played lately). A song's place in each list counts, YouTube Music's twice as much, and the shares add up;

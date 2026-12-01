@@ -5,8 +5,8 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use super::*;
-use crate::catalog::{SourceKind, SourceRef, Track};
-use crate::library::testing::{memory, song as base};
+use crate::catalog::{SourceKind, SourceRef, Track, Unplayable};
+use crate::library::testing::{mark_soundcloud, memory, song as base};
 use crate::library::{EndReason, Library};
 use crate::sources::youtube::testing::FakeClock;
 
@@ -486,4 +486,43 @@ fn recent_songs_stay_out_of_every_source() {
     let radio = shelf.both(&[song(10), song(11)], &[cloud(20), cloud(21)]);
 
     assert_eq!(numbers(&radio.songs), [11, 21]);
+}
+
+#[test]
+fn a_playable_soundcloud_upload_is_kept_over_a_barred_copy() {
+    let shelf = Shelf::new();
+    let barred = mark_soundcloud(&shelf.library, 10);
+    let playable = Track {
+        id: id(30),
+        sources: cloud(30).sources,
+        ..barred.clone()
+    };
+
+    let radio = shelf.both(&[], std::slice::from_ref(&playable));
+
+    assert_eq!(radio.songs, [playable.id]);
+    assert_eq!(shelf.library.track(playable.id).unwrap(), Some(playable));
+    assert_eq!(
+        shelf.library.unplayable(&barred).unwrap(),
+        Some(Unplayable::Preview)
+    );
+}
+
+#[test]
+fn a_barred_soundcloud_copy_that_gains_a_youtube_ref_stays_one_song() {
+    let shelf = Shelf::new();
+    let barred = mark_soundcloud(&shelf.library, 10);
+    let youtube = Track {
+        id: id(40),
+        sources: song(40).sources,
+        ..barred.clone()
+    };
+
+    let radio = shelf.both(&[youtube], &[]);
+
+    assert_eq!(radio.songs, [barred.id]);
+    let mut found = kinds(&shelf, barred.id);
+    found.sort_by_key(|kind| kind.badge());
+    assert_eq!(found, [SourceKind::SoundCloud, SourceKind::YouTube]);
+    assert_eq!(shelf.library.track(id(40)).unwrap(), None);
 }

@@ -105,7 +105,8 @@ pub fn pick(
 
 /// Keeps the song picked as `id` with the refs `offers` have of it, and gives
 /// the id it is kept under. One the library has is added to, not rewritten. A
-/// Spotify song is left as it is: its Match alone says what else plays it.
+/// Spotify song is left as it is: its Match alone says what else plays it. A
+/// barred SoundCloud copy is only kept if an offer gives it a YouTube ref.
 fn keep(
     library: &Library,
     snapshot: &Snapshot,
@@ -117,30 +118,50 @@ fn keep(
         let mut sources = track.sources.iter();
         sources.any(|source| source.kind == SourceKind::Spotify)
     };
-    let tracks = || library_songs.iter().map(|song| &song.track);
-    let picked = tracks().find(|track| track.id == id);
-    if picked.is_some_and(spotify) {
+    let picked = library_songs.iter().find(|entry| entry.track.id == id);
+    if picked.is_some_and(|entry| spotify(&entry.track)) {
         return Ok(id);
     }
     let song = snapshot.song_of(id);
     let kept = picked
-        .or_else(|| tracks().find(|track| snapshot.song_of(track.id) == song && !spotify(track)));
-    let Some(mut merged) = kept
-        .or_else(|| offers.iter().copied().find(|track| track.id == id))
-        .cloned()
-    else {
+        .or_else(|| {
+            library_songs.iter().find(|entry| {
+                snapshot.song_of(entry.track.id) == song && !spotify(&entry.track) && !entry.barred
+            })
+        })
+        .or_else(|| {
+            library_songs
+                .iter()
+                .find(|entry| snapshot.song_of(entry.track.id) == song && !spotify(&entry.track))
+        });
+    if let Some(kept) = kept {
+        let merged = merge_offers(&kept.track, offers);
+        let still_barred = kept.barred
+            && merged
+                .playable_source()
+                .is_some_and(|source| source.kind == SourceKind::SoundCloud);
+        if !still_barred {
+            return if merged.sources.len() == kept.track.sources.len() {
+                Ok(merged.id)
+            } else {
+                library.keep(&merged)
+            };
+        }
+    }
+    let Some(offer) = offers.iter().copied().find(|track| track.id == id) else {
         return Ok(id);
     };
-    let before = merged.sources.len();
-    for source in offers.iter().flat_map(|track| &track.sources) {
+    library.keep(&merge_offers(offer, offers))
+}
+
+fn merge_offers(track: &Track, offers: &[&Track]) -> Track {
+    let mut merged = track.clone();
+    for source in offers.iter().flat_map(|offer| &offer.sources) {
         if !merged.sources.iter().any(|has| has.kind == source.kind) {
             merged.sources.push(source.clone());
         }
     }
-    if kept.is_some() && merged.sources.len() == before {
-        return Ok(merged.id);
-    }
-    library.keep(&merged)
+    merged
 }
 
 #[cfg(test)]
