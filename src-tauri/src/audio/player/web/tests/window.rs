@@ -18,7 +18,7 @@ impl Rig {
 
     /// Playing the first of `count` songs, with those to come looked up.
     fn playing(count: u128, spotify: &[u128]) -> Self {
-        let mut rig = rig(count, spotify, &[]);
+        let mut rig = rig(count, &[], spotify);
         rig.play(count, 0);
         rig.looks_up();
         if rig.loads().is_empty() {
@@ -71,7 +71,7 @@ fn queue_edits_change_what_comes_next() {
 #[test]
 fn repeat_changes_what_comes_next() {
     // The last song, and the first is Spotify's.
-    let mut rig = rig(2, &[1], &[]);
+    let mut rig = rig(2, &[], &[1]);
     rig.play(2, 1);
     rig.resolve();
     rig.opens(200);
@@ -90,28 +90,55 @@ fn repeat_changes_what_comes_next() {
 }
 
 #[test]
-fn a_spotify_song_that_repeats_comes_next_itself() {
-    let mut rig = on_its_match(Repeat::Off);
+fn a_matched_spotify_song_that_comes_next_keeps_no_window() {
+    let mut rig = rig(2, &[2], &[]);
+    rig.play(2, 0);
+    rig.looks_up();
+
     assert!(!rig.keeps());
-
-    rig.player.set_repeat(Repeat::One);
-
-    assert!(rig.keeps());
 }
 
 #[test]
-fn a_spotify_song_alone_in_a_repeating_queue_comes_next_itself() {
-    let mut rig = on_its_match(Repeat::Off);
+fn a_spotify_only_song_that_repeats_comes_next_itself() {
+    for repeat in [Repeat::One, Repeat::All] {
+        let mut rig = Rig::playing(1, &[1]);
+        assert!(!rig.keeps(), "{repeat:?}");
 
-    rig.player.set_repeat(Repeat::All);
+        rig.player.set_repeat(repeat);
 
-    assert!(rig.keeps());
+        assert!(rig.keeps(), "{repeat:?}");
+    }
+}
+
+#[test]
+fn a_matched_song_that_repeats_on_its_match_keeps_no_window() {
+    for repeat in [Repeat::One, Repeat::All] {
+        let mut rig = on_its_match(Repeat::Off);
+
+        rig.player.set_repeat(repeat);
+
+        assert!(!rig.keeps(), "{repeat:?}");
+    }
+}
+
+#[test]
+fn a_song_chosen_from_spotify_that_repeats_keeps_its_window() {
+    for repeat in [Repeat::One, Repeat::All] {
+        let mut rig = rig(1, &[1], &[]);
+        rig.play_spotify(1, 0);
+        rig.opens(200);
+        assert!(!rig.keeps(), "{repeat:?}");
+
+        rig.player.set_repeat(repeat);
+
+        assert!(rig.keeps(), "{repeat:?}");
+    }
 }
 
 #[test]
 fn shuffle_changes_what_comes_next() {
     // With this seed the order changes; both states are checked against it.
-    let mut rig = rig(6, &[2], &[]);
+    let mut rig = rig(6, &[], &[2]);
     rig.player.queue = Queue::seeded(7);
     rig.play(6, 0);
     rig.looks_up();

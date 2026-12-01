@@ -1,20 +1,22 @@
 # What the Milestone 9 checks (milestone-check-m9.ps1) and the Spotify phase of ram-run.ps1 share: the seeded songs,
-# the playback account of --list runs, the app's safety gate and its hidden player window. Dot-sourced by both, after
+# the playback account of --list runs, the app's safety gate, the checks' own cap and the hidden player window. Dot-sourced by both, after
 # milestone-check-m5.ps1, whose Format-Sql and Invoke-Sql it uses.
 #
 # Nothing here reads a secret: the account is told from the Credential Manager target names and its profile folder.
-# Nothing here asks Spotify anything: only the app does, when a song loads in its web player, and only if its safety
-# gate allows the start. The scripts wait for the gate's turn and never edit what it has counted.
+# Nothing here asks Spotify anything: only the app does, when a song loads in its web player, and only while its safety
+# gate has not stopped playback. The app limits no starts, so the checks cap themselves: they go by what the gate has
+# counted, wait for their own turn and never edit those counts.
 
 $script:SpotifyPlaylist = 'Spotify check'
 $script:SpotifyWindowTitle = 'Lumen: Spotify player'
 $script:PlaybackCredential = 'lumen-spotify-playback-list'
 $script:PlaybackProfile = 'spotify-playback-profile-list'
 $script:MaxSpotifyStarts = 3
-# The gate's limits (src-tauri/src/sources/spotify/web_player/gate.rs).
+# The checks' own cap on unattended runs. The window is the one the gate counts over
+# (src-tauri/src/sources/spotify/web_player/gate.rs).
 $script:GateWindowSeconds = 1800
-$script:GateMaxStarts = 7
-$script:GateMaxLicences = 8
+$script:CheckMaxStarts = 7
+$script:CheckMaxLicences = 8
 $script:NotConnected = 'the Spotify playback account is not connected for --list runs: start lumen.exe --list, connect Spotify playback, close it and rerun'
 
 # Public catalogue songs of spikes/7-spotify-playback/tracks.txt. The web player plays a song only under the title
@@ -74,15 +76,15 @@ function Get-HistoryList($History, [string]$Name) {
     if ($History -and $History.PSObject.Properties[$Name]) { @($History.$Name | ForEach-Object { [long]$_ }) }
 }
 
-# How many seconds until the gate would allow a start at the Unix time -Now; -1 while it has stopped playback.
-# One second is added, as the gate counts in whole seconds.
+# How many seconds until the checks may make a start at the Unix time -Now, by their own cap; -1 while the app's
+# gate has stopped playback. One second is added, as the gate counts in whole seconds.
 function Get-GateWait([string]$History, [long]$Now) {
     $h = ConvertFrom-GateHistory $History
     if (-not $h) { return 0 }
     if ($h.PSObject.Properties['needs_login'] -and $h.needs_login) { return -1 }
     if ($h.PSObject.Properties['cooldown_until'] -and $h.cooldown_until -and [long]$h.cooldown_until -gt $Now) { return -1 }
     $until = $Now
-    foreach ($limit in @(@('starts', $script:GateMaxStarts), @('licences', $script:GateMaxLicences))) {
+    foreach ($limit in @(@('starts', $script:CheckMaxStarts), @('licences', $script:CheckMaxLicences))) {
         $recent = @(Get-HistoryList $h $limit[0] | Where-Object { $_ + $script:GateWindowSeconds -gt $Now } | Sort-Object)
         # Free again once enough of the oldest have left the window.
         if ($recent.Count -ge $limit[1]) { $until = [Math]::Max($until, $recent[$recent.Count - $limit[1]] + $script:GateWindowSeconds) }
@@ -107,9 +109,12 @@ function Select-SpotifyWindows([string[]]$Windows) {
     }
 }
 
-# The service the player bar names ('From Spotify'), from its text names, or nothing.
-function Select-Service([string[]]$TextNames) {
-    foreach ($n in $TextNames) { if (($n -replace [char]0x00A0, ' ') -cmatch '^From (Spotify|YouTube Music|SoundCloud)$') { return $Matches[1] } }
+# The service the player bar names, or nothing: from its text names ('From Spotify'), or, for a song with more than
+# one source, from the names of its pressed buttons (the source pill 'Play from Spotify').
+function Select-Service([string[]]$TextNames, [string[]]$PressedNames = @()) {
+    foreach ($said in @(@('From', $TextNames), @('Play from', $PressedNames))) {
+        foreach ($n in $said[1]) { if (($n -replace [char]0x00A0, ' ') -cmatch "^$($said[0]) (Spotify|YouTube Music|SoundCloud)$") { return $Matches[1] } }
+    }
     ''
 }
 
@@ -144,12 +149,13 @@ function Read-GateHistory {
 
 function Get-UnixNow { [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
 
-# Waits until the app's gate allows a start. Throws 'SKIP: ...' while it has stopped playback or the turn is far off.
+# Waits until the checks may make a start. Throws 'SKIP: ...' while the app's gate has stopped playback or the turn is
+# far off.
 function Wait-GateTurn([string]$History, [int]$LongestSeconds = 300) {
     $wait = Get-GateWait $History (Get-UnixNow)
     if ($wait -lt 0) { throw "SKIP: the app's safety gate has stopped Spotify playback" }
-    if ($wait -gt $LongestSeconds) { throw "SKIP: the app's safety gate allows the next start in $wait s only" }
-    if ($wait) { Write-Host "waiting $wait s for the gate's turn"; Start-Sleep $wait }
+    if ($wait -gt $LongestSeconds) { throw "SKIP: the checks' own Spotify cap allows the next start in $wait s only" }
+    if ($wait) { Write-Host "waiting $wait s for the checks' own Spotify cap"; Start-Sleep $wait }
 }
 
 function Get-SpotifyWindow($App) { Select-SpotifyWindows @([Win]::Top($App.Id)) }

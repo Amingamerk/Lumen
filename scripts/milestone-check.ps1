@@ -27,9 +27,9 @@ the library with --keep-list after adding rows (milestone-check-db.mjs, needs No
 
 Milestone 9 (-Milestone 9, the checks are in milestone-check-m9.ps1): Spotify songs in Spotify's web player on a
 --list library, which keeps a playback account of its own: connect it once by hand in a lumen.exe --list run, else
-the checks that need it are skipped. One YouTube Music search, at most 3 Spotify starts, each when the app's safety
-gate allows it (the script may wait a few minutes for that), and two YouTube Music streams. No import or library is
-read. The check without the account renames the --list playback profile folder and renames it back. Needs Node 24.
+the checks that need it are skipped. One YouTube Music search, at most 3 Spotify starts, each within the checks' own
+cap (the app limits none; the script may wait a few minutes for its turn) and while the app's safety gate has not
+stopped playback, and two YouTube Music streams. No import or library is read. The check without the account renames the --list playback profile folder and renames it back. Needs Node 24.
 Playback is muted.
 
 Exit code 0 when no check failed, else 1.

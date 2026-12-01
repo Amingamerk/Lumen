@@ -8,9 +8,10 @@
   import XIcon from 'phosphor-svelte/lib/XIcon';
   import { releasePointerFocus } from '../focus';
   import { formatDuration, formatNumber, UNPLAYABLE } from '../format';
-  import type { QueuePlacement, TrackRow } from '../ipc';
+  import type { QueuePlacement, SourceKind, TrackRow } from '../ipc';
   import { usePlayback } from '../playback';
   import { useRadio } from '../radio';
+  import { playableSources, SOURCE_NAMES } from '../sources';
   import type { TrackWindow } from '../stores/trackWindow.svelte';
   import { rowRange } from '../virtual';
   import LikeButton from './LikeButton.svelte';
@@ -22,8 +23,11 @@
     tracks: TrackWindow;
     /** The id of the heading that names the list. */
     labelledby: string;
-    /** Called with a row's position in the whole list, counted from 0. */
-    onplay: (position: number) => void;
+    /**
+     * Called with a row's position in the whole list, counted from 0, and the
+     * source whose badge was pressed, if one was.
+     */
+    onplay: (position: number, source?: SourceKind) => void;
     /** Whether a song is liked. Without it, rows have no heart. */
     liked?: (trackId: string) => boolean;
     onlike?: (trackId: string) => void;
@@ -117,12 +121,13 @@
         {#if track}
           {@const artists = track.artists.join(', ')}
           {@const playable = !waiting && !track.unplayable}
+          {@const choosable = playable ? playableSources(track, connected()) : []}
           <span class="min-w-0" role="cell">
             <span class="block truncate text-[15px] font-semibold" title={track.title}>
               {track.title}
             </span>
             <span class="text-ink-faint block truncate text-[13px]" title={artists}>
-              {#if track.unmatched}<span class="font-semibold">Not matched yet</span> ·
+              {#if waiting}<span class="font-semibold">Not matched yet</span> ·
               {:else if track.unplayable}<span class="font-semibold"
                   >{UNPLAYABLE[track.unplayable]}</span
                 > ·
@@ -146,7 +151,22 @@
           </span>
           <span class="flex justify-end gap-1" role="cell">
             {#each track.sources as tag (tag.source)}
-              <SourceBadge source={tag.source} badge={tag.badge} />
+              {#if choosable.length > 1 && choosable.includes(tag)}
+                <button
+                  type="button"
+                  class="source-choice"
+                  aria-label="Play {track.title} on {SOURCE_NAMES[tag.source]}"
+                  onclick={(event) => {
+                    event.stopPropagation();
+                    releasePointerFocus(event);
+                    onplay(position, tag.source);
+                  }}
+                >
+                  <SourceBadge source={tag.source} badge={tag.badge} />
+                </button>
+              {:else}
+                <SourceBadge source={tag.source} badge={tag.badge} />
+              {/if}
             {/each}
           </span>
           <span class="track-end" role="cell">

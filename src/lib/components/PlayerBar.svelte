@@ -11,7 +11,8 @@
   import SkipForwardIcon from 'phosphor-svelte/lib/SkipForwardIcon';
   import { releasePointerFocus } from '../focus';
   import type { PlaybackStatus, RepeatMode } from '../ipc';
-  import { SOURCE_NAMES } from '../sources';
+  import { usePlayback } from '../playback';
+  import { playableSources, SOURCE_NAMES } from '../sources';
   import type { LibraryStore } from '../stores/library.svelte';
   import type { PlayerStore } from '../stores/player.svelte';
   import CoverArt from './CoverArt.svelte';
@@ -43,7 +44,11 @@
     one: 'Repeat one',
   };
 
+  const connected = usePlayback();
+
   const current = $derived(player.state?.current ?? null);
+  /** What the current song can play from. With more than one, the user picks. */
+  const choices = $derived(current ? playableSources(current.track, connected()) : []);
   const idle = $derived(current === null);
   /** Whose audio is playing, as Rust says. */
   const service = $derived(player.state?.service ?? null);
@@ -86,7 +91,24 @@
         {/if}
         <div class="flex items-center gap-2">
           <p class="text-ink-soft text-[12px]" role="status">{WORDS[status]}</p>
-          {#if service}
+          {#if choices.length > 1}
+            <div class="flex gap-1" role="group" aria-label="Source">
+              {#each choices as tag (tag.source)}
+                <button
+                  type="button"
+                  class="source-pill"
+                  data-source={tag.source}
+                  aria-label="Play from {SOURCE_NAMES[tag.source]}"
+                  aria-pressed={tag.source === service}
+                  title="Play from {SOURCE_NAMES[tag.source]}"
+                  translate="no"
+                  onclick={(event) => press(event, () => player.switchSource(tag.source))}
+                >
+                  {tag.badge}
+                </button>
+              {/each}
+            </div>
+          {:else if service}
             <p class="text-ink-soft truncate text-[12px]">From {SOURCE_NAMES[service]}</p>
           {/if}
           {#if status === 'error'}

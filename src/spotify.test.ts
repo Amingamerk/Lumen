@@ -133,6 +133,7 @@ describe('the Spotify import', () => {
     await waitFor(() => expect(play()).toBeTruthy());
     expect(next()).toBeTruthy();
     expect(title.closest('[data-unmatched]')).toBeNull();
+    expect(row.queryByText('Not matched yet')).toBeNull();
     await fireEvent.click(play() as HTMLElement);
     expect(bridge.commands).toEqual([['playList', { kind: 'liked' }, 0, 's1']]);
 

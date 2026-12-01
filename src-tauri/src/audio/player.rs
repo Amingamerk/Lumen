@@ -23,6 +23,7 @@ mod modes;
 mod on_demand;
 mod radio;
 mod recovery;
+mod switch;
 mod web;
 
 use ahead::Ahead;
@@ -58,6 +59,13 @@ pub enum PlayerError {
     Queue(#[from] QueueError),
     #[error("sample track, cannot be played")]
     SampleTrack,
+    #[error("“{title}” cannot be played from {service}")]
+    NoSource {
+        title: String,
+        service: &'static str,
+    },
+    #[error("Spotify playback is paused")]
+    SpotifyPaused,
 }
 
 /// How far the current media has come.

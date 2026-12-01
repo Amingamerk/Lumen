@@ -143,9 +143,9 @@
         <TrackTable
           {tracks}
           labelledby="playlist-tracks"
-          onplay={(position) => {
+          onplay={(position, source) => {
             const row = tracks.row(position);
-            if (row) void library.play({ kind: 'playlist', id }, position, row.id);
+            if (row) void library.play({ kind: 'playlist', id }, position, row.id, source);
           }}
           {onqueue}
           onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}

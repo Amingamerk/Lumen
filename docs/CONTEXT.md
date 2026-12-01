@@ -275,27 +275,37 @@ the profile. It shares nothing with the read-only Spotify Session of the import.
 and a profile of its own. Songs play on it in the **Spotify web player**.
 
 ### Spotify web player
-Spotify's own player in a hidden WebView2 window on the playback account's profile, in no Tauri capability. A
-queued Track with a Spotify ref plays there when the account is connected and the **Spotify safety gate** allows a
-start; otherwise it plays its **Match** as any other Track does. One without a Match gets the single search the
-Queue section describes if matching has not reached it, and is passed over if it still has none. Every new start
-asks again: Next, Previous, a replay and the change from one song to the next, also when the Match's stream was
-resolved or handed to libmpv ahead; only a repeat of a song the web player failed on stays on its Match. The player
-bar names the service whose audio is loaded, as Rust reports it. Lumen
-presses the player's own buttons (play at most once, and only if the page has not started the song itself within
-4 s) and reads what it shows. Lumen locks the page's media element volume to its own cubic curve and holds the web
-player's volume slider at 100% so Spotify matches YouTube Music and SoundCloud loudness. The window is muted unless the page clearly plays the requested track id with no sign
-of an ad. Inside the page, Lumen's script also mutes every media element until Rust says the requested song may be
-heard, and again at once when a song ends, an element starts or changes, or the page shows an ad or anything else,
-without waiting for Rust's next read; a word that rests on a read made before such a change is refused. A song
-that does not play within 15 s, stands still for 10 s while it should play, plays on for 10 s though Lumen paused
-it, shows another song, or whose page errs falls back to its Match once, and a notice says so. Spotify's own next
-song is never heard: the page is left or loads Lumen's next entry. The window stays while a Spotify song plays or is
-next in play order (the song itself while one repeats): at a change to another kind of song it goes to an empty page
-and waits, and it is destroyed as soon as neither is true, also after a Queue edit, shuffle or repeat change. It is
-never opened ahead of a song. A failure or a stop destroys it whatever comes next. Both windows on the playback
-profile start with the browser's media key handling off, so media keys and the Windows overlay (its seek bar too)
-are Lumen's alone.
+Spotify's own player in a hidden WebView2 window on the playback account's profile, in no Tauri capability. A queued
+Track plays there when the account is connected, the **Spotify safety gate** allows a start, and either nothing
+streams the Track (it has no **Match** or other stream) or the user asked to hear it from Spotify (**Source
+choice**). Every other Track plays from its stream, YouTube Music before SoundCloud, also on Next, Previous, a
+replay and a change with no gap. A song with no stream that may not start is passed over as paused; one without a
+Match gets the single search the Queue section describes if matching has not reached it, and is passed over if it
+still has none. The player bar names the service whose audio is loaded, as Rust reports it. Lumen presses the
+player's own buttons (play at most once, and only if the page has not started the song itself within 4 s) and reads
+what it shows. Lumen locks the page's media element volume to its own cubic curve and holds the web player's volume
+slider at 100% so Spotify matches YouTube Music and SoundCloud loudness. The window is muted unless the page clearly
+plays the requested track id with no sign of an ad. Inside the page, Lumen's script also mutes every media element
+until Rust says the requested song may be heard, and again at once when a song ends, an element starts or changes,
+or the page shows an ad or anything else, without waiting for Rust's next read; a word that rests on a read made
+before such a change is refused. A song that does not play within 15 s, stands still for 10 s while it should play,
+plays on for 10 s though Lumen paused it, shows another song, or whose page errs falls back to its Match once, and a
+notice says so. Spotify's own next song is never heard: the page is left or loads Lumen's next entry. The window
+stays while the web player plays a song, or while the next in play order is one only it can play (the song itself
+while one it plays or can only play repeats): at a change to another kind of song it goes to an empty page and
+waits, and it is destroyed as soon as neither is true, also after a Queue edit, shuffle or repeat change. A matched
+song that comes next keeps no window. It is never opened ahead of a song. A failure or a stop destroys it whatever
+comes next. Both windows on the playback profile start with the browser's media key handling off, so media keys and
+the Windows overlay (its seek bar too) are Lumen's alone.
+
+### Source choice
+The user's pick of the service a song plays from. Pressing a source badge on a library row plays the list from that
+row and that one song from that source; anywhere else on the row plays it as usual. In the player bar, a song that
+can play from more than one source shows them as buttons, the one whose audio is loaded pressed; pressing another
+goes on with the song there from about the same place, and a paused song stays paused. Spotify is offered while the
+**Spotify playback account** is connected, another source unless its service will not stream the song. The choice
+is for that play of that song only and is not saved. A chosen source that cannot be had gives way to the usual one;
+a switch to one is refused while Spotify playback is paused.
 
 ### Spotify ad
 Something the web player shows by an ad element in the player bar, or by an ad word in a title while it names no
@@ -306,15 +316,16 @@ the player bar says "Spotify ad skipped" for a few seconds. A locked skip button
 the window but is not counted as an ad. An ad that follows the end of a song only ends that song.
 
 ### Spotify safety gate
-Paces the web player: at most 7 track starts per rolling 30 minutes (no minimum spacing between starts), no new start after 8
-licence requests in that time, and a stop at 10. A load left before it played counts as a start. It stops at the
-first `429` (for `Retry-After`, at least an hour), refused licence or certificate request, `401`, login or
-challenge page, log-in button or challenge frame; WebView2 reports each response's kind of endpoint and status,
-never its address. A refusal, a rejected session or a challenge holds until the playback account signs in again
-(**Disconnect**, then **Connect**); a cool-down cannot be shortened. Its history is one row in the library; if it
-cannot be read or written, Spotify playback is off. It never waits: a refused song plays its Match. The same row
-counts **Spotify ads**, as seen, skipped and fell back, with nothing of the ad itself; the counts pace and pause
-nothing. It is not the **Account-safety gate**, which paces the requests Lumen sends itself.
+Stops the web player for the account's sake. Listening has no limit of Lumen's own on track starts or licence
+requests. It stops at the first `429` (for `Retry-After`, at least an hour), refused licence or certificate request,
+`401`, login or challenge page, log-in button or challenge frame; WebView2 reports each response's kind of endpoint
+and status, never its address. A refusal, a rejected session or a challenge holds until the playback account signs
+in again (**Disconnect**, then **Connect**); a cool-down cannot be shortened. Its history is one row in the library;
+if it cannot be read or written, Spotify playback is off. It never waits: a refused song plays its Match. The same
+row keeps the times of the track starts (a load left before it played counts as one) and licence requests of the
+last 30 minutes, which the check scripts cap themselves by, and counts **Spotify ads**, as seen, skipped and fell
+back, with nothing of the ad itself; neither stops anything. It is not the **Account-safety gate**, which paces the
+requests Lumen sends itself.
 
 ### Match
 A cached mapping from a Spotify Track to a playable `YouTube` (else `SoundCloud`) `SourceRef`, with its

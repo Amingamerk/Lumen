@@ -228,12 +228,12 @@ ordinary user's client and stay quiet.
 Personal use / terms of service: YouTube, SoundCloud and Spotify all forbid this kind of access. This is a real
 risk to my own accounts (warnings, rate blocks, in the worst case a ban). Use accounts I can afford to lose.
 Spotify audio is never downloaded or recorded; it plays only inside Spotify's own web player on a
-separate account. Its licence requests are paced by the Spotify safety gate (to start: at most 7 track starts per
-rolling 30 minutes, stop at the first 429 or refused licence) ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
-It also holds new starts after 8 licence requests in that window and stops at 10, stops at a 401, a login or a
-challenge page, counts a load left before it played as a start, and keeps its history in the library. An ad is
-muted, gets one press of the player's skip and, if it stays, ends the Spotify song for its match; the history
-counts ads without their content.
+separate account. The Spotify safety gate stops it at the first 429, refused licence, 401, login or challenge
+page ([ADR 0004](adr/0004-spotify-playback-web-player.md)). It puts no limit of its own on track starts or licence
+requests (since 2026-12-01); it keeps those of the last 30 minutes in the library, a load left before it played
+counting as a start, and the unattended check scripts cap themselves by them. A matched song plays from its match
+unless the user asks for Spotify, so the web player is used less. An ad is muted, gets one press of the player's
+skip and, if it stays, ends the Spotify song for its match; the history counts ads without their content.
 
 ## 4. Architecture
 
@@ -335,7 +335,8 @@ Both traits use native `async fn` and are used through generics, so tests swap i
 - Gapless via mpv `prefetch-playlist` and `loadfile … append` (section 3c).
 - YouTube needs PO tokens / SABR handling in some clients. Bundle Deno + yt-dlp-ejs, optionally a token
   provider later, and auto-update yt-dlp.
-- Spotify track -> match on YouTube Music (see below) -> cache the mapping in SQLite.
+- Spotify track -> match on YouTube Music (see below) -> cache the mapping in SQLite. It plays from that match;
+  Spotify's web player takes one with no stream, or one the user picks from Spotify (ADR 0004).
 
 ### Spotify -> YouTube Music matching
 Follows the spotDL order of operations. The Spotify library response carries no ISRC, so it is looked up from
@@ -539,7 +540,8 @@ Deno for one video at a time through that gate: the arguments (`args.rs`), the t
 the process tree (`process.rs`), reading the answer (`stream.rs`), the in-memory stream cache and the streams kept
 in the library (`kept.rs`, over `library/streams.rs`). `ipc/` connects these to the UI (`account.rs`, `search.rs`, `playback.rs`, `recovery.rs`),
 and `audio/` holds the engines (libmpv, and `route.rs` over it and the web player) and the player, including stream
-recovery and the fall back from the web player to a song's match (`player/web.rs`).
+recovery, the fall back from the web player to a song's match (`player/web.rs`) and the user's change of source
+(`player/switch.rs`).
 
 ## 7. Milestones
 
@@ -567,7 +569,8 @@ recovery and the fall back from the web player to a song's match (`player/web.rs
    Runs before Milestone 6 (decided 2026-11-29): recommendations then draw on every source, and the
    SoundCloud fallback for unmatched Spotify songs exists before recommendations pick songs.
 9. **Spotify playback** - Spotify tracks play in Spotify's web player in a hidden WebView2 window on a separate
-   account, paced by the safety gate, with matching as the fallback. Runs after 7 and before 6 (decided 2026-11-29): every
+   account, watched by the safety gate. A matched song plays from its match unless the user picks Spotify; matching
+   is also the fallback. Runs after 7 and before 6 (decided 2026-11-29): every
    source plays before recommendations ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
 6. **Recommendations** - radio from any track, Home screen rows, skip/like signals.
 8. **Polish** - artwork-color gradients, animations, settings page, mini-player, Discord status,
@@ -606,7 +609,7 @@ Each milestone ends with: it builds, it works in the real app, and RAM is within
 | SoundCloud `client_id` rotates, new official API credentials need a paid plan | Scrape and re-scrape automatically on 401/403 (once, then retry once), add retry on the stream-URL step; SoundCloud is last in the order |
 | SoundCloud Google sign-in popup does not open in WebView2 | Email/password sign-in works; Milestone 7 handles OAuth popups or guides to email/password |
 | Spotify web token flow changes again (TOTP, `client-token`, Pathfinder query hash) | Worked on 2026-11-26 (TOTP v61). Import does not depend on playback; isolate in one module; manual re-login |
-| Spotify web player playback (Milestone 9): page changes, skipped ads raising the ban risk, account warnings, about 500 MB while playing | Separate account, licence pacing, stop at the first 429; window destroyed when no Spotify track is playing or next; matching as the fallback ([ADR 0004](adr/0004-spotify-playback-web-player.md)) |
+| Spotify web player playback (Milestone 9): page changes, skipped ads raising the ban risk, account warnings, about 500 MB while playing | Separate account, matched songs stay on their match unless the user picks Spotify, stop at the first 429; window destroyed when no Spotify track is playing or next; matching as the fallback ([ADR 0004](adr/0004-spotify-playback-web-player.md)) |
 | Spotify rate limits (REST `/v1/me/tracks` answered 429) | Use Pathfinder, fetch ISRCs lazily and paced, honor 429 with a cool-down |
 | Account flagged or banned for unofficial access | Section 3c: one session per service, low rates, backoff, caching, resolve only current + next 1-2, pause on 429/captcha. Not a guarantee |
 | Session cookies leaked or expired | Credential Manager only, re-login on 401/403, never log tokens |

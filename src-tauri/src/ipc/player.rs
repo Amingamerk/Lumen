@@ -155,14 +155,18 @@ impl Pending {
 }
 
 impl PlayerHandle {
-    /// Queues the Tracks by id, plays the one at `start` and announces it.
+    /// Queues the Tracks by id, plays the one at `start`, from `source` if one
+    /// was picked, and announces it.
     pub fn play_list(
         &self,
         sink: &impl EventSink,
         tracks: Vec<Uuid>,
         start: usize,
+        source: Option<SourceKind>,
     ) -> Result<(), IpcError> {
-        command(self, sink, |p| p.play_list(tracks, start).map(Some))
+        command(self, sink, |p| {
+            p.play_list_from(tracks, start, source).map(Some)
+        })
     }
 
     /// Reads again what plays the songs to come, after a match changed.
@@ -576,6 +580,16 @@ pub fn toggle_play<R: Runtime>(
     Ok(())
 }
 
+/// Goes on with the current song from another of its sources.
+#[tauri::command]
+pub fn switch_source<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, PlayerHandle>,
+    source: SourceKind,
+) -> Result<(), IpcError> {
+    command(&player, &app, |p| p.switch_source(source))
+}
+
 #[tauri::command]
 pub fn next_track<R: Runtime>(
     app: AppHandle<R>,
@@ -871,8 +885,10 @@ mod tests {
         lock(&handle.player).set_tracks(Box::new(FakeTracks::of(3)));
         let sink = RecordingSink::default();
 
-        handle.play_list(&sink, FakeTracks::ids(3), 1).unwrap();
-        let refused = handle.play_list(&sink, FakeTracks::ids(3), 3);
+        handle
+            .play_list(&sink, FakeTracks::ids(3), 1, None)
+            .unwrap();
+        let refused = handle.play_list(&sink, FakeTracks::ids(3), 3, None);
 
         assert!(refused.is_err());
         let states = sink.states.borrow();

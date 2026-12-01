@@ -40,8 +40,22 @@ impl<E: Engine> Player<E> {
         let again = current.filter(|current| {
             self.queue.repeat() != Repeat::Off && self.web_failed != Some(current.key)
         });
-        let track = again.and_then(|current| self.tracks.track(current.track));
-        track.is_some_and(|track| self.tracks.web_media(&track).is_some())
+        again.is_some_and(|current| {
+            // One the user chose to hear from Spotify comes round there too.
+            let playing = self.direct.as_ref().map(|direct| direct.key);
+            if self.on_web() && playing == Some(current.key) {
+                return true;
+            }
+            let track = self.tracks.track(current.track);
+            track.is_some_and(|track| self.tracks.web_only(&track))
+        })
+    }
+
+    /// Whether only the account's pause keeps `track` out of the web player.
+    pub(super) fn web_paused(&self, track: &Track) -> bool {
+        self.tracks.web_media(track).is_some()
+            && self.tracks.web_connected()
+            && !self.tracks.web_ready()
     }
 
     /// Says that the song `key` went from the web player to its match, if it is
@@ -71,6 +85,17 @@ impl<E: Engine> Player<E> {
     /// Plays the entry `key` in the web player, if its song has one and it may
     /// start now. False leaves the entry to its match.
     pub(super) fn try_web(&mut self, key: u32, track: &Track) -> bool {
+        self.try_web_at(key, track, Duration::ZERO, true)
+    }
+
+    /// As [`Self::try_web`], from `at`, and paused unless `playing`.
+    pub(super) fn try_web_at(
+        &mut self,
+        key: u32,
+        track: &Track,
+        at: Duration,
+        playing: bool,
+    ) -> bool {
         let Some(media) = self.tracks.web_media(track) else {
             return false;
         };
@@ -80,7 +105,7 @@ impl<E: Engine> Player<E> {
         // The web player takes over from whatever plays, so that its window is
         // kept from one of its songs to the next.
         self.handover.let_go();
-        if self.engine.load(&media, Duration::ZERO).is_err() {
+        if self.engine.load(&media, at).is_err() {
             return false;
         }
         let source = track.sources.iter().find(|s| s.kind == SourceKind::Spotify);
@@ -93,16 +118,17 @@ impl<E: Engine> Player<E> {
                 unmatched: false,
                 ..TrackRow::from(track)
             },
-            recovery: Recovery::default(),
+            // Where it goes on from if it is left before it opens.
+            recovery: Recovery::going_on(at, Duration::ZERO),
         });
         self.phase = Phase::Loading;
-        self.set_playing(true);
+        self.set_playing(playing);
         self.watch_from_now();
         true
     }
 
-    /// The current queued song starts over: in the web player, if it may start
-    /// it now. False leaves it as it is.
+    /// The current queued song starts over: in the web player, if nothing
+    /// streams it and it may start now. False leaves it as it is.
     pub(super) fn restart_on_web(&mut self) -> bool {
         let queued = self.direct.as_ref().filter(|direct| direct.queued);
         let Some(entry) = self.queue.current().copied() else {
@@ -112,7 +138,7 @@ impl<E: Engine> Player<E> {
             return false;
         }
         let track = self.tracks.track(entry.track);
-        track.is_some_and(|track| self.try_web(entry.key, &track))
+        track.is_some_and(|track| self.tracks.web_only(&track) && self.try_web(entry.key, &track))
     }
 
     /// The web player did not play the current song, or lost it: its match does,
@@ -122,9 +148,8 @@ impl<E: Engine> Player<E> {
             return;
         };
         let (playing, duration) = (self.playing, self.engine.duration());
-        let matched = self.tracks.track(entry.track).is_some_and(|track| {
-            track.playable_source().is_some() && self.tracks.unplayable(&track).is_none()
-        });
+        let track = self.tracks.track(entry.track);
+        let matched = track.is_some_and(|track| self.tracks.stream_source(&track).is_some());
         // A paused song is not passed over: the next one would start playing.
         if !playing && !matched {
             self.stop_engine();
