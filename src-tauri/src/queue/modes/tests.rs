@@ -550,3 +550,75 @@ fn walk_to_the_end(queue: &mut Queue) {
         queue.advance();
     }
 }
+
+#[test]
+fn jumping_while_shuffled_follows_the_play_order() {
+    let mut shuffled = queue(20, 0);
+    shuffled.set_shuffle(true);
+    let order: Vec<u128> = numbers(shuffled.upcoming());
+    let target = shuffled.upcoming()[6];
+
+    assert_eq!(shuffled.jump_to(target.key), Ok(true));
+
+    assert_eq!(current(&shuffled), order[6]);
+    assert_eq!(numbers(shuffled.history())[1..], order[..6]);
+    assert_eq!(numbers(shuffled.upcoming()), order[7..]);
+    // Back to a played song: what comes after it keeps its order.
+    let first = shuffled.history()[3];
+    assert_eq!(shuffled.jump_to(first.key), Ok(true));
+    assert_eq!(current(&shuffled), order[2]);
+    assert_eq!(numbers(shuffled.upcoming()), order[3..]);
+}
+
+#[test]
+fn turning_shuffle_off_after_a_jump_goes_on_from_the_song_jumped_to() {
+    let mut shuffled = queue(10, 0);
+    shuffled.set_shuffle(true);
+    let target = shuffled.upcoming()[4];
+    shuffled.jump_to(target.key).unwrap();
+    let at = current(&shuffled);
+    let waiting = numbers(shuffled.upcoming());
+
+    shuffled.set_shuffle(false);
+
+    // List order from the current song on: those after it, then those before it
+    // that still wait. The ones jumped over are played, so they do not wait.
+    let mut expected: Vec<u128> = waiting.iter().copied().filter(|n| *n > at).collect();
+    expected.sort_unstable();
+    let mut earlier: Vec<u128> = waiting.iter().copied().filter(|n| *n < at).collect();
+    earlier.sort_unstable();
+    expected.extend(earlier);
+    assert_eq!(numbers(shuffled.upcoming()), expected);
+}
+
+#[test]
+fn repeat_all_starts_over_after_a_jump_to_the_last_entry() {
+    let mut queue = queue(4, 0);
+    queue.set_repeat(Repeat::All);
+    let last = queue.upcoming()[2].key;
+
+    queue.jump_to(last).unwrap();
+
+    assert_eq!(current(&queue), 4);
+    assert!(queue.advance());
+    assert_eq!(current(&queue), 1);
+    assert_eq!(numbers(queue.upcoming()), [2, 3, 4]);
+}
+
+#[test]
+fn a_jump_back_after_the_queue_started_over_stays_within_that_pass() {
+    let mut queue = queue(3, 2);
+    queue.set_repeat(Repeat::All);
+    assert!(queue.advance());
+    assert!(queue.advance());
+    assert_eq!(current(&queue), 2);
+
+    let first = queue.history()[0];
+    assert_eq!(queue.jump_to(first.key), Ok(true));
+
+    assert_eq!(current(&queue), 1);
+    assert_eq!(numbers(queue.upcoming()), [2, 3]);
+    // Going back from the first entry still returns to where the pass before ended.
+    assert!(queue.retreat());
+    assert_eq!(current(&queue), 3);
+}

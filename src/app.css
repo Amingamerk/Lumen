@@ -1240,6 +1240,15 @@
     white-space: nowrap;
   }
 
+  /* The title and artists of a row: pressing them plays the row. */
+  .queue-play {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    text-align: left;
+    cursor: pointer;
+  }
+
   .queue-handle {
     display: grid;
     flex: none;

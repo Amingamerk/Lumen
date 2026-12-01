@@ -101,3 +101,21 @@ describe('shortcuts', () => {
     expect(press({ ...ctrl('ArrowUp'), repeat: true })).toEqual({ action: 'volume', delta: 5 });
   });
 });
+
+describe('shortcuts with a dialog open', () => {
+  it('leaves every key to the dialog', () => {
+    document.body.innerHTML = '<div role="dialog" aria-modal="true"><button>Close</button></div>';
+    const button = document.querySelector('button') as Element;
+    for (const init of [space, find, ctrl('ArrowLeft'), shift('ArrowRight'), ctrl('ArrowUp')]) {
+      expect(press(init, button)).toBeNull();
+    }
+  });
+
+  it('leaves every key to a text input inside the dialog', () => {
+    document.body.innerHTML = '<div role="dialog" aria-modal="true"><input type="search" /></div>';
+    const input = document.querySelector('input') as Element;
+    for (const init of [find, ctrl('ArrowUp'), ctrl('ArrowLeft'), shift('ArrowRight')]) {
+      expect(press(init, input)).toBeNull();
+    }
+  });
+});

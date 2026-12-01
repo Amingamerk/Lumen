@@ -104,6 +104,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::player::get_queue_history,
             ipc::player::move_queue_entry,
             ipc::player::queue_track,
+            ipc::player::jump_to_queue_entry,
             ipc::player::remove_queue_entry,
             ipc::player::clear_queue,
             ipc::radio::start_radio,

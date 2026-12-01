@@ -2,8 +2,7 @@
 <script lang="ts">
   import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
-  import { onMount } from 'svelte';
-  import { releasePointerFocus } from '../focus';
+  import { dialogFocus, releasePointerFocus } from '../focus';
   import { countLabel } from '../format';
   import type { PlaylistSummary } from '../ipc';
 
@@ -24,24 +23,7 @@
   const mine = $derived(playlists?.filter((playlist) => !playlist.importedFrom));
 
   let name = $state('');
-  let dialog = $state<HTMLElement>();
   const uid = $props.id();
-
-  // The focus goes in, and comes back to the button that opened it.
-  onMount(() => {
-    const opener = document.activeElement;
-    dialog?.querySelector<HTMLElement>('button, input')?.focus();
-    return () => {
-      if (opener instanceof HTMLElement) opener.focus();
-    };
-  });
-
-  function onkeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') {
-      event.stopPropagation();
-      onclose();
-    }
-  }
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
@@ -50,14 +32,14 @@
 </script>
 
 <div class="picker-backdrop" role="presentation" onclick={onclose}>
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div
-    bind:this={dialog}
+    use:dialogFocus={{ onclose, initial: 'button, input' }}
     class="picker"
     role="dialog"
     aria-modal="true"
     aria-labelledby="{uid}-title"
     tabindex="-1"
-    {onkeydown}
     onclick={(event) => event.stopPropagation()}
   >
     <div class="flex items-start justify-between gap-4">

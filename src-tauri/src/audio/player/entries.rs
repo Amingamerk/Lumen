@@ -162,6 +162,30 @@ impl<E: Engine> Player<E> {
         Ok(self.commit())
     }
 
+    /// Plays the entry `key` now, whether it is upcoming or played. Those
+    /// before an upcoming one are passed over: they become history without a
+    /// play, so they count as neither a play nor a skip. A played one plays
+    /// again, and everything after it waits as before. The song that was
+    /// playing ends as skipped, as with Next. `None` when `key` is the current
+    /// entry. The entry starts as any other does, so it takes the stream
+    /// resolved ahead, the web player or its match, and the entries after it
+    /// are resolved ahead as usual.
+    pub fn jump_to_entry(&mut self, key: u32) -> Result<Option<PlayerState>, PlayerError> {
+        let played = self.queue.history().iter().any(|entry| entry.key == key);
+        if !self.queue.jump_to(key)? {
+            return Ok(None);
+        }
+        self.end_listen(EndReason::Skipped);
+        self.end_skips();
+        self.keep_picks_waiting();
+        if played {
+            self.start_entry_going_back();
+        } else {
+            self.start_entry();
+        }
+        Ok(Some(self.commit()))
+    }
+
     /// Drops every upcoming entry, if there are any.
     pub fn clear_queue(&mut self) -> Option<PlayerState> {
         self.drop_radio();

@@ -125,6 +125,11 @@ export class PlayerStore {
     if (started && said !== null) this.notice = { message: said, from: 'command' };
   }
 
+  /** Plays a queue entry now; Rust answers with events. */
+  jumpToQueueEntry(key: number) {
+    return this.#send(() => this.#bridge.jumpToQueueEntry(key));
+  }
+
   removeQueueEntry(key: number) {
     return this.#send(() => this.#bridge.removeQueueEntry(key));
   }
