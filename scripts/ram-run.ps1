@@ -16,8 +16,9 @@ Close lumen.exe first; the script refuses to start while one is running.
 After those launches comes the Spotify phase, one more launch per run, with a table of its own
 (summary-spotify.md): a Spotify song playing in the web player (cap 550 MB while its window is open) and the app
 after that window closed (cap 200 MB). It needs a playback account connected in a lumen.exe --list run and Node 24,
-else it is skipped. Each of its launches starts one Spotify song (at most 3 per run), only when the app's safety
-gate allows it, and sends no search, import or library request.
+else it is skipped. Each of its launches starts one Spotify song (at most 3 per run), only within the checks' own cap
+(spotify-check.ps1) and while the app's safety gate has not stopped playback, and sends no search, import or library
+request.
 
 .PARAMETER NoSpotify
 Leave the Spotify phase out.

@@ -86,7 +86,7 @@ describe('hearts', () => {
     const bridge = await openApp();
 
     bridge.emitPlayer(
-      playerState({ current: { key: 1, track: { ...tracks()[0], sources: [] }, autoplay: false } }),
+      playerState({ current: { key: 1, track: { ...tracks()[0], sources: [] }, autoplay: false, alone: false } }),
     );
     await bar().findByText('Harbor Lights');
 

@@ -142,11 +142,6 @@ impl<E: Engine> Player<E> {
         let Some(track) = self.tracks.track(entry.track) else {
             return false;
         };
-        // The web player was not allowed a start when the match was handed
-        // over. If it is by now, the song is its to play.
-        if self.tracks.web_media(&track).is_some() && self.tracks.web_ready() {
-            return false;
-        }
         if !self.engine.follow_next() {
             return false;
         }
@@ -180,10 +175,6 @@ impl<E: Engine> Player<E> {
             revision: self.queue.revision(),
         };
         if self.phase != Phase::Open || self.handover.refused == Some(place) {
-            return None;
-        }
-        // A song the web player will play at its turn is not handed over.
-        if self.ahead.on_web(entry) && self.tracks.web_ready() {
             return None;
         }
         let source = self.ahead.source(entry)?.clone()?;

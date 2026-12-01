@@ -87,7 +87,7 @@ describe('start radio', () => {
     const bridge = await openApp();
     const file = { ...tracks()[0], title: 'A file', sources: [] };
 
-    bridge.emitPlayer(playerState({ current: { key: 1, track: file, autoplay: false } }));
+    bridge.emitPlayer(playerState({ current: { key: 1, track: file, autoplay: false, alone: false } }));
     await bar().findByText('A file');
 
     expect(bar().queryByRole('button', { name: /^Start radio/ })).toBeNull();

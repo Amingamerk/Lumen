@@ -27,6 +27,7 @@ import type {
   SourceFilter,
   SoundcloudImport,
   SpotifyImport,
+  SourceKind,
   SpotifyPlayback,
   TrackRow,
   TrackSlice,
@@ -112,7 +113,7 @@ export function playerState(overrides: Partial<PlayerState> = {}): PlayerState {
   return {
     revision: 1,
     status: 'playing',
-    current: { key: 1, track: tracks()[0], autoplay: false },
+    current: { key: 1, track: tracks()[0], autoplay: false, alone: false },
     positionMs: 0,
     durationMs: 201_000,
     volume: 80,
@@ -390,6 +391,7 @@ export function fakeBridge({ announce = true } = {}) {
     },
     playSearchResult: (trackId: string) => command('playSearchResult', trackId),
     togglePlay: () => command('togglePlay'),
+    switchSource: (source: SourceKind) => command('switchSource', source),
     nextTrack: () => command('nextTrack'),
     previousTrack: () => command('previousTrack'),
     seek: (positionMs: number) => command('seek', positionMs),
@@ -471,8 +473,8 @@ export function fakeBridge({ announce = true } = {}) {
       const rows = bridge.played;
       return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
     },
-    playList: (list: PlayList, position: number, trackId: string) =>
-      command('playList', list, position, trackId),
+    playList: (list: PlayList, position: number, trackId: string, source?: SourceKind) =>
+      command('playList', list, position, trackId, ...(source ? [source] : [])),
     async onLikesChanged(handler: (change: LikesChanged) => void) {
       bridge.calls.push('onLikesChanged');
       likesHandlers.add(handler);

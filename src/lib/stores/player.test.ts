@@ -67,6 +67,7 @@ describe('player store', () => {
     await player.queueTrack('t3', 'last');
     await player.removeQueueEntry(14);
     await player.clearQueue();
+    await player.switchSource('soundcloud');
 
     expect(bridge.commands).toEqual([
       ['playSearchResult', 't1'],
@@ -82,6 +83,7 @@ describe('player store', () => {
       ['queueTrack', 't3', 'last'],
       ['removeQueueEntry', 14],
       ['clearQueue'],
+      ['switchSource', 'soundcloud'],
     ]);
   });
 

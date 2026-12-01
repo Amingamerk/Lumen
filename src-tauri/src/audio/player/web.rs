@@ -11,9 +11,13 @@ use crate::catalog::Track;
 const STOPPED: &str = "Spotify's player stopped and it has no match";
 /// Why a song played by itself stops: no match is meant to stand in for it.
 const STOPPED_ALONE: &str = "Spotify's player stopped";
+/// Songs in a row the web player may fail, with nothing else to play them,
+/// before playback stops rather than ask it for the next one.
+pub(super) const MAX_WEB_FAILURES: usize = 3;
 
-/// The song `key` as the web player holds it.
-fn on_the_web(key: u32, queued: bool, media: Media, track: &Track) -> Direct {
+/// The song `key` as the web player holds it: a playback of `track` that goes
+/// on from `at` if it is left before it opens.
+fn on_the_web(key: u32, queued: bool, media: Media, track: &Track, at: Duration) -> Direct {
     let source = track.sources.iter().find(|s| s.kind == SourceKind::Spotify);
     Direct {
         key,
@@ -24,7 +28,7 @@ fn on_the_web(key: u32, queued: bool, media: Media, track: &Track) -> Direct {
             unmatched: false,
             ..TrackRow::from(track)
         },
-        recovery: Recovery::default(),
+        recovery: Recovery::going_on(at, Duration::ZERO),
     }
 }
 
@@ -58,8 +62,22 @@ impl<E: Engine> Player<E> {
         let again = current.filter(|current| {
             self.queue.repeat() != Repeat::Off && self.web_failed != Some(current.key)
         });
-        let track = again.and_then(|current| self.tracks.track(current.track));
-        track.is_some_and(|track| self.tracks.web_media(&track).is_some())
+        again.is_some_and(|current| {
+            // One the user chose to hear from Spotify comes round there too.
+            let playing = self.direct.as_ref().map(|direct| direct.key);
+            if self.on_web() && playing == Some(current.key) {
+                return true;
+            }
+            let track = self.tracks.track(current.track);
+            track.is_some_and(|track| self.tracks.web_only(&track))
+        })
+    }
+
+    /// Whether only the account's pause keeps `track` out of the web player.
+    pub(super) fn web_paused(&self, track: &Track) -> bool {
+        self.tracks.web_media(track).is_some()
+            && self.tracks.web_connected()
+            && !self.tracks.web_ready()
     }
 
     /// Says that the song `key` went from the web player to its match, if it is
@@ -90,6 +108,17 @@ impl<E: Engine> Player<E> {
     /// Plays the entry `key` in the web player, if its song has one and it may
     /// start now. False leaves the entry to its match.
     pub(super) fn try_web(&mut self, key: u32, track: &Track) -> bool {
+        self.try_web_at(key, track, Duration::ZERO, true)
+    }
+
+    /// As [`Self::try_web`], from `at`, and paused unless `playing`.
+    pub(super) fn try_web_at(
+        &mut self,
+        key: u32,
+        track: &Track,
+        at: Duration,
+        playing: bool,
+    ) -> bool {
         let Some(media) = self.tracks.web_media(track) else {
             return false;
         };
@@ -99,12 +128,12 @@ impl<E: Engine> Player<E> {
         // The web player takes over from whatever plays, so that its window is
         // kept from one of its songs to the next.
         self.handover.let_go();
-        if self.engine.load(&media, Duration::ZERO).is_err() {
+        if self.engine.load(&media, at).is_err() {
             return false;
         }
-        self.direct = Some(on_the_web(key, true, media, track));
+        self.direct = Some(on_the_web(key, true, media, track, at));
         self.phase = Phase::Loading;
-        self.set_playing(true);
+        self.set_playing(playing);
         self.watch_from_now();
         true
     }
@@ -122,13 +151,13 @@ impl<E: Engine> Player<E> {
         self.drop_radio();
         let key = self.queue.clear();
         self.skipped = None;
-        self.direct = Some(on_the_web(key, false, media, &track));
+        self.direct = Some(on_the_web(key, false, media, &track, Duration::ZERO));
         self.load(Duration::ZERO, true);
         Ok(self.commit())
     }
 
-    /// The current queued song starts over: in the web player, if it may start
-    /// it now. False leaves it as it is.
+    /// The current queued song starts over: in the web player, if nothing
+    /// streams it and it may start now. False leaves it as it is.
     pub(super) fn restart_on_web(&mut self) -> bool {
         let queued = self.direct.as_ref().filter(|direct| direct.queued);
         let Some(entry) = self.queue.current().copied() else {
@@ -138,7 +167,7 @@ impl<E: Engine> Player<E> {
             return false;
         }
         let track = self.tracks.track(entry.track);
-        track.is_some_and(|track| self.try_web(entry.key, &track))
+        track.is_some_and(|track| self.tracks.web_only(&track) && self.try_web(entry.key, &track))
     }
 
     /// The web player did not play the current song, or lost it: its match does,
@@ -151,17 +180,23 @@ impl<E: Engine> Player<E> {
             return;
         };
         let (playing, duration) = (self.playing, self.engine.duration());
-        let matched = self.tracks.track(entry.track).is_some_and(|track| {
-            track.playable_source().is_some() && self.tracks.unplayable(&track).is_none()
-        });
+        let track = self.tracks.track(entry.track);
+        let matched = track.is_some_and(|track| self.tracks.stream_source(&track).is_some());
+        if !matched {
+            self.web_failures += 1;
+        }
+        let worn_out = !matched && self.web_failures >= MAX_WEB_FAILURES;
         // A paused song is not passed over: the next one would start playing.
-        if !playing && !matched {
+        if (!playing && !matched) || worn_out {
             self.stop_engine();
             if let Some(direct) = &mut self.direct {
                 direct.media = None;
                 direct.source = None;
             }
-            self.stop_recovering(Some(STOPPED));
+            let failed_in_a_row =
+                format!("Spotify's player failed {MAX_WEB_FAILURES} songs in a row");
+            let reason = if worn_out { &failed_in_a_row } else { STOPPED };
+            self.stop_recovering(Some(reason));
             return;
         }
         self.start_without_web(entry.key);

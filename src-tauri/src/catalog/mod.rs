@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 mod fixtures;
@@ -17,7 +17,7 @@ pub use search::{SearchStatus, SearchView, SourceFilter};
 pub use slice::{CollectionDetail, MAX_SLICE, TrackSlice};
 
 /// The service a Track or Collection comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SourceKind {
     YouTube,
@@ -26,6 +26,15 @@ pub enum SourceKind {
 }
 
 impl SourceKind {
+    /// The service's name, as the user is told it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::YouTube => "YouTube Music",
+            Self::SoundCloud => "SoundCloud",
+            Self::Spotify => "Spotify",
+        }
+    }
+
     /// The short label shown next to a Track or Collection.
     pub fn badge(self) -> &'static str {
         match self {

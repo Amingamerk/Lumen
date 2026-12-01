@@ -27,7 +27,7 @@ pub struct Looked {
     key: u32,
     /// `None` for one with nothing to resolve.
     pub(super) source: Option<SourceRef>,
-    /// Whether the web player has the song, when it may start one.
+    /// Whether only the web player can play the song.
     web: bool,
 }
 
@@ -55,11 +55,10 @@ impl Lookup {
     pub fn run(&self) -> Found {
         let looked = |&(key, id)| {
             let track = self.tracks.track(id);
-            let source = track.as_ref().and_then(|track| {
-                let barred = self.tracks.unplayable(track).is_some();
-                track.playable_source().filter(|_| !barred).cloned()
-            });
-            let web = track.is_some_and(|track| self.tracks.web_media(&track).is_some());
+            let source = track
+                .as_ref()
+                .and_then(|track| self.tracks.stream_source(track));
+            let web = track.is_some_and(|track| self.tracks.web_only(&track));
             Looked { key, source, web }
         };
         self.entries.iter().map(looked).collect()
@@ -101,7 +100,7 @@ impl Ahead {
         found.map(|looked| &looked.source)
     }
 
-    /// Whether the web player has the song of the entry `key`.
+    /// Whether only the web player can play the song of the entry `key`.
     pub(super) fn on_web(&self, key: u32) -> bool {
         self.sources
             .iter()

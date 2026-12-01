@@ -25,20 +25,24 @@ closed. The owner was told and decided **go** on 2026-11-29.
 
 - Spotify tracks may play inside Spotify's web player in a hidden WebView2 window. Lumen adds no audio
   element of its own and never downloads or records the audio.
+- **Which source plays** (since 2026-12-01): a song with a Match plays from it, YouTube Music before
+  SoundCloud. The web player takes a song with nothing else to play from, and a song the user asks to hear from
+  Spotify, by its badge on a row or in the player bar.
 - **Lumen never plays ads** (owner's hard rule for the whole app, same day). In the Spotify window an ad is
   muted at once and skipped. This raises the ban risk, which is why playback uses a separate account the owner
   can lose; if that account is banned, Spotify tracks fall back to matching.
 - Playback uses a **separate Spotify account** with its own session. The library session (import) and the
   playback session are never mixed. This is the second accepted exception to "one session per service".
-- **RAM:** while that window is open, the hard cap is **550 MB** in total. The window opens only when a Spotify
-  track is about to play and is destroyed as soon as no Spotify track is playing or next; then the normal
-  200 MB cap applies again.
+- **RAM:** while that window is open, the hard cap is **550 MB** in total. The window opens only when the web
+  player is about to play a track and is destroyed as soon as it plays none and none of its own comes next; then
+  the normal 200 MB cap applies again.
 - The playback window keeps its WebView2 profile, including the playback account's cookies, on disk, because
   the web player needs them. Its `sp_dc` stays in Credential Manager. No other secret goes to disk.
-- Licence requests are paced by the Spotify safety gate (at most 7 track starts per rolling 30 minutes, stop at
-  the first 429 or refused licence; the initial 90 s minimum gap between starts was removed on 2026-12-01 by the
-  owner). The long daily-use test on issue #79 sets the final limits.
-- Matching on YouTube Music, then SoundCloud, stays as the fallback when playback is off, paused by the gate,
+- Listening has no cap of Lumen's own on track starts or licence requests. The Spotify safety gate still stops
+  playback at the first 429 (for at least an hour), refused licence or certificate request, rejected session or
+  challenge. The first limits (a 90 s gap between starts, 7 starts per rolling 30 minutes, a stop at 10 licence
+  requests) were removed on 2026-12-01. Unattended check scripts still cap themselves.
+- Matching on YouTube Music, then SoundCloud, is also the fallback when playback is off, paused by the gate,
   or fails.
 - The work is its own milestone (9), after SoundCloud (7) and before Recommendations (6), so every source
   plays before recommendations pick songs (the owner moved it there the same day; first written as after 6).
@@ -47,6 +51,8 @@ closed. The owner was told and decided **go** on 2026-11-29.
 
 - Peak memory while a Spotify track plays is about 2.5 times the normal cap. Everything else keeps the 200 MB
   cap, and Milestone 9 measures the real figure with Lumen and the web player together.
-- The account risk grows: one more unofficial use, on an account the owner can afford to lose.
+- The account risk grows: one more unofficial use, on an account the owner can afford to lose. Without a cap
+  on starts, heavy use of Spotify's own songs raises it further; matched songs staying on their Match keeps
+  that use lower.
 - Playback depends on the web player's page structure (selectors), which can change without notice. Isolate it
   in one module and fail over to matching.

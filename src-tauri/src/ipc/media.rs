@@ -264,7 +264,7 @@ mod tests {
 
         fn play(&mut self) {
             self.player
-                .play_list(&self.sink, self.queue.clone(), 0)
+                .play_list(&self.sink, self.queue.clone(), 0, None)
                 .unwrap();
             self.follow();
         }

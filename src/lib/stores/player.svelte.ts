@@ -1,5 +1,5 @@
 import { describeError } from '../errors';
-import type { Bridge, PlayerPosition, PlayerState, QueuePlacement } from '../ipc';
+import type { Bridge, PlayerPosition, PlayerState, QueuePlacement, SourceKind } from '../ipc';
 
 /** How long the player bar says that an ad was skipped. */
 const AD_NOTICE_MS = 6000;
@@ -68,6 +68,11 @@ export class PlayerStore {
       if (this.notice?.from === 'playback') this.notice = null;
     }
     return this.#send(() => this.#bridge.togglePlay());
+  }
+
+  /** Goes on with the current song from another service. Rust answers with an event. */
+  switchSource(source: SourceKind) {
+    return this.#send(() => this.#bridge.switchSource(source));
   }
 
   next() {

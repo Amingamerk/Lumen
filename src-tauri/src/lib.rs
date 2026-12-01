@@ -91,6 +91,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::player::play_collection,
             ipc::player::play_search_result,
             ipc::player::toggle_play,
+            ipc::player::switch_source,
             ipc::player::next_track,
             ipc::player::previous_track,
             ipc::player::seek,
