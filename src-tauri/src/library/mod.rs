@@ -28,7 +28,7 @@ mod tracks;
 mod writer;
 
 pub use history::{EndReason, HistoryChange, NoLog, PlayId, PlayLog};
-pub use home::HomeView;
+pub use home::{HOME_CARDS, HomeView};
 pub use likes::LikeChange;
 pub use listening::{LibrarySong, Listening, Play};
 pub use matches::{Match, MatchScores, SpotifyMeta, Waiting};

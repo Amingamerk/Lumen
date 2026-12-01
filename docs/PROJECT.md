@@ -234,12 +234,12 @@ ordinary user's client and stay quiet.
 Personal use / terms of service: YouTube, SoundCloud and Spotify all forbid this kind of access. This is a real
 risk to my own accounts (warnings, rate blocks, in the worst case a ban). Use accounts I can afford to lose.
 Spotify audio is never downloaded or recorded; it plays only inside Spotify's own web player on a
-separate account. Its licence requests are paced by the Spotify safety gate (to start: at most 7 track starts per
-rolling 30 minutes, at least 90 s apart, stop at the first 429 or refused licence) ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
-It also holds new starts after 8 licence requests in that window and stops at 10, stops at a 401, a login or a
-challenge page, counts a load left before it played as a start, and keeps its history in the library. An ad is
-muted, gets one press of the player's skip and, if it stays, ends the Spotify song for its match; the history
-counts ads without their content.
+separate account. The Spotify safety gate stops it at the first 429, refused licence, 401, login or challenge
+page ([ADR 0004](adr/0004-spotify-playback-web-player.md)). It puts no limit of its own on track starts or licence
+requests (since 2026-12-01); it keeps those of the last 30 minutes in the library, a load left before it played
+counting as a start, and the unattended check scripts cap themselves by them. A matched song plays from its match
+unless the user asks for Spotify, so the web player is used less. An ad is muted, gets one press of the player's
+skip and, if it stays, ends the Spotify song for its match; the history counts ads without their content.
 
 ## 4. Architecture
 
@@ -341,7 +341,8 @@ Both traits use native `async fn` and are used through generics, so tests swap i
 - Gapless via mpv `prefetch-playlist` and `loadfile … append` (section 3c).
 - YouTube needs PO tokens / SABR handling in some clients. Bundle Deno + yt-dlp-ejs, optionally a token
   provider later, and auto-update yt-dlp.
-- Spotify track -> match on YouTube Music (see below) -> cache the mapping in SQLite.
+- Spotify track -> match on YouTube Music (see below) -> cache the mapping in SQLite. It plays from that match;
+  Spotify's web player takes one with no stream, or one the user picks from Spotify (ADR 0004).
 
 ### Spotify -> YouTube Music matching
 Follows the spotDL order of operations. The Spotify library response carries no ISRC, so it is looked up from
@@ -377,7 +378,9 @@ no count Lumen can read (English and Danish are read). The explicit mark comes w
 
 As built: "below the confidence threshold" is a kept overall score under 80 (a weight, as is the 3 s). The review
 list also holds the songs nothing matched. A replacement search is one songs search through the YouTube Music
-gate, answered from the search cache when it can be.
+gate, answered from the search cache when it can be. A listed song can also be kept on Spotify: kept as a manual
+match of each of its Spotify ids to itself, so it plays only in the web player, counts as unmatched and is never
+searched again. While the playback account is connected, its Spotify version can be played by itself from the list.
 
 SoundCloud, as built: when no song waits for YouTube Music, each song it found nothing for (also one given up on
 earlier, but not one passed over for failed requests) gets one songs search through the SoundCloud gate, with the
@@ -419,7 +422,16 @@ played lately unless nothing else is left, often-skipped songs further back, at 
 queued after the press stay ahead of them. Without a song from either service, the radio is up to 25 picks from the
 own history, with a Notice naming each service that failed. The queued songs are kept in the library.
 
-**Refill** (the third part built) keeps autoplay going from radio. With repeat off, a playing queued song with at most
+**Home rows** (the third part built): up to 8 songs each, under the shelves of recent songs, likes and playlists.
+"Because you played X" holds the songs of the kept radio answers (24 h, the signed-in logins; YouTube Music's and
+SoundCloud's mixed by their weights) of the song heard latest among the last 50 played that has one. "More from
+artists you like" holds library songs by artists with a liked song or 3 finished
+plays, none played lately unless nothing else is left. "Rediscover" holds liked songs and songs heard 3 times that
+were not played for 30 days. All follow the rules above; no song is in two rows; an empty row is hidden. Rust builds
+them from the library and the kept answers when Home is opened and sends no service request; they do not change
+while Home stays open. Pressing a card plays its row from that card.
+
+**Refill** (the fourth part built) keeps autoplay going from radio. With repeat off, a playing queued song with at most
 5 songs to come asks once for more. The seed is the last of the user's own songs in play order; while a radio runs
 (its seed has played or plays) it is instead the latest of the radio's songs that was not skipped (finished, or 30 s
 listened), else the radio's seed. The songs are built as a radio's are, from kept answers first and otherwise by one
@@ -427,7 +439,7 @@ paced request per service (section 3c), and appended as autoplay entries under t
 Queue. Nothing is appended unless a service offers a song that is neither queued nor played lately; Autoplay's picks
 from the library cover everything else, so playback never waits for a refill. A new list or a newer radio ends a
 refill that waits, which then changes nothing; one that answers while paused or with repeat on appends nothing.
-**Clear queue** also ends the running radio. The Home rows come later.
+**Clear queue** also ends the running radio.
 
 Note: Spotify's recommendation endpoints are not used; Spotify is only for importing my library.
 Last.fm is dropped to avoid needing an API key; it can return later as an optional extra.
@@ -437,7 +449,7 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
 - **Dark theme**, own accent color, rounded corners, subtle hover states.
 - **Left sidebar**: Home, Search, Library, list of playlists (with source badges).
 - **Main view**:
-  - Home: horizontal rows of album/playlist cards (responsive grid).
+  - Home: horizontal rows of song and playlist cards (responsive grid), then the recommendation rows.
   - Search: source chips (All / YouTube / SoundCloud) and type chips (All / Songs / Albums / Artists /
     Playlists). With the All type, a Top Result card (the best match and 3 quick-play songs) comes first, then
     shelves of songs, albums, artists and playlists, each row led by its thumbnail. No Shuffle or Mix button on
@@ -538,14 +550,16 @@ matches, the looked-up ISRCs, the tries and the songs given up on; `ipc/matching
 progress event.
 
 `recs/` picks the autoplay songs: `taste.rs` holds the weights and the rules over a copy of the library held in
-memory, and `live.rs` keeps that copy on a thread of its own, read through `library/listening.rs`.
+memory, and `live.rs` keeps that copy on a thread of its own, read through `library/listening.rs`. `radio.rs` fills
+a radio, and `home.rs` (with `taste/rows.rs`) builds Home's recommendation rows, which `ipc/home.rs` hands the UI.
 
 `resolver/` holds the `Resolver` trait, the `SoundCloudResolver` (`soundcloud.rs`) and `YtDlpResolver`, which runs the bundled yt-dlp and
 Deno for one video at a time through that gate: the arguments (`args.rs`), the temporary cookie jar (`jar.rs`),
 the process tree (`process.rs`), reading the answer (`stream.rs`), the in-memory stream cache and the streams kept
 in the library (`kept.rs`, over `library/streams.rs`). `ipc/` connects these to the UI (`account.rs`, `search.rs`, `playback.rs`, `recovery.rs`),
 and `audio/` holds the engines (libmpv, and `route.rs` over it and the web player) and the player, including stream
-recovery and the fall back from the web player to a song's match (`player/web.rs`).
+recovery, the fall back from the web player to a song's match (`player/web.rs`) and the user's change of source
+(`player/switch.rs`).
 
 ## 7. Milestones
 
@@ -573,7 +587,8 @@ recovery and the fall back from the web player to a song's match (`player/web.rs
    Runs before Milestone 6 (decided 2026-11-29): recommendations then draw on every source, and the
    SoundCloud fallback for unmatched Spotify songs exists before recommendations pick songs.
 9. **Spotify playback** - Spotify tracks play in Spotify's web player in a hidden WebView2 window on a separate
-   account, paced by the safety gate, with matching as the fallback. Runs after 7 and before 6 (decided 2026-11-29): every
+   account, watched by the safety gate. A matched song plays from its match unless the user picks Spotify; matching
+   is also the fallback. Runs after 7 and before 6 (decided 2026-11-29): every
    source plays before recommendations ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
 6. **Recommendations** - radio from any track, Home screen rows, skip/like signals.
 8. **Polish** - artwork-color gradients, animations, settings page, mini-player, Discord status,
@@ -612,7 +627,7 @@ Each milestone ends with: it builds, it works in the real app, and RAM is within
 | SoundCloud `client_id` rotates, new official API credentials need a paid plan | Scrape and re-scrape automatically on 401/403 (once, then retry once), add retry on the stream-URL step; SoundCloud is last in the order |
 | SoundCloud Google sign-in popup does not open in WebView2 | Email/password sign-in works; Milestone 7 handles OAuth popups or guides to email/password |
 | Spotify web token flow changes again (TOTP, `client-token`, Pathfinder query hash) | Worked on 2026-11-26 (TOTP v61). Import does not depend on playback; isolate in one module; manual re-login |
-| Spotify web player playback (Milestone 9): page changes, skipped ads raising the ban risk, account warnings, about 500 MB while playing | Separate account, licence pacing, stop at the first 429; window destroyed when no Spotify track is playing or next; matching as the fallback ([ADR 0004](adr/0004-spotify-playback-web-player.md)) |
+| Spotify web player playback (Milestone 9): page changes, skipped ads raising the ban risk, account warnings, about 500 MB while playing | Separate account, matched songs stay on their match unless the user picks Spotify, stop at the first 429; window destroyed when no Spotify track is playing or next; matching as the fallback ([ADR 0004](adr/0004-spotify-playback-web-player.md)) |
 | Spotify rate limits (REST `/v1/me/tracks` answered 429) | Use Pathfinder, fetch ISRCs lazily and paced, honor 429 with a cool-down |
 | Account flagged or banned for unofficial access | Section 3c: one session per service, low rates, backoff, caching, resolve only current + next 1-2, pause on 429/captcha. Not a guarantee |
 | Session cookies leaked or expired | Credential Manager only, re-login on 401/403, never log tokens |

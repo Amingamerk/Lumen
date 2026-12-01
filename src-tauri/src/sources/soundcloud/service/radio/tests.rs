@@ -228,6 +228,24 @@ async fn signed_out_or_expired_sends_nothing() {
 }
 
 #[tokio::test]
+async fn the_login_of_kept_radios_is_told_without_a_request() {
+    let f = fixture();
+    f.answer(too_many("60"));
+    f.radio().await.unwrap_err();
+
+    // Also while the gate lets nothing through: nothing is sent for it.
+    let login = f.service.shown_login().unwrap();
+
+    assert!(f.service.ready_login().is_err());
+    let kind = SourceKind::SoundCloud;
+    f.library.keep_radio(kind, &login, SEED, &[]).unwrap();
+    assert_eq!(f.radio().await, Ok(Vec::new()));
+    assert_eq!(f.transport.sent(), 1);
+    f.service.disconnect().unwrap();
+    assert_eq!(f.service.shown_login(), None);
+}
+
+#[tokio::test]
 async fn a_429_cools_down_for_retry_after_and_nothing_is_retried() {
     let f = fixture();
     f.answer(ok(RELATED.to_owned()));

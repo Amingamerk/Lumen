@@ -92,6 +92,16 @@ export interface HomeView {
   playlists: PlaylistSummary[];
 }
 
+/** Home's recommendation rows. A row with nothing to show is empty, or `null`. */
+export interface HomeRecs {
+  /** Songs from the radio of a song played lately, named by `seed`, its title. */
+  because: { seed: string; tracks: TrackRow[] } | null;
+  /** Songs by artists the user likes or finishes often. */
+  more: TrackRow[];
+  /** Liked or often-played songs not played for a month. */
+  rediscover: TrackRow[];
+}
+
 export type SourceFilter = 'all' | 'youtube' | 'soundcloud';
 
 /** The type chip: which kind of result a live search asks for. */
@@ -179,6 +189,8 @@ export interface NowPlaying {
   track: TrackRow;
   /** Whether the Recommender picked it. */
   autoplay: boolean;
+  /** Played by itself, outside the Queue: it plays from its one source. */
+  alone: boolean;
 }
 
 /** What repeats when the Queue, or a song, runs out. */
@@ -229,7 +241,9 @@ export type PlayList =
   | { kind: 'liked' }
   | { kind: 'recent' }
   | { kind: 'spotify' }
-  | { kind: 'soundcloud' };
+  | { kind: 'soundcloud' }
+  /** One of Home's recommendation rows, by the songs it shows. */
+  | { kind: 'row'; ids: string[] };
 
 /** Where a queued song goes: right after the playing one, or after what is queued. */
 export type QueuePlacement = 'next' | 'last';
@@ -415,6 +429,8 @@ export interface Bridge {
   getAppState(): Promise<AppSnapshot>;
   navigate(route: Route): Promise<void>;
   getHome(): Promise<HomeView>;
+  /** Builds the recommendation rows from what the library holds. Sends nothing to a service. */
+  getHomeRecs(): Promise<HomeRecs>;
   /** The search Rust remembers, with its results. */
   getSearch(): Promise<SearchView>;
   /** The only thing that sends a search. The outcome arrives as events. */
@@ -438,6 +454,8 @@ export interface Bridge {
   // The answer to each of these arrives as an event.
   playSearchResult(trackId: string): Promise<void>;
   togglePlay(): Promise<void>;
+  /** Goes on with the current song from another of its sources. */
+  switchSource(source: SourceKind): Promise<void>;
   nextTrack(): Promise<void>;
   previousTrack(): Promise<void>;
   seek(positionMs: number): Promise<void>;
@@ -480,7 +498,7 @@ export interface Bridge {
    * Queues a whole list and plays from one of its rows, named by its place and
    * its song. The answer arrives as an event.
    */
-  playList(list: PlayList, position: number, trackId: string): Promise<void>;
+  playList(list: PlayList, position: number, trackId: string, source?: SourceKind): Promise<void>;
   onLikesChanged(handler: (change: LikesChanged) => void): Promise<() => void>;
   onHistoryChanged(handler: (change: HistoryChanged) => void): Promise<() => void>;
 
@@ -564,6 +582,10 @@ export interface Bridge {
   searchReplacements(query: string): Promise<Candidate[]>;
   /** Takes one of the songs the last search offered. */
   replaceMatch(trackId: string, video: string): Promise<void>;
+  /** Drops the song's match: it stays on Spotify, and matching leaves it alone. */
+  keepSpotifyMatch(trackId: string): Promise<void>;
+  /** Plays the Spotify version of the song, by itself: the queue is emptied. */
+  playSpotifyMatch(trackId: string): Promise<void>;
 }
 
 /** Must match NAVIGATION_CHANGED in src-tauri/src/ipc/mod.rs. */
@@ -600,6 +622,7 @@ export const tauriBridge: Bridge = {
   getAppState: () => invoke<AppSnapshot>('get_app_state'),
   navigate: (route) => invoke('navigate', { route }),
   getHome: () => invoke<HomeView>('get_home'),
+  getHomeRecs: () => invoke<HomeRecs>('get_home_recs'),
   getSearch: () => invoke<SearchView>('get_search'),
   submitSearch: (query, filter) => invoke('submit_search', { query, filter }),
   setSearchFilter: (filter) => invoke('set_search_filter', { filter }),
@@ -614,6 +637,7 @@ export const tauriBridge: Bridge = {
     invoke<QueueSlice>('get_queue_history', { offset, limit }),
   playSearchResult: (trackId) => invoke('play_search_result', { trackId }),
   togglePlay: () => invoke('toggle_play'),
+  switchSource: (source) => invoke('switch_source', { source }),
   nextTrack: () => invoke('next_track'),
   previousTrack: () => invoke('previous_track'),
   seek: (positionMs) => invoke('seek', { positionMs }),
@@ -639,7 +663,8 @@ export const tauriBridge: Bridge = {
   getLikedIds: (trackIds) => invoke<string[]>('get_liked_ids', { trackIds }),
   getLikedSlice: (offset, limit) => invoke<TrackSlice>('get_liked_slice', { offset, limit }),
   getRecentSlice: (offset, limit) => invoke<TrackSlice>('get_recent_slice', { offset, limit }),
-  playList: (list, position, trackId) => invoke('play_list', { list, position, trackId }),
+  playList: (list, position, trackId, source) =>
+    invoke('play_list', { list, position, trackId, source }),
   onLikesChanged: (handler) =>
     listen<LikesChanged>(LIKES_CHANGED, (event) => handler(event.payload)),
   onHistoryChanged: (handler) =>
@@ -702,4 +727,6 @@ export const tauriBridge: Bridge = {
   acceptMatch: (trackId, video) => invoke('accept_match', { trackId, video }),
   searchReplacements: (query) => invoke<Candidate[]>('search_replacements', { query }),
   replaceMatch: (trackId, video) => invoke('replace_match', { trackId, video }),
+  keepSpotifyMatch: (trackId) => invoke('keep_spotify_match', { trackId }),
+  playSpotifyMatch: (trackId) => invoke('play_spotify_match', { trackId }),
 };

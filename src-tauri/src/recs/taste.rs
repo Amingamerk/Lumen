@@ -45,6 +45,9 @@ pub struct Weights {
     pub radio_youtube: f64,
     pub radio_soundcloud: f64,
     pub radio_history: f64,
+    /// This many heard plays make a song often played, and this many finished
+    /// ones an artist often finished.
+    pub often: u32,
 }
 
 pub const WEIGHTS: Weights = Weights {
@@ -63,6 +66,7 @@ pub const WEIGHTS: Weights = Weights {
     radio_youtube: 2.0,
     radio_soundcloud: 1.0,
     radio_history: 1.0,
+    often: 3,
 };
 
 /// What the history and the likes say of one song.
@@ -84,8 +88,7 @@ impl Signals {
     fn add(&mut self, weights: &Weights, play: &Play) {
         self.plays += 1;
         self.last_played_ms = self.last_played_ms.max(Some(play.started_at_ms));
-        // Replaced, failed, closed with the app or cut short is never a skip.
-        if play.end == Some(EndReason::Skipped) && play.listened_ms < weights.skip_under_ms {
+        if is_skip(weights, play) {
             self.skips += 1;
         } else if play.end != Some(EndReason::Failed) {
             self.heard += 1;
@@ -116,6 +119,12 @@ impl Signals {
         // One more than were heard, so a single play says only so much.
         score + weights.time_of_day * f64::from(about_now) / f64::from(self.heard + 1)
     }
+}
+
+/// Whether the song was moved on from before it was heard. Replaced, failed,
+/// closed with the app or cut short is never a skip.
+fn is_skip(weights: &Weights, play: &Play) -> bool {
+    play.end == Some(EndReason::Skipped) && play.listened_ms < weights.skip_under_ms
 }
 
 /// The hour of the day of a time in Unix milliseconds.
@@ -326,6 +335,26 @@ impl Snapshot {
         upcoming: &[Uuid],
         offered: &[(f64, &[Uuid])],
     ) -> Vec<Uuid> {
+        let waiting = self.ordered(weights, history, current, upcoming, offered);
+        let tail: Vec<Uuid> = history
+            .iter()
+            .chain([&current])
+            .chain(upcoming)
+            .copied()
+            .collect();
+        self.spaced(weights, tail, waiting, usize::MAX)
+    }
+
+    /// The songs of [`Self::radio`] in the order they wait in, before the limit
+    /// by artist.
+    fn ordered(
+        &self,
+        weights: &Weights,
+        history: &[Uuid],
+        current: Uuid,
+        upcoming: &[Uuid],
+        offered: &[(f64, &[Uuid])],
+    ) -> Vec<Uuid> {
         let song = |id: &Uuid| self.song_of(*id);
         let queued: HashSet<usize> = upcoming.iter().chain([&current]).filter_map(song).collect();
         // Each song with what the lists give it, in the order first named.
@@ -362,22 +391,28 @@ impl Snapshot {
         // Stable: songs skipped equally often keep the order they came in.
         fresh.sort_by_key(|&(skips, _)| skips);
         held.sort_unstable();
-        let mut waiting: Vec<Uuid> = if fresh.is_empty() {
+        if fresh.is_empty() {
             held.into_iter().map(|(_, id)| id).collect()
         } else {
             fresh.into_iter().map(|(_, id)| id).collect()
-        };
-        let mut tail: Vec<Uuid> = history
-            .iter()
-            .chain([&current])
-            .chain(upcoming)
-            .copied()
-            .collect();
+        }
+    }
+
+    /// Up to `limit` of the `waiting` songs to put behind `tail`, in their
+    /// order. A third in a row by one artist waits for another one, or is left
+    /// out.
+    fn spaced(
+        &self,
+        weights: &Weights,
+        mut tail: Vec<Uuid>,
+        mut waiting: Vec<Uuid>,
+        limit: usize,
+    ) -> Vec<Uuid> {
         let before = tail.len();
-        while let Some(at) = {
+        while tail.len() - before < limit {
             let barred = self.run_artists(weights, &tail);
-            waiting.iter().position(|id| !self.is_by(*id, &barred))
-        } {
+            let next = waiting.iter().position(|id| !self.is_by(*id, &barred));
+            let Some(at) = next else { break };
             tail.push(waiting.remove(at));
         }
         tail.split_off(before)
@@ -495,5 +530,6 @@ fn join(parents: &mut [usize], a: usize, b: usize) {
     parents[a] = b;
 }
 
+mod rows;
 #[cfg(test)]
 mod tests;

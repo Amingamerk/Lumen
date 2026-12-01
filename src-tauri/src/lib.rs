@@ -78,6 +78,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::get_app_state,
             ipc::navigate,
             ipc::get_home,
+            ipc::home::get_home_recs,
             ipc::get_library,
             ipc::get_collection,
             ipc::get_track_slice,
@@ -90,6 +91,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::player::play_collection,
             ipc::player::play_search_result,
             ipc::player::toggle_play,
+            ipc::player::switch_source,
             ipc::player::next_track,
             ipc::player::previous_track,
             ipc::player::seek,
@@ -148,6 +150,8 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::review::accept_match,
             ipc::review::search_replacements,
             ipc::review::replace_match,
+            ipc::review::keep_spotify_match,
+            ipc::review::play_spotify_match,
         ])
         .build(context)?
         .run(|app, event| {

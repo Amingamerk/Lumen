@@ -169,7 +169,7 @@ impl Rig {
     /// Plays the songs `1..=count` from the first.
     fn play(&self, count: u128) {
         let ids = (1..=count).map(Uuid::from_u128).collect();
-        self.player.play_list(&self.sink, ids, 0).unwrap();
+        self.player.play_list(&self.sink, ids, 0, None).unwrap();
         self.player.open_song();
     }
 

@@ -88,9 +88,9 @@
       <TrackTable
         tracks={songs}
         labelledby="library-soundcloud"
-        onplay={(position) => {
+        onplay={(position, source) => {
           const row = songs.row(position);
-          if (row) void library.play({ kind: 'soundcloud' }, position, row.id);
+          if (row) void library.play({ kind: 'soundcloud' }, position, row.id, source);
         }}
         liked={(id) => library.isLiked(id)}
         onlike={(id) => void library.toggle(id)}

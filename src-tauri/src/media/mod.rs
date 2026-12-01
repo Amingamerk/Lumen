@@ -243,6 +243,7 @@ mod tests {
                     sources: Vec::new(),
                 },
                 autoplay: false,
+                alone: false,
             }),
             service: None,
             position_ms: 0,

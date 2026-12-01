@@ -514,7 +514,7 @@ async fn a_radio_replaced_before_its_turn_sends_nothing() {
         .start_radio(&rig.sink, ticket, seed.id, seed.id)
         .unwrap();
     rig.player
-        .play_list(&rig.sink, vec![Uuid::from_u128(2)], 0)
+        .play_list(&rig.sink, vec![Uuid::from_u128(2)], 0, None)
         .unwrap();
     let announced = rig.sink.states.borrow().len();
 

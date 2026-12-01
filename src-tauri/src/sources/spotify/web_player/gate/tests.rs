@@ -83,66 +83,59 @@ fn licence() -> Seen {
 }
 
 #[test]
-fn starts_are_at_least_90_seconds_apart() {
-    let rig = rig();
-    assert!(rig.gate.allows_start());
-
-    rig.gate.record_start();
-
-    rig.wait(89);
-    assert!(!rig.gate.allows_start());
-    rig.wait(1);
-    assert!(rig.gate.allows_start());
-}
-
-#[test]
-fn at_most_7_starts_in_any_30_minutes() {
-    let rig = rig();
-    for _ in 0..7 {
+fn no_number_of_starts_or_licence_requests_holds_playback_back() {
+    let mut rig = rig();
+    for _ in 0..40 {
         assert!(rig.gate.allows_start());
         rig.gate.record_start();
-        rig.wait(100);
+        assert_eq!(rig.gate.record(&licence()), None);
     }
 
-    assert!(!rig.gate.allows_start());
-    // The first one leaves the window 1800 s after it was made.
-    rig.wait(1_800 - 700 - 1);
-    assert!(!rig.gate.allows_start());
-    rig.wait(1);
+    assert_eq!(rig.gate.paused(), None);
+    rig.restart();
     assert!(rig.gate.allows_start());
 }
 
 #[test]
-fn the_history_is_kept_across_a_restart() {
+fn starts_and_licence_requests_are_counted_for_the_last_30_minutes() {
     let mut rig = rig();
+    rig.gate.record_start();
+    rig.gate.record(&licence());
+    rig.wait(1_000);
+    rig.gate.record_start();
     rig.gate.record_start();
 
     rig.restart();
 
-    assert!(!rig.gate.allows_start());
-    rig.wait(90);
-    assert!(rig.gate.allows_start());
+    assert_eq!(rig.gate.starts(), Some(3));
+    // The first one leaves the window 1800 s after it was made.
+    rig.wait(800);
+    rig.gate.record_start();
+    assert_eq!(rig.gate.starts(), Some(3));
+    let saved = rig.store.saved.lock().unwrap().clone().unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved["licences"], serde_json::json!([NOW_MS / 1_000]));
 }
 
 #[test]
-fn eight_licence_requests_hold_new_starts_and_ten_stop_playback() {
+fn a_history_saved_under_the_old_limits_loads_and_holds_nothing_back() {
     let mut rig = rig();
-    for _ in 0..7 {
-        assert_eq!(rig.gate.record(&licence()), None);
-    }
-    assert!(rig.gate.allows_start());
-    assert_eq!(rig.gate.record(&licence()), None);
-    assert!(!rig.gate.allows_start());
-    assert_eq!(rig.gate.paused(), None);
-    assert_eq!(rig.gate.record(&licence()), None);
+    let now = NOW_MS / 1_000;
+    let many: Vec<u64> = (0..12).map(|ago| now - ago).collect();
+    let old = serde_json::json!({
+        "starts": many,
+        "licences": many,
+        "cooldown_until": null,
+        "needs_login": false,
+        "ads": {"seen": 1, "skipped": 1, "fell_back": 0},
+    });
+    *rig.store.saved.lock().unwrap() = Some(old.to_string());
 
-    let stopped = rig.gate.record(&licence());
-
-    assert_eq!(stopped, Some(StopReason::TooManyLicences));
     rig.restart();
-    assert!(!rig.gate.allows_start());
-    rig.wait(1_800);
+
+    assert_eq!(rig.gate.paused(), None);
     assert!(rig.gate.allows_start());
+    assert_eq!(rig.gate.starts(), Some(12));
 }
 
 #[test]
@@ -194,16 +187,19 @@ fn a_refusal_a_rejected_session_and_a_challenge_stay_until_a_new_sign_in() {
 
 #[test]
 fn a_later_stop_never_shortens_one_in_force() {
+    let shorter = StopReason::RateLimited {
+        retry_after_secs: None,
+    };
     let rig = rig();
     rig.gate.stop(StopReason::SessionRejected);
-    rig.gate.stop(StopReason::TooManyLicences);
+    rig.gate.stop(shorter);
     assert_eq!(rig.gate.paused(), Some(Paused::Login));
 
     let rig = self::rig();
     rig.gate.stop(StopReason::RateLimited {
         retry_after_secs: Some(9_000),
     });
-    rig.gate.stop(StopReason::TooManyLicences);
+    rig.gate.stop(shorter);
     let until_ms = NOW_MS + 9_000_000;
     assert_eq!(rig.gate.paused(), Some(Paused::Until { until_ms }));
 }
@@ -243,10 +239,12 @@ fn a_cooldown_and_a_needed_sign_in_are_kept_apart_in_either_order() {
 #[test]
 fn a_cooldown_that_runs_out_leaves_the_needed_sign_in() {
     let rig = rig();
-    rig.gate.stop(StopReason::TooManyLicences);
+    rig.gate.stop(StopReason::RateLimited {
+        retry_after_secs: None,
+    });
     rig.gate.stop(StopReason::Challenge);
 
-    rig.wait(1_800);
+    rig.wait(3_600);
 
     assert_eq!(rig.gate.paused(), Some(Paused::Login));
     assert!(!rig.gate.allows_start());

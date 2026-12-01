@@ -29,6 +29,11 @@
   // The elements muted here, which alone are unmuted again.
   const held = new WeakSet();
 
+  const vol = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume');
+  const setLevel = (element) => {
+    if (level === null || !vol) return;
+    if (vol.get.call(element) !== level) vol.set.call(element, level);
+  };
   const silence = (element) => {
     covered.delete(element);
     if (element.muted) return;
@@ -44,6 +49,17 @@
     seen.add(element);
     epoch += 1;
     silence(element);
+    if (vol) {
+      Object.defineProperty(element, 'volume', {
+        configurable: true,
+        get: () => vol.get.call(element),
+        set: (value) => {
+          const target = level !== null ? level : value;
+          if (vol.get.call(element) !== target) vol.set.call(element, target);
+        },
+      });
+      setLevel(element);
+    }
     // What ends, starts or changes needs Rust's word again.
     element.addEventListener('ended', () => {
       ends += 1;
@@ -69,7 +85,7 @@
       epoch += 1;
       silence(this);
     }
-    if (level !== null) this.volume = level;
+    setLevel(this);
     return play.apply(this, args);
   };
   // One set to start by itself needs no call to play, in the document or not, so
@@ -292,6 +308,20 @@
   const toggle = () => press(bar() && find('control-button-playpause', bar()));
   const sounding = () => media()?.paused === false;
 
+  const maxPlayerVolume = () => {
+    const vbar = bar() && find('volume-bar', bar());
+    const input = vbar && vbar.querySelector('input[type="range"]');
+    if (!input) return;
+    const max = Number(input.max) || 1;
+    const cur = Number(input.value);
+    if (!Number.isFinite(max) || max <= 0 || (Number.isFinite(cur) && cur >= max - 1e-4)) return;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    if (!setter) return;
+    setter.call(input, String(max));
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+
   // Set as the window goes to another page: this document says no more.
   let left = false;
 
@@ -319,9 +349,10 @@
     state(volume) {
       if (left) return null;
       level = volume;
+      if (volume > 0) maxPlayerVolume();
       for (const element of elements()) {
         watch(element);
-        element.volume = volume;
+        setLevel(element);
       }
       guard();
       return {

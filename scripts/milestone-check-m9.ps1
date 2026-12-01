@@ -6,8 +6,9 @@
 #
 # The setup sends one YouTube Music search and fills the throwaway library with two public Spotify songs. No import,
 # liked songs, playlist or other library is read from any service. At most 3 Spotify starts per run (the checks plan
-# 2), each only when the app's safety gate allows it. YouTube Music streams: the first song's match and one search
-# song. Playback is muted.
+# 2), each only within the checks' own cap (spotify-check.ps1) and while the app's safety gate has not stopped
+# playback: the app limits no starts itself. YouTube Music streams: the first song's match and one search song.
+# Playback is muted.
 #
 # Checks 2 to 4 test what #176 asks for: in a build without it a failure is reported as SKIP.
 
@@ -23,14 +24,18 @@ function Get-176Failure([string]$Message, [bool]$Has176) {
     "SKIP: this build lacks #176: $Message"
 }
 
-# Where check 3 seeks to: well ahead of where the song is, leaving time for the gate's wait before its end.
+# Where check 3 seeks to: well ahead of where the song is, leaving time for a wait before its end.
 function Get-SeekTarget([double]$PositionMs) { if ($PositionMs -lt 40000) { 60000 } else { $PositionMs + 30000 } }
 
 # ---- Driver ----
 function Get-PlayerService {
     $bar = Find-Named 'Player' 'Group'
     if (-not $bar) { return '' }
-    Select-Service @(Get-Descendants $bar | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Text } | ForEach-Object { $_.Current.Name })
+    $all = @(Get-Descendants $bar)
+    $texts = @($all | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Text } | ForEach-Object { $_.Current.Name })
+    $pressed = @($all | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button } |
+            Where-Object { $t = Get-Pattern $_ 'Toggle'; $t -and [string]$t.Current.ToggleState -ceq 'On' } | ForEach-Object { $_.Current.Name })
+    Select-Service $texts $pressed
 }
 
 # The row plays and the player bar names -Service.
@@ -41,8 +46,8 @@ function Wait-From([int]$Row, [string]$Service) {
     $took
 }
 
-# Spends one of the run's Spotify starts and waits for the gate's turn. Called before every press that loads a song
-# in the web player.
+# Spends one of the run's Spotify starts and waits for the checks' own cap. Called before every press that loads a
+# song in the web player.
 function Use-SpotifyStart {
     if ($script:spotifyStarts -ge $script:MaxSpotifyStarts) { throw "SKIP: the run's $($script:MaxSpotifyStarts) Spotify starts are used up" }
     Wait-GateTurn (Read-GateHistory)
@@ -55,7 +60,8 @@ function Open-SpotifyPlaylist {
     $null = Get-Named "Remove $(Title 1) from this playlist" 'Button'
 }
 
-# Row 1 plays in the web player. Starts it only if it is not there already.
+# Row 1 plays in the web player. Starts it only if it is not there already, from its Spotify badge: it has a match,
+# which plays from anywhere else on the row.
 function Confirm-FirstSong {
     if ($script:spotifyHalt) { throw "SKIP: not run: $($script:spotifyHalt)" }
     $v = Get-Player
@@ -66,7 +72,7 @@ function Confirm-FirstSong {
     Open-SpotifyPlaylist
     Use-SpotifyStart
     try {
-        Press-Named (PlayName 1)
+        Press-Named "Play $(Title 1) on Spotify"
         Assert-Current 1
         Wait-From 1 'Spotify'
     } catch {
@@ -83,7 +89,7 @@ function Confirm-SecondSong {
     $null = Confirm-FirstSong
     Use-SpotifyStart
     $v = Get-Player
-    if ($v.Title -cne (Title 1)) { $script:spotifyHalt = 'row 1 ended while waiting for the gate'; throw $script:spotifyHalt }
+    if ($v.Title -cne (Title 1)) { $script:spotifyHalt = 'row 1 ended while waiting for the next start'; throw $script:spotifyHalt }
     try {
         Press-Player 'Next'
         $null = Wait-From 2 'Spotify'
@@ -149,7 +155,7 @@ function Invoke-Milestone9 {
         $window = @(Get-SpotifyWindow $script:app)
         if ($window.Count -ne 1) { throw "$($window.Count) Spotify player windows" }
         if ($window[0].Visible) { throw 'the Spotify player window is visible' }
-        "playing after $(Format-Seconds $took), the player bar says From Spotify, progress moved 3 s on, one hidden player window"
+        "playing after $(Format-Seconds $took), the player bar names Spotify, progress moved 3 s on, one hidden player window"
     }
 
     # Requests: none beyond the song already loaded.
@@ -204,11 +210,11 @@ function Invoke-Milestone9 {
     }
 
     # Requests: none; reads what the gate saved.
-    Invoke-SpotifyCheck 8 'Spotify starts stayed inside the gate' {
+    Invoke-SpotifyCheck 8 'Spotify starts stayed inside the cap of a run' {
         if (-not $script:spotifyStarts) { throw 'SKIP: no Spotify song was started' }
         $problem = Get-StartProblem (Read-GateHistory) $since
         if ($problem) { throw $problem }
-        "the script asked for $($script:spotifyStarts); the gate counted no more than $($script:MaxSpotifyStarts), each at least $($script:GateGapSeconds) s after the one before"
+        "the script asked for $($script:spotifyStarts); the app counted no more than $($script:MaxSpotifyStarts)"
     }
 
     if (Test-Selected 6 $Only) {

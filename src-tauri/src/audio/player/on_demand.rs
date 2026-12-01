@@ -59,6 +59,7 @@ impl<E: Engine> Player<E> {
     pub(super) fn end_skips(&mut self) {
         self.skips = 0;
         self.unfound.clear();
+        self.web_failures = 0;
     }
 
     /// The search to make, handed out once.

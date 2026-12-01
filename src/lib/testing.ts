@@ -22,10 +22,12 @@ import type {
   SearchView,
   ServiceStatus,
   SoundcloudStatus,
+  HomeRecs,
   HomeView,
   SourceFilter,
   SoundcloudImport,
   SpotifyImport,
+  SourceKind,
   SpotifyPlayback,
   TrackRow,
   TrackSlice,
@@ -111,7 +113,7 @@ export function playerState(overrides: Partial<PlayerState> = {}): PlayerState {
   return {
     revision: 1,
     status: 'playing',
-    current: { key: 1, track: tracks()[0], autoplay: false },
+    current: { key: 1, track: tracks()[0], autoplay: false, alone: false },
     positionMs: 0,
     durationMs: 201_000,
     volume: 80,
@@ -389,6 +391,7 @@ export function fakeBridge({ announce = true } = {}) {
     },
     playSearchResult: (trackId: string) => command('playSearchResult', trackId),
     togglePlay: () => command('togglePlay'),
+    switchSource: (source: SourceKind) => command('switchSource', source),
     nextTrack: () => command('nextTrack'),
     previousTrack: () => command('previousTrack'),
     seek: (positionMs: number) => command('seek', positionMs),
@@ -470,8 +473,8 @@ export function fakeBridge({ announce = true } = {}) {
       const rows = bridge.played;
       return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
     },
-    playList: (list: PlayList, position: number, trackId: string) =>
-      command('playList', list, position, trackId),
+    playList: (list: PlayList, position: number, trackId: string, source?: SourceKind) =>
+      command('playList', list, position, trackId, ...(source ? [source] : [])),
     async onLikesChanged(handler: (change: LikesChanged) => void) {
       bridge.calls.push('onLikesChanged');
       likesHandlers.add(handler);
@@ -637,6 +640,12 @@ export function fakeBridge({ announce = true } = {}) {
         playlists: summaries().slice(0, 8),
       };
     },
+    /** What `getHomeRecs` answers. */
+    homeRecs: { because: null, more: [], rediscover: [] } as HomeRecs,
+    async getHomeRecs(): Promise<HomeRecs> {
+      catalogCall('getHomeRecs');
+      return bridge.homeRecs;
+    },
     async getPlaylists(): Promise<PlaylistsChanged> {
       bridge.calls.push('getPlaylists');
       return { revision: libraryRevision, playlists: summaries(), changed: null };
@@ -732,6 +741,8 @@ export function fakeBridge({ announce = true } = {}) {
       return bridge.replacements;
     },
     replaceMatch: (trackId: string, video: string) => command('replaceMatch', trackId, video),
+    keepSpotifyMatch: (trackId: string) => command('keepSpotifyMatch', trackId),
+    playSpotifyMatch: (trackId: string) => command('playSpotifyMatch', trackId),
     /** What `getSoundcloudImport` answers. */
     soundcloudImported: soundcloudImport(),
     /** The rows `getSoundcloudSlice` answers from. */

@@ -1,6 +1,8 @@
-//! The Spotify safety gate (docs/PROJECT.md section 3c): paces track starts and
+//! The Spotify safety gate (docs/PROJECT.md section 3c): counts track starts and
 //! licence requests, remembers that playback was stopped, and keeps both across
-//! restarts. A history that cannot be read or written turns playback off.
+//! restarts. It limits neither: listening has no cap, and the check scripts hold
+//! themselves to one by these counts. A history that cannot be read or written
+//! turns playback off.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -9,16 +11,8 @@ use serde::{Deserialize, Serialize};
 use super::Seen;
 use crate::library::WallClock;
 
-/// The time starts and licence requests are counted over.
+/// How long a start or a licence request stays counted.
 const WINDOW_SECS: u64 = 1_800;
-/// Track starts allowed in one window.
-const MAX_STARTS: usize = 7;
-/// The least time between two starts.
-const MIN_GAP_SECS: u64 = 90;
-/// No new start once this many licence requests are in the window.
-const MAX_LICENCES: usize = 8;
-/// Playback stops when the page itself reaches this many.
-const STOP_LICENCES: usize = 10;
 /// The shortest pause after a 429, whatever `Retry-After` says.
 const MIN_COOLDOWN_SECS: u64 = 3_600;
 
@@ -32,7 +26,6 @@ pub enum StopReason {
     LicenceRefused {
         status: u16,
     },
-    TooManyLicences,
     /// A 401, the login page or a log-in button.
     SessionRejected,
     /// A challenge page or frame.
@@ -46,7 +39,6 @@ impl StopReason {
             Self::RateLimited { retry_after_secs } => {
                 Some(retry_after_secs.unwrap_or(0).max(MIN_COOLDOWN_SECS))
             }
-            Self::TooManyLicences => Some(WINDOW_SECS),
             Self::LicenceRefused { .. } | Self::SessionRejected | Self::Challenge => None,
         }
     }
@@ -106,7 +98,10 @@ pub trait GateStore: Send + Sync {
 /// so that neither replaces the other.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct History {
+    /// When songs started and licences were asked for, in the last window.
+    #[serde(default)]
     starts: Vec<u64>,
+    #[serde(default)]
     licences: Vec<u64>,
     /// When the longest cool-down ends.
     cooldown_until: Option<u64>,
@@ -139,15 +134,9 @@ impl History {
 }
 
 /// Counts `now` among the times of the window, and drops those that left it.
-fn count(times: &mut Vec<u64>, now: u64) -> usize {
+fn count(times: &mut Vec<u64>, now: u64) {
     times.retain(|at| at.saturating_add(WINDOW_SECS) > now);
     times.push(now);
-    times.len()
-}
-
-fn recent(times: &[u64], now: u64) -> usize {
-    let inside = |at: &&u64| at.saturating_add(WINDOW_SECS) > now;
-    times.iter().filter(inside).count()
 }
 
 pub struct Gate {
@@ -179,27 +168,19 @@ impl Gate {
         }
     }
 
-    /// Whether a track may start now. It never waits: a song that may not start
-    /// plays its match instead.
+    /// Whether a track may start now: unless playback is stopped, or the history
+    /// is lost. It never waits: a song that may not start plays its match.
     pub fn allows_start(&self) -> bool {
         let now = self.now();
-        self.lock().as_ref().is_some_and(|history| {
-            let spaced = history
-                .starts
-                .iter()
-                .all(|at| at.saturating_add(MIN_GAP_SECS) <= now);
-            !history.stopped(now)
-                && spaced
-                && recent(&history.starts, now) < MAX_STARTS
-                && recent(&history.licences, now) < MAX_LICENCES
-        })
+        let history = self.lock();
+        history
+            .as_ref()
+            .is_some_and(|history| !history.stopped(now))
     }
 
     pub fn record_start(&self) {
         let now = self.now();
-        self.change(|history| {
-            count(&mut history.starts, now);
-        });
+        self.change(|history| count(&mut history.starts, now));
     }
 
     /// Takes what the response watcher saw. The stop it made, if it made one.
@@ -208,17 +189,16 @@ impl Gate {
             return None;
         }
         let now = self.now();
-        let mut stopped = None;
         self.change(|history| {
-            let ceiling =
-                seen.licence_request && count(&mut history.licences, now) >= STOP_LICENCES;
-            stopped = seen.stop.or(ceiling.then_some(StopReason::TooManyLicences));
-            if let Some(why) = stopped {
+            if seen.licence_request {
+                count(&mut history.licences, now);
+            }
+            if let Some(why) = seen.stop {
                 history.stop(now, why);
             }
         });
         // A stop counts even if it could not be saved.
-        stopped.or(seen.stop)
+        seen.stop
     }
 
     pub fn stop(&self, why: StopReason) {
@@ -242,6 +222,13 @@ impl Gate {
     #[cfg(test)]
     pub fn ads(&self) -> Option<AdCounts> {
         self.lock().as_ref().map(|history| history.ads)
+    }
+
+    /// How many starts are in the saved window; `None` once the history could
+    /// not be used.
+    #[cfg(test)]
+    pub fn starts(&self) -> Option<usize> {
+        self.lock().as_ref().map(|history| history.starts.len())
     }
 
     /// A new sign-in lifts a stop without an end. A cool-down runs on.

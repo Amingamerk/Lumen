@@ -11,8 +11,8 @@ use uuid::Uuid;
 use super::player::PlayerHandle;
 use super::{EventSink, IpcError, SharedState, lock, spotify_player};
 use crate::audio::PlayerError;
-use crate::catalog::{Catalog, LONG_PLAYLIST_ID, Track, TrackSlice};
-use crate::library::{HistoryChange, HistoryWriter, Library, LibraryError, LikeChange};
+use crate::catalog::{Catalog, LONG_PLAYLIST_ID, SourceKind, Track, TrackSlice};
+use crate::library::{HOME_CARDS, HistoryChange, HistoryWriter, Library, LibraryError, LikeChange};
 use crate::sources::youtube::SystemClock;
 
 /// Events sent to the UI. Mirrored in `src/lib/ipc.ts`.
@@ -361,6 +361,11 @@ pub enum PlayList {
     Spotify,
     /// The songs imported from the SoundCloud likes.
     Soundcloud,
+    /// One of Home's recommendation rows, by the songs it shows. Rust builds
+    /// those anew for each visit, so the row says what it holds.
+    Row {
+        ids: Vec<Uuid>,
+    },
 }
 
 /// The songs of `list` by id, in the order the UI shows them. With `playback`,
@@ -377,6 +382,7 @@ fn list_ids(
         PlayList::Recent => library.recent_list()?,
         PlayList::Spotify => library.spotify_queue(playback)?,
         PlayList::Soundcloud => library.soundcloud_list()?,
+        PlayList::Row { ids } => ids.iter().take(HOME_CARDS).copied().collect(),
     })
 }
 
@@ -391,8 +397,8 @@ fn start_of(ids: &[Uuid], position: usize, track: Uuid) -> Result<usize, IpcErro
         .ok_or(IpcError::Player(PlayerError::UnknownTrack { id: track }))
 }
 
-/// Queues the whole list and plays from the song pressed. Only ids are read; the
-/// rows reach the UI a window at a time.
+/// Queues the whole list and plays from the song pressed, from `source` if its
+/// badge was. Only ids are read; the rows reach the UI a window at a time.
 #[tauri::command]
 pub async fn play_list<R: Runtime>(
     app: AppHandle<R>,
@@ -401,6 +407,7 @@ pub async fn play_list<R: Runtime>(
     list: PlayList,
     position: usize,
     track_id: Uuid,
+    source: Option<SourceKind>,
 ) -> Result<(), IpcError> {
     let handle = library.inner().clone();
     let playback = spotify_player::connected(&app);
@@ -410,7 +417,7 @@ pub async fn play_list<R: Runtime>(
         Ok((ids, start))
     })
     .await?;
-    player.play_list(&app, ids, start)
+    player.play_list(&app, ids, start, source)
 }
 
 #[cfg(test)]
@@ -419,7 +426,7 @@ mod tests {
 
     use super::super::tests::RecordingSink;
     use super::*;
-    use crate::catalog::{SourceKind, SourceRef};
+    use crate::catalog::SourceRef;
     use crate::library::testing::{library_at, song};
     use crate::library::{Match, MatchScores};
 
@@ -427,6 +434,29 @@ mod tests {
         let dir = tempfile::tempdir().unwrap().keep();
         let (library, _) = library_at(&dir.join("lumen.db"));
         LibraryHandle::available(Arc::new(library), None)
+    }
+
+    #[test]
+    fn a_picked_source_is_read_as_the_ui_writes_it() {
+        for (text, kind) in [
+            (r#""youtube""#, SourceKind::YouTube),
+            (r#""soundcloud""#, SourceKind::SoundCloud),
+            (r#""spotify""#, SourceKind::Spotify),
+        ] {
+            assert_eq!(serde_json::from_str::<SourceKind>(text).unwrap(), kind);
+        }
+    }
+
+    #[test]
+    fn a_home_row_plays_the_songs_it_shows_a_row_at_most() {
+        let handle = handle();
+        let ids: Vec<Uuid> = (1..=20).map(Uuid::from_u128).collect();
+        let row: PlayList = serde_json::from_value(json!({ "kind": "row", "ids": ids })).unwrap();
+
+        let queued = list_ids(&handle, &row, false).unwrap();
+
+        assert_eq!(queued, ids[..HOME_CARDS]);
+        assert_eq!(start_of(&queued, 2, ids[2]).unwrap(), 2);
     }
 
     #[test]

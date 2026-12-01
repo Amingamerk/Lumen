@@ -79,6 +79,13 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
         let _ = self.radios.set(library);
     }
 
+    /// The name of the login whose kept radios may be shown, if one is signed
+    /// in. Sends nothing and does not ask the gate.
+    pub fn radio_login(&self) -> Option<String> {
+        let (_, session) = self.account().session_for_request().ok()?;
+        Some(session.login_id())
+    }
+
     /// The songs of the radio of `video`, without that song. A kept answer
     /// sends nothing; otherwise one request, none if `wanted` says no once it
     /// is this radio's turn.
@@ -558,6 +565,24 @@ mod tests {
 
         let first = first.await.unwrap().unwrap();
         assert_eq!(second.await.unwrap(), Ok(first));
+        assert_eq!(f.transport.sent(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_login_of_kept_radios_is_told_without_a_request() {
+        let f = signed_out();
+        assert_eq!(f.service.radio_login(), None);
+        sign_in(&f.service, signed_in_cookies());
+        f.transport.answer(status(429));
+        radio(&f).await.unwrap_err();
+
+        // Also while the gate lets nothing through: nothing is sent for it.
+        let login = f.service.radio_login().unwrap();
+
+        assert!(f.service.ready_login().is_err());
+        let kind = SourceKind::YouTube;
+        f.library.keep_radio(kind, &login, SEED, &[]).unwrap();
+        assert_eq!(radio(&f).await, Ok(Vec::new()));
         assert_eq!(f.transport.sent(), 1);
     }
 

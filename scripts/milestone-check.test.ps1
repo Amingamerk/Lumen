@@ -1,4 +1,4 @@
-# Tests the pure helpers of milestone-check.ps1 (options, song and queue reading, media session choice, result table).
+﻿# Tests the pure helpers of milestone-check.ps1 (options, song and queue reading, media session choice, result table).
 # Run: pwsh -NoProfile -File scripts/milestone-check.test.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
@@ -375,13 +375,13 @@ function New-History([long[]]$Starts = @(), [long[]]$Licences = @(), $Cooldown =
     @{ starts = $Starts; licences = $Licences; cooldown_until = $Cooldown; needs_login = $Login } | ConvertTo-Json -Compress
 }
 
-Test-Case 'the gate wait follows the spacing between starts' {
+Test-Case 'back-to-back starts need no spacing wait' {
     Assert-Equal 0 (Get-GateWait '' 10000) 'no history'
-    Assert-Equal 61 (Get-GateWait (New-History -Starts 9970) 10000) '30 s ago'
-    Assert-Equal 0 (Get-GateWait (New-History -Starts 9910) 10000) '90 s ago'
+    Assert-Equal 0 (Get-GateWait (New-History -Starts 9970) 10000) '30 s ago'
+    Assert-Equal 0 (Get-GateWait (New-History -Starts 10000) 10000) '0 s ago'
 }
 
-Test-Case 'the gate wait covers the starts and licences of the window' {
+Test-Case 'the checks cap their own starts and licences of the last 30 minutes' {
     $seven = New-History -Starts 8300, 8500, 8700, 8900, 9100, 9300, 9500
     Assert-Equal 101 (Get-GateWait $seven 10000) 'seven starts'
     $eight = New-History -Licences 8400, 8500, 8700, 8900, 9100, 9300, 9500, 9600
@@ -398,14 +398,13 @@ Test-Case 'a stopped gate allows nothing' {
 
 Test-Case 'a far-off turn skips instead of waiting' {
     $now = Get-UnixNow
-    Assert-Throws { Wait-GateTurn (New-History -Starts $now) -LongestSeconds 5 } 'SKIP: .*allows the next start'
+    Assert-Throws { Wait-GateTurn (New-History -Starts @($now, $now, $now, $now, $now, $now, $now)) -LongestSeconds 5 } "SKIP: the checks' own Spotify cap allows the next start"
 }
 
-Test-Case 'the counted starts are at most three and well apart' {
-    Assert-Equal '' (Get-StartProblem (New-History -Starts 100, 1000, 1090) 1000) 'good'
+Test-Case 'the counted starts are at least one and at most three' {
+    Assert-Equal '' (Get-StartProblem (New-History -Starts 100, 1000, 1005) 1000) 'good'
     if (-not (Get-StartProblem (New-History -Starts 100) 1000)) { throw 'none counted' }
-    if (-not (Get-StartProblem (New-History -Starts 1000, 1100, 1200, 1300) 1000)) { throw 'four' }
-    if (-not (Get-StartProblem (New-History -Starts 990, 1010) 1000)) { throw 'too close' }
+    if (-not (Get-StartProblem (New-History -Starts 1000, 1010, 1020, 1030) 1000)) { throw 'four' }
 }
 
 Test-Case 'the player window is found by its title, hidden or not' {
@@ -420,6 +419,27 @@ Test-Case 'the service is read from the player bar' {
     Assert-Equal 'Spotify' (Select-Service @('0:12', 'From Spotify')) 'spotify'
     Assert-Equal 'YouTube Music' (Select-Service @("From YouTube$([char]0x00A0)Music")) 'youtube'
     Assert-Equal '' (Select-Service @('From the album', 'Loading')) 'none'
+}
+
+Test-Case 'with more than one source the service is read from the pressed pill' {
+    Assert-Equal 'Spotify' (Select-Service @('0:12') @('Shuffle', 'Play from Spotify')) 'spotify'
+    Assert-Equal 'YouTube Music' (Select-Service @() @("Play from YouTube$([char]0x00A0)Music")) 'youtube'
+    Assert-Equal '' (Select-Service @('0:12') @('Shuffle')) 'none pressed'
+}
+
+Test-Case 'the first Spotify song is started from its Spotify badge' {
+    # A matched song plays its match from anywhere else on its row.
+    $made = @{ pressed = $null }
+    function Title([int]$Row) { "Song $Row" }
+    function Get-Player { }
+    function Open-SpotifyPlaylist { }
+    function Use-SpotifyStart { }
+    function Press-Named([string]$Name) { $made.pressed = $Name }
+    function Assert-Current { }
+    function Wait-From { 1.0 }
+    $script:spotifyHalt = ''
+    $null = Confirm-FirstSong
+    Assert-Equal 'Play Song 1 on Spotify' $made.pressed 'button'
 }
 
 Test-Case '#176 is told from the commit messages' {

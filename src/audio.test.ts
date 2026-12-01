@@ -23,6 +23,7 @@ function fileState(overrides: Partial<PlayerState> = {}): PlayerState {
     current: {
       key: 1,
       autoplay: false,
+      alone: false,
       track: {
         id: '00000000-0000-0000-0000-000000000000',
         title: 'tone',

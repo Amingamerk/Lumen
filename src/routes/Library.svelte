@@ -82,7 +82,8 @@
   {#if library.part === 'spotify'}
     <SpotifyImport
       {spotify}
-      onplay={(position, id) => void library.play({ kind: 'spotify' }, position, id)}
+      onplay={(position, id, source) =>
+        void library.play({ kind: 'spotify' }, position, id, source)}
     />
   {:else if library.part === 'soundcloud'}
     <SoundcloudImport imports={soundcloudImport} {library} {playlists} {onqueue} />
@@ -99,9 +100,9 @@
         <TrackTable
           tracks={liked}
           labelledby="library-liked"
-          onplay={(position) => {
+          onplay={(position, source) => {
             const row = liked.row(position);
-            if (row) void library.play({ kind: 'liked' }, position, row.id);
+            if (row) void library.play({ kind: 'liked' }, position, row.id, source);
           }}
           liked={(id) => library.isLiked(id)}
           onlike={(id) => void library.toggle(id)}
@@ -125,9 +126,9 @@
         <TrackTable
           tracks={recent}
           labelledby="library-recent"
-          onplay={(position) => {
+          onplay={(position, source) => {
             const row = recent.row(position);
-            if (row) void library.play({ kind: 'recent' }, position, row.id);
+            if (row) void library.play({ kind: 'recent' }, position, row.id, source);
           }}
           liked={(id) => library.isLiked(id)}
           onlike={(id) => void library.toggle(id)}

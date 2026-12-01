@@ -71,7 +71,7 @@ impl<E: Engine> Player<E> {
             }
             // `seed` alone is never out of range.
             _ => {
-                self.start_list(vec![seed], 0).ok()?;
+                self.start_list(vec![seed], 0, None).ok()?;
                 seeds(self);
                 return Some(self.commit());
             }

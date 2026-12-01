@@ -172,4 +172,42 @@ describe("the web player's page script", () => {
 
     expect(player().state(1).track_id).toBe(ID);
   });
+
+  it('locks media element volume to lumen level against page writes', () => {
+    player().state(0.512);
+    const audio = new Audio();
+
+    expect(audio.volume).toBeCloseTo(0.512, 5);
+    audio.volume = 0.2;
+    expect(audio.volume).toBeCloseTo(0.512, 5);
+
+    player().state(0.125);
+    expect(audio.volume).toBeCloseTo(0.125, 5);
+  });
+
+  it('raises spotify volume slider to max when lumen volume is positive', () => {
+    document.body.innerHTML = `
+      <div data-testid="now-playing-bar">
+        <div data-testid="volume-bar">
+          <input type="range" min="0" max="1" step="0.01" value="0.4" />
+        </div>
+      </div>`;
+    const input = document.querySelector('[data-testid="volume-bar"] input') as HTMLInputElement;
+    let inputs = 0;
+    let changes = 0;
+    input.addEventListener('input', () => (inputs += 1));
+    input.addEventListener('change', () => (changes += 1));
+
+    player().state(0);
+    expect(input.value).toBe('0.4');
+    expect([inputs, changes]).toEqual([0, 0]);
+
+    player().state(0.512);
+    expect(input.value).toBe('1');
+    expect([inputs, changes]).toEqual([1, 1]);
+
+    player().state(0.25);
+    expect(input.value).toBe('1');
+    expect([inputs, changes]).toEqual([1, 1]);
+  });
 });

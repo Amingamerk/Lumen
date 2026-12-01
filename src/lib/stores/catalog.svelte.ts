@@ -1,5 +1,12 @@
 import { describeError } from '../errors';
-import type { Bridge, HomeView, SearchKind, SearchView, SourceFilter } from '../ipc';
+import type {
+  Bridge,
+  HomeRecs,
+  HomeView,
+  SearchKind,
+  SearchView,
+  SourceFilter,
+} from '../ipc';
 
 /**
  * A mirror of the Home shelves (kept fresh by the library events) and the search Rust builds. Each view asks when it
@@ -7,12 +14,15 @@ import type { Bridge, HomeView, SearchKind, SearchView, SourceFilter } from '../
  */
 export class CatalogStore {
   home = $state.raw<HomeView | null>(null);
+  /** Home's recommendation rows, as they were when this visit began. */
+  recs = $state.raw<HomeRecs | null>(null);
   search = $state.raw<SearchView | null>(null);
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
 
   readonly #bridge: Bridge;
   #homeAsks = 0;
+  #recAsks = 0;
 
   constructor(bridge: Bridge) {
     this.#bridge = bridge;
@@ -45,6 +55,21 @@ export class CatalogStore {
         if (ask === this.#homeAsks) this.home = home;
       },
     );
+  }
+
+  /**
+   * Asks for the recommendation rows, once for each visit of Home. No event asks again, so the
+   * cards stay where they are while Home is open.
+   */
+  async loadRecs(): Promise<void> {
+    const ask = ++this.#recAsks;
+    this.recs = null;
+    let found: HomeRecs = { because: null, more: [], rediscover: [] };
+    await this.#ask(
+      () => this.#bridge.getHomeRecs(),
+      (answer) => (found = answer),
+    );
+    if (ask === this.#recAsks) this.recs = found;
   }
 
   /** Fetches the search Rust remembers. */
