@@ -61,6 +61,11 @@
     Array.from({ length: range.end - range.start }, (_, at) => range.start + at),
   );
 
+  // A window that is no longer shown stops asking for pages that failed.
+  $effect(() => {
+    const shown = tracks;
+    return () => shown.stop();
+  });
   $effect(() => tracks.show(range.start, range.end));
 
   /** Follows how much of the list is in view. */

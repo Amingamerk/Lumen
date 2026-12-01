@@ -27,11 +27,12 @@
   let { playlists, library, id, matched, onqueue }: Props = $props();
 
   const playlist = $derived(playlists.find(id));
-  /** A new window whenever the playlist's name or entries change. */
   const nextTracks = successiveWindows();
+  /** A new window whenever the playlist's name or entries change. */
   const tracks = $derived.by(() => {
     void playlists.version(id);
-    return nextTracks((total) => playlists.windowOf(id, total));
+    // Another playlist keeps nothing of this one's rows.
+    return nextTracks((total) => playlists.windowOf(id, total), id);
   });
 
   // A song that has been matched can be played, so the rows in view are asked

@@ -77,6 +77,7 @@
   $effect(() => {
     const list = rows;
     untrack(() => list.show(0, 0));
+    return () => list.stop();
   });
 
   let replacing = $state.raw<ReviewRow | null>(null);

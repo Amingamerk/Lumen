@@ -174,8 +174,11 @@ describe('playlist page', () => {
 
     slow.resolve(undefined);
 
-    await waitFor(() => expect(main().getByText('Track 302')).toBeTruthy());
-    expect(main().getByRole('table').getAttribute('aria-rowcount')).toBe('5000');
+    // The old rows stay until the new ones come, then the new length shows.
+    await waitFor(() =>
+      expect(main().getByRole('table').getAttribute('aria-rowcount')).toBe('5000'),
+    );
+    expect(main().getByText('Track 302')).toBeTruthy();
   });
 
   it('opens each playlist at its own top, with its own rows', async () => {

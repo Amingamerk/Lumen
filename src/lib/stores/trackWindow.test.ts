@@ -1,7 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TrackSlice } from '../ipc';
 import { deferred, trackSlice } from '../testing';
-import { MAX_PAGES, PAGE_SIZE, successiveWindows, TrackWindow } from './trackWindow.svelte';
+import {
+  FIRST_RETRY_MS,
+  MAX_PAGES,
+  PAGE_SIZE,
+  successiveWindows,
+  TrackWindow,
+} from './trackWindow.svelte';
 
 /** A window over a list of `total` rows that records what it asks for. */
 function setUp(total = 5000) {
@@ -125,17 +131,51 @@ describe('TrackWindow', () => {
     expect(tracks.row((MAX_PAGES + 2) * PAGE_SIZE - 1)).toBeDefined();
   });
 
-  it('does not retry a failed page until the window moves away and back', async () => {
+  it('asks again for a failed page when the window next moves', async () => {
     const { tracks, asked, answers, show } = setUp();
     await show(0);
     answers.next = () => Promise.reject('catalog unavailable');
     await show(100);
-    await show(101);
     expect(asked).toEqual([0, 100]);
     expect(tracks.row(100)).toBeUndefined();
 
     answers.next = (offset, limit) => trackSlice(offset, limit, 5000);
+    await show(101);
+
+    expect(asked).toEqual([0, 100, 100]);
+    expect(tracks.row(100)?.title).toBe('Track 101');
+  });
+
+  it('does not ask again when the window has not moved', async () => {
+    const { tracks, asked, answers, show } = setUp();
     await show(0);
+    answers.next = () => Promise.reject('catalog unavailable');
+    await show(100);
+
+    for (let again = 0; again < 5; again++) await show(100);
+
+    expect(asked).toEqual([0, 100]);
+    expect(tracks.row(100)).toBeUndefined();
+  });
+
+  it('asks at most once per move for a page that keeps failing', async () => {
+    const { asked, answers, show } = setUp();
+    await show(0);
+    answers.next = () => Promise.reject('catalog unavailable');
+
+    for (const start of [100, 101, 102, 103]) await show(start);
+
+    expect(asked).toEqual([0, 100, 100, 100, 100]);
+  });
+
+  it('asks again for a page that failed while it was pushed out, when the window returns', async () => {
+    const { tracks, asked, answers, show } = setUp();
+    await show(0);
+    answers.next = () => Promise.reject('catalog unavailable');
+    await show(100);
+    answers.next = (offset, limit) => trackSlice(offset, limit, 5000);
+    await show(0);
+
     await show(100);
 
     expect(asked).toEqual([0, 100, 100]);
@@ -244,5 +284,195 @@ describe('successiveWindows', () => {
 
     expect(asked).toEqual([0, 0]);
     expect(second.total).toBe(1);
+  });
+});
+
+describe('TrackWindow retries', () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** As `setUp`, with the clock under the test's control. */
+  function setUpTimed() {
+    vi.useFakeTimers();
+    const set = setUp();
+    const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+    return { ...set, wait };
+  }
+
+  it('asks again by itself after a pause, for a window that stays put', async () => {
+    const { tracks, asked, answers, wait } = setUpTimed();
+    answers.next = () => Promise.reject('catalog unavailable');
+    tracks.show(0, 0);
+    await wait(0);
+    expect(asked).toEqual([0]);
+
+    answers.next = (offset, limit) => trackSlice(offset, limit, 5000);
+    await wait(FIRST_RETRY_MS - 1);
+    expect(asked).toEqual([0]);
+    await wait(1);
+
+    expect(asked).toEqual([0, 0]);
+    expect(tracks.total).toBe(5000);
+    expect(tracks.row(0)?.title).toBe('Track 1');
+  });
+
+  it('waits longer after each failure and stops asking once the page arrives', async () => {
+    const { tracks, asked, answers, wait } = setUpTimed();
+    answers.next = () => Promise.reject('catalog unavailable');
+    tracks.show(0, 0);
+    await wait(0);
+
+    await wait(FIRST_RETRY_MS);
+    expect(asked).toHaveLength(2);
+    await wait(FIRST_RETRY_MS);
+    expect(asked).toHaveLength(2);
+    await wait(FIRST_RETRY_MS);
+    expect(asked).toHaveLength(3);
+
+    answers.next = (offset, limit) => trackSlice(offset, limit, 5000);
+    await wait(FIRST_RETRY_MS * 4);
+    expect(asked).toHaveLength(4);
+    await wait(FIRST_RETRY_MS * 100);
+
+    expect(asked).toHaveLength(4);
+    expect(tracks.row(0)).toBeDefined();
+  });
+
+  it('does not run two retries at once for one page', async () => {
+    const { tracks, answers, asked, wait } = setUpTimed();
+    answers.next = () => Promise.reject('catalog unavailable');
+    tracks.show(0, 0);
+    await wait(0);
+    const slow = deferred<TrackSlice>();
+    answers.next = () => slow.promise;
+
+    await wait(FIRST_RETRY_MS);
+    await wait(FIRST_RETRY_MS * 10);
+
+    expect(asked).toEqual([0, 0]);
+    slow.resolve(trackSlice(0, PAGE_SIZE, 5000));
+  });
+
+  it('stops asking when told to, and asks again when shown again', async () => {
+    const { tracks, asked, answers, wait } = setUpTimed();
+    answers.next = () => Promise.reject('catalog unavailable');
+    tracks.show(0, 0);
+    await wait(0);
+
+    tracks.stop();
+    await wait(FIRST_RETRY_MS * 100);
+    expect(asked).toEqual([0]);
+
+    answers.next = (offset, limit) => trackSlice(offset, limit, 5000);
+    tracks.show(0, 0);
+    await wait(0);
+
+    expect(asked).toEqual([0, 0]);
+    expect(tracks.row(0)).toBeDefined();
+  });
+
+  it('does not start asking again if it was stopped while a request was on its way', async () => {
+    const { tracks, asked, answers, wait } = setUpTimed();
+    const slow = deferred<TrackSlice>();
+    answers.next = () => slow.promise;
+    tracks.show(0, 0);
+    tracks.stop();
+
+    slow.reject('catalog unavailable');
+    await wait(FIRST_RETRY_MS * 100);
+
+    expect(asked).toEqual([0]);
+  });
+
+  it('asks again for rows in view whose refresh failed, and keeps the old ones meanwhile', async () => {
+    const { tracks, asked, answers, wait } = setUpTimed();
+    tracks.show(0, 20);
+    await wait(0);
+    answers.next = () => Promise.reject('catalog unavailable');
+    tracks.refresh();
+    await wait(0);
+    expect(tracks.row(0)?.title).toBe('Track 1');
+
+    answers.next = (offset, limit) => {
+      const slice = trackSlice(offset, limit, 5000);
+      return { ...slice, tracks: slice.tracks.map((row) => ({ ...row, title: `New ${row.title}` })) };
+    };
+    await wait(FIRST_RETRY_MS);
+
+    expect(asked).toEqual([0, 0, 0]);
+    expect(tracks.row(0)?.title).toBe('New Track 1');
+  });
+});
+
+describe('successiveWindows keeping rows', () => {
+  function setUpKept() {
+    const answers = {
+      next: (offset: number, limit: number): TrackSlice | Promise<TrackSlice> =>
+        trackSlice(offset, limit, 5000),
+    };
+    const next = successiveWindows();
+    const replace = (key?: string) =>
+      next(
+        (known) => new TrackWindow(async (offset, limit) => answers.next(offset, limit), known),
+        key,
+      );
+    return { answers, replace };
+  }
+
+  it('shows the rows of the window before until the new ones arrive', async () => {
+    const { answers, replace } = setUpKept();
+    const first = replace();
+    first.show(0, 20);
+    await settled();
+    const slow = deferred<TrackSlice>();
+    answers.next = () => slow.promise;
+
+    const second = replace();
+    second.show(0, 20);
+
+    expect(second.row(0)?.title).toBe('Track 1');
+    slow.resolve(trackSlice(0, PAGE_SIZE, 5000));
+    await settled();
+    expect(second.row(0)).toBeDefined();
+  });
+
+  it('puts the new rows in place of the old ones when they arrive', async () => {
+    const { answers, replace } = setUpKept();
+    replace().show(0, 20);
+    await settled();
+    answers.next = (offset, limit) => {
+      const slice = trackSlice(offset, limit, 5000);
+      return { ...slice, tracks: slice.tracks.map((row) => ({ ...row, title: 'Changed' })) };
+    };
+
+    const second = replace();
+    second.show(0, 20);
+    await settled();
+
+    expect(second.row(0)?.title).toBe('Changed');
+  });
+
+  it('asks for the pages it inherited rows of, as the rows may be out of date', async () => {
+    const { answers, replace } = setUpKept();
+    replace().show(0, 20);
+    await settled();
+    const asked: number[] = [];
+    answers.next = (offset, limit) => {
+      asked.push(offset);
+      return trackSlice(offset, limit, 5000);
+    };
+
+    replace().show(0, 20);
+
+    expect(asked).toEqual([0]);
+  });
+
+  it('keeps nothing of another list', async () => {
+    const { replace } = setUpKept();
+    replace('one').show(0, 20);
+    await settled();
+
+    const other = replace('two');
+
+    expect([other.total, other.row(0)]).toEqual([null, undefined]);
   });
 });
