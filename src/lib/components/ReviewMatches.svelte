@@ -59,14 +59,13 @@
     });
   });
 
+  // Not after a refusal: a list that loads clears the reason being shown.
   async function accept(trackId: string, video: string) {
-    await spotify.acceptMatch(trackId, video);
-    reload();
+    if (await spotify.acceptMatch(trackId, video)) reload();
   }
 
   async function keepSpotify(trackId: string) {
-    await spotify.keepSpotifyMatch(trackId);
-    reload();
+    if (await spotify.keepSpotifyMatch(trackId)) reload();
   }
 
   async function replace(trackId: string, video: string) {

@@ -1045,7 +1045,16 @@
     overflow-wrap: anywhere;
   }
 
-  .alert > svg {
+  .alert-message {
+    display: flex;
+    flex: 1;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .alert > svg,
+  .alert-message > svg {
     flex: none;
     color: var(--color-ember);
   }

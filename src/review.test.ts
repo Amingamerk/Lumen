@@ -182,6 +182,17 @@ describe('the review list', () => {
     expect(await main().findByText('Lamplighter')).toBeTruthy();
   });
 
+  it('still says why after an accept Rust refused', async () => {
+    const bridge = await openReview([doubtful()]);
+    await main().findByText('Harbor Lights');
+    bridge.failCommands = 'the match could not be saved';
+
+    await fireEvent.click(button('Accept the match for Harbor Lights'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(main().getByRole('alert').textContent).toContain('could not be saved');
+  });
+
   it('replaces a match with a song from a search', async () => {
     const bridge = await openReview([doubtful()]);
     bridge.replacements = [candidate('chosen00001', 'Harbor Lights (Official)')];
