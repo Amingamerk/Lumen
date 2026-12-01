@@ -1,10 +1,12 @@
 //! Start radio: a press goes in, the seed plays, and the songs follow. The
-//! rules live in `recs`, the player and the source.
+//! [`refill`]s that keep a Queue going are built the same way. The rules live in
+//! `recs`, the player and the source.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager, Runtime, State};
+use tokio::sync::Notify;
 use tokio::task::{JoinError, JoinHandle};
 use uuid::Uuid;
 
@@ -19,6 +21,8 @@ use crate::library::Library;
 use crate::recs;
 use crate::sources::youtube::{GateError, ServiceError};
 use crate::sources::{Source, SourceError};
+
+mod refill;
 
 /// How long a radio that has songs waits for the other service.
 const GRACE: Duration = Duration::from_secs(5);
@@ -36,6 +40,23 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Refills the Queue of `player` from now on, looking at it each time `wake` is
+/// notified.
+pub fn refill_after<R: Runtime>(
+    app: &AppHandle<R>,
+    player: PlayerHandle,
+    library: Arc<Library>,
+    wake: Arc<Notify>,
+) {
+    let services = Services {
+        youtube: Arc::clone(app.state::<AccountHandle>().youtube()),
+        soundcloud: Arc::clone(app.state::<SoundCloudHandle>().service()),
+        grace: GRACE,
+    };
+    let sink = app.clone();
+    tauri::async_runtime::spawn(refill::watch(services, player, library, wake, sink));
+}
+
 /// Start radio on the song `track_id`, from the results on show, what plays now
 /// or the library. The seed plays at once; the answer comes when its songs are
 /// queued, with what to tell the user, if anything.
@@ -51,29 +72,35 @@ pub async fn start_radio<R: Runtime>(
 ) -> Result<Option<String>, IpcError> {
     // Claimed before anything is awaited, so presses keep their order.
     let ticket = player.claim_radio();
-    // The app's lock is released before the player's is taken.
-    let (found, sample) = {
-        let state = lock(&state);
-        let sample = state.catalog().track(track_id).cloned();
-        (state.known_track(track_id), sample)
-    };
-    let known = found.or_else(|| player.current_track().filter(|track| track.id == track_id));
-    let handle = library.inner().clone();
-    let shared = Arc::clone(handle.library()?);
-    // A sample of a `--list` run is the catalog's.
-    let seed = match sample {
-        Some(sample) => sample,
-        None => blocking(move || seed_of(&handle, known, track_id)).await?,
-    };
-    if !player.start_radio(&app, ticket, seed.id, track_id)? {
-        return Ok(None);
+    // Whatever comes of it, refills go on after it.
+    let outcome = async {
+        // The app's lock is released before the player's is taken.
+        let (found, sample) = {
+            let state = lock(&state);
+            let sample = state.catalog().track(track_id).cloned();
+            (state.known_track(track_id), sample)
+        };
+        let known = found.or_else(|| player.current_track().filter(|track| track.id == track_id));
+        let handle = library.inner().clone();
+        let shared = Arc::clone(handle.library()?);
+        // A sample of a `--list` run is the catalog's.
+        let seed = match sample {
+            Some(sample) => sample,
+            None => blocking(move || seed_of(&handle, known, track_id)).await?,
+        };
+        if !player.start_radio(&app, ticket, seed.id, track_id)? {
+            return Ok(None);
+        }
+        let services = Services {
+            youtube: Arc::clone(account.youtube()),
+            soundcloud: Arc::clone(soundcloud.service()),
+            grace: GRACE,
+        };
+        tune(services, &player, shared, ticket, &seed, &app).await
     }
-    let services = Services {
-        youtube: Arc::clone(account.youtube()),
-        soundcloud: Arc::clone(soundcloud.service()),
-        grace: GRACE,
-    };
-    tune(services, &player, shared, ticket, &seed, &app).await
+    .await;
+    player.end_radio(ticket);
+    outcome
 }
 
 /// The song a radio starts from, as the library keeps it, with the refs its
@@ -108,19 +135,27 @@ impl Heard {
     }
 }
 
+/// The ref `seed` has of `kind`. A `--list` run's made-up samples are asked
+/// about nowhere. Nor is a service searched for a seed it has no ref of.
+fn reference(seed: &Track, kind: SourceKind) -> Option<SourceRef> {
+    let mut sources = seed.sources.iter();
+    sources
+        .find(|source| source.kind == kind && !source.is_sample())
+        .cloned()
+}
+
 /// Asks `source` for the songs related to `reference`, apart from everything
-/// else: a request that is out is let finish, so its answer is kept.
+/// else: a request that is out is let finish, so its answer is kept. Nothing is
+/// sent if `wanted` says no once it is the request's turn.
 fn ask<S: Source + 'static>(
     source: Arc<S>,
     reference: Option<SourceRef>,
-    player: PlayerHandle,
-    ticket: RadioTicket,
+    wanted: impl Fn() -> bool + Send + Sync + 'static,
 ) -> JoinHandle<Heard> {
     tokio::spawn(async move {
         let Some(reference) = reference else {
             return Heard::NotAsked;
         };
-        let wanted = || player.awaits_radio(ticket);
         match source.related(&reference, wanted).await {
             Ok(songs) => Heard::Songs(songs),
             Err(error) => Heard::Failed(error),
@@ -194,25 +229,19 @@ async fn tune<Y: Source + 'static, S: Source + 'static>(
     seed: &Track,
     sink: &impl EventSink,
 ) -> Result<Option<String>, IpcError> {
-    // A `--list` run's made-up samples are asked about nowhere. Nor is a
-    // service searched for a seed it has no ref of.
-    let reference = |kind| {
-        let mut sources = seed.sources.iter();
-        sources
-            .find(|source| source.kind == kind && !source.is_sample())
-            .cloned()
+    let wanted = || {
+        let player = player.clone();
+        move || player.awaits_radio(ticket)
     };
     let youtube = ask(
         services.youtube,
-        reference(SourceKind::YouTube),
-        player.clone(),
-        ticket,
+        reference(seed, SourceKind::YouTube),
+        wanted(),
     );
     let soundcloud = ask(
         services.soundcloud,
-        reference(SourceKind::SoundCloud),
-        player.clone(),
-        ticket,
+        reference(seed, SourceKind::SoundCloud),
+        wanted(),
     );
     let (youtube, soundcloud) = hear(youtube, soundcloud, services.grace).await;
 

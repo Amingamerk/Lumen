@@ -51,6 +51,43 @@ pub fn pick(
     upcoming: &[Uuid],
     offered: &Offered,
 ) -> Result<Radio, LibraryError> {
+    mix(library, history, current, upcoming, offered, Thin::Own)
+}
+
+/// The songs a Queue that is about to run out goes on with: as [`pick`] mixes
+/// them, but empty unless an offered song is new, neither queued nor played
+/// lately. The library alone is left to autoplay, which goes on meanwhile.
+pub fn refill(
+    library: &Library,
+    history: &[Uuid],
+    current: Uuid,
+    upcoming: &[Uuid],
+    offered: &Offered,
+) -> Result<Vec<Uuid>, LibraryError> {
+    if offered.youtube.is_empty() && offered.soundcloud.is_empty() {
+        return Ok(Vec::new());
+    }
+    let radio = mix(library, history, current, upcoming, offered, Thin::Nothing)?;
+    Ok(radio.songs)
+}
+
+/// What a mix holds when it has nothing offered to give.
+#[derive(Clone, Copy, PartialEq)]
+enum Thin {
+    /// Picks from the library alone.
+    Own,
+    /// No song.
+    Nothing,
+}
+
+fn mix(
+    library: &Library,
+    history: &[Uuid],
+    current: Uuid,
+    upcoming: &[Uuid],
+    offered: &Offered,
+    thin: Thin,
+) -> Result<Radio, LibraryError> {
     let mut listening = library.listening()?;
     let held = add_offers(&mut listening, offered);
     let snapshot = Snapshot::new(&WEIGHTS, &listening);
@@ -72,11 +109,23 @@ pub fn pick(
         .all()
         .filter_map(|track| snapshot.song_of(track.id))
         .collect();
+    if thin == Thin::Nothing {
+        // A song played lately comes back only when all are: autoplay says
+        // which, with the whole library to choose from.
+        let held = snapshot.held_back(&WEIGHTS, history);
+        songs.retain(|&id| {
+            !snapshot
+                .song_of(id)
+                .is_some_and(|song| held.contains(&song))
+        });
+    }
     let own = !songs
         .iter()
         .filter_map(|&id| snapshot.song_of(id))
         .any(|song| theirs.contains(&song));
-    if own {
+    if own && thin == Thin::Nothing {
+        songs.clear();
+    } else if own {
         let mut queued = upcoming.to_vec();
         while queued.len() - upcoming.len() < OWN_LENGTH {
             let next = snapshot.pick(&WEIGHTS, now_ms, history, current, &queued);

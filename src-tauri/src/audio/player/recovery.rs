@@ -102,8 +102,13 @@ impl Recovery {
 impl<E: Engine> Player<E> {
     #[cfg(test)]
     pub fn with_clock(mut self, clock: impl PlayerClock + 'static) -> Self {
-        self.clock = Box::new(clock);
+        self.set_clock(clock);
         self
+    }
+
+    #[cfg(test)]
+    pub fn set_clock(&mut self, clock: impl PlayerClock + 'static) {
+        self.clock = Box::new(clock);
     }
 
     /// Calls `wake` after every change, which may move the next deadline.

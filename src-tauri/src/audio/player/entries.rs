@@ -165,7 +165,12 @@ impl<E: Engine> Player<E> {
     /// Drops every upcoming entry, if there are any.
     pub fn clear_queue(&mut self) -> Option<PlayerState> {
         self.drop_radio();
-        self.queue.clear_upcoming().then(|| self.commit())
+        // The user asked for an empty Queue: no radio runs on, and this song
+        // asks for nothing.
+        self.refills.seed = None;
+        let cleared = self.queue.clear_upcoming();
+        self.settle_radio();
+        cleared.then(|| self.commit())
     }
 
     /// Up to `limit` entries before the current one, the latest first.

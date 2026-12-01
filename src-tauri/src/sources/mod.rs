@@ -41,6 +41,10 @@ pub trait Source: Send + Sync {
         reference: &SourceRef,
         wanted: impl Fn() -> bool + Send + Sync,
     ) -> impl Future<Output = Result<Vec<Track>, SourceError>> + Send;
+
+    /// The answer [`Self::related`] would give without sending anything: one it
+    /// still has for `reference`.
+    fn kept_related(&self, reference: &SourceRef) -> Option<Vec<Track>>;
 }
 
 /// A stand-in for a service, for the tests of the modules that use sources.
@@ -93,6 +97,10 @@ pub(crate) mod testing {
             _wanted: impl Fn() -> bool + Send + Sync,
         ) -> Result<Vec<Track>, SourceError> {
             Err(SourceError::Unsupported)
+        }
+
+        fn kept_related(&self, _reference: &SourceRef) -> Option<Vec<Track>> {
+            None
         }
     }
 }

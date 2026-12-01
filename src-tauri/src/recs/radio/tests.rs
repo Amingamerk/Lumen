@@ -526,3 +526,74 @@ fn a_barred_soundcloud_copy_that_gains_a_youtube_ref_stays_one_song() {
     assert_eq!(found, [SourceKind::SoundCloud, SourceKind::YouTube]);
     assert_eq!(shelf.library.track(id(40)).unwrap(), None);
 }
+
+impl Shelf {
+    /// A refill of song 1 over what YouTube Music offered.
+    fn refill(&self, history: &[u128], upcoming: &[u128], offered: &[Track]) -> Vec<u128> {
+        let ids = |list: &[u128]| list.iter().copied().map(id).collect::<Vec<_>>();
+        let offered = Offered {
+            youtube: offered.to_vec(),
+            soundcloud: Vec::new(),
+        };
+        let (history, upcoming) = (ids(history), ids(upcoming));
+        let songs = refill(&self.library, &history, id(1), &upcoming, &offered).unwrap();
+        numbers(&songs)
+    }
+}
+
+#[test]
+fn a_refill_mixes_and_keeps_the_offered_songs_like_a_radio() {
+    let mut shelf = Shelf::new();
+    shelf.library.keep(&song(2)).unwrap();
+    shelf.finish(2);
+    for n in 100..150 {
+        shelf.library.keep(&song(n)).unwrap();
+        shelf.finish(n);
+    }
+
+    let songs = shelf.refill(&[], &[], &[song(10), song(11)]);
+
+    // The user's own song is mixed in behind the offered ones it ties with.
+    assert_eq!(songs, [10, 11, 2]);
+    assert_eq!(shelf.library.track(id(11)).unwrap(), Some(song(11)));
+}
+
+#[test]
+fn a_refill_leaves_out_what_is_queued_or_was_played_lately() {
+    let mut shelf = Shelf::new();
+    shelf.library.keep(&song(10)).unwrap();
+    shelf.finish(10);
+    shelf.library.keep(&song(11)).unwrap();
+    shelf.library.keep(&song(12)).unwrap();
+    let offered = [song(10), song(11), song(12), song(13)];
+
+    assert_eq!(shelf.refill(&[11], &[12], &offered), [13]);
+}
+
+#[test]
+fn a_refill_keeps_the_artist_limit_across_its_start() {
+    let shelf = Shelf::new();
+    shelf.library.keep(&by(2, "Ada")).unwrap();
+    shelf.library.keep(&by(3, "Ada")).unwrap();
+
+    let songs = shelf.refill(&[], &[2, 3], &[by(10, "Ada"), song(11)]);
+
+    assert_eq!(songs, [11, 10]);
+}
+
+#[test]
+fn a_refill_with_nothing_new_offered_is_empty() {
+    let mut shelf = Shelf::new();
+    for n in [2, 10, 11] {
+        shelf.library.keep(&song(n)).unwrap();
+    }
+    shelf.finish(10);
+    shelf.finish(11);
+    shelf.library.like(&song(2)).unwrap();
+
+    // Nothing offered, only what has played lately, only what is queued: the
+    // user's own songs are left to autoplay, and nothing comes back early.
+    assert!(shelf.refill(&[], &[], &[]).is_empty());
+    assert!(shelf.refill(&[], &[], &[song(10), song(11)]).is_empty());
+    assert!(shelf.refill(&[], &[12], &[song(12)]).is_empty());
+}

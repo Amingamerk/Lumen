@@ -13,11 +13,11 @@ use super::account::AccountHandle;
 use super::library::{LibraryHandle, blocking, find_track};
 use super::playback::{AppResolver, play_stream, resolve_in_background};
 use super::soundcloud::SoundCloudHandle;
-use super::{EventSink, IpcError, SharedState, lock, recovery, spotify_player};
+use super::{EventSink, IpcError, SharedState, lock, radio, recovery, spotify_player};
 use crate::audio::{
     Engine, EngineEvent, Media, MpvEngine, MpvEvents, MpvShutdown, Placement, PlaybackStatus,
-    Player, PlayerError, PlayerEvent, PlayerState, QueueSlice, RadioContext, RadioTicket,
-    RoutingEngine, TrackLookup, file_media,
+    Player, PlayerError, PlayerEvent, PlayerState, QueueSlice, RadioContext, RadioTicket, Refill,
+    RefillTicket, RoutingEngine, TrackLookup, file_media,
 };
 use crate::catalog::{Catalog, SourceKind, SourceRef, Track, TrackRow, Unplayable};
 use crate::library::{Library, PlayLog};
@@ -75,6 +75,45 @@ impl PlayerHandle {
         let handle = Self::new(catalog, engine);
         lock(&handle.player).set_tracks(tracks);
         handle
+    }
+
+    /// A player whose autoplay picks from `library` as it is now, timed by
+    /// `clock`.
+    #[cfg(test)]
+    pub(super) fn picking_from(
+        library: Arc<Library>,
+        tracks: Box<dyn TrackLookup>,
+        clock: crate::sources::youtube::testing::FakeClock,
+    ) -> Self {
+        let recommender = LibraryRecommender::new(library);
+        recommender.refresh();
+        let engine = Box::new(crate::audio::FakeEngine::default());
+        let catalog = Arc::new(Catalog::empty());
+        let handle = Self::with_recommender(catalog, engine, Box::new(recommender));
+        let mut player = lock(&handle.player);
+        player.set_tracks(tracks);
+        player.set_clock(clock);
+        drop(player);
+        handle
+    }
+
+    /// The song that waits for its stream gets one and starts.
+    #[cfg(test)]
+    pub(super) fn open_song(&self) {
+        let mut player = lock(&self.player);
+        let fetch = player.due_fetch().expect("a fetch is due");
+        let media = Media::Stream {
+            url: "https://a.googlevideo.com/x".to_owned(),
+            headers: Vec::new(),
+            expires_at: None,
+        };
+        player.finish_fetch(fetch.ticket, Ok(media));
+        player.on_engine_event(EngineEvent::Loaded);
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_repeat(&self, repeat: Repeat) {
+        lock(&self.player).set_repeat(repeat);
     }
 
     /// Where the plays of this run are written.
@@ -217,6 +256,39 @@ impl PlayerHandle {
 
     pub fn radio_context(&self, ticket: RadioTicket) -> Option<RadioContext> {
         lock(&self.player).radio_context(ticket)
+    }
+
+    /// The radio of `ticket` has had its say, with songs or without.
+    pub fn end_radio(&self, ticket: RadioTicket) {
+        lock(&self.player).end_radio(ticket);
+    }
+
+    pub fn due_refill(&self) -> Option<Refill> {
+        lock(&self.player).due_refill()
+    }
+
+    pub fn wants_refill(&self, ticket: RefillTicket) -> bool {
+        lock(&self.player).wants_refill(ticket)
+    }
+
+    pub fn refill_context(&self, ticket: RefillTicket) -> Option<RadioContext> {
+        lock(&self.player).refill_context(ticket)
+    }
+
+    /// Appends the songs of a refill and announces it. `false` if they were not
+    /// taken.
+    pub fn finish_refill(
+        &self,
+        sink: &impl EventSink,
+        ticket: RefillTicket,
+        context: &RadioContext,
+        songs: Vec<Uuid>,
+    ) -> Result<bool, IpcError> {
+        let changed = lock(&self.player).finish_refill(ticket, context, songs);
+        if let Some(state) = &changed {
+            sink.player_changed(state)?;
+        }
+        Ok(changed.is_some())
     }
 
     /// Queues the songs of a radio and announces it. `false` if the radio has
@@ -428,6 +500,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
     if let Some(writer) = super::library::play_log(app) {
         handle.log_to(Box::new(writer));
     }
+    let refill_library = library.clone();
     if let Some(library) = library {
         handle.restore_modes(&library);
         let sink = app.clone();
@@ -444,7 +517,15 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
     let player = Arc::clone(&handle.player);
     let wake = Arc::new(Notify::new());
     let changed = Arc::clone(&wake);
-    lock(&player).on_change(move || changed.notify_one());
+    let refill = Arc::new(Notify::new());
+    let queued = Arc::clone(&refill);
+    lock(&player).on_change(move || {
+        changed.notify_one();
+        queued.notify_one();
+    });
+    if let Some(library) = refill_library {
+        radio::refill_after(app, handle.clone(), library, refill);
+    }
     app.manage(handle);
     tauri::async_runtime::spawn(recovery::watch(
         app.clone(),

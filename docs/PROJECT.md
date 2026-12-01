@@ -208,8 +208,14 @@ ordinary user's client and stay quiet.
   nothing, also after a restart; a new login and a disconnect drop that service's. A `429` or `Retry-After` starts
   the cool-down without a retry, a bot check (also a captcha) pauses, and while signed out, cooling down or paused
   nothing is sent. `401`/`403` expires the YouTube Music session; SoundCloud first follows its one re-scrape and one
-  retry. A newer radio or a new list ends a request that still waits. Nothing asks for a radio by itself, and its
-  songs are resolved only as any queued songs are.
+  retry. A newer radio or a new list ends a request that still waits. Its songs are resolved only as any queued songs
+  are.
+- **Refills are paced.** The one thing that asks for a radio by itself is the **refill** of a Queue about to run out
+  (section 4). It asks the same one request per service, through the same gates, only for a song with no kept answer,
+  one refill at a time, at most one refill that sends requests per 10 minutes (the time is kept in the library, so a
+  restart does not reset it) and only while a song plays with repeat off. Skipping quickly sends nothing more. A
+  request that is no longer wanted at its turn (paused, repeat on, a new list) is not sent. A `429`, a cool-down, a
+  paused gate or any other failure is not retried and not told: autoplay goes on from the library.
 - **Spotify import is paced.** Fetch pages slowly, once, and cache. Re-import only on request.
 - **No bulk scraping, no downloading, no mass searching.** Matching 2,000 imported tracks runs as a slow
   background queue, not a burst.
@@ -424,6 +430,16 @@ plays, none played lately unless nothing else is left. "Rediscover" holds liked 
 were not played for 30 days. All follow the rules above; no song is in two rows; an empty row is hidden. Rust builds
 them from the library and the kept answers when Home is opened and sends no service request; they do not change
 while Home stays open. Pressing a card plays its row from that card.
+
+**Refill** (the fourth part built) keeps autoplay going from radio. With repeat off, a playing queued song with at most
+5 songs to come asks once for more. The seed is the last of the user's own songs in play order; while a radio runs
+(its seed has played or plays) it is instead the latest of the radio's songs that was not skipped (finished, or 30 s
+listened), else the radio's seed. The songs are built as a radio's are, from kept answers first and otherwise by one
+paced request per service (section 3c), and appended as autoplay entries under the same rules, counted over the whole
+Queue. Nothing is appended unless a service offers a song that is neither queued nor played lately; Autoplay's picks
+from the library cover everything else, so playback never waits for a refill. A new list or a newer radio ends a
+refill that waits, which then changes nothing; one that answers while paused or with repeat on appends nothing.
+**Clear queue** also ends the running radio.
 
 Note: Spotify's recommendation endpoints are not used; Spotify is only for importing my library.
 Last.fm is dropped to avoid needing an API key; it can return later as an optional extra.

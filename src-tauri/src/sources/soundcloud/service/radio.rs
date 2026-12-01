@@ -79,6 +79,12 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         }
     }
 
+    /// The radio of `id` kept for the login there is, which sends nothing.
+    pub(in crate::sources::soundcloud) fn kept(&self, id: &str) -> Option<Vec<Track>> {
+        let (_, login) = self.radio_login().ok()?;
+        self.kept_radio(&login, id)
+    }
+
     /// The name of the login whose kept radios may be shown, if one is signed
     /// in. Sends nothing and does not ask the gate.
     pub fn shown_login(&self) -> Option<String> {

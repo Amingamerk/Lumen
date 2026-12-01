@@ -26,7 +26,7 @@ pub use local::{file_media, play_file_arg};
 pub use mpv::{MpvEngine, MpvEvents, MpvShutdown};
 pub use player::{
     Fetch, Lookup, MatchRequest, NoStream, Placement, Player, PlayerError, RadioContext,
-    RadioTicket, TrackLookup,
+    RadioTicket, Refill, RefillTicket, TrackLookup,
 };
 pub use route::RoutingEngine;
 #[cfg(test)]

@@ -1,0 +1,406 @@
+//! When the Queue asks for a refill, which song seeds it and what its songs may
+//! still change.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::*;
+use crate::audio::{FakeEngine, FakeTracks, Placement};
+use crate::catalog::{Catalog, SourceKind, SourceRef, TrackRow};
+use crate::sources::youtube::testing::FakeClock;
+
+/// Offers nothing, so the Queue holds only what a test puts there.
+struct Silent;
+
+impl Recommender for Silent {
+    fn recommend(&self, _: &[Uuid], _: Uuid, _: &[Uuid]) -> Option<Uuid> {
+        None
+    }
+}
+
+fn id(n: u128) -> Uuid {
+    Uuid::from_u128(n)
+}
+
+struct Rig {
+    player: Player<FakeEngine>,
+    engine: FakeEngine,
+    clock: FakeClock,
+}
+
+fn rig() -> Rig {
+    let engine = FakeEngine::default();
+    let clock = FakeClock::at(1_700_000_000_000);
+    let mut player = Player::new(engine.clone(), Arc::new(Catalog::empty()), Box::new(Silent))
+        .with_clock(clock.clone());
+    player.set_tracks(Box::new(FakeTracks::of(30)));
+    Rig {
+        player,
+        engine,
+        clock,
+    }
+}
+
+impl Rig {
+    /// The song that waits for its stream gets one and starts.
+    fn open(&mut self) {
+        let fetch = self.player.due_fetch().expect("a fetch is due");
+        let media = Media::Stream {
+            url: "https://a.googlevideo.com/x".to_owned(),
+            headers: Vec::new(),
+            expires_at: None,
+        };
+        self.player.finish_fetch(fetch.ticket, Ok(media)).unwrap();
+        self.player.on_engine_event(EngineEvent::Loaded).unwrap();
+    }
+
+    /// Plays the songs `1..=count`, from the first, and starts it.
+    fn play(&mut self, count: u128) {
+        self.player.play_list(FakeTracks::ids(count), 0).unwrap();
+        self.open();
+    }
+
+    /// Moves on after `heard` of the current song, and starts the next one.
+    fn next_after(&mut self, heard: Duration) {
+        self.clock.advance(heard);
+        self.player.next_track().unwrap();
+        self.open();
+    }
+
+    fn due(&mut self) -> Option<Refill> {
+        self.player.due_refill()
+    }
+
+    /// Answers the refill with `songs`.
+    fn finish(&mut self, ticket: RefillTicket, songs: &[u128]) -> Option<PlayerState> {
+        let context = self.player.refill_context(ticket)?;
+        let songs = songs.iter().copied().map(id).collect();
+        self.player.finish_refill(ticket, &context, songs)
+    }
+
+    fn upcoming(&self) -> Vec<(u128, bool)> {
+        let slice = self.player.queue_slice(0, 100);
+        slice
+            .items
+            .into_iter()
+            .map(|item| (item.track.id.as_u128(), item.autoplay))
+            .collect()
+    }
+
+    /// A radio on song `seed` whose songs have arrived.
+    fn radio(&mut self, seed: u128, songs: &[u128]) {
+        let ticket = self.player.claim_radio();
+        self.player.start_radio(ticket, id(seed), id(seed)).unwrap();
+        self.open();
+        let songs = songs.iter().copied().map(id).collect();
+        self.player.finish_radio(ticket, songs).unwrap();
+    }
+}
+
+const SHORT: Duration = Duration::from_secs(5);
+const LONG: Duration = Duration::from_secs(40);
+
+#[test]
+fn a_queue_about_to_run_out_asks_once_for_the_playing_song() {
+    let mut rig = rig();
+    rig.play(3);
+
+    let refill = rig.due().expect("two songs are left");
+
+    assert_eq!(refill.seed, id(3), "the last song the user queued");
+    assert_eq!(rig.due(), None, "the same song asks once");
+    rig.next_after(SHORT);
+    assert!(rig.due().is_some(), "the next song asks again");
+}
+
+#[test]
+fn a_queue_with_enough_to_come_asks_nothing() {
+    let mut rig = rig();
+    rig.play(u128::try_from(AUTOPLAY_AHEAD).unwrap() + 2);
+
+    assert_eq!(rig.due(), None);
+    rig.next_after(SHORT);
+    assert!(rig.due().is_some());
+}
+
+#[test]
+fn nothing_is_asked_while_loading_or_paused() {
+    let mut rig = rig();
+    rig.player.play_list(FakeTracks::ids(2), 0).unwrap();
+    assert_eq!(rig.due(), None, "loading");
+    rig.open();
+    rig.player.toggle_play().unwrap();
+
+    assert_eq!(rig.due(), None, "paused");
+    rig.player.toggle_play().unwrap();
+    assert!(rig.due().is_some());
+}
+
+#[test]
+fn nothing_is_asked_with_repeat_on() {
+    for repeat in [Repeat::All, Repeat::One] {
+        let mut rig = rig();
+        rig.player.set_repeat(repeat);
+        rig.play(2);
+
+        assert_eq!(rig.due(), None, "{repeat:?}");
+    }
+}
+
+#[test]
+fn a_song_that_plays_by_itself_asks_nothing() {
+    let mut rig = rig();
+    let source = SourceRef {
+        kind: SourceKind::YouTube,
+        id: "v1".to_owned(),
+    };
+    let (key, _) = rig
+        .player
+        .begin_stream(source, TrackRow::untagged("Track 1".to_owned()));
+    let media = Media::Stream {
+        url: "https://a.googlevideo.com/x".to_owned(),
+        headers: Vec::new(),
+        expires_at: None,
+    };
+    rig.player.finish_stream(key, Ok(media)).unwrap();
+    rig.player.on_engine_event(EngineEvent::Loaded);
+
+    assert_eq!(rig.due(), None);
+}
+
+#[test]
+fn nothing_is_asked_while_a_radio_is_awaited_nor_for_its_seed_after_it() {
+    let mut rig = rig();
+    rig.play(2);
+    let ticket = rig.player.claim_radio();
+    rig.player.start_radio(ticket, id(1), id(1)).unwrap();
+    assert_eq!(rig.due(), None, "its songs are awaited");
+
+    // Nothing came of it: the same song asks nothing more.
+    rig.player.end_radio(ticket);
+
+    assert_eq!(rig.due(), None);
+    rig.next_after(SHORT);
+    assert!(rig.due().is_some());
+}
+
+#[test]
+fn the_songs_of_a_refill_are_appended_as_picks() {
+    let mut rig = rig();
+    rig.play(2);
+    let refill = rig.due().unwrap();
+    let before = rig.player.state();
+
+    let state = rig.finish(refill.ticket, &[9, 10]).unwrap();
+
+    assert_eq!(state.current, before.current);
+    assert!(state.queue_revision > before.queue_revision);
+    assert_eq!(rig.upcoming(), [(2, false), (9, true), (10, true)]);
+}
+
+#[test]
+fn a_refill_never_appends_a_song_that_is_queued() {
+    let mut rig = rig();
+    rig.play(2);
+    let ticket = rig.due().unwrap().ticket;
+
+    rig.finish(ticket, &[1, 2, 9]).unwrap();
+
+    assert_eq!(rig.upcoming(), [(2, false), (9, true)]);
+}
+
+#[test]
+fn songs_picked_before_the_queue_moved_are_picked_again() {
+    let mut rig = rig();
+    rig.play(2);
+    let ticket = rig.due().unwrap().ticket;
+    let context = rig.player.refill_context(ticket).unwrap();
+    rig.player.enqueue(id(5), Placement::Last).unwrap();
+
+    assert_eq!(
+        rig.player.finish_refill(ticket, &context, vec![id(9)]),
+        None
+    );
+
+    assert!(rig.player.wants_refill(ticket));
+    assert_eq!(rig.upcoming(), [(2, false), (5, false)]);
+    rig.finish(ticket, &[9]).unwrap();
+    assert_eq!(rig.upcoming(), [(2, false), (5, false), (9, true)]);
+}
+
+#[test]
+fn a_refill_of_a_replaced_queue_changes_nothing() {
+    type Replace = fn(&mut Player<FakeEngine>);
+    let replacements: [(&str, Replace); 4] = [
+        ("a list", |p| {
+            p.play_list(FakeTracks::ids(3), 0).unwrap();
+        }),
+        ("a radio", |p| {
+            let ticket = p.claim_radio();
+            p.start_radio(ticket, Uuid::from_u128(7), Uuid::from_u128(7))
+                .unwrap();
+        }),
+        ("a file", |p| {
+            let media = Media::File("song.mp3".into());
+            p.play_media(media, TrackRow::untagged("A file".to_owned()));
+        }),
+        ("a cleared queue", |p| {
+            p.clear_queue().unwrap();
+        }),
+    ];
+    for (name, replace) in replacements {
+        let mut rig = rig();
+        rig.play(2);
+        let ticket = rig.due().unwrap().ticket;
+        let context = rig.player.refill_context(ticket).unwrap();
+
+        replace(&mut rig.player);
+        let before = rig.player.state();
+
+        assert!(!rig.player.wants_refill(ticket), "{name}");
+        assert!(rig.player.refill_context(ticket).is_none(), "{name}");
+        let late = rig.player.finish_refill(ticket, &context, vec![id(9)]);
+        assert_eq!(late, None, "{name}");
+        assert_eq!(rig.player.state(), before, "{name}");
+    }
+}
+
+#[test]
+fn a_cleared_queue_is_not_refilled_for_the_same_song() {
+    let mut rig = rig();
+    rig.play(3);
+
+    rig.player.clear_queue().unwrap();
+
+    assert_eq!(rig.due(), None);
+}
+
+#[test]
+fn an_answer_while_paused_or_repeating_waits_for_the_song_to_play_on() {
+    type Switch = fn(&mut Player<FakeEngine>);
+    let switches: [(&str, Switch, Switch); 2] = [
+        (
+            "paused",
+            |p| {
+                p.toggle_play().unwrap();
+            },
+            |p| {
+                p.toggle_play().unwrap();
+            },
+        ),
+        (
+            "repeat",
+            |p| {
+                p.set_repeat(Repeat::All).unwrap();
+            },
+            |p| {
+                p.set_repeat(Repeat::Off).unwrap();
+            },
+        ),
+    ];
+    for (name, off, on) in switches {
+        let mut rig = rig();
+        rig.play(2);
+        let ticket = rig.due().unwrap().ticket;
+        let context = rig.player.refill_context(ticket).unwrap();
+        off(&mut rig.player);
+
+        assert!(!rig.player.wants_refill(ticket), "{name}");
+        let late = rig.player.finish_refill(ticket, &context, vec![id(9)]);
+        assert_eq!(late, None, "{name}");
+        assert!(rig.player.refill_context(ticket).is_none(), "{name}");
+        assert_eq!(rig.upcoming(), [(2, false)], "{name}");
+
+        on(&mut rig.player);
+        assert!(rig.due().is_some(), "{name}");
+    }
+}
+
+#[test]
+fn a_song_that_loads_still_takes_the_songs_of_a_refill() {
+    let mut rig = rig();
+    rig.play(2);
+    let ticket = rig.due().unwrap().ticket;
+    rig.player.next_track().unwrap();
+
+    assert!(rig.finish(ticket, &[9]).is_some());
+}
+
+#[test]
+fn the_seed_is_the_last_song_the_user_queued() {
+    let mut rig = rig();
+    rig.play(2);
+    rig.player.enqueue(id(8), Placement::Next).unwrap();
+    assert_eq!(rig.due().unwrap().seed, id(2), "the last in play order");
+
+    // On into picks: the user's last song stays the seed.
+    rig.next_after(LONG);
+    let ticket = rig.due().unwrap().ticket;
+    rig.finish(ticket, &[9, 10]).unwrap();
+    rig.next_after(LONG);
+    rig.next_after(LONG);
+    assert!(rig.player.state().current.unwrap().autoplay);
+
+    assert_eq!(rig.due().unwrap().seed, id(2));
+}
+
+#[test]
+fn a_running_radio_is_seeded_by_its_latest_song_that_was_not_skipped() {
+    let mut rig = rig();
+    rig.radio(1, &[2, 3, 4, 5, 6, 7]);
+    // Enough to come: nothing is asked yet.
+    assert_eq!(rig.due(), None);
+    rig.next_after(SHORT);
+    assert_eq!(
+        rig.due().unwrap().seed,
+        id(1),
+        "only the seed, skipped or not"
+    );
+
+    rig.next_after(LONG);
+    assert_eq!(rig.due().unwrap().seed, id(2), "heard past half a minute");
+    rig.next_after(SHORT);
+    assert_eq!(rig.due().unwrap().seed, id(2), "3 was skipped");
+    rig.next_after(SHORT);
+    assert_eq!(rig.due().unwrap().seed, id(2), "and so was 4");
+}
+
+#[test]
+fn a_song_that_finished_was_not_skipped_however_short() {
+    let mut rig = rig();
+    rig.radio(1, &[2, 3, 4]);
+    rig.next_after(SHORT);
+    rig.due();
+
+    rig.engine.fake().position = Duration::from_secs(200);
+    rig.engine.fake().duration = Duration::from_secs(200);
+    rig.player.on_engine_event(EngineEvent::Ended).unwrap();
+    rig.open();
+
+    assert_eq!(rig.due().unwrap().seed, id(2));
+}
+
+#[test]
+fn the_current_song_counts_once_it_has_played_half_a_minute() {
+    let mut rig = rig();
+    rig.radio(1, &[2, 3, 4]);
+    rig.next_after(LONG);
+    rig.clock.advance(LONG);
+
+    assert_eq!(rig.due().unwrap().seed, id(2));
+}
+
+#[test]
+fn a_radio_ends_with_its_queue_or_when_cleared() {
+    let mut rig = rig();
+    rig.radio(1, &[2, 3]);
+    rig.next_after(LONG);
+    rig.player.clear_queue();
+    rig.player.enqueue(id(8), Placement::Last).unwrap();
+    rig.next_after(LONG);
+
+    assert_eq!(rig.due().unwrap().seed, id(8), "ordinary autoplay again");
+
+    rig.play(2);
+    assert_eq!(rig.due().unwrap().seed, id(2));
+}

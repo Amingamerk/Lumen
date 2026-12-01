@@ -23,6 +23,7 @@ mod modes;
 mod on_demand;
 mod radio;
 mod recovery;
+mod refill;
 mod switch;
 mod web;
 
@@ -37,6 +38,8 @@ pub use radio::{RadioContext, RadioTicket};
 use recovery::PlayerClock;
 use recovery::Recovery;
 pub use recovery::{Fetch, NoStream};
+use refill::Refills;
+pub use refill::{Refill, RefillTicket};
 
 pub const DEFAULT_VOLUME: u8 = 80;
 /// Previous restarts the current track once it is further in than this.
@@ -115,6 +118,8 @@ pub struct Player<E: Engine> {
     /// Numbers the radios asked for: a newer one, or a new list, ends the one
     /// that waits.
     radio: u64,
+    /// When the Queue asks for more songs.
+    refills: Refills,
     /// Whether it should be playing, also while still loading.
     playing: bool,
     volume: u8,
@@ -174,6 +179,7 @@ impl<E: Engine> Player<E> {
             skips: 0,
             phase: Phase::Open,
             radio: 0,
+            refills: Refills::default(),
             playing: false,
             volume: DEFAULT_VOLUME,
             revision: 0,

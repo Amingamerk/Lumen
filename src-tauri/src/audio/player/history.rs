@@ -45,9 +45,21 @@ impl<E: Engine> Player<E> {
             let running = listen
                 .since
                 .map_or(Duration::ZERO, |s| now.saturating_sub(s));
-            self.log
-                .ended(listen.play, listen.listened + running, reason);
+            let listened = listen.listened + running;
+            self.note_heard(listen.key, listened, reason == EndReason::Finished);
+            self.log.ended(listen.play, listened, reason);
         }
+    }
+
+    /// The time counted so far of the play of `key`, if it is the one in
+    /// progress.
+    pub(super) fn listened(&self, key: u32) -> Option<Duration> {
+        let listen = self.listen.as_ref().filter(|listen| listen.key == key)?;
+        let now = self.clock.monotonic();
+        let running = listen
+            .since
+            .map_or(Duration::ZERO, |since| now.saturating_sub(since));
+        Some(listen.listened + running)
     }
 
     /// Brings the play in progress in line with what the player now does. Run
