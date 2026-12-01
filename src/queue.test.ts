@@ -312,6 +312,47 @@ describe('reordering the queue', () => {
   });
 });
 
+describe('jumping to a row', () => {
+  // Entry n has the key n + 9.
+  it('plays the pressed next up row through Rust and changes nothing itself', async () => {
+    const bridge = await open();
+
+    await fireEvent.click(panel().getByRole('button', { name: 'Play Track 5' }));
+
+    expect(bridge.commands).toEqual([['jumpToQueueEntry', 14]]);
+    // The rows stay as they were until Rust's event arrives.
+    expect(items()).toHaveLength(5);
+  });
+
+  it('shows the rows Rust answers with after the jump', async () => {
+    const bridge = await open();
+    bridge.emitPlayer(playerState({ revision: 2, upcoming: 1, history: 4, queueRevision: 2 }));
+    bridge.answerQueue = (offset, limit) => queueSlice(offset + 4, limit, 1, 2);
+
+    await waitFor(() => expect(items()).toHaveLength(1));
+  });
+
+  it('plays a pressed history row again', async () => {
+    const bridge = await open(3);
+    bridge.answerHistory = (offset, limit) => queueSlice(offset, limit, 4);
+    bridge.emitPlayer(playerState({ revision: 2, upcoming: 3, history: 4, queueRevision: 2 }));
+    await fireEvent.click(await panel().findByRole('button', { name: 'Show history' }));
+
+    await fireEvent.click(await panel().findByRole('button', { name: 'Play Track 2' }));
+
+    expect(bridge.commands).toEqual([['jumpToQueueEntry', 11]]);
+  });
+
+  it('can be pressed on any row without starting a drag or a removal', async () => {
+    const bridge = await open();
+
+    await fireEvent.click(panel().getByRole('button', { name: 'Play Track 1' }));
+
+    expect(moves(bridge)).toEqual([]);
+    expect(bridge.commands.map(([name]) => name)).toEqual(['jumpToQueueEntry']);
+  });
+});
+
 describe('removing and clearing', () => {
   // Entry n has the key n + 9.
   it('removes one upcoming entry by key', async () => {

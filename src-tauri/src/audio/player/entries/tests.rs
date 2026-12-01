@@ -880,3 +880,247 @@ fn the_queue_marks_a_barred_song_and_never_looks_ahead_for_it() {
     let sources: Vec<_> = found.into_iter().map(|looked| looked.source).collect();
     assert_eq!(sources, [None, Some(SourceRef::youtube("v3"))]);
 }
+
+// Jumping to a row of the queue panel.
+
+/// The key of the upcoming entry at `at` (0 is the next one).
+fn upcoming_key(rig: &Rig, at: usize) -> u32 {
+    rig.player.queue_slice(0, 50).items[at].key
+}
+
+/// The key of the played entry at `at` (0 is the latest).
+fn played_key(rig: &Rig, at: usize) -> u32 {
+    rig.player.history_slice(0, 50).items[at].key
+}
+
+fn played_titles(rig: &Rig) -> Vec<String> {
+    let items = rig.player.history_slice(0, 50).items;
+    items.into_iter().map(|i| i.track.title).collect()
+}
+
+#[test]
+fn jumping_to_the_fifth_next_up_row_plays_it_and_next_up_starts_after_it() {
+    let mut rig = rig(10);
+    rig.player.play_list(FakeTracks::ids(10), 0).unwrap();
+    rig.open();
+    let key = upcoming_key(&rig, 4);
+
+    let state = rig.player.jump_to_entry(key).unwrap().unwrap();
+
+    assert_eq!(title(&state), "Track 6");
+    assert_eq!(state.status, PlaybackStatus::Loading);
+    assert_eq!((state.history, state.upcoming), (5, 4));
+    assert_eq!(
+        upcoming_titles(&rig),
+        ["Track 7", "Track 8", "Track 9", "Track 10"]
+    );
+    // Only the song jumped to is resolved; the ones passed over are not.
+    assert_eq!(rig.due().unwrap().1, "v6");
+    assert_eq!(rig.due(), None);
+    assert_eq!(
+        played_titles(&rig),
+        ["Track 5", "Track 4", "Track 3", "Track 2", "Track 1"]
+    );
+}
+
+#[test]
+fn songs_jumped_over_are_neither_plays_nor_skips() {
+    let mut rig = rig(6);
+    let reasons = Reasons::default();
+    rig.player.set_log(Box::new(reasons.clone()));
+    rig.player.play_list(FakeTracks::ids(6), 0).unwrap();
+    rig.open();
+    let key = upcoming_key(&rig, 2);
+
+    rig.player.jump_to_entry(key).unwrap();
+    rig.open();
+    rig.end();
+
+    // Track 1 was left by the user; 2 to 4 never played, so they have no row.
+    assert_eq!(
+        reasons.0.lock().unwrap().clone(),
+        [
+            ("Track 1".to_owned(), Some(EndReason::Skipped)),
+            ("Track 4".to_owned(), Some(EndReason::Finished)),
+        ]
+    );
+}
+
+#[test]
+fn the_song_jumped_to_is_followed_by_the_next_ones_being_resolved_ahead() {
+    let mut rig = rig(8);
+    rig.player.play_list(FakeTracks::ids(8), 0).unwrap();
+    rig.open();
+    let key = upcoming_key(&rig, 3);
+    rig.player.jump_to_entry(key).unwrap();
+    rig.open();
+    rig.engine.fake().position = Duration::from_secs(5);
+    let found = rig
+        .player
+        .due_lookup()
+        .expect("the next entries are read")
+        .run();
+    rig.player.learn(found);
+
+    let ahead = rig
+        .player
+        .due_ahead()
+        .expect("the next song is resolved ahead");
+
+    assert_eq!(ahead.source.id, "v6");
+}
+
+#[test]
+fn jumping_to_a_played_row_plays_it_again_and_leaves_what_follows_in_place() {
+    let mut rig = rig(6);
+    rig.player.play_list(FakeTracks::ids(6), 3).unwrap();
+    rig.open();
+    let key = played_key(&rig, 1);
+
+    let state = rig.player.jump_to_entry(key).unwrap().unwrap();
+
+    assert_eq!(title(&state), "Track 2");
+    assert_eq!(rig.due().unwrap().1, "v2");
+    assert_eq!((state.history, state.upcoming), (1, 4));
+    // What was playing and what was queued wait after it, as they did.
+    assert_eq!(
+        upcoming_titles(&rig),
+        ["Track 3", "Track 4", "Track 5", "Track 6"]
+    );
+    assert_eq!(played_titles(&rig), ["Track 1"]);
+}
+
+#[test]
+fn jumping_to_the_current_entry_or_an_unknown_one_changes_nothing() {
+    let mut rig = rig(4);
+    rig.player.play_list(FakeTracks::ids(4), 1).unwrap();
+    rig.open();
+    let current = played_key(&rig, 0) + 1;
+    let before = rig.player.state();
+
+    assert_eq!(rig.player.jump_to_entry(current), Ok(None));
+    assert_eq!(
+        rig.player.jump_to_entry(999),
+        Err(PlayerError::Queue(QueueError::UnknownEntry { key: 999 }))
+    );
+
+    assert_eq!(rig.player.state(), before);
+}
+
+#[test]
+fn a_jump_works_while_shuffled_and_keeps_the_order_after_it() {
+    let mut rig = rig(12);
+    rig.player.play_list(FakeTracks::ids(12), 0).unwrap();
+    rig.player.set_shuffle(true);
+    rig.open();
+    let order = upcoming_titles(&rig);
+    let key = upcoming_key(&rig, 3);
+
+    let state = rig.player.jump_to_entry(key).unwrap().unwrap();
+
+    assert_eq!(title(&state), order[3]);
+    assert_eq!(upcoming_titles(&rig), order[4..]);
+    let played = played_titles(&rig);
+    assert_eq!(played.len(), 4);
+    assert_eq!(
+        played[..3],
+        [order[2].clone(), order[1].clone(), order[0].clone()]
+    );
+    // Jumping back to a played song goes on in the same order.
+    let back = played_key(&rig, 1);
+    let state = rig.player.jump_to_entry(back).unwrap().unwrap();
+    assert_eq!(title(&state), order[1]);
+    assert_eq!(
+        upcoming_titles(&rig)[..2],
+        [order[2].clone(), order[3].clone()]
+    );
+}
+
+#[test]
+fn a_jump_to_the_last_entry_of_a_repeating_queue_starts_over_after_it() {
+    let mut rig = rig(4);
+    rig.player.play_list(FakeTracks::ids(4), 0).unwrap();
+    rig.player.set_repeat(Repeat::All);
+    rig.open();
+    let key = upcoming_key(&rig, 2);
+
+    let state = rig.player.jump_to_entry(key).unwrap().unwrap();
+    assert_eq!(title(&state), "Track 4");
+    rig.open();
+
+    assert_eq!(title(&rig.end()), "Track 1");
+}
+
+#[test]
+fn a_jump_while_one_song_repeats_plays_the_new_song_again_when_it_ends() {
+    let mut rig = rig(4);
+    rig.player.play_list(FakeTracks::ids(4), 0).unwrap();
+    rig.player.set_repeat(Repeat::One);
+    rig.open();
+    let key = upcoming_key(&rig, 1);
+
+    rig.player.jump_to_entry(key).unwrap();
+    rig.open();
+    let loads = rig.engine.fake().loads.len();
+
+    let state = rig.end();
+
+    assert_eq!(title(&state), "Track 3");
+    assert_eq!(rig.engine.fake().loads.len(), loads + 1);
+}
+
+/// Offers `from` upward, skipping what is queued or current.
+struct Counting(std::sync::atomic::AtomicU64);
+
+impl Recommender for Counting {
+    fn recommend(&self, _: &[Uuid], current: Uuid, upcoming: &[Uuid]) -> Option<Uuid> {
+        let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let pick = Uuid::from_u128(100 + u128::from(n));
+        (pick != current && !upcoming.contains(&pick)).then_some(pick)
+    }
+}
+
+#[test]
+fn a_jump_to_an_autoplay_entry_keeps_more_picks_waiting_behind_it() {
+    let mut rig = rig_with(2, Box::new(Counting(0.into())));
+    for n in 100..130 {
+        rig.tracks.add(FakeTracks::track(n));
+    }
+    rig.player.play_list(FakeTracks::ids(2), 1).unwrap();
+    rig.open();
+    // The last entry ends: a pick plays and others wait behind it.
+    let state = rig.end();
+    assert!(state.current.as_ref().unwrap().autoplay);
+    assert_eq!(state.upcoming, AUTOPLAY_AHEAD);
+    rig.open();
+    let key = upcoming_key(&rig, 2);
+
+    let state = rig.player.jump_to_entry(key).unwrap().unwrap();
+
+    let current = state.current.as_ref().unwrap();
+    assert!(current.autoplay);
+    assert_eq!(state.upcoming, AUTOPLAY_AHEAD);
+    assert_eq!(
+        rig.player
+            .queue_slice(0, 50)
+            .items
+            .iter()
+            .filter(|i| i.autoplay)
+            .count(),
+        AUTOPLAY_AHEAD
+    );
+}
+
+#[test]
+fn a_jump_to_a_song_nothing_can_play_passes_over_it_with_a_notice() {
+    let mut rig = rig(4);
+    rig.player.play_list(FakeTracks::ids(4), 0).unwrap();
+    rig.open();
+    unmatched(&rig, 3);
+    let key = upcoming_key(&rig, 1);
+
+    let state = rig.player.jump_to_entry(key).unwrap().unwrap();
+
+    assert_eq!(title(&state), "Track 4");
+    assert!(state.skipped.is_some());
+}

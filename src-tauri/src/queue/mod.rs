@@ -241,6 +241,22 @@ impl Queue {
         true
     }
 
+    /// Makes the entry `key`, upcoming or played, current. An upcoming one
+    /// leaves those before it in the history, as pressing Next that often
+    /// would; a played one puts everything after it back to waiting, as
+    /// pressing Previous would. No entry is added, removed or moved, so the
+    /// order of what waits is the one it had. Returns whether the current
+    /// entry changed.
+    pub fn jump_to(&mut self, key: u32) -> Result<bool, QueueError> {
+        let at = self.index_of(key)?;
+        if at == self.current {
+            return Ok(false);
+        }
+        self.current = at;
+        self.revision += 1;
+        Ok(true)
+    }
+
     /// Moves the upcoming entry `key` in front of `before`, or to the end when
     /// that is `None`. A played or current anchor means the front of the
     /// upcoming entries, and a played or current `key` stays where it is.
@@ -448,6 +464,69 @@ mod tests {
         assert!(!queue.retreat());
 
         assert_eq!(current(&queue), 1);
+    }
+
+    #[test]
+    fn jumping_to_an_upcoming_entry_leaves_the_ones_before_it_in_the_history() {
+        let mut queue = five(0);
+        let revision = queue.revision();
+
+        assert_eq!(queue.jump_to(key(&queue, 4)), Ok(true));
+
+        assert_eq!(current(&queue), 4);
+        assert_eq!(numbers(queue.history()), [1, 2, 3]);
+        assert_eq!(numbers(queue.upcoming()), [5]);
+        assert_eq!(queue.revision(), revision + 1);
+    }
+
+    #[test]
+    fn jumping_to_a_played_entry_moves_back_and_keeps_every_entry_after_it() {
+        let mut queue = five(3);
+
+        assert_eq!(queue.jump_to(key(&queue, 2)), Ok(true));
+
+        assert_eq!(current(&queue), 2);
+        assert_eq!(numbers(queue.history()), [1]);
+        assert_eq!(numbers(queue.upcoming()), [3, 4, 5]);
+    }
+
+    #[test]
+    fn jumping_to_the_current_entry_changes_nothing() {
+        let mut queue = five(2);
+        let revision = queue.revision();
+
+        assert_eq!(queue.jump_to(key(&queue, 3)), Ok(false));
+
+        assert_eq!(current(&queue), 3);
+        assert_eq!(queue.revision(), revision);
+    }
+
+    #[test]
+    fn jumping_to_an_unknown_entry_is_refused_and_changes_nothing() {
+        let mut queue = five(1);
+        let revision = queue.revision();
+
+        assert_eq!(
+            queue.jump_to(999),
+            Err(QueueError::UnknownEntry { key: 999 })
+        );
+
+        assert_eq!(current(&queue), 2);
+        assert_eq!(queue.revision(), revision);
+    }
+
+    #[test]
+    fn a_jump_keeps_the_autoplay_marks_and_the_keys() {
+        let mut queue = five(0);
+        queue.append_autoplay(id(9));
+        let pick = queue.upcoming().last().unwrap().key;
+
+        assert_eq!(queue.jump_to(pick), Ok(true));
+
+        let now = queue.current().unwrap();
+        assert_eq!((now.key, now.track, now.autoplay), (pick, id(9), true));
+        assert_eq!(numbers(queue.history()), [1, 2, 3, 4, 5]);
+        assert!(queue.upcoming().is_empty());
     }
 
     #[test]

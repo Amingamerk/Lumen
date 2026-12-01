@@ -821,10 +821,16 @@ impl<E: Engine> Player<E> {
         if !self.queue.advance() {
             return false;
         }
+        self.keep_picks_waiting();
+        true
+    }
+
+    /// With repeat off, and a pick current, keeps more waiting behind it.
+    fn keep_picks_waiting(&mut self) {
+        let picks = self.queue.repeat() == Repeat::Off;
         if picks && self.queue.current().is_some_and(|entry| entry.autoplay) {
             while self.waiting_picks() < AUTOPLAY_AHEAD && self.append_pick() {}
         }
-        true
     }
 
     fn waiting_picks(&self) -> usize {

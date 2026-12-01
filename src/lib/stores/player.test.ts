@@ -65,6 +65,7 @@ describe('player store', () => {
     await player.moveQueueEntry(13, null);
     await player.queueTrack('t2', 'next');
     await player.queueTrack('t3', 'last');
+    await player.jumpToQueueEntry(13);
     await player.removeQueueEntry(14);
     await player.clearQueue();
     await player.switchSource('soundcloud');
@@ -81,6 +82,7 @@ describe('player store', () => {
       ['moveQueueEntry', 13, null],
       ['queueTrack', 't2', 'next'],
       ['queueTrack', 't3', 'last'],
+      ['jumpToQueueEntry', 13],
       ['removeQueueEntry', 14],
       ['clearQueue'],
       ['switchSource', 'soundcloud'],
