@@ -1,9 +1,9 @@
 <!-- Picks the YouTube Music song that plays an imported one, from a search. -->
 <script lang="ts">
   import XIcon from 'phosphor-svelte/lib/XIcon';
-  import { onMount, untrack } from 'svelte';
+  import { untrack } from 'svelte';
   import { describeError } from '../errors';
-  import { releasePointerFocus } from '../focus';
+  import { dialogFocus, releasePointerFocus } from '../focus';
   import { formatDuration } from '../format';
   import type { Candidate } from '../ipc';
 
@@ -24,17 +24,7 @@
   let found = $state.raw<Candidate[] | null>(null);
   let problem = $state.raw<string | null>(null);
   let busy = $state(false);
-  let dialog = $state<HTMLElement>();
   const uid = $props.id();
-
-  // The focus goes in, and comes back to the button that opened it.
-  onMount(() => {
-    const opener = document.activeElement;
-    dialog?.querySelector<HTMLElement>('input')?.focus();
-    return () => {
-      if (opener instanceof HTMLElement) opener.focus();
-    };
-  });
 
   /** One request at a time, with what went wrong shown here. */
   async function ask(request: () => Promise<void>) {
@@ -65,24 +55,17 @@
       onclose();
     });
   }
-
-  function onkeydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') {
-      event.stopPropagation();
-      onclose();
-    }
-  }
 </script>
 
 <div class="picker-backdrop" role="presentation" onclick={onclose}>
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div
-    bind:this={dialog}
+    use:dialogFocus={{ onclose, initial: 'input' }}
     class="picker"
     role="dialog"
     aria-modal="true"
     aria-labelledby="{uid}-title"
     tabindex="-1"
-    {onkeydown}
     onclick={(event) => event.stopPropagation()}
   >
     <div class="flex items-start justify-between gap-4">
