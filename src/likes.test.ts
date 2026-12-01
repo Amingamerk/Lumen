@@ -215,8 +215,11 @@ describe('Library', () => {
 
     slow.resolve(undefined);
 
+    // The old rows stay until the new ones come, then the new length shows.
+    await waitFor(() =>
+      expect(main().getByRole('table').getAttribute('aria-rowcount')).toBe('400'),
+    );
     await table().findByText('Song s301');
-    expect(main().getByRole('table').getAttribute('aria-rowcount')).toBe('400');
   });
 
   it('reports a library it could not open, and leaves the rest working', async () => {

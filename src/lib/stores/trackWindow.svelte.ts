@@ -7,6 +7,10 @@ import { pagesCovering } from '../virtual';
 export const PAGE_SIZE = 50;
 /** Pages kept for scrolling back. More are held only if one window needs them. */
 export const MAX_PAGES = 6;
+/** How long a page that failed waits before it is asked for again by itself. */
+export const FIRST_RETRY_MS = 1000;
+/** Each wait is twice the one before, up to this. */
+const LONGEST_RETRY_MS = 30_000;
 
 /** Some consecutive rows of a list, as Rust hands them out. */
 interface Slice<Row> {
@@ -30,6 +34,17 @@ export class TrackWindow<Row = TrackRow> {
   #wanted: number[] = [];
   /** Pages that changed while they were on their way. */
   readonly #stale = new SvelteSet<number>();
+  /**
+   * Pages to ask for again the next time the window reaches them: the ones whose
+   * request failed, and rows taken over from the window before.
+   */
+  #due: number[] = [];
+  /** What the window last showed, so a scroll that stays put asks for nothing. */
+  #shown = '';
+  #delay = FIRST_RETRY_MS;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  /** Whether nothing is looking, so a failure no longer sets a timer. */
+  #stopped = false;
 
   /** `total` is the length already known, so the list keeps it while loading. */
   constructor(
@@ -47,20 +62,35 @@ export class TrackWindow<Row = TrackRow> {
 
   /**
    * Makes sure the rows from `start` up to `end` are here or on their way. Cheap
-   * to call on every scroll: nothing happens until the window reaches other pages.
+   * to call on every scroll: nothing happens until the window moves. A page that
+   * failed is asked for again when it does, and by itself after a pause.
    */
   show(start: number, end: number): void {
+    this.#stopped = false;
     const total = this.total;
     // The first page also says how long the list is.
     const wanted =
       total === null ? [0] : pagesCovering({ start, end: Math.min(end, total) }, PAGE_SIZE);
-    if (wanted.join() === this.#wanted.join()) return;
+    const shown = `${start}:${end}:${wanted.join()}`;
+    if (shown === this.#shown) return;
+    this.#shown = shown;
     this.#wanted = wanted;
 
     for (const page of wanted) {
-      if (this.#used.includes(page)) this.#touch(page);
-      else if (!this.#pending.includes(page)) void this.#fetch(page);
+      const held = this.#used.includes(page);
+      if (held) this.#touch(page);
+      if (!this.#pending.includes(page) && (!held || this.#due.includes(page))) {
+        void this.#fetch(page);
+      }
     }
+  }
+
+  /** Stops asking by itself. The next `show` starts again. */
+  stop(): void {
+    this.#stopped = true;
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+    this.#shown = '';
   }
 
   /**
@@ -72,11 +102,28 @@ export class TrackWindow<Row = TrackRow> {
       if (!this.#wanted.includes(page)) this.#pages.delete(page);
     }
     this.#used = this.#used.filter((page) => this.#wanted.includes(page));
-    // A list that was empty shows no page, so the first one says if it still is.
-    for (const page of this.#wanted.length > 0 ? this.#wanted : [0]) {
+    this.#due = this.#due.filter((page) => this.#wanted.includes(page));
+    for (const page of this.#inView()) {
       if (this.#pending.includes(page)) this.#stale.add(page);
       else void this.#fetch(page);
     }
+  }
+
+  /**
+   * Takes over the rows another window holds, to show until this one's own
+   * arrive. Their pages are asked for again when the window reaches them.
+   */
+  keepRowsOf(before: TrackWindow<Row>): void {
+    for (const [page, rows] of untrack(() => [...before.#pages])) {
+      this.#pages.set(page, rows);
+      this.#used.push(page);
+      this.#due.push(page);
+    }
+  }
+
+  /** The pages in view. A list that was empty shows none, so page 0 says if it still is. */
+  #inView(): number[] {
+    return this.#wanted.length > 0 ? this.#wanted : [0];
   }
 
   async #fetch(page: number) {
@@ -85,13 +132,29 @@ export class TrackWindow<Row = TrackRow> {
       const slice = await this.#load(page * PAGE_SIZE, PAGE_SIZE);
       this.#keep(page, slice.tracks);
       this.total = slice.total;
+      this.#due = this.#due.filter((other) => other !== page);
+      if (!this.#inView().some((other) => this.#due.includes(other))) this.#delay = FIRST_RETRY_MS;
     } catch {
       // The loader reports it. The page is asked for again when the window next
-      // moves onto it, never in a loop.
+      // moves, and after a pause that doubles each time, never in a loop.
+      if (!this.#due.includes(page)) this.#due.push(page);
+      this.#retryLater();
     } finally {
       this.#pending = this.#pending.filter((other) => other !== page);
       if (this.#stale.delete(page)) void this.#fetch(page);
     }
+  }
+
+  #retryLater() {
+    if (this.#stopped || this.#timer !== undefined) return;
+    if (!this.#inView().some((page) => this.#due.includes(page))) return;
+    this.#timer = setTimeout(() => {
+      this.#timer = undefined;
+      for (const page of this.#inView()) {
+        if (this.#due.includes(page) && !this.#pending.includes(page)) void this.#fetch(page);
+      }
+    }, this.#delay);
+    this.#delay = Math.min(this.#delay * 2, LONGEST_RETRY_MS);
   }
 
   #touch(page: number) {
@@ -113,15 +176,21 @@ export class TrackWindow<Row = TrackRow> {
 /**
  * For windows that replace one another as a list changes. Each is made with the
  * length the one before it had, so the list on screen does not collapse, and
- * lose its scroll position, while the new length is on its way.
+ * lose its scroll position, while the new length is on its way, and shows the
+ * rows the one before held until its own arrive. A different `key` is a
+ * different list, of which nothing is kept.
  */
 export function successiveWindows<Row = TrackRow>() {
   let last: TrackWindow<Row> | undefined;
-  return (make: (total: number | null) => TrackWindow<Row>): TrackWindow<Row> => {
-    // Untracked, or the new length arriving would replace the window again. A
-    // length of 0 is not passed on: such a window would never ask for a row.
-    const total = untrack(() => last?.total) || null;
+  let lastKey: string | undefined;
+  return (make: (total: number | null) => TrackWindow<Row>, key?: string): TrackWindow<Row> => {
+    const before = key === lastKey ? last : undefined;
+    // Untracked, or the new length or rows arriving would replace the window
+    // again. A length of 0 is not passed on: such a window would never ask for a row.
+    const total = untrack(() => before?.total) || null;
     last = make(total);
+    lastKey = key;
+    if (before) untrack(() => last?.keepRowsOf(before));
     return last;
   };
 }
