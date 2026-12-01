@@ -177,7 +177,10 @@ impl<E: Engine> Player<E> {
         }
         self.end_listen(EndReason::Skipped);
         self.end_skips();
-        self.keep_picks_waiting();
+        // A replayed song changes nothing after it: only a jump forward tops up.
+        if !played {
+            self.keep_picks_waiting();
+        }
         if played {
             self.start_entry_going_back();
         } else {
