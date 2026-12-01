@@ -162,6 +162,9 @@
     if (status === 'loading') return `Searching ${service}…`;
     if (status === 'offline') return `Could not reach ${service}.`;
     if (status === 'unexpected') return `${service} gave an unexpected answer.`;
+    if (status === 'paused') {
+      return `${service} search is paused after repeated errors. Restart Lumen to search again.`;
+    }
     return status === 'blocked' && !silent
       ? `${service} is not searched right now. The sidebar says why.`
       : null;
@@ -358,9 +361,14 @@
       </EmptyState>
     {:else if results?.status === 'unexpected'}
       <EmptyState Icon={MagnifyingGlassIcon} title="{speaker} gave an unexpected answer">
-        {speaker === 'Spotify' ? 'Wait a moment before the next try.' : `Three in a row pause ${speaker}.`}
+        {speaker === 'Spotify' ? 'Three of these pause Spotify search.' : `Three in a row pause ${speaker}.`}
         <br />
         {@render action('Try again', () => void catalog.submitSearch(results.query, results.filter))}
+      </EmptyState>
+    {:else if results?.status === 'paused'}
+      <!-- Only Spotify search stands still like this. -->
+      <EmptyState Icon={MagnifyingGlassIcon} title="Spotify search is paused">
+        It gave an unexpected answer three times. Songs still play. Restart Lumen to search again.
       </EmptyState>
     {/if}
     {#each notes as note (note)}

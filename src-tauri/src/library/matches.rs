@@ -150,6 +150,27 @@ pub(super) fn keep(
     Ok(())
 }
 
+/// For a song about to enter a playlist that no import has brought, such as a
+/// search hit: keeps an empty lookup for its Spotify ref, so the import's
+/// sign-in is neither asked about it nor kept for it. Matching goes by its title
+/// and artists.
+pub(super) fn skip_lookup_unless_imported(
+    conn: &Connection,
+    track: Uuid,
+) -> Result<(), LibraryError> {
+    let none = SpotifyMeta::default();
+    conn.execute(
+        "INSERT OR IGNORE INTO spotify_isrc (source_id, isrc, explicit)
+         SELECT source_id, ?2, ?3 FROM track_sources
+         WHERE track_id = ?1 AND kind = 'spotify'
+         AND NOT EXISTS (SELECT 1 FROM spotify_likes WHERE track_id = ?1)
+         AND NOT EXISTS (SELECT 1 FROM playlist_entries WHERE track_id = ?1)
+         AND NOT EXISTS (SELECT 1 FROM spotify_staging WHERE track_id = ?1)",
+        params![track.to_string(), none.isrc, none.explicit],
+    )?;
+    Ok(())
+}
+
 /// Lets the songs passed over for their failures have their tries again.
 pub(super) fn retry_passed_over(conn: &Connection) -> Result<(), LibraryError> {
     conn.execute("DELETE FROM spotify_unmatched WHERE passed_over", [])?;
@@ -614,6 +635,38 @@ mod tests {
         matched(&library, 1, "video000002");
 
         assert_eq!(refs(&library, 1), ["spotify000000000000001", "video000002"]);
+    }
+
+    #[test]
+    fn a_spotify_song_from_search_in_a_playlist_waits_for_matching_without_a_lookup() {
+        let (library, _) = memory();
+        let list = library.create_playlist("Mix").unwrap();
+        let hit = imported(1);
+
+        // Played first, as a search hit may be.
+        library.keep(&hit).unwrap();
+        library.add_to_playlist(&list.id, &hit).unwrap();
+        library.add_to_playlist(&list.id, &hit).unwrap();
+
+        // The import's sign-in is neither asked about it nor kept for it.
+        assert!(!library.spotify_lookups_pending().unwrap());
+        assert_eq!(
+            library.spotify_meta(&hit.sources[0].id).unwrap(),
+            Some(SpotifyMeta::default())
+        );
+        assert!(library.next_to_match().unwrap().is_some());
+    }
+
+    #[test]
+    fn an_imported_song_put_in_a_playlist_is_still_looked_up() {
+        let library = with_imported(1);
+        let list = library.create_playlist("Mix").unwrap();
+
+        library.add_to_playlist(&list.id, &imported(1)).unwrap();
+
+        assert!(library.spotify_lookups_pending().unwrap());
+        let id = &imported(1).sources[0].id;
+        assert_eq!(library.spotify_meta(id).unwrap(), None);
     }
 
     #[test]

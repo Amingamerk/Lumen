@@ -220,8 +220,10 @@ ordinary user's client and stay quiet.
 - **Spotify import is paced.** Fetch pages slowly, once, and cache. Re-import only on request.
 - **Spotify search is one query per search**, on the playback account only, after whatever of the token flow is
   missing (tokens are reused). It is sent on Enter or a type chip, never retried, cached for an hour, at least 1 s
-  after the one before, and after failures later each time (2 s doubling to 60 s). Nothing is sent while the
-  Spotify safety gate is stopped; a `429`, `401`, `403` or challenge stops that gate, so playback stops too.
+  after the one before, and after failures later each time (2 s doubling to 60 s). After 3 unexpected answers with
+  no search that worked between them, search alone is paused until Lumen is restarted, the Search view says so and
+  playback goes on. Nothing is sent while the Spotify safety gate is stopped; a `429`, `401`, `403` or challenge
+  stops that gate, so playback stops too. A search under way sends nothing more once the account changes.
 - **No bulk scraping, no downloading, no mass searching.** Matching 2,000 imported tracks runs as a slow
   background queue, not a burst.
 - **Play like a listener:** only the playing track streams, with no audio pre-fetch beyond mpv's small buffer.
@@ -463,7 +465,7 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
     artwork's dominant color**, then a virtualized track list.
 - **Player bar (bottom)**: artwork + title, like and **Start radio**, controls, seek bar, volume, queue button.
 - **Start radio** is a button on every playable song row (search, library, playlists, import lists and the Queue)
-  and in the player bar, except for a song only Spotify has.
+  and in the player bar, except on a Search result only Spotify has.
 - **Queue panel** (right side, toggle) with drag-to-reorder.
 - Small **source badge** (YT / SC / SP) on each track.
 - Keyboard: Space play/pause, Ctrl+F search, Ctrl+Left/Right prev/next, Shift+Left/Right seek 5 s back or

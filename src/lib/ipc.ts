@@ -134,7 +134,8 @@ export type SearchStatus =
   | 'noResults'
   | 'offline'
   | 'unexpected'
-  | 'blocked';
+  | 'blocked'
+  | 'paused';
 
 /** A search and what Rust found for it. */
 export interface SearchView {

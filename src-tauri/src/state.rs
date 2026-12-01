@@ -186,6 +186,7 @@ impl Share {
             Ok(Some(found)) => self.keep(found),
             Ok(None) if self.pending.as_deref() == Some(key) => SearchStatus::Loading,
             Ok(None) => SearchStatus::Idle,
+            Err(ServiceError::SearchPaused) => SearchStatus::Paused,
             Err(_) => SearchStatus::Blocked,
         };
     }
@@ -565,6 +566,7 @@ impl AppState {
                 | ServiceError::RateLimited
                 | ServiceError::Blocked,
             ) => SearchStatus::Blocked,
+            Err(ServiceError::SearchPaused) => SearchStatus::Paused,
         };
         Some(self.next_search_view())
     }
@@ -1069,6 +1071,27 @@ mod tests {
             let own = state.submit_search("other", SourceFilter::Spotify);
             assert_eq!(only(own.tickets).kind, SearchKind::Songs);
         }
+    }
+
+    #[test]
+    fn a_paused_spotify_search_says_so_when_asked_and_from_its_cache() {
+        let mut state = with_spotify();
+        let ticket = only(state.submit_search("paper", SourceFilter::Spotify).tickets);
+
+        let view = state
+            .finish_search(&ticket, Err(ServiceError::SearchPaused))
+            .unwrap();
+
+        assert_eq!(view.spotify, SearchStatus::Paused);
+        assert_eq!(view.status, SearchStatus::Paused);
+
+        let cached = Cached {
+            spotify: Err(ServiceError::SearchPaused),
+            ..nothing_cached()
+        };
+        let view = state.set_search_filter(SourceFilter::Spotify, "paper", cached);
+
+        assert_eq!(view.spotify, SearchStatus::Paused);
     }
 
     #[test]

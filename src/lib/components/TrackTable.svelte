@@ -11,7 +11,7 @@
   import type { QueuePlacement, SourceKind, TrackRow } from '../ipc';
   import { usePlayback } from '../playback';
   import { useRadio } from '../radio';
-  import { playableSources, SOURCE_NAMES, spotifyOnly } from '../sources';
+  import { playableSources, SOURCE_NAMES } from '../sources';
   import type { TrackWindow } from '../stores/trackWindow.svelte';
   import { rowRange } from '../virtual';
   import LikeButton from './LikeButton.svelte';
@@ -183,7 +183,7 @@
                 onqueue={(placement) => onqueue(track.id, placement)}
               />
             {/if}
-            {#if radio && playable && !spotifyOnly(track)}
+            {#if radio && playable}
               <RadioButton title={track.title} onstart={() => radio(track.id)} />
             {/if}
             {#if onadd}

@@ -29,6 +29,8 @@ pub enum SearchStatus {
     Unexpected,
     /// The account or the gate lets nothing through; their stores say why.
     Blocked,
+    /// Spotify only: search stands still after repeated errors.
+    Paused,
 }
 
 /// A search and what it found.

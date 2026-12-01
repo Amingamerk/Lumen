@@ -48,7 +48,8 @@ closed. The owner was told and decided **go** on 2026-11-29.
   language of Lumen's own webview and a device id kept beside the cookie. The import account is never used.
   One search query per submit or chip, no retry, answers kept for an hour, at least 1 s between searches and a
   growing wait after failed ones. Search and playback share the safety gate: a stopped gate sends no search, and
-  a `429`, `401`, `403` or challenge met by a search stops playback too.
+  a `429`, `401`, `403` or challenge met by a search stops playback too. Repeated unexpected answers (3, with no
+  search that worked between them) pause search alone until Lumen is restarted.
 - Matching on YouTube Music, then SoundCloud, is also the fallback when playback is off, paused by the gate,
   or fails.
 - The work is its own milestone (9), after SoundCloud (7) and before Recommendations (6), so every source

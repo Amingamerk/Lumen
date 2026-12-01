@@ -12,7 +12,7 @@
   import { releasePointerFocus } from '../focus';
   import type { PlaybackStatus, RepeatMode } from '../ipc';
   import { usePlayback } from '../playback';
-  import { playableSources, SOURCE_NAMES, spotifyOnly } from '../sources';
+  import { playableSources, SOURCE_NAMES } from '../sources';
   import type { LibraryStore } from '../stores/library.svelte';
   import type { PlayerStore } from '../stores/player.svelte';
   import CoverArt from './CoverArt.svelte';
@@ -137,7 +137,7 @@
           title={track.title}
           ontoggle={() => void library.toggle(track.id)}
         />
-        {#if !track.unplayable && !spotifyOnly(track)}
+        {#if !track.unplayable}
           <RadioButton title={track.title} onstart={() => void player.startRadio(track.id)} />
         {/if}
       {/if}

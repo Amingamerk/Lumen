@@ -12,7 +12,6 @@
   import { formatNumber, UNPLAYABLE } from '../format';
   import type { QueueItem } from '../ipc';
   import { dropGap, isSamePlace } from '../reorder';
-  import { spotifyOnly } from '../sources';
   import type { PlayerStore } from '../stores/player.svelte';
   import type { QueueStore } from '../stores/queue.svelte';
   import { rowRange } from '../virtual';
@@ -289,7 +288,7 @@
                   {/if}{artists}
                 </p>
               </div>
-              {#if !item.track.unplayable && !spotifyOnly(item.track)}
+              {#if !item.track.unplayable}
                 <RadioButton
                   title={item.track.title}
                   onstart={() => void player.startRadio(item.track.id)}

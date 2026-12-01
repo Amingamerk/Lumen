@@ -84,12 +84,18 @@ or `Playlists`). Rust does the searching and remembers the last query and chips.
   YouTube Music.
 - Spotify finds songs only (the first 20, those the account can play), so it is asked like SoundCloud: under the
   `All` and `Songs` type chips and its own source chip. It is asked on the playback account alone, never with the
-  import's Session: one search query per search, no retry, answers kept for an hour. The **Spotify safety gate**
-  covers it: while stopped nothing is searched or shown, and a `429`, `401`, `403` or challenge met by a search
-  stops playback too. Without the account, or while stopped, the Spotify chip says so. A hit is the same Track the
-  import would make of it. Pressing one keeps it in the library and plays it as a Queue of its own in the
-  **Spotify web player**; it can be liked, queued and put in a playlist like any kept Track (in a playlist,
-  matching treats it like any other Spotify song), and has no **Start radio**.
+  import's Session: one search query per search, no retry, answers kept for an hour; a search under way sends
+  nothing more once the account changes. The **Spotify safety gate** covers it: while stopped nothing more is
+  searched, and a `429`, `401`, `403` or challenge met by a search stops playback too. A chip change or Enter then
+  shows no Spotify results; rows already under `All` when the web player met the stop stay until then. After 3
+  unexpected answers with no search that worked between them, search alone is paused until Lumen is restarted:
+  answers already kept still show, and playback goes on. Without the account, while stopped or while paused, the
+  Spotify chip says so. A hit is the same Track the import would make of it. Pressing one keeps it in the library
+  and plays it as a Queue of its own in the **Spotify web player**; it can be liked, queued and put in a playlist
+  like any kept Track. In a playlist it is matched like any other Spotify song, except that a song no import has
+  brought is matched by its title and artists, counted as not explicit: its ISRC is never asked for, so the
+  import's sign-in is neither used nor kept for it, also if an import brings the song later. Its result row has no
+  **Start radio** button.
 
 ### Queue
 The ordered list of what plays. Starting a Collection or a catalog search result replaces it with all of their
@@ -146,7 +152,7 @@ waits for it. An empty library, or one that cannot be used, gives no picks.
 
 ### Radio
 The songs **Start radio** puts behind a song, the **seed**: a button on every playable song row and in the player
-bar. The seed plays, or goes on if it is current (a stand-alone song becomes the Queue's first entry, a paused one
+bar, except on a Search result only Spotify has. The seed plays, or goes on if it is current (a stand-alone song becomes the Queue's first entry, a paused one
 resumes); any other seed replaces the Queue. When the songs arrive they take the place of the upcoming entries,
 marked as picks, behind whatever the user queued since the press. Rust asks `Source::related` of each service the
 seed has a ref of (its own or its **Match**'s), YouTube Music and SoundCloud, side by side: the kept answer, or one
@@ -283,7 +289,7 @@ songs already read. After the import, **Forget Spotify sign-in** does the same w
 for lookups; if it expired during them, logging in again only saves the new one.
 
 The Spotify Session is read-only and kept only while import work is pending: a page still to read, or a song
-whose ISRC Matching has not looked up yet. After the last of either, or a cancel, it is removed from Credential
+whose ISRC Matching has not looked up yet (never one a Search hit brought into a playlist). After the last of either, or a cancel, it is removed from Credential
 Manager. A new import always asks for a new login. An expired one keeps no cookie. A `--list` run stores its
 Session under a name of its own (`lumen-spotify-list`).
 

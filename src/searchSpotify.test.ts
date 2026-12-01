@@ -8,6 +8,7 @@ import {
   appStores,
   fakeBridge,
   playerState,
+  queueSlice,
   searchView,
   spotifyPlayback,
   tracks,
@@ -85,14 +86,31 @@ describe('Spotify search', () => {
     expect(bridge.commands).toEqual([['playSearchResult', 'Rain']]);
   });
 
-  it('offers no radio from the player bar either', async () => {
-    const bridge = await openSearch('spotify', only([spot('Rain')]));
+  it('keeps radio for an unmatched song in the player bar and the queue', async () => {
+    const bridge = await openSearch('spotify', only([spot('Rain')]), (bridge) => {
+      bridge.answerQueue = (offset, limit) => {
+        const slice = queueSlice(offset, limit, 1);
+        return { ...slice, items: slice.items.map((item) => ({ ...item, track: spot('Mist') })) };
+      };
+    });
     const current = { key: 1, track: spot('Rain'), autoplay: false, alone: false };
 
-    bridge.emitPlayer(playerState({ current }));
+    bridge.emitPlayer(playerState({ current, upcoming: 1 }));
+    bridge.emit({ route: { view: 'search' }, queueOpen: true, revision: 9 });
 
-    await bar().findByText('Rain');
-    expect(bar().queryByRole('button', { name: /^Start radio/ })).toBeNull();
+    expect(await bar().findByRole('button', { name: 'Start radio from Rain' })).toBeTruthy();
+    const panel = within(await screen.findByRole('complementary', { name: 'Queue' }));
+    expect(await panel.findByRole('button', { name: 'Start radio from Mist' })).toBeTruthy();
+  });
+
+  it('says under its chip that repeated errors paused search, not playback', async () => {
+    await openSearch('spotify', nothing('paused'));
+
+    expect(await heading('Spotify search is paused')).toBeTruthy();
+    expect(text()).toContain('unexpected answer three times');
+    expect(text()).toContain('Songs still play. Restart Lumen to search again.');
+    // There is nothing to try again before that.
+    expect(main().queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
   it('asks to connect the playback account under its chip', async () => {
@@ -131,8 +149,14 @@ describe('Spotify search', () => {
     });
 
     expect(await heading(title)).toBeTruthy();
-    // YouTube Music's three strikes are not Spotify's.
-    expect(text()).not.toContain('Three in a row');
+  });
+
+  it('says that three unexpected answers pause it', async () => {
+    await openSearch('spotify', nothing('unexpected'));
+
+    await heading('Spotify gave an unexpected answer');
+
+    expect(text()).toContain('Three of these pause Spotify search.');
   });
 
   it('keeps its results on the All chip while YouTube Music is signed out', async () => {
@@ -152,6 +176,7 @@ describe('Spotify search', () => {
   it.each([
     ['offline', 'Could not reach Spotify.'],
     ['blocked', 'Spotify is not searched right now.'],
+    ['paused', 'Spotify search is paused after repeated errors. Restart Lumen to search again.'],
     ['loading', 'Searching Spotify…'],
   ] as const)('keeps the other results when Spotify is %s', async (spotify, note) => {
     await openSearch('all', { spotify });

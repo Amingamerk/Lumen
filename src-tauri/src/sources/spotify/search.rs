@@ -1,10 +1,12 @@
 //! Live song search on the separate playback account (ADR 0004): one Pathfinder
 //! query for each new search, after whatever of the web player's token flow is
 //! missing. It shares the stop of the Spotify safety gate with the web player:
-//! a 429, a refused sign-in or a challenge ends both. It never retries. It is
-//! handed the playback account's sign-in and reads nothing of the import's.
+//! a 429, a refused sign-in or a challenge ends both. Unexpected answers in a
+//! row pause search alone. It never retries. It is handed the playback
+//! account's sign-in and reads nothing of the import's.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -30,6 +32,9 @@ const MAX_BACKOFF: Duration = Duration::from_secs(60);
 const EXPIRY_MARGIN_MS: u64 = 60_000;
 /// The longest a client token is kept before a new one is asked for.
 const MAX_CLIENT_TOKEN_SECS: u64 = 86_400;
+/// After this many unexpected answers, with no search that worked between them,
+/// search is paused until Lumen is started again.
+const PAUSE_AFTER: u32 = 3;
 
 /// Who a search is asked as: the playback account's sign-in.
 #[derive(Debug, Clone)]
@@ -117,6 +122,8 @@ pub struct SpotifySearch<T, C> {
     /// Held for a whole search, so there is one request sequence at a time.
     turn: tokio::sync::Mutex<Turn>,
     cache: Mutex<SearchCache<u64>>,
+    /// Unexpected answers since the last search that worked, on any account.
+    unexpected: AtomicU32,
     /// Told that a search has just stopped Spotify, the web player's song too.
     stopped: Box<dyn Fn() + Send + Sync>,
 }
@@ -135,12 +142,14 @@ impl<T: Transport, C: GateClock> SpotifySearch<T, C> {
             gate,
             turn: Default::default(),
             cache: Default::default(),
+            unexpected: AtomicU32::new(0),
             stopped: Box::new(stopped),
         }
     }
 
     /// What a recent search for `query` on this account found. While Spotify is
-    /// stopped nothing is shown either.
+    /// stopped nothing is shown either; while search alone is paused, only what
+    /// was found before still is.
     pub fn cached_results(
         &self,
         generation: u64,
@@ -150,12 +159,16 @@ impl<T: Transport, C: GateClock> SpotifySearch<T, C> {
         let now = self.clock.monotonic();
         let mut cache = self.cache();
         cache.follow(generation);
-        Ok(cache.get(query, SearchKind::Songs, now))
+        match cache.get(query, SearchKind::Songs, now) {
+            None if self.paused() => Err(ServiceError::SearchPaused),
+            found => Ok(found),
+        }
     }
 
     /// The songs matching `query`. Sends nothing if the query is blank, the
-    /// answer is cached, Spotify is stopped or `wanted` says no once it is this
-    /// search's turn, and nothing more once either of the last two happens.
+    /// answer is cached, search is paused, Spotify is stopped or `wanted` says
+    /// no once it is this search's turn, and nothing more once either of the
+    /// last two happens.
     pub async fn search_results(
         &self,
         login: &Login,
@@ -196,6 +209,7 @@ impl<T: Transport, C: GateClock> SpotifySearch<T, C> {
         match outcome {
             Ok(found) => {
                 turn.failures = 0;
+                self.unexpected.store(0, Ordering::Relaxed);
                 // An answer that was paid for is kept, wanted or not.
                 let now = self.clock.monotonic();
                 self.cache().put(
@@ -208,23 +222,34 @@ impl<T: Transport, C: GateClock> SpotifySearch<T, C> {
                 Ok(found)
             }
             Err(Failure::Unsent(why)) => Err(why),
-            Err(failure) => {
+            // No answer says nothing against the tokens: they are kept.
+            Err(Failure::Unreached) => Err(ServiceError::Offline),
+            Err(Failure::Offline) => {
+                turn.failures += 1;
+                Err(ServiceError::Offline)
+            }
+            Err(Failure::Stop(why)) => {
+                turn.tokens = Tokens::default();
+                Err(self.stop(why))
+            }
+            Err(Failure::Unexpected) => {
                 // The next search starts the token flow over.
                 turn.tokens = Tokens::default();
-                Err(match failure {
-                    Failure::Unreached => ServiceError::Offline,
-                    Failure::Offline => {
-                        turn.failures += 1;
-                        ServiceError::Offline
-                    }
-                    Failure::Stop(why) => self.stop(why),
-                    Failure::Unexpected | Failure::Unsent(_) => {
-                        turn.failures += 1;
-                        ServiceError::Unexpected
-                    }
+                turn.failures += 1;
+                self.unexpected.fetch_add(1, Ordering::Relaxed);
+                Err(if self.paused() {
+                    ServiceError::SearchPaused
+                } else {
+                    ServiceError::Unexpected
                 })
             }
         }
+    }
+
+    /// Whether search has failed closed. The gate it shares with the web player
+    /// is not touched: playback goes on.
+    fn paused(&self) -> bool {
+        self.unexpected.load(Ordering::Relaxed) >= PAUSE_AFTER
     }
 
     /// Stops the web player along with the search, and says what the search
@@ -301,7 +326,8 @@ impl<T: Transport, C: GateClock> SpotifySearch<T, C> {
         wanted: &(impl Fn() -> bool + Sync),
     ) -> Result<String, Failure> {
         self.may_send(wanted).map_err(Failure::Unsent)?;
-        read(step, self.transport.get(request).await)
+        let asked = request.url.clone();
+        read(step, &asked, self.transport.get(request).await)
     }
 
     async fn post(
@@ -311,7 +337,8 @@ impl<T: Transport, C: GateClock> SpotifySearch<T, C> {
         wanted: &(impl Fn() -> bool + Sync),
     ) -> Result<String, Failure> {
         self.may_send(wanted).map_err(Failure::Unsent)?;
-        read(step, self.transport.post(request).await)
+        let asked = request.url.clone();
+        read(step, &asked, self.transport.post(request).await)
     }
 
     /// Whether Spotify is not stopped. A history that cannot be used stops it.
@@ -333,8 +360,12 @@ impl<T: Transport, C: GateClock> SpotifySearch<T, C> {
     }
 }
 
-/// The body of a reply that may be read.
-fn read(step: Step, reply: Result<Response, TransportError>) -> Result<String, Failure> {
+/// The body of a reply that may be read, to the request sent to `asked`.
+fn read(
+    step: Step,
+    asked: &str,
+    reply: Result<Response, TransportError>,
+) -> Result<String, Failure> {
     let reply = match reply {
         Ok(reply) => reply,
         Err(TransportError::Connect) => return Err(Failure::Unreached),
@@ -353,7 +384,7 @@ fn read(step: Step, reply: Result<Response, TransportError>) -> Result<String, F
         // says what the web player would be told.
         300..=399 => reply
             .location
-            .and_then(|to| navigation_stop(&Url::parse(&to).ok()?))
+            .and_then(|to| navigation_stop(&Url::parse(asked).ok()?.join(&to).ok()?))
             .map_or(Failure::Unexpected, Failure::Stop),
         _ => Failure::Unexpected,
     })
@@ -794,6 +825,137 @@ mod tests {
         rig.answer(200, r#"{"errors":[{"message":"PersistedQueryNotFound"}]}"#);
         assert_eq!(rig.ask("paper").await, Err(ServiceError::Unexpected));
         assert_eq!(rig.gate.paused(), None);
+    }
+
+    /// One search that gets the token flow and then an answer nobody can read.
+    async fn unreadable(rig: &Rig, query: &str) -> Result<Parsed, ServiceError> {
+        rig.answer_token_flow();
+        rig.answer(500, "");
+        rig.ask(query).await
+    }
+
+    #[tokio::test]
+    async fn three_unexpected_answers_in_a_row_pause_search_and_not_playback() {
+        let rig = rig();
+        rig.answer_token_flow();
+        rig.answer(200, &found(vec![hit(1)]));
+        rig.ask("kept").await.unwrap();
+
+        // The tokens of the good search still stand, so only this one is asked.
+        rig.answer(500, "");
+        assert_eq!(rig.ask("one").await, Err(ServiceError::Unexpected));
+        assert_eq!(unreadable(&rig, "two").await, Err(ServiceError::Unexpected));
+        assert_eq!(
+            unreadable(&rig, "three").await,
+            Err(ServiceError::SearchPaused)
+        );
+        let sent = rig.transport.sent();
+
+        assert_eq!(rig.ask("four").await, Err(ServiceError::SearchPaused));
+        assert_eq!(
+            rig.search.cached_results(1, "four"),
+            Err(ServiceError::SearchPaused)
+        );
+        // A new sign-in does not end it.
+        let other = Login {
+            generation: 2,
+            session: session("fake-other-sp-dc"),
+        };
+        assert_eq!(
+            rig.search.search_results(&other, "five", || true).await,
+            Err(ServiceError::SearchPaused)
+        );
+        assert_eq!(rig.transport.sent(), sent);
+        // Playback goes on.
+        assert_eq!(rig.gate.paused(), None);
+        assert!(rig.gate.allows_start());
+        assert_eq!(rig.stops(), 0);
+    }
+
+    #[tokio::test]
+    async fn an_answer_found_before_the_pause_is_still_shown() {
+        let rig = rig();
+        rig.answer_token_flow();
+        rig.answer(200, &found(vec![hit(1)]));
+        let kept = rig.ask("kept").await.unwrap();
+        rig.answer(500, "");
+        let _ = rig.ask("one").await;
+        let _ = unreadable(&rig, "two").await;
+        let _ = unreadable(&rig, "three").await;
+        let sent = rig.transport.sent();
+
+        assert_eq!(rig.ask("kept").await, Ok(kept));
+        assert_eq!(rig.transport.sent(), sent);
+    }
+
+    #[tokio::test]
+    async fn a_search_that_works_starts_the_count_of_unexpected_answers_over() {
+        let rig = rig();
+        for query in ["one", "two"] {
+            assert_eq!(unreadable(&rig, query).await, Err(ServiceError::Unexpected));
+        }
+        rig.answer_token_flow();
+        rig.answer(200, &found(Vec::new()));
+        rig.ask("good").await.unwrap();
+
+        rig.answer(500, "");
+        assert_eq!(rig.ask("three").await, Err(ServiceError::Unexpected));
+        assert_eq!(
+            unreadable(&rig, "four").await,
+            Err(ServiceError::Unexpected)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_lost_connection_neither_counts_towards_the_pause_nor_clears_the_count() {
+        let rig = rig();
+        for query in ["one", "two"] {
+            assert_eq!(unreadable(&rig, query).await, Err(ServiceError::Unexpected));
+        }
+        for failure in [TransportError::Connect, TransportError::Timeout] {
+            rig.transport.answer(Err(failure));
+            assert_eq!(rig.ask("lost").await, Err(ServiceError::Offline));
+        }
+
+        assert_eq!(
+            unreadable(&rig, "three").await,
+            Err(ServiceError::SearchPaused)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_search_that_got_no_answer_keeps_the_tokens() {
+        for failure in [
+            TransportError::Connect,
+            TransportError::Timeout,
+            TransportError::Other,
+        ] {
+            let rig = rig();
+            rig.answer_token_flow();
+            rig.transport.answer(Err(failure));
+            assert_eq!(rig.ask("paper").await, Err(ServiceError::Offline));
+            rig.answer(200, &found(Vec::new()));
+
+            rig.ask("paper").await.unwrap();
+
+            // The search alone: the cookie is not sent for a token again.
+            assert_eq!(rig.transport.sent(), 6, "{failure}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_relative_redirect_to_a_challenge_stops_spotify() {
+        let rig = rig();
+        rig.answer_token_flow();
+        rig.transport.answer(Ok(Response {
+            location: Some("/challenge/recaptcha".to_owned()),
+            ..reply(302, "")
+        }));
+
+        assert_eq!(rig.ask("paper").await, Err(ServiceError::Blocked));
+
+        assert_eq!(rig.gate.paused(), Some(Paused::Login));
+        assert_eq!(rig.stops(), 1);
     }
 
     #[tokio::test]
