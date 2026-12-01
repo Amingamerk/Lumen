@@ -1,4 +1,4 @@
-# Tests the pure helpers of milestone-check.ps1 (options, song and queue reading, media session choice, result table).
+﻿# Tests the pure helpers of milestone-check.ps1 (options, song and queue reading, media session choice, result table).
 # Run: pwsh -NoProfile -File scripts/milestone-check.test.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
@@ -375,10 +375,10 @@ function New-History([long[]]$Starts = @(), [long[]]$Licences = @(), $Cooldown =
     @{ starts = $Starts; licences = $Licences; cooldown_until = $Cooldown; needs_login = $Login } | ConvertTo-Json -Compress
 }
 
-Test-Case 'the gate wait follows the spacing between starts' {
+Test-Case 'back-to-back starts need no spacing wait' {
     Assert-Equal 0 (Get-GateWait '' 10000) 'no history'
-    Assert-Equal 61 (Get-GateWait (New-History -Starts 9970) 10000) '30 s ago'
-    Assert-Equal 0 (Get-GateWait (New-History -Starts 9910) 10000) '90 s ago'
+    Assert-Equal 0 (Get-GateWait (New-History -Starts 9970) 10000) '30 s ago'
+    Assert-Equal 0 (Get-GateWait (New-History -Starts 10000) 10000) '0 s ago'
 }
 
 Test-Case 'the gate wait covers the starts and licences of the window' {
@@ -398,14 +398,13 @@ Test-Case 'a stopped gate allows nothing' {
 
 Test-Case 'a far-off turn skips instead of waiting' {
     $now = Get-UnixNow
-    Assert-Throws { Wait-GateTurn (New-History -Starts $now) -LongestSeconds 5 } 'SKIP: .*allows the next start'
+    Assert-Throws { Wait-GateTurn (New-History -Starts @($now, $now, $now, $now, $now, $now, $now)) -LongestSeconds 5 } 'SKIP: .*allows the next start'
 }
 
-Test-Case 'the counted starts are at most three and well apart' {
-    Assert-Equal '' (Get-StartProblem (New-History -Starts 100, 1000, 1090) 1000) 'good'
+Test-Case 'the counted starts are at least one and at most three' {
+    Assert-Equal '' (Get-StartProblem (New-History -Starts 100, 1000, 1005) 1000) 'good'
     if (-not (Get-StartProblem (New-History -Starts 100) 1000)) { throw 'none counted' }
-    if (-not (Get-StartProblem (New-History -Starts 1000, 1100, 1200, 1300) 1000)) { throw 'four' }
-    if (-not (Get-StartProblem (New-History -Starts 990, 1010) 1000)) { throw 'too close' }
+    if (-not (Get-StartProblem (New-History -Starts 1000, 1010, 1020, 1030) 1000)) { throw 'four' }
 }
 
 Test-Case 'the player window is found by its title, hidden or not' {

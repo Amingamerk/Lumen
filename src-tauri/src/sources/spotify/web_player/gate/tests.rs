@@ -83,15 +83,13 @@ fn licence() -> Seen {
 }
 
 #[test]
-fn starts_are_at_least_90_seconds_apart() {
+fn back_to_back_starts_are_allowed_within_the_window() {
     let rig = rig();
     assert!(rig.gate.allows_start());
 
     rig.gate.record_start();
-
-    rig.wait(89);
-    assert!(!rig.gate.allows_start());
-    rig.wait(1);
+    assert!(rig.gate.allows_start());
+    rig.gate.record_start();
     assert!(rig.gate.allows_start());
 }
 
@@ -115,12 +113,14 @@ fn at_most_7_starts_in_any_30_minutes() {
 #[test]
 fn the_history_is_kept_across_a_restart() {
     let mut rig = rig();
-    rig.gate.record_start();
+    for _ in 0..7 {
+        rig.gate.record_start();
+    }
 
     rig.restart();
 
     assert!(!rig.gate.allows_start());
-    rig.wait(90);
+    rig.wait(1_800);
     assert!(rig.gate.allows_start());
 }
 

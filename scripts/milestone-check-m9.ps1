@@ -208,7 +208,7 @@ function Invoke-Milestone9 {
         if (-not $script:spotifyStarts) { throw 'SKIP: no Spotify song was started' }
         $problem = Get-StartProblem (Read-GateHistory) $since
         if ($problem) { throw $problem }
-        "the script asked for $($script:spotifyStarts); the gate counted no more than $($script:MaxSpotifyStarts), each at least $($script:GateGapSeconds) s after the one before"
+        "the script asked for $($script:spotifyStarts); the gate counted no more than $($script:MaxSpotifyStarts)"
     }
 
     if (Test-Selected 6 $Only) {
