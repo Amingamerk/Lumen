@@ -9,6 +9,25 @@ use crate::catalog::Track;
 
 /// Why a song with nothing else to play from stops.
 const STOPPED: &str = "Spotify's player stopped and it has no match";
+/// Why a song played by itself stops: no match is meant to stand in for it.
+const STOPPED_ALONE: &str = "Spotify's player stopped";
+
+/// The song `key` as the web player holds it: a playback of `track` that goes
+/// on from `at` if it is left before it opens.
+fn on_the_web(key: u32, queued: bool, media: Media, track: &Track, at: Duration) -> Direct {
+    let source = track.sources.iter().find(|s| s.kind == SourceKind::Spotify);
+    Direct {
+        key,
+        queued,
+        media: Some(media),
+        source: source.cloned(),
+        row: TrackRow {
+            unmatched: false,
+            ..TrackRow::from(track)
+        },
+        recovery: Recovery::going_on(at, Duration::ZERO),
+    }
+}
 
 impl<E: Engine> Player<E> {
     /// Whether the current song is one for the web player.
@@ -65,7 +84,8 @@ impl<E: Engine> Player<E> {
         let moved = self
             .direct
             .as_ref()
-            .filter(|direct| direct.key == key && (asking || direct.source.is_some()));
+            .filter(|direct| direct.queued && direct.key == key)
+            .filter(|direct| asking || direct.source.is_some());
         if let Some(direct) = moved {
             let then = if asking {
                 "looks for its match"
@@ -108,23 +128,29 @@ impl<E: Engine> Player<E> {
         if self.engine.load(&media, at).is_err() {
             return false;
         }
-        let source = track.sources.iter().find(|s| s.kind == SourceKind::Spotify);
-        self.direct = Some(Direct {
-            key,
-            queued: true,
-            media: Some(media),
-            source: source.cloned(),
-            row: TrackRow {
-                unmatched: false,
-                ..TrackRow::from(track)
-            },
-            // Where it goes on from if it is left before it opens.
-            recovery: Recovery::going_on(at, Duration::ZERO),
-        });
+        self.direct = Some(on_the_web(key, true, media, track, at));
         self.phase = Phase::Loading;
         self.set_playing(playing);
         self.watch_from_now();
         true
+    }
+
+    /// Plays the Spotify version of the library song `id` by itself, whatever
+    /// matches it: the Queue is emptied. Refused, nothing changes.
+    pub fn play_spotify(&mut self, id: Uuid) -> Result<PlayerState, PlayerError> {
+        let unknown = PlayerError::UnknownTrack { id };
+        let track = self.tracks.track(id).ok_or(unknown)?;
+        let media = self.tracks.web_media(&track);
+        let media = media.ok_or(PlayerError::NotOnSpotify)?;
+        if !self.tracks.web_ready() {
+            return Err(PlayerError::WebUnavailable);
+        }
+        self.drop_radio();
+        let key = self.queue.clear();
+        self.skipped = None;
+        self.direct = Some(on_the_web(key, false, media, &track, Duration::ZERO));
+        self.load(Duration::ZERO, true);
+        Ok(self.commit())
     }
 
     /// The current queued song starts over: in the web player, if nothing
@@ -143,8 +169,11 @@ impl<E: Engine> Player<E> {
 
     /// The web player did not play the current song, or lost it: its match does,
     /// from `at`. The web player is not tried again for it unless the user asks.
+    /// A song played by itself only stops.
     pub(super) fn fall_back(&mut self, at: Duration) {
         let Some(entry) = self.queue.current().copied() else {
+            self.stop_engine();
+            self.stop_recovering(Some(STOPPED_ALONE));
             return;
         };
         let (playing, duration) = (self.playing, self.engine.duration());

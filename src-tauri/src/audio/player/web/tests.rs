@@ -708,3 +708,117 @@ fn a_stop_for_the_account_sends_the_later_songs_to_their_matches() {
 mod choice;
 mod on_demand;
 mod window;
+
+/// A queue of two with the second song current, then song 1 asked for by
+/// itself.
+fn previewing() -> Rig {
+    let mut rig = rig(2, &[1], &[]);
+    rig.play(2, 1);
+    rig.player.play_spotify(Uuid::from_u128(1)).unwrap();
+    rig
+}
+
+#[test]
+fn a_spotify_song_can_play_by_itself_in_the_web_player() {
+    let mut rig = previewing();
+
+    let state = rig.player.state();
+    assert_eq!(title(&state), "Track 1");
+    assert_eq!(state.status, PlaybackStatus::Loading);
+    assert!(!state.current.unwrap().track.unmatched);
+    assert_eq!((state.upcoming, state.history), (0, 0));
+    // The web player plays it, also with a match to play from.
+    assert_eq!(rig.last_load(), (web(1), 0));
+    assert!(rig.engine.fake().playing);
+    assert_eq!(rig.due(), None);
+    let state = rig.opens(200);
+    assert_eq!(state.status, PlaybackStatus::Playing);
+    assert_eq!(state.service, Some(SourceKind::Spotify));
+}
+
+#[test]
+fn a_song_by_itself_stops_at_its_end_and_can_be_played_again() {
+    let mut rig = previewing();
+    rig.opens(200);
+
+    let state = rig.event(EngineEvent::Ended);
+
+    assert_eq!(state.status, PlaybackStatus::Ended);
+    rig.player.toggle_play().unwrap();
+    assert_eq!(rig.last_load(), (web(1), 0));
+}
+
+#[test]
+fn a_song_by_itself_that_fails_says_so_and_asks_for_nothing_else() {
+    let mut rig = previewing();
+    rig.opens(200);
+    let stops = rig.engine.fake().stops;
+
+    let state = rig.event(EngineEvent::Failed);
+
+    assert_eq!(title(&state), "Track 1");
+    assert_eq!(state.status, PlaybackStatus::Error);
+    assert_eq!(
+        state.error.as_deref(),
+        Some("Lumen could not play “Track 1”: Spotify's player stopped.")
+    );
+    assert_eq!(state.skipped, None);
+    assert!(rig.engine.fake().stops > stops, "the window is let go of");
+    assert_eq!(rig.due(), None);
+    // No stream stands in for it: playing again asks the web player.
+    assert_eq!(rig.player.failed_stream(), None);
+    assert!(rig.player.retry_stream().is_none());
+    rig.player.toggle_play().unwrap();
+    assert_eq!(rig.last_load(), (web(1), 0));
+}
+
+#[test]
+fn a_song_by_itself_the_engine_refuses_says_so() {
+    let mut rig = rig(1, &[1], &[]);
+    rig.engine.fake().refuse = Some(EngineError::Unplayable);
+
+    let state = rig.player.play_spotify(Uuid::from_u128(1)).unwrap();
+
+    assert_eq!(state.status, PlaybackStatus::Error);
+    assert_eq!(rig.due(), None);
+}
+
+#[test]
+fn a_song_by_itself_is_refused_while_the_web_player_may_not_start_one() {
+    let mut rig = rig(2, &[1], &[]);
+    rig.play(2, 1);
+    let before = rig.player.state();
+    rig.ready(false);
+
+    let refused = rig.player.play_spotify(Uuid::from_u128(1));
+
+    assert_eq!(refused, Err(PlayerError::WebUnavailable));
+    assert_eq!(rig.player.state(), before);
+}
+
+#[test]
+fn only_a_spotify_song_the_library_holds_plays_by_itself() {
+    let mut rig = rig(1, &[], &[]);
+
+    let unknown = rig.player.play_spotify(Uuid::from_u128(9));
+    let other = rig.player.play_spotify(Uuid::from_u128(1));
+
+    let id = Uuid::from_u128(9);
+    assert_eq!(unknown, Err(PlayerError::UnknownTrack { id }));
+    assert_eq!(other, Err(PlayerError::NotOnSpotify));
+}
+
+#[test]
+fn a_play_of_a_song_by_itself_is_logged_as_the_spotify_song() {
+    let mut rig = rig(1, &[1], &[]);
+    let plays = Plays::default();
+    rig.player.set_log(Box::new(plays.clone()));
+
+    rig.player.play_spotify(Uuid::from_u128(1)).unwrap();
+    rig.opens(200);
+
+    let logged = plays.0.lock().unwrap();
+    assert_eq!(logged.len(), 1);
+    assert_eq!(logged[0].sources.len(), 1);
+    assert_eq!(logged[0].sources[0].id, spotify_id(1));
+}

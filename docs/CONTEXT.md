@@ -362,6 +362,9 @@ The imported songs to look at, shown under **Review matches** in the Library: fi
 played (by itself, which empties the Queue), accepted, or replaced by a song from a YouTube Music search. A
 candidate from SoundCloud says so. An accepted or replaced Match is a
 **correction**: it leaves the list, survives restarts and later imports, and matching never changes it.
+Any listed song can be **kept on Spotify**: its Match is dropped, nothing else plays it, and that is a correction
+too. While the Spotify playback account is connected, a listed song's Spotify version can also be played by itself
+in the web player, with no Match standing in if it will not play.
 
 ### Session
 The one logged-in state per service, captured from the in-app login window: cookies or tokens, the headers
