@@ -113,7 +113,7 @@ export function playerState(overrides: Partial<PlayerState> = {}): PlayerState {
   return {
     revision: 1,
     status: 'playing',
-    current: { key: 1, track: tracks()[0], autoplay: false },
+    current: { key: 1, track: tracks()[0], autoplay: false, alone: false },
     positionMs: 0,
     durationMs: 201_000,
     volume: 80,

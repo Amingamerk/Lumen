@@ -189,6 +189,8 @@ export interface NowPlaying {
   track: TrackRow;
   /** Whether the Recommender picked it. */
   autoplay: boolean;
+  /** Played by itself, outside the Queue: it plays from its one source. */
+  alone: boolean;
 }
 
 /** What repeats when the Queue, or a song, runs out. */

@@ -1101,6 +1101,7 @@ mod tests {
                 key: 2,
                 track: track.clone(),
                 autoplay: false,
+                alone: false,
             }),
             service: Some(SourceKind::Spotify),
             position_ms: 1_000,
@@ -1125,7 +1126,7 @@ mod tests {
             json!({
                 "revision": 4,
                 "status": "playing",
-                "current": { "key": 2, "track": wire_track, "autoplay": false },
+                "current": { "key": 2, "track": wire_track, "autoplay": false, "alone": false },
                 "service": "spotify",
                 "positionMs": 1_000,
                 "durationMs": 201_000,

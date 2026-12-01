@@ -281,7 +281,9 @@ streams the Track (it has no **Match** or other stream) or the user asked to hea
 choice**). Every other Track plays from its stream, YouTube Music before SoundCloud, also on Next, Previous, a
 replay and a change with no gap. A song with no stream that may not start is passed over as paused; one without a
 Match gets the single search the Queue section describes if matching has not reached it, and is passed over if it
-still has none. The player bar names the service whose audio is loaded, as Rust reports it. Lumen presses the
+still has none. After the web player fails 3 such songs in a row, playback stops on the third with "Spotify's
+player failed 3 songs in a row" instead of trying the next one, also in a repeating Queue; a song that opens, or
+any play, skip or other request of the user's, starts the count over. The player bar names the service whose audio is loaded, as Rust reports it. Lumen presses the
 player's own buttons (play at most once, and only if the page has not started the song itself within 4 s) and reads
 what it shows. Lumen locks the page's media element volume to its own cubic curve and holds the web player's volume
 slider at 100% so Spotify matches YouTube Music and SoundCloud loudness. The window is muted unless the page clearly
@@ -303,9 +305,13 @@ The user's pick of the service a song plays from. Pressing a source badge on a l
 row and that one song from that source; anywhere else on the row plays it as usual. In the player bar, a song that
 can play from more than one source shows them as buttons, the one whose audio is loaded pressed; pressing another
 goes on with the song there from about the same place, and a paused song stays paused. Spotify is offered while the
-**Spotify playback account** is connected, another source unless its service will not stream the song. The choice
-is for that play of that song only and is not saved. A chosen source that cannot be had gives way to the usual one;
-a switch to one is refused while Spotify playback is paused.
+**Spotify playback account** is connected, another source unless its service will not stream the song. A song
+played by itself, outside the Queue (Play Spotify in Review Matches), shows no buttons: it plays from that one
+source. The choice is for that play of that song only and is not saved. A badge for a source the song has no stream
+from gives way to the usual one; a press in the player bar on a source that cannot be had is refused, and a switch
+to Spotify is refused while Spotify playback is paused. A chosen stream that does not resolve is treated as any
+other: it is retried, then the song is passed over or stops, and the user can pick another source. A chosen
+Spotify start the web player refuses or fails falls back to the song's Match.
 
 ### Spotify ad
 Something the web player shows by an ad element in the player bar, or by an ad word in a title while it names no

@@ -42,7 +42,7 @@ describe('the sources in the player bar', () => {
   async function playing(track: TrackRow, service: SourceKind) {
     const bridge = await openApp();
     bridge.emitPlayer(
-      playerState({ current: { key: 1, track, autoplay: false }, service }),
+      playerState({ current: { key: 1, track, autoplay: false, alone: false }, service }),
     );
     await bar().findByText(track.title);
     return bridge;
@@ -73,9 +73,23 @@ describe('the sources in the player bar', () => {
     expect(pressed(/^Play from Spotify$/)).toBe('false');
 
     bridge.emitPlayer(
-      playerState({ revision: 2, current: { key: 1, track, autoplay: false }, service: 'spotify' }),
+      playerState({ revision: 2, current: { key: 1, track, autoplay: false, alone: false }, service: 'spotify' }),
     );
     await waitFor(() => expect(pressed(/^Play from Spotify$/)).toBe('true'));
+  });
+
+  it('offers no other source for a song played by itself, outside the queue', async () => {
+    const track = song('spotify', 'youtube');
+    const bridge = await openApp();
+    connect(bridge);
+    bridge.emitPlayer(
+      playerState({ current: { key: 1, track, autoplay: false, alone: true }, service: 'spotify' }),
+    );
+    await bar().findByText(track.title);
+
+    await Promise.resolve();
+    expect(pill(/^Play from/)).toBeNull();
+    expect(named()).toBe('From Spotify');
   });
 
   it('offers two streams without the playback account', async () => {

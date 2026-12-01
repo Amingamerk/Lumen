@@ -47,8 +47,13 @@
   const connected = usePlayback();
 
   const current = $derived(player.state?.current ?? null);
-  /** What the current song can play from. With more than one, the user picks. */
-  const choices = $derived(current ? playableSources(current.track, connected()) : []);
+  /**
+   * What the current song can play from. With more than one, the user picks,
+   * unless it plays by itself outside the Queue.
+   */
+  const choices = $derived(
+    current && !current.alone ? playableSources(current.track, connected()) : [],
+  );
   const idle = $derived(current === null);
   /** Whose audio is playing, as Rust says. */
   const service = $derived(player.state?.service ?? null);

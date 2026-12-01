@@ -139,6 +139,10 @@ pub struct Player<E: Engine> {
     /// The key of the song the web player failed to play: a repeat leaves it to
     /// its match.
     web_failed: Option<u32>,
+    /// Songs in a row the web player failed and nothing else could play. At
+    /// `MAX_WEB_FAILURES` playback stops, so that a web player that fails
+    /// every song does not go through the whole Queue, or round it for ever.
+    web_failures: usize,
     /// Whose stream has just used up both recovery attempts.
     gave_up: Option<SourceKind>,
     /// The song whose stream was just let go of.
@@ -183,6 +187,7 @@ impl<E: Engine> Player<E> {
             wanted: None,
             unfound: Vec::new(),
             web_failed: None,
+            web_failures: 0,
             gave_up: None,
             dropped: None,
             shut: Vec::new(),
@@ -200,6 +205,7 @@ impl<E: Engine> Player<E> {
                 key,
                 track,
                 autoplay,
+                alone: false,
             })
         });
         let duration_ms = millis(self.duration());
@@ -214,6 +220,7 @@ impl<E: Engine> Player<E> {
                     key: direct.key,
                     track,
                     autoplay,
+                    alone: !direct.queued,
                 })
             }
             None => queued,

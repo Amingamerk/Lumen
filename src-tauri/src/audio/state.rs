@@ -29,6 +29,8 @@ pub struct NowPlaying {
     pub track: TrackRow,
     /// Whether the Recommender picked it.
     pub autoplay: bool,
+    /// Played by itself, outside the Queue: it plays from its one source.
+    pub alone: bool,
 }
 
 /// Everything about playback but the Queue's rows.
