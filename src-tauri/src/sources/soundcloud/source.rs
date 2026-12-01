@@ -1,7 +1,7 @@
 //! SoundCloud as a [`Source`].
 
 use super::SoundCloud;
-use crate::catalog::{Results, SearchKind, SourceRef, Track};
+use crate::catalog::{Results, SearchKind, SourceKind, SourceRef, Track};
 use crate::secrets::SecretStore;
 use crate::sources::youtube::{GateClock, Parsed, Transport};
 use crate::sources::{Source, SourceError};
@@ -31,13 +31,16 @@ where
         Ok(found)
     }
 
-    /// SoundCloud's related tracks arrive with recommendations (Milestone 6).
-    /// Until then nothing is asked of the account.
+    /// The track's related songs on SoundCloud. Other services' refs are not
+    /// asked about.
     async fn related(
         &self,
-        _reference: &SourceRef,
-        _wanted: impl Fn() -> bool + Send + Sync,
+        reference: &SourceRef,
+        wanted: impl Fn() -> bool + Send + Sync,
     ) -> Result<Vec<Track>, SourceError> {
-        Err(SourceError::Unsupported)
+        if reference.kind != SourceKind::SoundCloud {
+            return Err(SourceError::Unsupported);
+        }
+        Ok(self.radio(&reference.id, wanted).await?)
     }
 }

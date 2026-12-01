@@ -2,7 +2,7 @@
 //! in, and the one paced sequence of requests through the SoundCloud gate.
 
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -13,6 +13,7 @@ use super::session::Profile;
 use super::stream::Stream;
 use super::{Session, pages, search, stream, web};
 use crate::catalog::{Results, SearchKind, Unplayable};
+use crate::library::Library;
 use crate::secrets::{ChunkedSecret, SecretError, SecretStore};
 use crate::sources::youtube::{
     AccountStatus, Gate, GateClock, GateError, GateView, Kind, Parsed, PauseReason, Request,
@@ -20,6 +21,7 @@ use crate::sources::youtube::{
 };
 
 mod library;
+mod radio;
 
 pub use library::{Got, Want};
 
@@ -316,6 +318,10 @@ pub struct SoundCloud<S, T, C> {
     announce: Announce,
     /// Rises with every change, for whoever waits on one.
     changes: watch::Sender<u64>,
+    /// Where radio answers are kept, once the library is open.
+    radios: OnceLock<Arc<Library>>,
+    /// Held while a radio is written or all are dropped.
+    radio_writes: Mutex<()>,
 }
 
 impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
@@ -336,6 +342,8 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             inner: Default::default(),
             announce: Box::new(announce),
             changes: watch::Sender::new(0),
+            radios: OnceLock::new(),
+            radio_writes: Mutex::default(),
         }
     }
 
@@ -380,6 +388,8 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             ..session.clone()
         })?;
         self.replaced(&mut inner);
+        drop(inner);
+        self.forget_radios();
         Ok(true)
     }
 
@@ -401,6 +411,8 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         let mut inner = self.lock();
         let cleared = self.secrets.clear();
         self.replaced(&mut inner);
+        drop(inner);
+        self.forget_radios();
         cleared
     }
 
@@ -949,12 +961,12 @@ mod tests {
     use tokio::task::yield_now;
 
     use super::*;
-    use crate::catalog::{Results, SearchKind, SourceKind, SourceRef};
+    use crate::catalog::{Results, SearchKind};
     use crate::secrets::fake::MemoryStore;
+    use crate::sources::Source;
     use crate::sources::soundcloud::search::fake as found;
     use crate::sources::soundcloud::session::fake::{TOKEN, session};
     use crate::sources::youtube::testing::{FakeClock, FakeTransport, TempDir};
-    use crate::sources::{Source, SourceError};
 
     const NOW: u64 = 1_700_000_000_000;
     // Fake 32 character ids. Real ones never appear in this repository.
@@ -1761,17 +1773,5 @@ mod tests {
             .search("paper lanterns", SearchKind::All, 50, || true)
             .await;
         assert_eq!(found.unwrap().songs.len(), 1);
-        assert_eq!(
-            f.service.related(&seed(), || true).await,
-            Err(SourceError::Unsupported)
-        );
-        assert_eq!(f.transport.sent(), 4);
-    }
-
-    fn seed() -> SourceRef {
-        SourceRef {
-            kind: SourceKind::SoundCloud,
-            id: "1".to_owned(),
-        }
     }
 }

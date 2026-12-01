@@ -65,6 +65,17 @@ pub fn track(session: &Session, client_id: &str, id: u64) -> Request {
     api(session, &format!("{TRACKS_URL}/{id}?client_id={client_id}"))
 }
 
+/// The first page of the songs related to the track `id`, a number.
+pub fn related(session: &Session, client_id: &str, id: u64) -> Request {
+    let limit = SEARCH_PAGE;
+    api(
+        session,
+        &format!(
+            "{TRACKS_URL}/{id}/related?client_id={client_id}&limit={limit}&offset=0&linked_partitioning=1"
+        ),
+    )
+}
+
 /// Where one form of a track's audio is. `address` must already have been judged
 /// to be one of the web API's: the token goes with it.
 pub fn media(session: &Session, client_id: &str, address: &str) -> Request {

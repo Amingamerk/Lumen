@@ -1,6 +1,8 @@
 //! A song search: what the reply of the web client's track search says, as
 //! Tracks. Songs only.
 
+use std::collections::HashSet;
+
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -189,6 +191,20 @@ pub fn parse(body: &str, limit: usize) -> Option<Results> {
         found.songs.push(track);
     }
     Some(found)
+}
+
+/// The songs of a related songs reply that can be played, in its order, each
+/// once. `None` when it is not such a reply.
+pub fn related(body: &str, limit: usize) -> Option<Vec<Track>> {
+    // The reply is shaped as a search's.
+    let Results {
+        mut songs,
+        unplayable,
+        ..
+    } = parse(body, limit)?;
+    let mut seen = HashSet::new();
+    songs.retain(|song| !unplayable.contains(&song.id) && seen.insert(song.id));
+    Some(songs)
 }
 
 /// Search replies as the web API shapes them, for the tests.

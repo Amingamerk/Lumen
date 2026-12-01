@@ -40,6 +40,11 @@ pub struct Weights {
     pub artist_run: usize,
     /// Songs of one title and artist this close in length are one song.
     pub same_song_ms: u32,
+    /// What leading each list a radio mixes is worth: a song's place in one
+    /// divides it.
+    pub radio_youtube: f64,
+    pub radio_soundcloud: f64,
+    pub radio_history: f64,
 }
 
 pub const WEIGHTS: Weights = Weights {
@@ -55,6 +60,9 @@ pub const WEIGHTS: Weights = Weights {
     no_repeat: 50,
     artist_run: 2,
     same_song_ms: 3_000,
+    radio_youtube: 2.0,
+    radio_soundcloud: 1.0,
+    radio_history: 1.0,
 };
 
 /// What the history and the likes say of one song.
@@ -263,8 +271,43 @@ impl Snapshot {
         }
     }
 
-    /// The songs of a radio, in the order they play behind `upcoming`: of those
-    /// `offered`, each song once and none that is current or queued. Those
+    /// The number the Track `id` shares with its copies and nothing else.
+    pub fn song_of(&self, id: Uuid) -> Option<usize> {
+        self.tracks.get(&id).map(|entry| entry.song)
+    }
+
+    /// The user's own songs for a radio, at most `limit`, the highest scoring
+    /// first: those liked or heard, but not played lately.
+    pub fn favourites(
+        &self,
+        weights: &Weights,
+        now_ms: u64,
+        history: &[Uuid],
+        limit: usize,
+    ) -> Vec<Uuid> {
+        let held: HashSet<usize> = self.lately(weights, history).into_iter().collect();
+        let mut found: Vec<(f64, Option<u64>, Uuid)> = (0..self.songs.len())
+            .filter(|place| !held.contains(place))
+            .filter_map(|place| {
+                let song = &self.songs[place];
+                let signals = &song.signals;
+                let own = signals.liked || signals.heard > 0;
+                let score = signals.score(weights, now_ms);
+                Some((score, signals.last_played_ms, song.pick.filter(|_| own)?))
+            })
+            .collect();
+        // Of equals, the one heard longest ago, then the lowest id.
+        found.sort_by(|a, b| {
+            b.0.total_cmp(&a.0)
+                .then_with(|| (a.1, a.2).cmp(&(b.1, b.2)))
+        });
+        found.into_iter().take(limit).map(|(_, _, id)| id).collect()
+    }
+
+    /// The songs of a radio, in the order they play behind `upcoming`: those of
+    /// the `offered` lists, each song once and none that is current or queued.
+    /// Each list has a weight, which a song's place in it divides; a song's
+    /// shares add up and the highest come first, so the lists interleave. Songs
     /// played lately are left out, unless nothing else is left; then the one
     /// heard longest ago comes first. The more often skipped a song is, the
     /// further back it goes, and a third in a row by one artist waits for
@@ -275,17 +318,33 @@ impl Snapshot {
         history: &[Uuid],
         current: Uuid,
         upcoming: &[Uuid],
-        offered: &[Uuid],
+        offered: &[(f64, &[Uuid])],
     ) -> Vec<Uuid> {
-        let song = |id: &Uuid| self.tracks.get(id).map(|entry| entry.song);
-        let mut seen: HashSet<usize> = upcoming.iter().chain([&current]).filter_map(song).collect();
+        let song = |id: &Uuid| self.song_of(*id);
+        let queued: HashSet<usize> = upcoming.iter().chain([&current]).filter_map(song).collect();
+        // Each song with what the lists give it, in the order first named.
+        let mut named: Vec<(usize, f64)> = Vec::new();
+        let mut at: HashMap<usize, usize> = HashMap::new();
+        for &(weight, list) in offered {
+            let mut counted = HashSet::new();
+            for place in list.iter().filter_map(song) {
+                if queued.contains(&place) || !counted.insert(place) {
+                    continue;
+                }
+                let share = weight / counted.len() as f64;
+                let index = *at.entry(place).or_insert_with(|| {
+                    named.push((place, 0.0));
+                    named.len() - 1
+                });
+                named[index].1 += share;
+            }
+        }
+        // Stable: of equals, the one named first stays first.
+        named.sort_by(|a, b| b.1.total_cmp(&a.1));
         let lately = self.lately(weights, history);
         let mut fresh = Vec::new();
         let mut held = Vec::new();
-        for place in offered.iter().filter_map(song) {
-            if !seen.insert(place) {
-                continue;
-            }
+        for (place, _) in named {
             let Some(id) = self.songs[place].pick else {
                 continue;
             };

@@ -119,17 +119,23 @@ waits for it. An empty library, or one that cannot be used, gives no picks.
 The songs **Start radio** puts behind a song, the **seed**: a button on every playable song row and in the player
 bar. The seed plays, or goes on if it is current (a stand-alone song becomes the Queue's first entry, a paused one
 resumes); any other seed replaces the Queue. When the songs arrive they take the place of the upcoming entries,
-marked as picks, behind whatever the user queued since the press. For a seed with a YouTube Music ref (its own or
-its **Match**'s) Rust asks `Source::related` for them: the kept answer, or one request through the **Account-safety
-gate**, never a further page. The answer is kept in the library for 24 hours for the login that asked; a new login
-and a disconnect drop it. A newer radio, or a new list (also **Clear queue**), ends one that still waits: it sends
-nothing more and never changes the Queue; moving on in the Queue does not. The songs pass the **Recommender**'s
-rules: each song once and not the seed or one queued behind it, none played lately unless nothing else is left (then
-the one heard longest ago first), the more often skipped the further back, and at most 2 by one artist in a row (one
-that would be a third waits for another artist, or is left out). A seed without a YouTube Music ref, or a radio that
-cannot be had or leaves no song, gives up to 25 picks from the library instead; if the service failed, a **Notice**
-says why. With no song at all the Queue is left as it is, and a Notice says so. The queued songs are kept in the
-library, and their streams are resolved only as for any queued song: the current one and the next 1-2.
+marked as picks, behind whatever the user queued since the press. Rust asks `Source::related` of each service the
+seed has a ref of (its own or its **Match**'s), YouTube Music and SoundCloud, side by side: the kept answer, or one
+request through that service's **Account-safety gate**, never a further page. No search is made to find the seed on
+another service. SoundCloud's blocked, preview and DRM-only songs are left out. An answer is kept in the library for
+24 hours for the login that asked; a new login and a disconnect drop that service's. Each service answers on its own:
+once one has brought songs the other has 5 seconds left (a request already sent is let finish, and its answer is still kept). A
+newer radio, or a new list (also **Clear queue**), ends one that still waits: it sends nothing more and never changes
+the Queue; moving on in the Queue does not. The services' songs are mixed with up to 25 of the user's own (liked or
+heard, not played lately). A song's place in each list counts, YouTube Music's twice as much, and the shares add up;
+a song found in several places is queued once, and the library's Track gains the ref of each service that offered it
+(a Spotify song gains none: its Match decides). Then the **Recommender**'s rules apply: each song once and not the
+seed or one queued behind it, none played lately unless nothing else is left (then the one heard longest ago first),
+the more often skipped the further back, and at most 2 by one artist in a row (one that would be a third waits for
+another artist, or is left out). Without a song from either service (no ref, a failure, nothing left) the radio is up
+to 25 picks from the library alone. A service that failed or took too long is named in a **Notice**. With no song at
+all the Queue is left as it is, and a Notice says so. The queued songs are kept in the library, and their streams are
+resolved only as for any queued song: the current one and the next 1-2.
 
 ### Engine
 What makes sound, behind the `Engine` trait: load, play or pause, seek, volume, position. The app's engine is
@@ -169,9 +175,9 @@ Stream URL, headers or the Engine's own words.
 
 ### Source
 The metadata role of a service, behind the `Source` trait: `search` and `related` (a song's **Radio**), returning
-Tracks. YouTube Music is the first one, and the only one whose `related` gives songs: the others answer
-"unsupported" without sending anything. Library import also belongs to the source module. A Source never produces audio. Spotify has
-no `Source` implementation: it only imports. Its songs play in the **Spotify web player**.
+Tracks. YouTube Music is the first one, SoundCloud the second; `related` for a ref of another service answers
+"unsupported" without sending anything. Library import also belongs to the source module. A Source never produces
+audio. Spotify has no `Source` implementation: it only imports. Its songs play in the **Spotify web player**.
 
 ### Resolver
 The audio role: `SourceRef` -> `StreamInfo`. Only `YouTube` and `SoundCloud` refs can be resolved. The
@@ -386,7 +392,7 @@ YouTube, Spotify and SoundCloud each have a gate, with the same rules and a stat
 | `catalog` | Domain shapes, the static fixtures (tests and `--list` only), Home shelves, catalog search, Track slices | Call services, store data |
 | `resolver` | `SourceRef` -> `StreamInfo` | Decide queue order |
 | `queue` | Order, shuffle, repeat, pre-resolve timing | Talk to services directly |
-| `recs` | Autoplay picks and the rules a **Radio**'s songs pass, from the library's likes and history | Play audio, send requests, make the player wait for the database |
+| `recs` | Autoplay picks, and a **Radio**'s mix and rules, from the library's likes and history | Play audio, send requests, make the player wait for the database |
 | `audio` | Engine (libmpv), playback state, transport rules | Resolve URLs |
 | `library` | SQLite: Tracks, likes, history, local playlists (caches and Matches later) | Store secrets |
 | `art` | Artwork: fetch from allowlisted hosts, resize, cap and keep on disk, answer `lumen://art` | Send a remote address to the webview, send cookies, use the account gate |
