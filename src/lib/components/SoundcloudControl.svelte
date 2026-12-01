@@ -56,7 +56,9 @@
       <button type="button" class="chip" onclick={oncheck}>Check again</button>
     {/if}
     {#if status.account !== 'disconnected'}
-      <DisconnectButton {ondisconnect} />
+      {#key status.account}
+        <DisconnectButton {ondisconnect} />
+      {/key}
     {/if}
   </div>
 </section>

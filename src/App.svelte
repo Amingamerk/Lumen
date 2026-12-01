@@ -96,12 +96,10 @@
   });
 
   /** Rust decides whether the playlist exists. */
-  async function queueTrack(trackId: string, placement: QueuePlacement, title?: string) {
+  async function queueTrack(trackId: string, placement: QueuePlacement, title: string) {
     const queued = await player.queueTrack(trackId, placement);
     if (!queued) return;
-    // A page typed for two arguments may not pass the title on.
-    const song = title ?? 'The song';
-    player.say(placement === 'next' ? `${song} will play next` : `Added ${song} to the queue`);
+    player.say(placement === 'next' ? `${title} will play next` : `Added ${title} to the queue`);
   }
   const openPlaylist = (id: string) => void store.navigate({ view: 'playlist', id });
 

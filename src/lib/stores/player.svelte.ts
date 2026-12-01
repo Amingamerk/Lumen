@@ -141,8 +141,12 @@ export class PlayerStore {
     return this.#send(() => this.#bridge.cycleRepeat());
   }
 
-  /** A short confirmation. It goes by itself, and only if nothing newer replaced it. */
+  /**
+   * A short confirmation. It goes by itself, and only if nothing newer replaced it.
+   * A playback failure notice stays: Rust says it once, so it is not ours to overwrite.
+   */
   say(message: string) {
+    if (this.notice?.from === 'playback') return;
     clearTimeout(this.#infoTimer);
     const notice: Notice = { message, from: 'info' };
     this.notice = notice;

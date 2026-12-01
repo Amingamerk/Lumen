@@ -40,7 +40,7 @@
     onsoundcloudresume: () => void;
     /** Plays the chosen result. */
     onplay: (trackId: string) => void;
-    onqueue: (trackId: string, placement: QueuePlacement) => void;
+    onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
     /** Ctrl+F asked for the search box. */
     focusWanted: boolean;
     onfocused: () => void;
