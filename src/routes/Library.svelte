@@ -15,6 +15,7 @@
   import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
   import type { SoundcloudImportStore } from '../lib/stores/soundcloudImport.svelte';
   import type { SpotifyStore } from '../lib/stores/spotify.svelte';
+  import { successiveWindows } from '../lib/stores/trackWindow.svelte';
 
   interface Props {
     playlists: PlaylistsStore;
@@ -39,13 +40,15 @@
   const summary = $derived(library.summary);
 
   // A new window whenever a like or a play changes what the list holds.
+  const nextLiked = successiveWindows();
   const liked = $derived.by(() => {
     void library.revision;
-    return library.likedWindow();
+    return nextLiked((total) => library.likedWindow(total));
   });
+  const nextRecent = successiveWindows();
   const recent = $derived.by(() => {
     void library.revision;
-    return library.recentWindow();
+    return nextRecent((total) => library.recentWindow(total));
   });
 </script>
 
