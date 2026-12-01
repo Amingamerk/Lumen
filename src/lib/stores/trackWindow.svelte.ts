@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { TrackRow } from '../ipc';
 import { pagesCovering } from '../virtual';
@@ -107,4 +108,20 @@ export class TrackWindow<Row = TrackRow> {
       this.#pages.delete(spare);
     }
   }
+}
+
+/**
+ * For windows that replace one another as a list changes. Each is made with the
+ * length the one before it had, so the list on screen does not collapse, and
+ * lose its scroll position, while the new length is on its way.
+ */
+export function successiveWindows<Row = TrackRow>() {
+  let last: TrackWindow<Row> | undefined;
+  return (make: (total: number | null) => TrackWindow<Row>): TrackWindow<Row> => {
+    // Untracked, or the new length arriving would replace the window again. A
+    // length of 0 is not passed on: such a window would never ask for a row.
+    const total = untrack(() => last?.total) || null;
+    last = make(total);
+    return last;
+  };
 }

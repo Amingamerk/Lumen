@@ -87,9 +87,10 @@ export class LibraryStore {
     return this.#send(() => this.#bridge.playList(list, position, trackId, source));
   }
 
-  /** A new window onto the liked songs. */
-  likedWindow(): TrackWindow {
+  /** A new window onto the liked songs. `total` is the length already known. */
+  likedWindow(total: number | null = null): TrackWindow {
     return this.#window(
+      total,
       (offset, limit) => this.#bridge.getLikedSlice(offset, limit),
       (held) => {
         // Every row of this list is liked.
@@ -102,14 +103,16 @@ export class LibraryStore {
   }
 
   /** A new window onto the songs played, the latest first. */
-  recentWindow(): TrackWindow {
+  recentWindow(total: number | null = null): TrackWindow {
     return this.#window(
+      total,
       (offset, limit) => this.#bridge.getRecentSlice(offset, limit),
       (held) => void this.watch(held.map((row) => row.id)),
     );
   }
 
   #window(
+    total: number | null,
     load: (offset: number, limit: number) => Promise<TrackSlice>,
     learn: (held: TrackRow[]) => void,
   ): TrackWindow {
@@ -123,7 +126,7 @@ export class LibraryStore {
         this.error = describeError(error);
         throw error;
       }
-    });
+    }, total);
   }
 
   #likes(change: { revision: number; trackId: string; liked: boolean; likedCount: number }) {

@@ -53,7 +53,7 @@ export class PlaylistsStore {
   }
 
   /** A new window onto one playlist's entries, for one version of it. */
-  windowOf(id: string): TrackWindow {
+  windowOf(id: string, total: number | null = null): TrackWindow {
     return new TrackWindow(async (offset, limit) => {
       try {
         const slice = await this.#bridge.getPlaylistSlice(id, offset, limit);
@@ -63,7 +63,7 @@ export class PlaylistsStore {
         this.error = describeError(error);
         throw error;
       }
-    });
+    }, total);
   }
 
   /** Makes a playlist and says which. The list follows the event. */
