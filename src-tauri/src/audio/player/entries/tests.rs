@@ -1111,6 +1111,54 @@ fn a_jump_to_an_autoplay_entry_keeps_more_picks_waiting_behind_it() {
     );
 }
 
+/// A rig whose current song is the second pick, with the first pick played
+/// and only three picks waiting after removing two.
+fn rig_with_three_picks_waiting() -> Rig {
+    let mut rig = rig_with(2, Box::new(Counting(0.into())));
+    for n in 100..130 {
+        rig.tracks.add(FakeTracks::track(n));
+    }
+    rig.player.play_list(FakeTracks::ids(2), 1).unwrap();
+    rig.open();
+    rig.end();
+    rig.open();
+    let state = rig.end();
+    assert!(state.current.as_ref().unwrap().autoplay);
+    assert_eq!(state.upcoming, AUTOPLAY_AHEAD);
+    rig.open();
+    for _ in 0..2 {
+        let key = upcoming_key(&rig, 0);
+        rig.player.remove_queue_entry(key).unwrap();
+    }
+    assert_eq!(rig.player.queue_slice(0, 50).total, 3);
+    rig
+}
+
+#[test]
+fn a_jump_to_a_played_pick_leaves_the_songs_after_it_unchanged() {
+    let mut rig = rig_with_three_picks_waiting();
+    let before = upcoming_titles(&rig);
+    let key = played_key(&rig, 0);
+
+    let state = rig.player.jump_to_entry(key).unwrap().unwrap();
+
+    assert!(state.current.as_ref().unwrap().autoplay);
+    // The pick that was playing waits behind it, then the three picks as before.
+    assert_eq!(state.upcoming, 4);
+    assert_eq!(&upcoming_titles(&rig)[1..], &before[..]);
+}
+
+#[test]
+fn a_jump_to_an_upcoming_pick_tops_up_the_picks_waiting() {
+    let mut rig = rig_with_three_picks_waiting();
+    let key = upcoming_key(&rig, 0);
+
+    let state = rig.player.jump_to_entry(key).unwrap().unwrap();
+
+    assert!(state.current.as_ref().unwrap().autoplay);
+    assert_eq!(state.upcoming, AUTOPLAY_AHEAD);
+}
+
 #[test]
 fn a_jump_to_a_song_nothing_can_play_passes_over_it_with_a_notice() {
     let mut rig = rig(4);
