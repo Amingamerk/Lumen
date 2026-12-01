@@ -81,12 +81,13 @@ fn waiting() -> String {
     )
 }
 
-/// How many of the imported songs have a match, and how many there are.
+/// How many of the imported songs have a match, and how many there are. One the
+/// user keeps on Spotify has none.
 fn progress_sql() -> String {
     format!(
         "SELECT COUNT(*) FILTER (WHERE EXISTS (
             SELECT 1 FROM track_sources s {MATCH_OF_SOURCE}
-            WHERE s.track_id = i.track_id AND s.kind = 'spotify'
+            WHERE s.track_id = i.track_id AND s.kind = 'spotify' AND m.to_kind <> 'spotify'
          )), COUNT(*)
          FROM {IMPORTED} i"
     )

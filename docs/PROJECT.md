@@ -371,7 +371,9 @@ no count Lumen can read (English and Danish are read). The explicit mark comes w
 
 As built: "below the confidence threshold" is a kept overall score under 80 (a weight, as is the 3 s). The review
 list also holds the songs nothing matched. A replacement search is one songs search through the YouTube Music
-gate, answered from the search cache when it can be.
+gate, answered from the search cache when it can be. A listed song can also be kept on Spotify: kept as a manual
+match of each of its Spotify ids to itself, so it plays only in the web player, counts as unmatched and is never
+searched again. While the playback account is connected, its Spotify version can be played by itself from the list.
 
 SoundCloud, as built: when no song waits for YouTube Music, each song it found nothing for (also one given up on
 earlier, but not one passed over for failed requests) gets one songs search through the SoundCloud gate, with the

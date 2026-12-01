@@ -739,6 +739,8 @@ export function fakeBridge({ announce = true } = {}) {
       return bridge.replacements;
     },
     replaceMatch: (trackId: string, video: string) => command('replaceMatch', trackId, video),
+    keepSpotifyMatch: (trackId: string) => command('keepSpotifyMatch', trackId),
+    playSpotifyMatch: (trackId: string) => command('playSpotifyMatch', trackId),
     /** What `getSoundcloudImport` answers. */
     soundcloudImported: soundcloudImport(),
     /** The rows `getSoundcloudSlice` answers from. */

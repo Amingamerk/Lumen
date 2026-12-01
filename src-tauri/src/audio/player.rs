@@ -58,6 +58,10 @@ pub enum PlayerError {
     Queue(#[from] QueueError),
     #[error("sample track, cannot be played")]
     SampleTrack,
+    #[error("that song is not on Spotify")]
+    NotOnSpotify,
+    #[error("Spotify's player cannot start a song now")]
+    WebUnavailable,
 }
 
 /// How far the current media has come.
@@ -345,9 +349,11 @@ impl<E: Engine> Player<E> {
         Some(self.commit())
     }
 
-    /// The stream that failed to resolve or to play, to ask for again.
+    /// The stream that failed to resolve or to play, to ask for again. A song
+    /// of the web player has none.
     pub fn failed_stream(&self) -> Option<(SourceRef, TrackRow)> {
-        let direct = self.direct.as_ref().filter(|direct| !direct.queued)?;
+        let direct = self.direct.as_ref();
+        let direct = direct.filter(|direct| !direct.queued && !self.on_web())?;
         match self.phase {
             Phase::Failed(_) => Some((direct.source.clone()?, direct.row.clone())),
             _ => None,

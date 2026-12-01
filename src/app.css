@@ -1060,11 +1060,12 @@
   }
 
   /* A song to review: what it is and what was found for it, then what to do. */
+  /* The actions go under the song, so they fit the narrowest window. */
   .review-row {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 8px;
   }
 
   .chip:disabled {
