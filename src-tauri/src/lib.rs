@@ -78,6 +78,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::get_app_state,
             ipc::navigate,
             ipc::get_home,
+            ipc::home::get_home_recs,
             ipc::get_library,
             ipc::get_collection,
             ipc::get_track_slice,

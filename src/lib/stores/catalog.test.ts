@@ -81,6 +81,34 @@ describe('CatalogStore', () => {
     });
   });
 
+  describe('Home rows', () => {
+    const found = { because: null, more: tracks(), rediscover: [] };
+    const none = { because: null, more: [], rediscover: [] };
+
+    it('are forgotten while a new visit asks for them', async () => {
+      const { bridge, catalog } = setUp();
+      bridge.homeRecs = found;
+      await catalog.loadRecs();
+      expect(catalog.recs).toEqual(found);
+
+      const next = catalog.loadRecs();
+
+      expect(catalog.recs).toBeNull();
+      await next;
+      expect(bridge.calls).toEqual(['getHomeRecs', 'getHomeRecs']);
+    });
+
+    it('are empty when they cannot be had', async () => {
+      const { bridge, catalog } = setUp();
+      bridge.failCatalog = 'library unavailable';
+
+      await catalog.loadRecs();
+
+      expect(catalog.recs).toEqual(none);
+      expect(catalog.error).toContain('library unavailable');
+    });
+  });
+
   it('opens the search Rust remembers', async () => {
     const { bridge, catalog } = setUp();
     bridge.remembered = { query: 'ferry', filter: 'soundcloud', kind: 'all' };

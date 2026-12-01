@@ -5,7 +5,7 @@
   import PlaylistCard from '../lib/components/PlaylistCard.svelte';
   import Shelf from '../lib/components/Shelf.svelte';
   import TrackCard from '../lib/components/TrackCard.svelte';
-  import type { PlayList } from '../lib/ipc';
+  import type { PlayList, TrackRow } from '../lib/ipc';
   import type { CatalogStore } from '../lib/stores/catalog.svelte';
   import type { LibraryPart, LibraryStore } from '../lib/stores/library.svelte';
 
@@ -19,12 +19,36 @@
 
   let { catalog, library, onopen, onshowall }: Props = $props();
 
-  onMount(() => void catalog.loadHome());
+  onMount(() => {
+    void catalog.loadHome();
+    void catalog.loadRecs();
+  });
 
   const home = $derived(catalog.home);
-  const empty = $derived(
+  const recs = $derived(catalog.recs);
+
+  /** The recommendation rows that have something to show. */
+  const recommended = $derived.by(() => {
+    if (!recs) return [];
+    const { because, more, rediscover } = recs;
+    return [
+      ...(because ? [{ title: `Because you played ${because.seed}`, cards: because.tracks }] : []),
+      { title: 'More from artists you like', cards: more },
+      { title: 'Rediscover', cards: rediscover },
+    ].filter((row) => row.cards.length);
+  });
+
+  const bare = $derived(
     home !== null && !home.recent.length && !home.liked.length && !home.playlists.length,
   );
+  // Known only once the rows have answered, so the message does not show and then vanish.
+  const empty = $derived(bare && recs !== null && !recommended.length);
+
+  /** Queues a recommendation row and plays from the card pressed. */
+  function playRow(cards: TrackRow[], position: number) {
+    const ids = cards.map((card) => card.id);
+    void library.play({ kind: 'row', ids }, position, ids[position]);
+  }
 
   const songShelves = $derived(
     home
@@ -69,6 +93,15 @@
           {/each}
         </Shelf>
       {/if}
+      {#each recommended as { title, cards } (title)}
+        <Shelf {title}>
+          {#each cards as track, position (track.id)}
+            <li class="min-w-0">
+              <TrackCard {track} onplay={() => playRow(cards, position)} />
+            </li>
+          {/each}
+        </Shelf>
+      {/each}
     </div>
   {/if}
 </div>

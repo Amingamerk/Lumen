@@ -3,12 +3,14 @@
 
 use uuid::Uuid;
 
+mod home;
 mod live;
 mod radio;
 #[cfg(test)]
 mod stand_in;
 mod taste;
 
+pub use home::{Logins, rows as home_rows};
 pub use live::LibraryRecommender;
 pub use radio::{Offered, pick as radio};
 #[cfg(test)]

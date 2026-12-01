@@ -92,6 +92,16 @@ export interface HomeView {
   playlists: PlaylistSummary[];
 }
 
+/** Home's recommendation rows. A row with nothing to show is empty, or `null`. */
+export interface HomeRecs {
+  /** Songs from the radio of a song played lately, named by `seed`, its title. */
+  because: { seed: string; tracks: TrackRow[] } | null;
+  /** Songs by artists the user likes or finishes often. */
+  more: TrackRow[];
+  /** Liked or often-played songs not played for a month. */
+  rediscover: TrackRow[];
+}
+
 export type SourceFilter = 'all' | 'youtube' | 'soundcloud';
 
 /** The type chip: which kind of result a live search asks for. */
@@ -229,7 +239,9 @@ export type PlayList =
   | { kind: 'liked' }
   | { kind: 'recent' }
   | { kind: 'spotify' }
-  | { kind: 'soundcloud' };
+  | { kind: 'soundcloud' }
+  /** One of Home's recommendation rows, by the songs it shows. */
+  | { kind: 'row'; ids: string[] };
 
 /** Where a queued song goes: right after the playing one, or after what is queued. */
 export type QueuePlacement = 'next' | 'last';
@@ -415,6 +427,8 @@ export interface Bridge {
   getAppState(): Promise<AppSnapshot>;
   navigate(route: Route): Promise<void>;
   getHome(): Promise<HomeView>;
+  /** Builds the recommendation rows from what the library holds. Sends nothing to a service. */
+  getHomeRecs(): Promise<HomeRecs>;
   /** The search Rust remembers, with its results. */
   getSearch(): Promise<SearchView>;
   /** The only thing that sends a search. The outcome arrives as events. */
@@ -600,6 +614,7 @@ export const tauriBridge: Bridge = {
   getAppState: () => invoke<AppSnapshot>('get_app_state'),
   navigate: (route) => invoke('navigate', { route }),
   getHome: () => invoke<HomeView>('get_home'),
+  getHomeRecs: () => invoke<HomeRecs>('get_home_recs'),
   getSearch: () => invoke<SearchView>('get_search'),
   submitSearch: (query, filter) => invoke('submit_search', { query, filter }),
   setSearchFilter: (filter) => invoke('set_search_filter', { filter }),

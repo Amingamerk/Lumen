@@ -411,8 +411,16 @@ highest come first. A song found on several services is listed once and keeps al
 two Tracks the library already holds stay two). The Autoplay rules then apply: each song once and not the seed, none
 played lately unless nothing else is left, often-skipped songs further back, at most 2 by one artist in a row. Songs
 queued after the press stay ahead of them. Without a song from either service, the radio is up to 25 picks from the
-own history, with a Notice naming each service that failed. The queued songs are kept in the library. The Home rows
-come later.
+own history, with a Notice naming each service that failed. The queued songs are kept in the library.
+
+**Home rows** (the third part built): up to 8 songs each, under the shelves of recent songs, likes and playlists.
+"Because you played X" holds the songs of the kept radio answers (24 h, the signed-in logins; YouTube Music's and
+SoundCloud's mixed by their weights) of the song heard latest among the last 50 played that has one. "More from
+artists you like" holds library songs by artists with a liked song or 3 finished
+plays, none played lately unless nothing else is left. "Rediscover" holds liked songs and songs heard 3 times that
+were not played for 30 days. All follow the rules above; no song is in two rows; an empty row is hidden. Rust builds
+them from the library and the kept answers when Home is opened and sends no service request; they do not change
+while Home stays open. Pressing a card plays its row from that card.
 
 Note: Spotify's recommendation endpoints are not used; Spotify is only for importing my library.
 Last.fm is dropped to avoid needing an API key; it can return later as an optional extra.
@@ -422,7 +430,7 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
 - **Dark theme**, own accent color, rounded corners, subtle hover states.
 - **Left sidebar**: Home, Search, Library, list of playlists (with source badges).
 - **Main view**:
-  - Home: horizontal rows of album/playlist cards (responsive grid).
+  - Home: horizontal rows of song and playlist cards (responsive grid), then the recommendation rows.
   - Search: source chips (All / YouTube / SoundCloud) and type chips (All / Songs / Albums / Artists /
     Playlists). With the All type, a Top Result card (the best match and 3 quick-play songs) comes first, then
     shelves of songs, albums, artists and playlists, each row led by its thumbnail. No Shuffle or Mix button on
@@ -523,7 +531,8 @@ matches, the looked-up ISRCs, the tries and the songs given up on; `ipc/matching
 progress event.
 
 `recs/` picks the autoplay songs: `taste.rs` holds the weights and the rules over a copy of the library held in
-memory, and `live.rs` keeps that copy on a thread of its own, read through `library/listening.rs`.
+memory, and `live.rs` keeps that copy on a thread of its own, read through `library/listening.rs`. `radio.rs` fills
+a radio, and `home.rs` (with `taste/rows.rs`) builds Home's recommendation rows, which `ipc/home.rs` hands the UI.
 
 `resolver/` holds the `Resolver` trait, the `SoundCloudResolver` (`soundcloud.rs`) and `YtDlpResolver`, which runs the bundled yt-dlp and
 Deno for one video at a time through that gate: the arguments (`args.rs`), the temporary cookie jar (`jar.rs`),

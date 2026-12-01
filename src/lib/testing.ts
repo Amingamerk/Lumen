@@ -22,6 +22,7 @@ import type {
   SearchView,
   ServiceStatus,
   SoundcloudStatus,
+  HomeRecs,
   HomeView,
   SourceFilter,
   SoundcloudImport,
@@ -636,6 +637,12 @@ export function fakeBridge({ announce = true } = {}) {
         liked: liked.slice(0, 8),
         playlists: summaries().slice(0, 8),
       };
+    },
+    /** What `getHomeRecs` answers. */
+    homeRecs: { because: null, more: [], rediscover: [] } as HomeRecs,
+    async getHomeRecs(): Promise<HomeRecs> {
+      catalogCall('getHomeRecs');
+      return bridge.homeRecs;
     },
     async getPlaylists(): Promise<PlaylistsChanged> {
       bridge.calls.push('getPlaylists');

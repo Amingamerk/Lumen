@@ -2,8 +2,9 @@
 //! playlists. Each is bounded, so Home stays cheap however large the library is.
 
 use serde::Serialize;
+use uuid::Uuid;
 
-use super::{Library, LibraryError, PlaylistSummary};
+use super::{Library, LibraryError, PlaylistSummary, tracks};
 use crate::catalog::TrackRow;
 
 /// The most cards one Home shelf holds.
@@ -20,6 +21,15 @@ pub struct HomeView {
 }
 
 impl Library {
+    /// The rows of the songs `ids`, in their order. A song the library has not
+    /// is left out.
+    pub fn track_rows(&self, ids: &[Uuid]) -> Result<Vec<TrackRow>, LibraryError> {
+        let conn = self.conn();
+        ids.iter()
+            .filter_map(|&id| tracks::find_row(&conn, id).transpose())
+            .collect()
+    }
+
     pub fn home(&self) -> Result<HomeView, LibraryError> {
         Ok(HomeView {
             recent: self.recent_slice(0, HOME_CARDS)?.tracks,
