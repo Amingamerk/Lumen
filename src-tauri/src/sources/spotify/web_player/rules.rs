@@ -148,6 +148,11 @@ impl Session {
         self.done
     }
 
+    /// The page has been seen to play the song.
+    pub fn started(&self) -> bool {
+        self.started
+    }
+
     pub fn set_playing(&mut self, playing: bool, now: Duration) {
         if playing == self.wanted {
             return;

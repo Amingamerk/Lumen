@@ -437,14 +437,17 @@ function Add-ToPlaylist([int]$Row) {
     $null = Wait-Until { -not (Find-Named 'Name of a new playlist' 'Edit') } 10 'the playlist picker stayed open'
 }
 
-# One search, then the first songs of the result go into a new playlist.
-function Initialize-Playlist([int]$Count = $SongCount) {
+# One search, then the first songs of the result go into a new playlist. -Source is the search's source chip; without
+# one, every connected service adds songs.
+function Initialize-Playlist([int]$Count = $SongCount, [string]$Source) {
     Press-Named 'Home' 'Hyperlink'
     (Get-Range (Get-Slider $app '^Volume$')).SetValue(0)
     $queue = Get-Named 'Queue' 'Button' (Get-Named 'Player' 'Group')
     (Get-Pattern $queue 'ExpandCollapse').Expand()
     $null = Get-Named 'Queue' 'Group'
     Press-Named 'Search' 'Hyperlink'
+    # Chosen while there is no query, so nothing is asked.
+    if ($Source) { (Get-Pattern (Get-Named $Source 'RadioButton') 'SelectionItem').Select() }
     (Get-Pattern (Get-Named 'Songs' 'RadioButton') 'SelectionItem').Select()
     Start-Sleep 1
     if (-not (Submit-Search $app $Query '^Add .+ to a playlist$')) { throw 'the search showed no songs' }

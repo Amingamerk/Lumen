@@ -427,6 +427,26 @@ Test-Case '#176 is told from the commit messages' {
     Assert-Equal False (Test-LogHas176 "Closes #1760`nfeat: needs #176 later") 'not there'
 }
 
+Test-Case '#176 is told from its squash commit, which names no issue' {
+    Assert-Equal True (Test-LogHas176 "feat: control a spotify song in the web player from lumen's queue (#193)`n`n* fix: x") 'subject'
+    Assert-Equal False (Test-LogHas176 "docs: how to control a spotify song in the web player") 'another commit'
+}
+
+Test-Case 'the milestone 9 setup searches YouTube only' {
+    # SoundCloud songs would join the result of a run that is connected to it.
+    $made = @{ source = $null }
+    function Restore-PlaybackProfile { }
+    function Get-PlaybackConnected { $false }
+    function Read-GateHistory { '' }
+    function Start-App { }
+    function Log { }
+    function Start-Sleep { }
+    function Initialize-Playlist([int]$Count, [string]$Source) { $made.source = $Source; throw 'far enough' }
+    $opts = [pscustomobject]@{ ExePath = 'x' }
+    Assert-Throws { Invoke-Milestone9 } 'far enough'
+    Assert-Equal 'YouTube' $made.source 'source'
+}
+
 Test-Case 'a failure is a skip only in a build without #176' {
     Assert-Equal 'broke' (Get-176Failure 'broke' $true) 'with'
     Assert-Equal 'SKIP: this build lacks #176: broke' (Get-176Failure 'broke' $false) 'without'

@@ -32,6 +32,12 @@ pub trait Page: Send {
     fn mute(&mut self, muted: bool) -> impl Future<Output = Result<(), PageError>> + Send;
     /// Goes to an empty page, which plays nothing and asks nothing of anyone.
     fn leave(&mut self) -> impl Future<Output = Result<(), PageError>> + Send;
+    /// Has the window seen and its browser hold what it likes, as a song can
+    /// start in neither an unseen page nor, perhaps, a trimmed one.
+    fn wake(&mut self) -> impl Future<Output = ()> + Send;
+    /// For a song that has started: the window stays seen, and its browser is
+    /// asked to give up the memory it can do without (ADR 0004's cap).
+    fn save_memory(&mut self) -> impl Future<Output = ()> + Send;
     /// Destroys the window, if there is one.
     fn close(&mut self) -> impl Future<Output = ()> + Send;
 }
@@ -154,6 +160,7 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         let look = playing.session.look(reading.as_ref(), now);
         let (position, duration) = (playing.session.position(), playing.session.duration());
         let track = playing.session.track().to_owned();
+        let started = playing.session.started();
         if !look.audible && !self.silence().await {
             return;
         }
@@ -178,6 +185,10 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         }
         self.handle.report(generation, position, duration);
         for action in &look.actions {
+            // A press that is to start the song.
+            if !started && matches!(action, Action::Start | Action::Resume) {
+                self.page.wake().await;
+            }
             self.page.press(action, &track).await;
         }
         if look.audible {
@@ -191,6 +202,10 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         }
         for event in look.events {
             (self.emit)(generation, event);
+        }
+        // After the sound is on, so that nothing waits for this.
+        if look.started {
+            self.page.save_memory().await;
         }
         match look.outcome {
             None => {}
@@ -258,6 +273,11 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         });
         let new = !self.open;
         self.open = true;
+        // One that is open has been told to save memory, and its next page may
+        // start the song by itself.
+        if !new {
+            self.page.wake().await;
+        }
         if self.page.open(track).await.is_err() {
             self.fail().await;
             return;

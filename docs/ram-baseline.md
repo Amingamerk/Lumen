@@ -2,6 +2,71 @@
 
 Measured with [`scripts/measure-ram.ps1`](../scripts/measure-ram.ps1) (summed `WorkingSetPrivate` across the app and every descendant process). MB means 1,048,576 bytes.
 
+## Milestone 9: Spotify playback window (#197)
+
+Measured 2026-11-30 with [`scripts/ram-run.ps1`](../scripts/ram-run.ps1) on release builds, WebView2 158.0.4370.45.
+MB means 1,048,576 bytes.
+
+### Verdict
+
+**One launch of the committed code passes the 550 MB cap of
+[ADR 0004](adr/0004-spotify-playback-web-player.md); the 3-launch Spotify run is still to be done.**
+
+| Scenario | `a46ebc3` (owner run, 1 launch) | #197 (1 launch) | Limit | Verdict |
+|---|---|---|---|---|
+| Spotify: start, sampled peak | 721.4 MB | **538.7 MB** | 550 MB | pass, 11.3 MB spare |
+| Spotify: playing, 5,000-row playlist open | 526.7 MB | **267.1 MB** | 550 MB | pass |
+| Spotify: playing, sampled peak over 30 s | 527.4 MB | **278.5 MB** | 550 MB | pass |
+| Spotify: after the window closed | 106.6 MB | **99.6 MB** | 200 MB | pass |
+
+The song started, played on, took a seek to near its end, ended, and the window closed. The start was above 500 MB
+for about half a second. Whether playback sounds clean with the low memory target was not checked by ear (runs are
+at volume 0).
+
+The change: the player's webview loads unseen (`SetIsVisible(false)`, which hiding the window does not do) with a
+low memory usage target level; before the press that starts a song it is made seen at the normal level; once the
+song plays the level is set to low again. Both windows of the playback profile run V8 with `--optimize-for-size`.
+
+### Launches with a Spotify song (sampled peak over the 30 s around the press)
+
+| Launch | Build | Song started | Peak |
+|---|---|---|---|
+| Owner run, launch 1 | `a46ebc3` | yes | 721.4 MB (about 670 MB held) |
+| Owner run, launch 2 | `a46ebc3` | no | 650.7 MB |
+| Trial 1 | unseen throughout, low target, `--disable-gpu`, spare renderer off | no | 500.1 MB |
+| Trial 2 | unseen, low target, image requests blocked, process listing | no: the app crashed in `EmbeddedBrowserWebView.dll` | 504.0 MB until then |
+| Trial 3 | unseen throughout, low target, `--optimize-for-size` | no | 472.0 MB |
+| Trial run, launch 1 | the same, clean | no; the phase stopped here | 424.6 MB |
+| Trial 4 | the same with diagnostics, made seen 8 s after the press | yes, 1 s after it was seen | 530.8 MB |
+| #197 | the committed code | yes | 538.7 MB |
+
+The image blocking and the process listing of trial 2 were experiments and are not in the code; which of them
+crashed the app was not looked into.
+
+### Why songs did not start
+
+- **An unseen webview starts no song.** In trial 4 the page reported itself hidden, and the press brought no licence
+  or audio request for 8 s. Both followed within 1 s of the webview being made seen (and its target set to normal;
+  the two were changed together, so which one it takes was not separated).
+- **Open:** launch 2 of the owner run failed on the unchanged build, which never made the webview unseen. Nothing
+  logged that page, and the cause is not known. The restored last song does not explain it: the passing launches
+  started the song the account had played last.
+
+### The 200 MB scenarios (3 launches)
+
+From the trial run above, whose app code differs from the committed one only in when the Spotify window is made
+seen; these scenarios open no Spotify window.
+
+| Scenario | Run 1 | Run 2 | Run 3 | Median | Limit | Verdict |
+|---|---|---|---|---|---|---|
+| Idle, Home | 103.8 MB | 103.1 MB | 106.9 MB | **103.8 MB** | 200 MB | pass |
+| 5,000-row playlist open | 103.9 MB | 103.4 MB | 106.4 MB | **103.9 MB** | 200 MB | pass |
+| Search + resolve, sampled peak | 363.3 MB | 375.4 MB | 352.6 MB | **363.3 MB** | transient | accepted exception (#78) |
+| Playing, 5,000-row playlist open | 124.3 MB | 126.1 MB | 126.4 MB | **126.1 MB** | 200 MB | pass |
+| Playing, sampled peak over 30 s | 127.4 MB | 129.5 MB | 128.5 MB | **128.5 MB** | 200 MB | pass |
+| CPU, playing, minimized | 0.3 % | 0.2 % | 0.2 % | **0.2 %** | 2 % | pass |
+| Idle after playback ended | 122.3 MB | 127.5 MB | 123.4 MB | **123.4 MB** | 200 MB | pass |
+
 ## Milestone 7 (SoundCloud sign-in, search, playback, import, fallback for unmatched Spotify songs)
 
 Measured 2026-11-30 on a release build of `dev` at `7635bc2` (all of Milestone 7: #149 to #153, #158, #159, #164,

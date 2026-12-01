@@ -11,8 +11,11 @@
 #
 # Checks 2 to 4 test what #176 asks for: in a build without it a failure is reported as SKIP.
 
-# Whether the commit messages -Log hold the change that closes #176.
-function Test-LogHas176([string]$Log) { $Log -match '(?im)^\s*(closes|fixes) #176\b' }
+# Whether the commit messages -Log hold the change of #176: a line that closes it, or the subject of its squash
+# commit (PR #193), which does not name the issue.
+function Test-LogHas176([string]$Log) {
+    $Log -match '(?im)^\s*(closes|fixes) #176\b' -or $Log -match '(?im)^feat: control a spotify song in the web player\b'
+}
 
 # The reason to report for a failed check of #176's behaviour.
 function Get-176Failure([string]$Message, [bool]$Has176) {
@@ -121,7 +124,8 @@ function Invoke-Milestone9 {
     $script:app = Start-App $opts.ExePath @('--list')
     Log 'launched'
     Start-Sleep 5
-    Initialize-Playlist 2
+    # The seed needs two YouTube songs: an 'All' search would put SoundCloud songs among them.
+    Initialize-Playlist 2 'YouTube'
     Stop-App $script:app
     $script:app = $null
     $found = @(Get-PlaylistTracks | Where-Object { $_.Kind -ceq 'youtube' })
