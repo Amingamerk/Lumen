@@ -23,7 +23,7 @@
     spotify: SpotifyStore;
     soundcloudImport: SoundcloudImportStore;
     onopen: (id: string) => void;
-    onqueue: (trackId: string, placement: QueuePlacement) => void;
+    onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
   }
 
   let { playlists, library, spotify, soundcloudImport, onopen, onqueue }: Props = $props();

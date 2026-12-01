@@ -65,6 +65,7 @@ describe('player store', () => {
     await player.moveQueueEntry(13, null);
     await player.queueTrack('t2', 'next');
     await player.queueTrack('t3', 'last');
+    await player.jumpToQueueEntry(13);
     await player.removeQueueEntry(14);
     await player.clearQueue();
     await player.switchSource('soundcloud');
@@ -81,6 +82,7 @@ describe('player store', () => {
       ['moveQueueEntry', 13, null],
       ['queueTrack', 't2', 'next'],
       ['queueTrack', 't3', 'last'],
+      ['jumpToQueueEntry', 13],
       ['removeQueueEntry', 14],
       ['clearQueue'],
       ['switchSource', 'soundcloud'],
@@ -267,6 +269,32 @@ describe('player store', () => {
 
     expect(player.adSkipped).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('clears a short confirmation after four seconds', () => {
+    vi.useFakeTimers();
+    const player = new PlayerStore(fakeBridge());
+
+    player.say('Added Song to the queue');
+    expect(player.notice?.message).toBe('Added Song to the queue');
+    vi.advanceTimersByTime(3999);
+    expect(player.notice).not.toBeNull();
+    vi.advanceTimersByTime(1);
+
+    expect(player.notice).toBeNull();
+  });
+
+  it('does not let a confirmation replace a playback failure notice', async () => {
+    vi.useFakeTimers();
+    const { bridge, player } = await connected();
+    bridge.emitPlayer(playerState({ revision: 2, status: 'error', error: 'Song could not play' }));
+    const before = player.notice;
+    expect(before?.from).toBe('playback');
+
+    player.say('Added Song to the queue');
+    vi.advanceTimersByTime(5000);
+
+    expect(player.notice).toBe(before);
   });
 
   it('never polls', async () => {

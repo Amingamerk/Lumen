@@ -44,8 +44,8 @@ describe('TrackList', () => {
     await fireEvent.click(screen.getByRole('button', { name: `Add ${row.title} to the queue` }));
 
     expect(onqueue.mock.calls).toEqual([
-      [row.id, 'next'],
-      [row.id, 'last'],
+      [row.id, 'next', row.title],
+      [row.id, 'last', row.title],
     ]);
     expect(onplay).not.toHaveBeenCalled();
     expect(

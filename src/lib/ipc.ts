@@ -492,6 +492,11 @@ export interface Bridge {
    * anything.
    */
   startRadio(trackId: string): Promise<string | null>;
+  /**
+   * Plays a queue entry now. An upcoming one passes over those before it; a played
+   * one plays again, and everything after it stays queued.
+   */
+  jumpToQueueEntry(key: number): Promise<void>;
   /** Takes one upcoming entry out. The playing one is refused. */
   removeQueueEntry(key: number): Promise<void>;
   /** Drops every upcoming entry. The playing song carries on. */
@@ -669,6 +674,7 @@ export const tauriBridge: Bridge = {
   moveQueueEntry: (key, before) => invoke('move_queue_entry', { key, before }),
   queueTrack: (trackId, placement) => invoke('queue_track', { trackId, placement }),
   startRadio: (trackId) => invoke<string | null>('start_radio', { trackId }),
+  jumpToQueueEntry: (key) => invoke('jump_to_queue_entry', { key }),
   removeQueueEntry: (key) => invoke('remove_queue_entry', { key }),
   clearQueue: () => invoke('clear_queue'),
   toggleShuffle: () => invoke('toggle_shuffle'),

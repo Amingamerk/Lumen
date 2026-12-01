@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DisconnectButton from './DisconnectButton.svelte';
   import type { SpotifyPlayback } from '../ipc';
 
   interface Props {
@@ -49,7 +50,7 @@
   {/if}
   <div class="mt-2.5 flex flex-wrap gap-1.5">
     {#if status.connected}
-      <button type="button" class="chip" onclick={ondisconnect}>Disconnect</button>
+      <DisconnectButton {ondisconnect} />
     {:else}
       <button type="button" class="chip" onclick={onconnect}>Connect</button>
     {/if}

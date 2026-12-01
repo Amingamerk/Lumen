@@ -52,6 +52,17 @@ describe('spotify playback account', () => {
     expect(word(region)).toBe('Not connected');
   });
 
+  it('asks before it disconnects, and Cancel keeps the account', async () => {
+    const { bridge, region } = await openApp({ connected: true });
+
+    await fireEvent.click(within(region).getByRole('button', { name: 'Disconnect' }));
+
+    expect(bridge.commands).toEqual([]);
+    await fireEvent.click(within(region).getByRole('button', { name: 'Cancel' }));
+    expect(within(region).getByRole('button', { name: 'Disconnect' })).toBeTruthy();
+    expect(bridge.commands).toEqual([]);
+  });
+
   it('says that an account is connected and disconnects on request', async () => {
     const { bridge, region } = await openApp({ connected: true });
 
@@ -60,6 +71,7 @@ describe('spotify playback account', () => {
     expect(buttons(region)).toEqual(['Disconnect']);
 
     await fireEvent.click(within(region).getByRole('button', { name: 'Disconnect' }));
+    await fireEvent.click(within(region).getByRole('button', { name: 'Yes, disconnect' }));
 
     expect(bridge.commands).toEqual([['disconnectSpotifyPlayback']]);
   });

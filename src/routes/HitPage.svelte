@@ -19,7 +19,7 @@
     /** The hit whose page this is. */
     id: string;
     onplay: (trackId: string) => void;
-    onqueue: (trackId: string, placement: QueuePlacement) => void;
+    onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
     onback: () => void;
   }
 

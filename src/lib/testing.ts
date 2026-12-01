@@ -410,6 +410,7 @@ export function fakeBridge({ announce = true } = {}) {
       await command('startRadio', trackId);
       return bridge.radioNotice;
     },
+    jumpToQueueEntry: (key: number) => command('jumpToQueueEntry', key),
     removeQueueEntry: (key: number) => command('removeQueueEntry', key),
     clearQueue: () => command('clearQueue'),
     toggleQueue: () => command('toggleQueue'),

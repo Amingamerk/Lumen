@@ -1,7 +1,8 @@
 <!--
   The Queue: what is playing, then what comes next, or what played before. Only the
   rows near the view are drawn, and Rust is asked for just those. Rows that come next
-  move by dragging their handle, or with the arrow keys on it.
+  move by dragging their handle, or with the arrow keys on it. Pressing a row's title
+  plays it: Rust passes over the rows before it, or plays a played row again.
 -->
 <script lang="ts">
   import DotsSixVerticalIcon from 'phosphor-svelte/lib/DotsSixVerticalIcon';
@@ -280,13 +281,25 @@
                 {#if heading}
                   <p class="queue-heading">{heading}</p>
                 {/if}
-                <p class="truncate font-semibold" title={item.track.title}>{item.track.title}</p>
-                <p class="text-ink-faint truncate text-[12px]" title={artists}>
-                  {#if item.track.unplayable}<span class="font-semibold"
-                      >{UNPLAYABLE[item.track.unplayable]}</span
-                    > ·
-                  {/if}{artists}
-                </p>
+                <button
+                  type="button"
+                  class="queue-play"
+                  aria-label="Play {item.track.title}"
+                  onclick={(event) => {
+                    releasePointerFocus(event);
+                    void player.jumpToQueueEntry(item.key);
+                  }}
+                >
+                  <span class="block truncate font-semibold" title={item.track.title}
+                    >{item.track.title}</span
+                  >
+                  <span class="text-ink-faint block truncate text-[12px]" title={artists}>
+                    {#if item.track.unplayable}<span class="font-semibold"
+                        >{UNPLAYABLE[item.track.unplayable]}</span
+                      > ·
+                    {/if}{artists}
+                  </span>
+                </button>
               </div>
               {#if !item.track.unplayable}
                 <RadioButton

@@ -619,6 +619,15 @@
     background: var(--color-lit);
   }
 
+  /* A song that cannot be played reads as switched off, and does not react. */
+  .card-off {
+    opacity: 0.5;
+  }
+
+  .card-off:hover {
+    background: transparent;
+  }
+
   .card-title {
     overflow: hidden;
     margin-top: 10px;
@@ -1229,6 +1238,15 @@
     font-weight: 700;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  /* The title and artists of a row: pressing them plays the row. */
+  .queue-play {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    text-align: left;
+    cursor: pointer;
   }
 
   .queue-handle {
