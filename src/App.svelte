@@ -1,6 +1,6 @@
 <script lang="ts">
-  import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircleIcon';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+  import ErrorBanner from './lib/components/ErrorBanner.svelte';
   import MainFrame from './lib/components/MainFrame.svelte';
   import PlayerBar from './lib/components/PlayerBar.svelte';
   import PlaylistPicker from './lib/components/PlaylistPicker.svelte';
@@ -65,18 +65,35 @@
   const route = $derived(store.navigation?.route);
   const pageKey = $derived(route?.view === 'playlist' ? `playlist/${route.id}` : route?.view);
   const queueOpen = $derived(store.navigation?.queueOpen ?? false);
-  const error = $derived(
-    store.error ??
-      catalog.error ??
-      library.error ??
-      player.error ??
-      playlists.error ??
-      queue.error ??
-      account.error ??
-      youtube.error ??
-      soundcloud.error ??
-      spotifyAccount.error,
-  );
+  /** The stores whose failures the banner shows. */
+  const failable = $derived([
+    store,
+    catalog,
+    library,
+    player,
+    playlists,
+    queue,
+    account,
+    youtube,
+    soundcloud,
+    spotifyAccount,
+  ]);
+
+  /** All of them, so no older error takes the place of a closed one. */
+  function clearErrors() {
+    for (const source of failable) source.error = null;
+  }
+
+  // An error belongs to the page it happened on. This is here because the main
+  // frame, with the banner in it, is built anew for each page.
+  let errorsPage: string | undefined;
+  $effect(() => {
+    const now = pageKey;
+    untrack(() => {
+      if (errorsPage !== undefined && now !== errorsPage) clearErrors();
+      errorsPage = now;
+    });
+  });
 
   /** Rust decides whether the playlist exists. */
   const queueTrack = (trackId: string, placement: QueuePlacement) =>
@@ -180,16 +197,7 @@
   />
 
   <MainFrame view={route?.view} {pageKey}>
-    {#if error}
-      <div class="alert" role="alert">
-        <WarningCircleIcon size={20} weight="fill" aria-hidden="true" />
-        {#if store.navigation}
-          <p>That did not work. Try again, or restart Lumen. Details: {error}</p>
-        {:else}
-          <p>Lumen could not load. Restart Lumen to try again. Details: {error}</p>
-        {/if}
-      </div>
-    {/if}
+    <ErrorBanner sources={failable} loaded={store.navigation !== null} ondismiss={clearErrors} />
 
     {#if route?.view === 'home'}
       <Home

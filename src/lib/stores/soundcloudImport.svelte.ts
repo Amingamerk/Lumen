@@ -42,7 +42,9 @@ export class SoundcloudImportStore {
   songs(total: number): TrackWindow {
     return new TrackWindow(async (offset, limit) => {
       try {
-        return await this.#bridge.getSoundcloudSlice(offset, limit);
+        const slice = await this.#bridge.getSoundcloudSlice(offset, limit);
+        this.error = null;
+        return slice;
       } catch (error) {
         this.error = describeError(error);
         throw error;

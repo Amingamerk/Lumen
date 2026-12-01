@@ -34,15 +34,15 @@ export class SpotifyStore {
   }
 
   /** Starts a new import or goes on with the unfinished one. */
-  start(): Promise<void> {
+  start(): Promise<boolean> {
     return this.#send(() => this.#bridge.importFromSpotify());
   }
 
-  cancel(): Promise<void> {
+  cancel(): Promise<boolean> {
     return this.#send(() => this.#bridge.cancelSpotifyImport());
   }
 
-  resumeMatching(): Promise<void> {
+  resumeMatching(): Promise<boolean> {
     return this.#send(() => this.#bridge.resumeMatching());
   }
 
@@ -50,7 +50,9 @@ export class SpotifyStore {
   songs(total: number): TrackWindow {
     return new TrackWindow(async (offset, limit) => {
       try {
-        return await this.#bridge.getSpotifySlice(offset, limit);
+        const slice = await this.#bridge.getSpotifySlice(offset, limit);
+        this.error = null;
+        return slice;
       } catch (error) {
         this.error = describeError(error);
         throw error;
@@ -62,7 +64,9 @@ export class SpotifyStore {
   reviews(): TrackWindow<ReviewRow> {
     return new TrackWindow(async (offset, limit) => {
       try {
-        return await this.#bridge.getReviewSlice(offset, limit);
+        const slice = await this.#bridge.getReviewSlice(offset, limit);
+        this.error = null;
+        return slice;
       } catch (error) {
         this.error = describeError(error);
         throw error;
@@ -70,19 +74,20 @@ export class SpotifyStore {
     });
   }
 
-  playMatch(trackId: string, video: string): Promise<void> {
+  playMatch(trackId: string, video: string): Promise<boolean> {
     return this.#send(() => this.#bridge.playMatch(trackId, video));
   }
 
-  acceptMatch(trackId: string, video: string): Promise<void> {
+  /** Whether Rust took it, as for the other commands here. */
+  acceptMatch(trackId: string, video: string): Promise<boolean> {
     return this.#send(() => this.#bridge.acceptMatch(trackId, video));
   }
 
-  keepSpotifyMatch(trackId: string): Promise<void> {
+  keepSpotifyMatch(trackId: string): Promise<boolean> {
     return this.#send(() => this.#bridge.keepSpotifyMatch(trackId));
   }
 
-  playSpotifyMatch(trackId: string): Promise<void> {
+  playSpotifyMatch(trackId: string): Promise<boolean> {
     return this.#send(() => this.#bridge.playSpotifyMatch(trackId));
   }
 
@@ -103,12 +108,14 @@ export class SpotifyStore {
     if (!this.matching || status.revision > this.matching.revision) this.matching = status;
   }
 
-  async #send(command: () => Promise<void>): Promise<void> {
+  async #send(command: () => Promise<void>): Promise<boolean> {
     try {
       await command();
       this.error = null;
+      return true;
     } catch (error) {
       this.error = describeError(error);
+      return false;
     }
   }
 }
