@@ -1,0 +1,468 @@
+//! Refills from the playing song to the Queue, over a real library on a clock
+//! the test moves, a fake engine and fake sources.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::sync::Semaphore;
+use tokio::task::yield_now;
+
+use super::*;
+use crate::audio::TrackLookup;
+use crate::catalog::{Results, SearchKind};
+use crate::library::testing::{memory, song};
+use crate::queue::Repeat;
+use crate::recs::RECENT_HISTORY;
+use crate::secrets::fake::MemoryStore;
+use crate::sources::youtube::testing::{
+    FakeClock, FakeTransport, TempDir, music_page, signed_in_cookies,
+};
+use crate::sources::youtube::{Account, Response, Session, YouTube};
+
+use super::super::super::tests::RecordingSink;
+
+const MINUTE: Duration = Duration::from_secs(60);
+const SKIPPED: Duration = Duration::from_secs(1);
+
+struct Kept(Arc<Library>);
+
+impl TrackLookup for Kept {
+    fn track(&self, id: Uuid) -> Option<Track> {
+        self.0.track(id).unwrap()
+    }
+}
+
+/// A song with one of five artists.
+fn other(n: u128) -> Track {
+    Track {
+        artists: vec![format!("Artist {}", n % 5)],
+        ..song(n)
+    }
+}
+
+/// A service that answers each new seed with eight songs nobody has heard of,
+/// and keeps its answers.
+struct Fake {
+    library: Arc<Library>,
+    /// When each request was sent, and about which song.
+    sent: Mutex<Vec<(u64, String)>>,
+    kept: Mutex<HashMap<String, Vec<Track>>>,
+    made: AtomicU32,
+    /// Takes a permit for each answer.
+    answers: Semaphore,
+    failing: Mutex<Option<SourceError>>,
+}
+
+impl Fake {
+    fn new(library: Arc<Library>) -> Self {
+        Self {
+            library,
+            sent: Mutex::default(),
+            kept: Mutex::default(),
+            made: AtomicU32::new(1_000),
+            answers: Semaphore::new(Semaphore::MAX_PERMITS),
+            failing: Mutex::default(),
+        }
+    }
+
+    fn sent(&self) -> usize {
+        self.sent.lock().unwrap().len()
+    }
+
+    fn asked_about(&self) -> Vec<String> {
+        let sent = self.sent.lock().unwrap();
+        sent.iter().map(|(_, seed)| seed.clone()).collect()
+    }
+
+    fn keep(&self, seed: &str, songs: &[u128]) {
+        let songs = songs.iter().copied().map(other).collect();
+        self.kept.lock().unwrap().insert(seed.to_owned(), songs);
+    }
+}
+
+impl Source for Fake {
+    async fn search(
+        &self,
+        _: &str,
+        _: SearchKind,
+        _: usize,
+        _: impl Fn() -> bool + Send + Sync,
+    ) -> Result<Results, SourceError> {
+        Err(SourceError::Unsupported)
+    }
+
+    async fn related(
+        &self,
+        reference: &SourceRef,
+        wanted: impl Fn() -> bool + Send + Sync,
+    ) -> Result<Vec<Track>, SourceError> {
+        if let Some(songs) = self.kept_related(reference) {
+            return Ok(songs);
+        }
+        if !wanted() {
+            return Err(ServiceError::Gate(GateError::Superseded).into());
+        }
+        let now = self.library.now_ms();
+        let seed = reference.id.clone();
+        self.sent.lock().unwrap().push((now, seed.clone()));
+        self.answers.acquire().await.unwrap().forget();
+        if let Some(error) = *self.failing.lock().unwrap() {
+            return Err(error);
+        }
+        let first = u128::from(self.made.fetch_add(8, Ordering::Relaxed));
+        let songs: Vec<Track> = (first..first + 8).map(other).collect();
+        self.kept.lock().unwrap().insert(seed, songs.clone());
+        Ok(songs)
+    }
+
+    fn kept_related(&self, reference: &SourceRef) -> Option<Vec<Track>> {
+        if reference.kind != SourceKind::YouTube {
+            return None;
+        }
+        self.kept.lock().unwrap().get(&reference.id).cloned()
+    }
+}
+
+struct Rig {
+    clock: FakeClock,
+    library: Arc<Library>,
+    youtube: Arc<Fake>,
+    soundcloud: Arc<Fake>,
+    player: PlayerHandle,
+    sink: RecordingSink,
+}
+
+/// A library holding the songs 1 to `count`, and autoplay that picks from it.
+fn rig(count: u128) -> Rig {
+    let (library, clock) = memory();
+    let library = Arc::new(library);
+    for n in 1..=count {
+        library.keep(&other(n)).unwrap();
+    }
+    let fake = || Arc::new(Fake::new(Arc::clone(&library)));
+    let player = PlayerHandle::picking_from(
+        Arc::clone(&library),
+        Box::new(Kept(Arc::clone(&library))),
+        clock.clone(),
+    );
+    Rig {
+        youtube: fake(),
+        soundcloud: fake(),
+        clock,
+        library,
+        player,
+        sink: RecordingSink::default(),
+    }
+}
+
+impl Rig {
+    fn services(&self) -> Services<Fake, Fake> {
+        Services {
+            youtube: Arc::clone(&self.youtube),
+            soundcloud: Arc::clone(&self.soundcloud),
+            grace: Duration::from_millis(30),
+        }
+    }
+
+    /// Plays the songs `1..=count` from the first.
+    fn play(&self, count: u128) {
+        let ids = (1..=count).map(Uuid::from_u128).collect();
+        self.player.play_list(&self.sink, ids, 0).unwrap();
+        self.player.open_song();
+    }
+
+    fn next_after(&self, listened: Duration) {
+        self.clock.advance(listened);
+        self.player.next(&self.sink).unwrap();
+        self.player.open_song();
+    }
+
+    /// What the watcher does after a change: whether a refill was due.
+    async fn turn(&self) -> bool {
+        let Some(due) = self.player.due_refill() else {
+            return false;
+        };
+        self.fill(due).await;
+        true
+    }
+
+    async fn fill(&self, due: Refill) {
+        let (player, library) = (&self.player, &self.library);
+        fill(&self.services(), player, library, due, &self.sink)
+            .await
+            .unwrap();
+    }
+
+    fn upcoming(&self) -> Vec<(u128, bool)> {
+        let slice = self.player.queue_slice(0, 100);
+        let items = slice.items.into_iter();
+        items
+            .map(|item| (item.track.id.as_u128(), item.autoplay))
+            .collect()
+    }
+
+    /// The times at which anything was sent, in order, one for each refill.
+    fn sent_at(&self) -> Vec<u64> {
+        let mut at: Vec<u64> = [&self.youtube, &self.soundcloud]
+            .iter()
+            .flat_map(|fake| fake.sent.lock().unwrap().clone())
+            .map(|(at, _)| at)
+            .collect();
+        at.sort_unstable();
+        at.dedup();
+        at
+    }
+}
+
+#[tokio::test]
+async fn a_short_list_goes_on_with_the_radio_of_its_last_song() {
+    let rig = rig(2);
+    rig.play(2);
+
+    assert!(rig.turn().await);
+
+    assert_eq!(rig.youtube.asked_about(), ["video000002"]);
+    let upcoming = rig.upcoming();
+    assert_eq!(upcoming[0], (2, false));
+    assert!(upcoming.len() > 8, "{upcoming:?}");
+    assert!(upcoming[1..].iter().all(|&(_, autoplay)| autoplay));
+    assert!(upcoming.contains(&(1_000, true)));
+}
+
+#[tokio::test]
+async fn a_kept_answer_is_used_without_a_request() {
+    let rig = rig(2);
+    rig.youtube.keep("video000002", &[50, 51]);
+    rig.play(2);
+
+    rig.turn().await;
+
+    assert_eq!(rig.upcoming(), [(2, false), (50, true), (51, true)]);
+    assert_eq!(rig.youtube.sent(), 0);
+    // It took nothing off the pace: a new seed may still be asked about.
+    rig.play(1);
+    rig.turn().await;
+    assert_eq!(rig.youtube.sent(), 1);
+}
+
+#[tokio::test]
+async fn refills_that_send_are_ten_minutes_apart() {
+    let rig = rig(3);
+    rig.play(1);
+    rig.turn().await;
+    assert_eq!(rig.youtube.sent(), 1);
+
+    rig.clock.advance(9 * MINUTE);
+    rig.play(2);
+    assert!(rig.turn().await);
+    assert_eq!(rig.youtube.sent(), 1, "too soon");
+
+    rig.clock.advance(MINUTE);
+    rig.play(3);
+    rig.turn().await;
+    assert_eq!(rig.youtube.sent(), 2);
+}
+
+#[tokio::test]
+async fn a_long_run_with_rapid_skipping_stays_within_the_pace() {
+    let rig = rig(60);
+    let ticket = rig.player.claim_radio();
+    rig.player
+        .start_radio(&rig.sink, ticket, Uuid::from_u128(1), Uuid::from_u128(1))
+        .unwrap();
+    rig.player.open_song();
+    rig.player.end_radio(ticket);
+    let started = rig.library.now_ms();
+
+    // Songs heard, with a burst of skips between, for well over an hour.
+    for round in 0..12 {
+        for _ in 0..12 {
+            rig.next_after(Duration::from_secs(50));
+            rig.turn().await;
+        }
+        let before = rig.sent_at().len();
+        for _ in 0..25 {
+            rig.next_after(SKIPPED);
+            rig.turn().await;
+        }
+        assert!(rig.sent_at().len() <= before + 1, "round {round}");
+    }
+
+    let sent = rig.sent_at();
+    let lasted = rig.library.now_ms() - started;
+    assert!(sent.len() > 5, "the radio went on: {sent:?}");
+    assert!(sent.len() as u64 <= lasted / 600_000 + 1, "{sent:?}");
+    assert!(sent.windows(2).all(|pair| pair[1] - pair[0] >= 600_000));
+}
+
+#[tokio::test]
+async fn the_rules_hold_across_refills() {
+    let rig = rig(60);
+    rig.play(1);
+    let mut played = vec![1];
+
+    for _ in 0..80 {
+        rig.turn().await;
+        let upcoming = rig.upcoming();
+        let mut queued: HashSet<u128> = upcoming.iter().map(|&(n, _)| n).collect();
+        assert_eq!(queued.len(), upcoming.len(), "twice: {upcoming:?}");
+        let current = rig.player.state().current.unwrap().track.id.as_u128();
+        assert!(queued.insert(current), "the current song again");
+        // Never a third in a row by one artist, history included.
+        let line: Vec<u128> = played
+            .iter()
+            .copied()
+            .chain(upcoming.iter().map(|&(n, _)| n))
+            .collect();
+        for three in line.windows(3) {
+            let artist = three[0] % 5;
+            assert!(three.iter().any(|n| n % 5 != artist), "{three:?}");
+        }
+        rig.next_after(4 * MINUTE);
+        played.push(rig.player.state().current.unwrap().track.id.as_u128());
+    }
+
+    // No song comes back while it is among the latest ones played.
+    for recent in played.windows(RECENT_HISTORY) {
+        let once: HashSet<&u128> = recent.iter().collect();
+        assert_eq!(once.len(), recent.len(), "early again: {recent:?}");
+    }
+    assert!(rig.youtube.sent() >= 1);
+}
+
+#[tokio::test]
+async fn a_late_answer_for_a_replaced_queue_changes_nothing() {
+    let rig = rig(3);
+    rig.youtube.answers.forget_permits(Semaphore::MAX_PERMITS);
+    rig.play(1);
+    let due = rig.player.due_refill().unwrap();
+
+    let ((), (queue, state)) = tokio::join!(rig.fill(due), async {
+        while rig.youtube.sent() == 0 {
+            yield_now().await;
+        }
+        rig.play(3);
+        let before = (rig.upcoming(), rig.player.state());
+        rig.youtube.answers.add_permits(1);
+        before
+    });
+
+    assert_eq!((rig.upcoming(), rig.player.state()), (queue, state));
+    assert_eq!(rig.library.track(Uuid::from_u128(1_000)).unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_refill_no_longer_wanted_before_its_turn_sends_nothing() {
+    type Change = fn(&Rig);
+    let changes: [(&str, Change); 3] = [
+        ("paused", |rig| {
+            rig.player.toggle(&rig.sink).unwrap();
+        }),
+        ("repeat", |rig| {
+            rig.player.set_repeat(Repeat::All);
+        }),
+        ("replaced", |rig| rig.play(3)),
+    ];
+    for (name, change) in changes {
+        let rig = rig(3);
+        rig.play(1);
+        let due = rig.player.due_refill().unwrap();
+
+        change(&rig);
+        let before = rig.upcoming();
+        rig.fill(due).await;
+
+        assert_eq!(rig.youtube.sent(), 0, "{name}");
+        assert_eq!(rig.upcoming(), before, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_service_that_fails_is_left_to_autoplay_and_not_asked_again() {
+    let rig = rig(4);
+    let limited = ServiceError::RateLimited.into();
+    *rig.youtube.failing.lock().unwrap() = Some(limited);
+    rig.play(1);
+
+    rig.turn().await;
+
+    assert!(rig.upcoming().is_empty());
+    for _ in 0..5 {
+        rig.next_after(MINUTE);
+        let state = rig.player.state();
+        assert!(state.current.unwrap().autoplay, "autoplay goes on");
+        rig.turn().await;
+    }
+    assert_eq!(rig.youtube.sent(), 1);
+}
+
+#[tokio::test]
+async fn a_cooling_or_paused_gate_is_sent_nothing_and_playback_goes_on() {
+    for reply in [429, 403] {
+        let rig = rig(4);
+        let dir = TempDir::new();
+        let transport = FakeTransport::default();
+        let youtube = Arc::new(YouTube::new(
+            Account::new(MemoryStore::default()),
+            transport.clone(),
+            rig.clock.clone(),
+            dir.path().join("youtube-gate.json"),
+            |_| {},
+        ));
+        let session = Session::capture(music_page(), signed_in_cookies()).unwrap();
+        let attempt = youtube.account().begin_login();
+        youtube.complete_login(attempt, &session, |_| {}).unwrap();
+        youtube.keep_radios_in(Arc::clone(&rig.library));
+        transport.answer(Ok(Response {
+            status: reply,
+            retry_after: Some("7200".to_owned()),
+            ..Response::default()
+        }));
+        let services = Services {
+            youtube,
+            soundcloud: Arc::clone(&rig.soundcloud),
+            grace: Duration::from_millis(30),
+        };
+        rig.play(1);
+
+        for _ in 0..6 {
+            if let Some(due) = rig.player.due_refill() {
+                fill(&services, &rig.player, &rig.library, due, &rig.sink)
+                    .await
+                    .unwrap();
+            }
+            rig.next_after(11 * MINUTE);
+            assert!(rig.player.state().current.unwrap().autoplay, "{reply}");
+        }
+
+        assert_eq!(transport.sent(), 1, "{reply}");
+    }
+}
+
+#[tokio::test]
+async fn the_watcher_refills_after_a_change() {
+    let rig = rig(2);
+    rig.youtube.keep("video000002", &[50]);
+    rig.play(2);
+    let wake = Arc::new(Notify::new());
+    wake.notify_one();
+
+    tokio::select! {
+        () = watch(
+            rig.services(),
+            rig.player.clone(),
+            Arc::clone(&rig.library),
+            Arc::clone(&wake),
+            RecordingSink::default(),
+        ) => unreachable!("it goes on for good"),
+        () = async {
+            while rig.upcoming().len() < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        } => {}
+    }
+
+    assert_eq!(rig.upcoming(), [(2, false), (50, true)]);
+}

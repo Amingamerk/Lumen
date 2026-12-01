@@ -276,6 +276,12 @@ impl Snapshot {
         self.tracks.get(&id).map(|entry| entry.song)
     }
 
+    /// The [`Self::song_of`] numbers of the songs held back from picks as
+    /// played lately.
+    pub fn held_back(&self, weights: &Weights, history: &[Uuid]) -> HashSet<usize> {
+        self.lately(weights, history).into_iter().collect()
+    }
+
     /// The user's own songs for a radio, at most `limit`, the highest scoring
     /// first: those liked or heard, but not played lately.
     pub fn favourites(

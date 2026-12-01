@@ -94,8 +94,8 @@ One place in the Queue: a Track plus a `key` that is unique and never reused, so
 entries. Reordering moves an upcoming entry before another, by key.
 
 ### Recommender
-What picks the **autoplay** songs, from the library and nothing else: no request is sent for a pick. It reads each
-song's **signals** from the history and the likes: its plays, those that finished, its **skips** (a play moved on
+What picks the **autoplay** songs a **Refill** has not brought, from the library and nothing else: no request is sent
+for a pick. It reads each song's **signals** from the history and the likes: its plays, those that finished, its **skips** (a play moved on
 from, `skipped`, with less than 30 s listened; `replaced`, `failed`, `exit` and `interrupted` plays never are),
 whether it is liked (in Lumen, or among the imported Spotify or SoundCloud likes), when it was last played and at
 what time of day it is played. Liked, often-finished and rested songs and songs heard at about this time of day
@@ -137,6 +137,19 @@ to 25 picks from the library alone. A service that failed or took too long is na
 all the Queue is left as it is, and a Notice says so. The queued songs are kept in the library, and their streams are
 resolved only as for any queued song: the current one and the next 1-2.
 
+### Refill
+How autoplay goes on from **Radio** when the Queue is about to run out: with repeat off, a playing queued song with at
+most 5 songs to come asks for one, once. Its seed is the last song the user queued (the last of their own songs in
+play order). A running radio, one whose seed entry has played or plays, goes by its latest song that was not
+skipped (finished, or 30 s listened; the playing one once it has had that long), else by its seed; a new list and
+**Clear queue** end it. The songs are mixed and ruled as a radio's and appended as autoplay entries. A kept answer is
+used first. Requests are paced: one refill at a time, at most one refill that sends any per 10 minutes (kept across
+launches), and only while a song plays. It appends nothing unless a service offers a song neither queued nor played
+lately; the **Recommender** goes on picking meanwhile, so playback never waits for a refill. A failure of any kind
+gives no Notice and no retry. A refill whose Queue was replaced changes nothing; one answered while paused or with
+repeat on appends nothing, and the song that plays on may ask again. No refill runs while a Start radio waits for its
+songs, and the song a radio started from asks for none.
+
 ### Engine
 What makes sound, behind the `Engine` trait: load, play or pause, seek, volume, position. The app's engine is
 libmpv; tests use stand-ins. An engine reports back only through engine events: loaded, duration, progress,
@@ -174,8 +187,8 @@ The small error message over the app, for a refused command or a failed load or 
 Stream URL, headers or the Engine's own words.
 
 ### Source
-The metadata role of a service, behind the `Source` trait: `search` and `related` (a song's **Radio**), returning
-Tracks. YouTube Music is the first one, SoundCloud the second; `related` for a ref of another service answers
+The metadata role of a service, behind the `Source` trait: `search` and `related` (a song's **Radio**; `kept_related`
+gives only a kept answer), returning Tracks. YouTube Music is the first one, SoundCloud the second; `related` for a ref of another service answers
 "unsupported" without sending anything. Library import also belongs to the source module. A Source never produces
 audio. Spotify has no `Source` implementation: it only imports. Its songs play in the **Spotify web player**.
 

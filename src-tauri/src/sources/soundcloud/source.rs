@@ -43,4 +43,9 @@ where
         }
         Ok(self.radio(&reference.id, wanted).await?)
     }
+
+    fn kept_related(&self, reference: &SourceRef) -> Option<Vec<Track>> {
+        let own = reference.kind == SourceKind::SoundCloud;
+        own.then(|| self.kept(&reference.id)).flatten()
+    }
 }

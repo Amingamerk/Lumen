@@ -117,6 +117,12 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
         Ok(outcome?)
     }
 
+    /// The radio of `video` kept for the login there is, which sends nothing.
+    pub(super) fn kept(&self, video: &str) -> Option<Vec<Track>> {
+        let (_, session) = self.account().session_for_request().ok()?;
+        self.kept_radio(&session.login_id(), video)
+    }
+
     /// Drops every kept radio, as the login they belong to is gone.
     pub(super) fn forget_radios(&self) {
         let _writing = self

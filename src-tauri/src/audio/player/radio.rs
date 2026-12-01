@@ -26,6 +26,7 @@ impl<E: Engine> Player<E> {
     /// A radio has been asked for: any that still waits is replaced by it.
     pub fn claim_radio(&mut self) -> RadioTicket {
         self.drop_radio();
+        self.await_radio();
         RadioTicket {
             number: self.radio,
             mark: self.queue.next_key(),
@@ -56,6 +57,10 @@ impl<E: Engine> Player<E> {
             return None;
         }
         let is_seed = |id: Uuid| id == seed || id == shown;
+        // The radio runs from the seed's entry.
+        let seeds = |player: &mut Self| {
+            player.refills.seed = player.queue.current().map(|entry| entry.key);
+        };
         match self.queue.current().map(|entry| entry.track) {
             Some(current) if is_seed(current) => {}
             None if self.direct.as_ref().is_some_and(|d| is_seed(d.row.id)) => {
@@ -67,9 +72,11 @@ impl<E: Engine> Player<E> {
             // `seed` alone is never out of range.
             _ => {
                 self.start_list(vec![seed], 0).ok()?;
+                seeds(self);
                 return Some(self.commit());
             }
         }
+        seeds(self);
         let stopped = matches!(self.phase, Phase::Ended | Phase::Failed(_));
         if (stopped || !self.playing)
             && let Some(state) = self.toggle_play()
@@ -114,6 +121,7 @@ impl<E: Engine> Player<E> {
         }
         self.drop_radio();
         self.queue.replace_upcoming(songs, ticket.mark);
+        self.settle_radio();
         Some(self.commit())
     }
 }

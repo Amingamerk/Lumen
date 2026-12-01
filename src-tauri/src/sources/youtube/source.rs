@@ -36,6 +36,11 @@ impl<S: SecretStore + Send + Sync, T: Transport, C: GateClock> Source for YouTub
         }
         Ok(self.radio(&reference.id, wanted).await?)
     }
+
+    fn kept_related(&self, reference: &SourceRef) -> Option<Vec<Track>> {
+        let own = reference.kind == SourceKind::YouTube;
+        own.then(|| self.kept(&reference.id)).flatten()
+    }
 }
 
 #[cfg(test)]
@@ -100,6 +105,29 @@ mod tests {
         let songs = f.service.related(&seed(), || true).await.unwrap();
 
         assert_eq!(songs.len(), 4);
+        assert_eq!(f.transport.sent(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_kept_answer_is_read_without_a_request() {
+        let f = signed_in();
+        let (library, _) = crate::library::testing::memory();
+        f.service.keep_radios_in(Arc::new(library));
+
+        assert_eq!(f.service.kept_related(&seed()), None);
+        f.transport.answer(Ok(Response {
+            status: 200,
+            body: RADIO.to_owned(),
+            ..Response::default()
+        }));
+        let songs = f.service.related(&seed(), || true).await.unwrap();
+
+        assert_eq!(f.service.kept_related(&seed()), Some(songs));
+        let other = SourceRef {
+            kind: SourceKind::SoundCloud,
+            ..seed()
+        };
+        assert_eq!(f.service.kept_related(&other), None);
         assert_eq!(f.transport.sent(), 1);
     }
 

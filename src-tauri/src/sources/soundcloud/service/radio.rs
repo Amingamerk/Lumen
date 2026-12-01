@@ -79,6 +79,12 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         }
     }
 
+    /// The radio of `id` kept for the login there is, which sends nothing.
+    pub(in crate::sources::soundcloud) fn kept(&self, id: &str) -> Option<Vec<Track>> {
+        let (_, login) = self.radio_login().ok()?;
+        self.kept_radio(&login, id)
+    }
+
     /// The login a radio may be had for, kept or asked for.
     fn radio_login(&self) -> Result<(u64, String), ServiceError> {
         let inner = self.lock();

@@ -1,6 +1,8 @@
 //! What plays when the Queue runs out: songs of the library, picked by the
 //! user's own listening. Nothing here sends a request or plays audio.
 
+use std::time::Duration;
+
 use uuid::Uuid;
 
 mod live;
@@ -10,12 +12,18 @@ mod stand_in;
 mod taste;
 
 pub use live::LibraryRecommender;
-pub use radio::{Offered, pick as radio};
+pub use radio::{Offered, pick as radio, refill};
 #[cfg(test)]
 pub use stand_in::StaticRecommender;
+use taste::WEIGHTS;
 
 /// How many of the Queue's latest history entries a pick is told of.
 pub const RECENT_HISTORY: usize = 20;
+
+/// A song moved on from with less than this listened was skipped.
+pub fn skip_under() -> Duration {
+    Duration::from_millis(WEIGHTS.skip_under_ms)
+}
 
 /// The seam the player asks for the next autoplay Track.
 pub trait Recommender: Send {

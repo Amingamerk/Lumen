@@ -434,3 +434,20 @@ fn a_login_id_tells_logins_apart_and_holds_no_token() {
     assert_ne!(one, session("2-000000-0000000-OTHERtokenFAKE").login_id());
     assert!(!one.contains(TOKEN));
 }
+
+#[tokio::test]
+async fn a_kept_answer_is_read_without_a_request() {
+    let f = fixture();
+    let seed = |kind| SourceRef {
+        kind,
+        id: SEED.to_owned(),
+    };
+    let own = seed(SourceKind::SoundCloud);
+    assert_eq!(f.service.kept_related(&own), None);
+    f.answer(ok(RELATED.to_owned()));
+    let songs = f.radio().await.unwrap();
+
+    assert_eq!(f.service.kept_related(&own), Some(songs));
+    assert_eq!(f.service.kept_related(&seed(SourceKind::YouTube)), None);
+    assert_eq!(f.transport.sent(), 1);
+}
