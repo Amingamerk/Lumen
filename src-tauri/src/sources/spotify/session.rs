@@ -80,6 +80,23 @@ impl Session {
         })
     }
 
+    /// The playback account's sign-in as search sends it. `None` if the user
+    /// agent cannot be a header.
+    pub(super) fn playback(
+        sp_dc: String,
+        device_id: String,
+        user_agent: &str,
+        languages: &[String],
+    ) -> Option<Self> {
+        usable_user_agent(user_agent).then(|| Self {
+            sp_dc,
+            user_agent: user_agent.to_owned(),
+            accept_language: accept_language(languages),
+            device_id,
+            expired: false,
+        })
+    }
+
     /// The session with its cookie gone, kept only to say that it expired.
     pub(super) fn into_expired(self) -> Self {
         Self {

@@ -16,6 +16,8 @@ pub use driver::{Driver, Page, PageError};
 pub use engine::{Command, WebEngine, WebHandle, web_engine};
 #[cfg(test)]
 pub use gate::AdCounts;
+#[cfg(test)]
+pub(crate) use gate::tests::MemoryGate;
 pub use gate::{AdStep, Gate, GateStore, GateStoreError, Paused, StopReason};
 pub use page::{
     Action, LEAVE_CALL, Reading, SCRIPT, action_call, hear_call, is_track_id, location, parse,

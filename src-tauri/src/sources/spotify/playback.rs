@@ -1,6 +1,6 @@
-//! The separate free account Spotify songs will play on (ADR 0004): its own
-//! Credential Manager entry and its own WebView2 profile folder. Nothing here
-//! reads the import's session, and the import reads nothing here.
+//! The separate free account Spotify songs play and are searched on (ADR 0004):
+//! its own Credential Manager entries and its own WebView2 profile folder.
+//! Nothing here reads the import's session, and the import reads nothing here.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -8,7 +8,10 @@ use std::time::{Duration, Instant};
 use std::{fs, io};
 
 use serde::Serialize;
+use uuid::Uuid;
 
+use super::Session;
+use super::search::Login;
 use super::web_player::Paused;
 use crate::secrets::{SecretError, SecretStore};
 
@@ -22,6 +25,8 @@ pub const PLAYBACK_PROFILE: &str = "spotify-playback-profile";
 pub const PLAYBACK_LIST_PROFILE: &str = "spotify-playback-profile-list";
 /// The entry under the credential name.
 const KEY: &str = "sp_dc";
+/// The device id search sends with the cookie, for as long as that is kept.
+const DEVICE_KEY: &str = "device_id";
 /// The only page whose looks count.
 const PLAYER_ORIGIN: &str = "https://open.spotify.com";
 /// How long the signed-in player must have been up before it is judged: it
@@ -184,13 +189,45 @@ impl<S: SecretStore> PlaybackAccount<S> {
         attempt.0 == self.lock().attempt
     }
 
+    /// Rises with every login and disconnect.
+    pub fn generation(&self) -> u64 {
+        self.lock().attempt
+    }
+
+    /// The sign-in a search goes out with, from a browser that says this about
+    /// itself: the app's own, the same WebView2 build the web player runs in.
+    /// `None` while no account is connected, or if what a request must carry
+    /// cannot be had.
+    pub fn search_login(&self, user_agent: &str, languages: &[String]) -> Option<Login> {
+        // Held throughout, so no disconnect comes between the reads.
+        let inner = self.lock();
+        if !self.view(&inner).connected {
+            return None;
+        }
+        let sp_dc = String::from_utf8(self.store.get(KEY).ok()??).ok()?;
+        let kept = self.store.get(DEVICE_KEY).ok()?;
+        let device_id = match kept.and_then(|id| String::from_utf8(id).ok()) {
+            Some(id) => id,
+            None => {
+                let id = Uuid::new_v4().simple().to_string();
+                // One that cannot be kept would be a new device every run.
+                self.store.set(DEVICE_KEY, id.as_bytes()).ok()?;
+                id
+            }
+        };
+        Some(Login {
+            generation: inner.attempt,
+            session: Session::playback(sp_dc, device_id, user_agent, languages)?,
+        })
+    }
+
     /// Starts a login on an empty profile: what an earlier one left behind must
     /// not pass for the new one.
     pub async fn begin_login(&self) -> Result<PlaybackAttempt, PlaybackError> {
         let attempt = {
             let mut inner = self.lock();
             inner.attempt += 1;
-            self.store.delete(KEY)?;
+            self.forget()?;
             self.change(&mut inner, None);
             PlaybackAttempt(inner.attempt)
         };
@@ -244,7 +281,7 @@ impl<S: SecretStore> PlaybackAccount<S> {
         {
             let mut inner = self.lock();
             inner.attempt += 1;
-            let deleted = self.store.delete(KEY);
+            let deleted = self.forget();
             self.change(&mut inner, None);
             // The profile stays while the cookie does, so the row still says
             // connected and offers Disconnect again.
@@ -264,6 +301,14 @@ impl<S: SecretStore> PlaybackAccount<S> {
         if unused && self.remove_profile().await.is_err() {
             self.change(&mut self.lock(), Some(LEFT_BEHIND));
         }
+    }
+
+    /// Deletes what is kept of the sign-in. Only the cookie counts: a device id
+    /// left behind is no secret.
+    fn forget(&self) -> Result<(), SecretError> {
+        self.store.delete(KEY)?;
+        let _ = self.store.delete(DEVICE_KEY);
+        Ok(())
     }
 
     /// Deletes the profile folder, waiting while WebView2 lets go of it.
@@ -314,6 +359,7 @@ mod tests {
 
     use serde_json::json;
 
+    use super::super::search::Login;
     use super::*;
     use crate::library::testing::library_at;
     use crate::secrets::fake::MemoryStore;
@@ -774,6 +820,85 @@ mod tests {
         );
         let said = format!("{:?}", fixture.heard.lock().unwrap());
         assert!(!said.contains(COOKIE), "{said}");
+    }
+
+    fn searching(account: &PlaybackAccount<Named>) -> Option<Login> {
+        let languages = ["da-DK".to_owned(), "en".to_owned()];
+        account.search_login("Mozilla/5.0 FakeAgent", &languages)
+    }
+
+    #[tokio::test]
+    async fn search_signs_in_with_the_playback_cookie_and_a_device_id_that_stays() {
+        let fixture = fixture();
+        assert!(searching(&fixture.account).is_none());
+        fixture.connect().await;
+
+        let login = searching(&fixture.account).expect("a connected account");
+
+        assert_eq!(login.session.sp_dc, COOKIE);
+        assert_eq!(login.session.user_agent, "Mozilla/5.0 FakeAgent");
+        assert_eq!(login.session.accept_language, "da-DK,en;q=0.9");
+        assert_eq!(login.session.device_id.len(), 32);
+        assert!(!login.session.expired);
+        assert_eq!(login.generation, fixture.account.generation());
+        // The next run is the same device.
+        let again = account(&fixture.dir, &fixture.secrets, &fixture.heard);
+        let next = searching(&again).expect("still connected");
+        assert_eq!(next.session.device_id, login.session.device_id);
+    }
+
+    #[tokio::test]
+    async fn another_sign_in_is_another_device_and_generation_and_a_disconnect_forgets_it() {
+        let fixture = fixture();
+        fixture.connect().await;
+        let first = searching(&fixture.account).unwrap();
+
+        fixture.account.disconnect().await.unwrap();
+
+        assert!(searching(&fixture.account).is_none());
+        assert!(fixture.secrets.keys().is_empty());
+        fixture.connect().await;
+        let second = searching(&fixture.account).unwrap();
+        assert_ne!(second.generation, first.generation);
+        assert_ne!(second.session.device_id, first.session.device_id);
+        // A new login drops it too.
+        fixture.account.begin_login().await.unwrap();
+        assert!(fixture.secrets.keys().is_empty());
+    }
+
+    #[tokio::test]
+    async fn search_never_uses_the_import_account() {
+        let fixture = fixture();
+        fixture.connect().await;
+        fixture.account.disconnect().await.unwrap();
+        fixture
+            .secrets
+            .set("sp_dc.lumen-spotify", IMPORT_COOKIE.as_bytes())
+            .unwrap();
+        write_profile(fixture.account.profile());
+
+        assert!(searching(&fixture.account).is_none());
+    }
+
+    #[tokio::test]
+    async fn search_gets_no_sign_in_it_cannot_send_as_the_same_browser() {
+        let fixture = fixture();
+        fixture.connect().await;
+        // A device id that cannot be kept would be a new device every time.
+        *fixture.secrets.fail_set_of.lock().unwrap() =
+            Some("device_id.lumen-spotify-playback".to_owned());
+        assert!(searching(&fixture.account).is_none());
+        *fixture.secrets.fail_set_of.lock().unwrap() = None;
+        assert!(
+            fixture
+                .account
+                .search_login(
+                    "bad
+agent",
+                    &[]
+                )
+                .is_none()
+        );
     }
 
     #[tokio::test]

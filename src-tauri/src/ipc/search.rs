@@ -6,7 +6,7 @@ use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::account::AccountHandle;
 use super::soundcloud::SoundCloudHandle;
-use super::{EventSink, IpcError, SharedState, lock};
+use super::{EventSink, IpcError, SharedState, lock, spotify_player, spotify_search};
 use crate::catalog::{Results, SearchKind, SearchView, SourceFilter, SourceKind};
 use crate::library::Library;
 use crate::sources::youtube::{Parsed, ServiceError};
@@ -45,6 +45,7 @@ pub async fn submit_search<R: Runtime>(
     query: String,
     filter: SourceFilter,
 ) -> Result<(), IpcError> {
+    note_spotify(&app, &state);
     let tickets = begin(&state, &app, &query, filter)?;
     answer(&app, &state, &account, &soundcloud, &tickets).await
 }
@@ -77,8 +78,23 @@ async fn answer<R: Runtime>(
         tauri::async_runtime::spawn(async move { source.watch_cooldown().await });
         announce(app, view)
     };
-    let (youtube, cloud) = tokio::join!(youtube, cloud);
-    youtube.and(cloud)
+    let spotify = async {
+        let Some(ticket) = ticket_of(Service::Spotify) else {
+            return Ok(());
+        };
+        let wanted = || lock(state).is_newest_search(ticket);
+        let outcome = spotify_search::search(app, &ticket.query, wanted).await;
+        let view = lock(state).finish_search(ticket, outcome);
+        announce(app, view)
+    };
+    let (youtube, cloud, spotify) = tokio::join!(youtube, cloud, spotify);
+    youtube.and(cloud).and(spotify)
+}
+
+/// Tells the state whether there is a playback account to search on.
+fn note_spotify<R: Runtime>(app: &AppHandle<R>, state: &SharedState) {
+    let connected = spotify_player::connected(app);
+    lock(state).set_spotify_connected(connected);
 }
 
 fn announce(sink: &impl EventSink, view: Option<SearchView>) -> Result<(), IpcError> {
@@ -136,9 +152,10 @@ fn found(outcome: Result<Results, SourceError>) -> Result<Parsed, ServiceError> 
     }
 }
 
-/// What both caches hold for `query` under this type chip. Read without the
+/// What the caches hold for `query` under this type chip. Read without the
 /// app's lock: an account change takes that lock too.
-fn cached(
+fn cached<R: Runtime>(
+    app: &AppHandle<R>,
     account: &AccountHandle,
     soundcloud: &SoundCloudHandle,
     query: &str,
@@ -147,6 +164,7 @@ fn cached(
     Cached {
         youtube: account.youtube().cached_results(query, kind),
         soundcloud: soundcloud.service().cached_results(query),
+        spotify: spotify_search::cached(app, query),
     }
 }
 
@@ -161,7 +179,8 @@ pub async fn set_search_filter<R: Runtime>(
 ) -> Result<(), IpcError> {
     let query = lock(&state).submitted_query();
     let kind = lock(&state).search_kind();
-    let cached = cached(&account, &soundcloud, &query, kind);
+    note_spotify(&app, &state);
+    let cached = cached(&app, &account, &soundcloud, &query, kind);
     let view = lock(&state).set_search_filter(filter, &query, cached);
     app.search_changed(&view)
 }
@@ -178,7 +197,8 @@ pub async fn set_search_kind<R: Runtime>(
     kind: SearchKind,
 ) -> Result<(), IpcError> {
     let query = lock(&state).submitted_query();
-    let cached = cached(&account, &soundcloud, &query, kind);
+    note_spotify(&app, &state);
+    let cached = cached(&app, &account, &soundcloud, &query, kind);
     let submitted = lock(&state).set_search_kind(kind, &query, cached);
     if let Some(view) = submitted.view {
         app.search_changed(&view)?;
@@ -188,7 +208,9 @@ pub async fn set_search_kind<R: Runtime>(
 
 /// Drops a service's live results after its account has changed.
 pub fn account_changed<R: Runtime>(app: &AppHandle<R>, service: Service) {
-    let view = lock(app.state::<SharedState>().inner()).forget_live_search(service);
+    let state = app.state::<SharedState>();
+    note_spotify(app, state.inner());
+    let view = lock(state.inner()).forget_live_search(service);
     // A failure means the window is gone: nobody is left to tell.
     let _ = app.search_changed(&view);
 }

@@ -10,7 +10,7 @@ Last updated: 2026-11-26 (plan review applied, see [research notes](#11-research
 Build a Windows desktop music app that looks and feels like Spotify / YouTube Music desktop,
 but uses a fraction of the memory of a browser tab or an Electron app.
 
-- One search across YouTube Music and SoundCloud.
+- One search across YouTube Music and SoundCloud, and Spotify while the playback account is connected.
 - Log in once per service inside the app (no API keys). Import Spotify playlists and liked songs, and play them via YouTube Music.
 - One mixed queue: tracks from any source play back-to-back.
 - Good "radio" / recommendations based on what I play, not tied to one service.
@@ -191,7 +191,8 @@ ordinary user's client and stay quiet.
   one device identity. One accepted exception: signed in, `yt-dlp` keeps its default clients, and two of them
   send their own User-Agent while extracting; the stream download uses the login one
   ([ADR 0003](adr/0003-ytdlp-client-set.md)). A second one: Spotify has a library session and, on a separate
-  account, a playback session for the web player ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
+  account, a playback session for the web player ([ADR 0004](adr/0004-spotify-playback-web-player.md)). On that
+  playback session Rust is a second client beside the web player: it sends the live search.
 - **Honest, consistent web-client behavior.** Send the headers a real web client sends (user agent, client
   name/version, language), taken from the same WebView2 build that did the login, and keep them stable.
   Keep yt-dlp updated, since it tracks current client versions.
@@ -217,6 +218,10 @@ ordinary user's client and stay quiet.
   request that is no longer wanted at its turn (paused, repeat on, a new list) is not sent. A `429`, a cool-down, a
   paused gate or any other failure is not retried and not told: autoplay goes on from the library.
 - **Spotify import is paced.** Fetch pages slowly, once, and cache. Re-import only on request.
+- **Spotify search is one query per search**, on the playback account only, after whatever of the token flow is
+  missing (tokens are reused). It is sent on Enter or a type chip, never retried, cached for an hour, at least 1 s
+  after the one before, and after failures later each time (2 s doubling to 60 s). Nothing is sent while the
+  Spotify safety gate is stopped; a `429`, `401`, `403` or challenge stops that gate, so playback stops too.
 - **No bulk scraping, no downloading, no mass searching.** Matching 2,000 imported tracks runs as a slow
   background queue, not a burst.
 - **Play like a listener:** only the playing track streams, with no audio pre-fetch beyond mpv's small buffer.
@@ -235,7 +240,7 @@ Personal use / terms of service: YouTube, SoundCloud and Spotify all forbid this
 risk to my own accounts (warnings, rate blocks, in the worst case a ban). Use accounts I can afford to lose.
 Spotify audio is never downloaded or recorded; it plays only inside Spotify's own web player on a
 separate account. The Spotify safety gate stops it at the first 429, refused licence, 401, login or challenge
-page ([ADR 0004](adr/0004-spotify-playback-web-player.md)). It puts no limit of its own on track starts or licence
+page, whether the web player or the search met it ([ADR 0004](adr/0004-spotify-playback-web-player.md)). It puts no limit of its own on track starts or licence
 requests (since 2026-12-01); it keeps those of the last 30 minutes in the library, a load left before it played
 counting as a start, and the unattended check scripts cap themselves by them. A matched song plays from its match
 unless the user asks for Spotify, so the web player is used less. An ad is muted, gets one press of the player's
@@ -450,7 +455,7 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
 - **Left sidebar**: Home, Search, Library, list of playlists (with source badges).
 - **Main view**:
   - Home: horizontal rows of song and playlist cards (responsive grid), then the recommendation rows.
-  - Search: source chips (All / YouTube / SoundCloud) and type chips (All / Songs / Albums / Artists /
+  - Search: source chips (All / YouTube / SoundCloud / Spotify) and type chips (All / Songs / Albums / Artists /
     Playlists). With the All type, a Top Result card (the best match and 3 quick-play songs) comes first, then
     shelves of songs, albums, artists and playlists, each row led by its thumbnail. No Shuffle or Mix button on
     the page; each song has **Start radio** on its row.
@@ -458,7 +463,7 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
     artwork's dominant color**, then a virtualized track list.
 - **Player bar (bottom)**: artwork + title, like and **Start radio**, controls, seek bar, volume, queue button.
 - **Start radio** is a button on every playable song row (search, library, playlists, import lists and the Queue)
-  and in the player bar.
+  and in the player bar, except for a song only Spotify has.
 - **Queue panel** (right side, toggle) with drag-to-reorder.
 - Small **source badge** (YT / SC / SP) on each track.
 - Keyboard: Space play/pause, Ctrl+F search, Ctrl+Left/Right prev/next, Shift+Left/Right seek 5 s back or
@@ -517,6 +522,8 @@ or an item of an unknown shape writes nothing. `ipc/spotify.rs` owns the login w
 progress event. The separate playback account (ADR 0004) is `playback.rs`: the free-account check, its own
 credential and its own WebView2 profile folder (`spotify-playback-profile` in the app's local data folder);
 `ipc/spotify_playback.rs` owns its login window, commands and event. Neither side reads the other's session.
+`search.rs` is the live search on the playback account: the token flow of `web.rs`, one persisted query, its cache
+and the safety gate it shares with the web player; `ipc/spotify_search.rs` hands it that account's sign-in.
 
 `sources/spotify/web_player/` plays songs on that account: the safety gate (`gate.rs`, kept by
 `library/spotify_gate.rs`), what a response or address means for the account (`safety.rs`), everything that depends

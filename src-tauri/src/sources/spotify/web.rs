@@ -27,8 +27,13 @@ const LIKED_QUERY_HASH: &str = "087278b20b743578a6262c2b0b4bcd20d879c503cc359a22
 const PLAYLIST_QUERY_HASH: &str =
     "243c0ba2736f16da721e3a227004bbcdb8df6c846f198bd478172e00aa1faf42";
 const LIBRARY_QUERY_HASH: &str = "390c78e5b951029bad359785e69b07b536a509c581cbcd0aded5e5067f187455";
+/// Persisted query hash of `searchTracks`, from the search chunk of the web
+/// player bundle (2026-12-01).
+const SEARCH_QUERY_HASH: &str = "b02683192a98dde7966b5e6655a79eeb62713eab703eda9902c932818dd52751";
 /// Songs or playlists asked for in one page.
 pub const PAGE_SIZE: usize = 50;
+/// Songs the web player's Songs tab asks for at once.
+pub const SEARCH_PAGE_SIZE: usize = 20;
 const JSON: &str = "application/json";
 
 /// The access token of a signed-in session.
@@ -292,6 +297,23 @@ pub fn playlist_contents(signed: &Signed<'_>, id: &str, offset: usize) -> Reques
         PLAYLIST_QUERY_HASH,
         variables,
     )
+}
+
+/// The first page of the songs matching `term`, with what the web player's
+/// Songs tab sends.
+pub fn search_tracks(signed: &Signed<'_>, term: &str) -> Request {
+    let variables = json!({
+        "searchTerm": term,
+        "offset": 0,
+        "limit": SEARCH_PAGE_SIZE,
+        "numberOfTopResults": 20,
+        "includeAudiobooks": true,
+        "includePreReleases": false,
+        "includeAlbumPreReleases": false,
+        "includeAuthors": false,
+        "includeEpisodeContentRatingsV2": false
+    });
+    pathfinder(signed, "searchTracks", SEARCH_QUERY_HASH, variables)
 }
 
 #[cfg(test)]

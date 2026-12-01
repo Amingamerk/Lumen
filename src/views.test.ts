@@ -282,7 +282,7 @@ describe('Search', () => {
     expect(chip('YouTube').checked).toBe(true);
   });
 
-  it('offers the All, YouTube and SoundCloud chips, with All chosen first', async () => {
+  it('offers a chip for All and each source, with All chosen first', async () => {
     await openResults();
 
     expect(
@@ -293,6 +293,7 @@ describe('Search', () => {
       ['All', true],
       ['YouTube', false],
       ['SoundCloud', false],
+      ['Spotify', false],
     ]);
   });
 

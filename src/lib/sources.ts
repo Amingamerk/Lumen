@@ -13,6 +13,11 @@ export const SOURCE_BADGES: Record<SourceKind, SourceTag['badge']> = {
   spotify: 'SP',
 };
 
+/** Whether Spotify alone has the song, so there is no radio to start from it. */
+export function spotifyOnly(track: TrackRow): boolean {
+  return track.sources.length > 0 && track.sources.every(({ source }) => source === 'spotify');
+}
+
 /**
  * The sources a song can play from now: Spotify while the playback account is
  * connected, the others unless Rust says no service streams the song.
