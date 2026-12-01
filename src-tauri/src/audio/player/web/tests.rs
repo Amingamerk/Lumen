@@ -926,3 +926,51 @@ fn a_play_of_a_song_by_itself_is_logged_as_the_spotify_song() {
     assert_eq!(logged[0].sources.len(), 1);
     assert_eq!(logged[0].sources[0].id, spotify_id(1));
 }
+
+#[test]
+fn a_jump_to_a_spotify_only_song_plays_it_in_the_web_player() {
+    let mut rig = rig(4, &[], &[3]);
+    rig.play(4, 0);
+    rig.resolve();
+    rig.opens(200);
+    let key = rig.player.queue_slice(0, 10).items[1].key;
+
+    let state = rig.player.jump_to_entry(key).unwrap();
+
+    assert_eq!(title(&state.unwrap()), "Track 3");
+    assert_eq!(rig.last_load(), (web(3), 0));
+    assert_eq!(rig.due(), None);
+}
+
+#[test]
+fn a_jump_from_a_web_song_to_a_stream_lets_go_of_the_web_player() {
+    let mut rig = rig(4, &[], &[1]);
+    rig.play(4, 0);
+    rig.opens(200);
+    let stops = rig.engine.fake().stops;
+    let key = rig.player.queue_slice(0, 10).items[2].key;
+
+    let state = rig.player.jump_to_entry(key).unwrap().unwrap();
+
+    assert_eq!(title(&state), "Track 4");
+    assert!(rig.engine.fake().stops > stops);
+    assert_eq!(rig.due().unwrap().1, "v4");
+}
+
+#[test]
+fn a_jump_back_to_a_web_song_plays_it_in_the_web_player_again() {
+    let mut rig = rig(3, &[], &[1]);
+    rig.play(3, 0);
+    rig.opens(200);
+    rig.player.next_track().unwrap();
+    rig.resolve();
+    rig.opens(200);
+    let key = rig.player.history_slice(0, 10).items[0].key;
+    let loads = rig.loads().len();
+
+    let state = rig.player.jump_to_entry(key).unwrap().unwrap();
+
+    assert_eq!(title(&state), "Track 1");
+    assert_eq!(rig.loads().len(), loads + 1);
+    assert_eq!(rig.last_load(), (web(1), 0));
+}

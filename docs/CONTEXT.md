@@ -112,6 +112,16 @@ is skipped with a Notice, which counts towards the five. A live YouTube Music re
 pick and keeps a few upcoming. The history is the entries before the current one. The whole Queue stays in
 Rust; the UI asks for the upcoming or history rows it shows, a window at a time.
 
+### Jump
+Pressing a row of the queue panel plays that entry now, by key. A **Next up** row passes over the entries before
+it: they join the history without having played, as pressing Next that often would, and Previous walks back
+through them. They were never heard, so they get no row in the **play** log and are no **skips**; only the song
+that was playing ends as `skipped`, as with Next. A **History** row plays again from the same place in the
+Queue: the entries after it, the song that was playing among them, wait as before, so nothing is added,
+removed or reordered. Shuffle, repeat and the list order are left alone (a jump moves only the current entry),
+and a picked entry keeps its autoplay mark and has more picks kept waiting behind it. The entry starts as any
+other: from its pre-resolved stream, its match, or Spotify's web player, and the next 1-2 are resolved ahead.
+
 ### Shuffle and repeat
 **Shuffle** changes only the play order: the upcoming entries play in a random order, each once, ahead of the
 autoplay picks. A list started while shuffled leads with the chosen row and keeps every other song upcoming. The

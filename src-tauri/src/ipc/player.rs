@@ -896,6 +896,17 @@ pub async fn queue_track<R: Runtime>(
     player.enqueue(&app, id, placement)
 }
 
+/// Plays an entry of the queue panel now: an upcoming one, with those before
+/// it passed over, or a played one again.
+#[tauri::command]
+pub fn jump_to_queue_entry<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, PlayerHandle>,
+    key: u32,
+) -> Result<(), IpcError> {
+    command(&player, &app, |p| p.jump_to_entry(key))
+}
+
 #[tauri::command]
 pub fn remove_queue_entry<R: Runtime>(
     app: AppHandle<R>,
