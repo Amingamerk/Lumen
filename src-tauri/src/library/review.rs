@@ -1,5 +1,5 @@
-//! The review list: the imported songs matching could not place well, and the
-//! corrections the user makes to them.
+//! The review list: the imported songs matching could not place well, and what
+//! the user decides about them.
 
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
@@ -79,7 +79,8 @@ impl Library {
             .query_row(
                 "SELECT m.to_kind FROM track_sources s
                  JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id
-                 WHERE s.track_id = ?1 AND s.kind = 'spotify' AND m.to_id = ?2",
+                 WHERE s.track_id = ?1 AND s.kind = 'spotify' AND m.to_id = ?2
+                 AND m.to_kind <> 'spotify'",
                 params![track.to_string(), video],
                 |row| row.get(0),
             )
@@ -145,6 +146,34 @@ impl Library {
             matches::keep(&tx, &chosen, Some(item))?;
             tx.execute(
                 "UPDATE matches SET manual = 1 WHERE from_kind = 'spotify' AND from_id = ?1",
+                [&id],
+            )?;
+            tx.execute("DELETE FROM spotify_unmatched WHERE source_id = ?1", [&id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Leaves the imported song to Spotify: what matched it goes, and matching
+    /// never places it again. Each of its Spotify ids is kept as a match to
+    /// itself that the user settled, which gives it nothing else to play from.
+    pub fn keep_spotify(&self, track: Uuid) -> Result<(), LibraryError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let ids = spotify_ids(&tx, track)?;
+        if ids.is_empty() {
+            return Err(LibraryError::NotImported);
+        }
+        for id in ids {
+            tx.execute(
+                "DELETE FROM matches WHERE from_kind = 'spotify' AND from_id = ?1",
+                [&id],
+            )?;
+            tx.execute(
+                "INSERT INTO matches
+                    (from_kind, from_id, to_kind, to_id,
+                     artist_score, title_score, duration_score, overall_score, manual)
+                 VALUES ('spotify', ?1, 'spotify', ?1, 100, 100, 100, 100, 1)",
                 [&id],
             )?;
             tx.execute("DELETE FROM spotify_unmatched WHERE source_id = ?1", [&id])?;

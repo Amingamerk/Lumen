@@ -1,5 +1,6 @@
 //! The review list: its rows, and what the user does about a doubtful or
-//! missing match. A replacement is only taken from what Lumen itself searched.
+//! missing match. A replacement is only taken from what Lumen itself searched,
+//! and the Spotify version of a song can be kept or played instead.
 
 use std::sync::{Arc, Mutex};
 
@@ -89,6 +90,32 @@ pub async fn play_match<R: Runtime>(
     let handle = library.inner().clone();
     let (source, row) = blocking(move || shown(handle.library()?, track_id, &video)).await?;
     playback::play_stream(&app, &player, source, row)
+}
+
+/// Plays the Spotify version of a review row's song in Spotify's web player,
+/// by itself like a candidate.
+#[tauri::command]
+pub async fn play_spotify_match<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, PlayerHandle>,
+    track_id: Uuid,
+) -> Result<(), IpcError> {
+    let player = player.inner().clone();
+    // The player reads the song from the library.
+    blocking(move || player.play_spotify(&app, track_id)).await
+}
+
+/// Takes the song's match away and leaves it to Spotify for good.
+#[tauri::command]
+pub async fn keep_spotify_match<R: Runtime>(
+    app: AppHandle<R>,
+    library: State<'_, LibraryHandle>,
+    player: State<'_, PlayerHandle>,
+    track_id: Uuid,
+) -> Result<(), IpcError> {
+    let handle = library.inner().clone();
+    blocking(move || Ok(handle.library()?.keep_spotify(track_id)?)).await?;
+    changed(&app, &player)
 }
 
 #[tauri::command]

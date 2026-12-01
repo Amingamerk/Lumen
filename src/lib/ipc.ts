@@ -578,6 +578,10 @@ export interface Bridge {
   searchReplacements(query: string): Promise<Candidate[]>;
   /** Takes one of the songs the last search offered. */
   replaceMatch(trackId: string, video: string): Promise<void>;
+  /** Drops the song's match: it stays on Spotify, and matching leaves it alone. */
+  keepSpotifyMatch(trackId: string): Promise<void>;
+  /** Plays the Spotify version of the song, by itself: the queue is emptied. */
+  playSpotifyMatch(trackId: string): Promise<void>;
 }
 
 /** Must match NAVIGATION_CHANGED in src-tauri/src/ipc/mod.rs. */
@@ -717,4 +721,6 @@ export const tauriBridge: Bridge = {
   acceptMatch: (trackId, video) => invoke('accept_match', { trackId, video }),
   searchReplacements: (query) => invoke<Candidate[]>('search_replacements', { query }),
   replaceMatch: (trackId, video) => invoke('replace_match', { trackId, video }),
+  keepSpotifyMatch: (trackId) => invoke('keep_spotify_match', { trackId }),
+  playSpotifyMatch: (trackId) => invoke('play_spotify_match', { trackId }),
 };

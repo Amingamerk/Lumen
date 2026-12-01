@@ -78,6 +78,14 @@ export class SpotifyStore {
     return this.#send(() => this.#bridge.acceptMatch(trackId, video));
   }
 
+  keepSpotifyMatch(trackId: string): Promise<void> {
+    return this.#send(() => this.#bridge.keepSpotifyMatch(trackId));
+  }
+
+  playSpotifyMatch(trackId: string): Promise<void> {
+    return this.#send(() => this.#bridge.playSpotifyMatch(trackId));
+  }
+
   /** Rejects with why the search could not be made, for the one asking to show. */
   searchReplacements(query: string): Promise<Candidate[]> {
     return this.#bridge.searchReplacements(query);

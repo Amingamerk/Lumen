@@ -149,6 +149,8 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::review::accept_match,
             ipc::review::search_replacements,
             ipc::review::replace_match,
+            ipc::review::keep_spotify_match,
+            ipc::review::play_spotify_match,
         ])
         .build(context)?
         .run(|app, event| {
