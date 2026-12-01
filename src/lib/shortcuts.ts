@@ -32,6 +32,8 @@ export function shortcutFor(event: KeyboardEvent): Shortcut | null {
   const { key, ctrlKey: ctrl, shiftKey: shift, repeat } = event;
   // AltGr arrives as Ctrl+Alt, so Alt always means someone else's key.
   if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey) return null;
+  // A dialog owns the keyboard: Space presses its button, nothing else is global.
+  if (document.querySelector('[aria-modal="true"]')) return null;
   const target = event.target instanceof Element ? event.target : document.body;
   const once = (action: 'toggle' | 'next' | 'previous'): Shortcut => ({
     action: repeat ? 'swallow' : action,
@@ -47,7 +49,10 @@ export function shortcutFor(event: KeyboardEvent): Shortcut | null {
     return { action: 'seek', deltaMs: forward ? SEEK_MS : -SEEK_MS };
   }
   if (ctrl && (key === 'ArrowUp' || key === 'ArrowDown')) {
-    return { action: 'volume', delta: key === 'ArrowUp' ? VOLUME_STEP : -VOLUME_STEP };
+    return {
+      action: 'volume',
+      delta: key === 'ArrowUp' ? VOLUME_STEP : -VOLUME_STEP,
+    };
   }
   return null;
 }
