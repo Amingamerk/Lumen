@@ -53,6 +53,12 @@ pub fn browse(session: &Session, now_ms: u64) -> Option<Request> {
     request(session, "browse", json!({ "browseId": BROWSE_ID }), now_ms)
 }
 
+/// The browse page of an album, artist or playlist, as the web client asks
+/// when its page opens. `None` as for [`browse`].
+pub fn browse_page(session: &Session, browse_id: &str, now_ms: u64) -> Option<Request> {
+    request(session, "browse", json!({ "browseId": browse_id }), now_ms)
+}
+
 /// A search for `query`, narrowed to one type by the chip. `None` as for
 /// [`browse`].
 pub fn search(session: &Session, query: &str, kind: SearchKind, now_ms: u64) -> Option<Request> {

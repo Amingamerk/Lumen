@@ -111,7 +111,7 @@
 
   <ul class="flex flex-col gap-1">
     {#each destinations as { view, label, Icon }, order (view)}
-      {@const current = route?.view === view}
+      {@const current = route?.view === view || (view === 'search' && route?.view === 'hit')}
       <li class="rise" style:--order={order}>
         <a
           class="nav-link h-11 gap-3 text-[15px] font-semibold"

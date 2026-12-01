@@ -76,8 +76,13 @@ or `Playlists`). Rust does the searching and remembers the last query and chips.
   the others' results. Their songs take turns in one list, each row with its source badge.
 - The `All` type chip finds a **top result** (the best match, with up to 3 quick-play songs), songs, albums,
   artists and playlists. The other type chips ask for one type only. Albums, artists and playlists are listed with
-  their pictures; opening their pages comes later. Unknown shelves in a reply are skipped. All but songs come from
-  YouTube Music.
+  their pictures. Unknown shelves in a reply are skipped. All but songs come from YouTube Music.
+- A YouTube Music album, artist or playlist (a row, or the top result card) can be opened: a **hit page** lists its
+  songs, which play and queue like search results and stay playable while the page is open. A hit whose service has
+  no page to open is plain text, not pressable. The page is asked for only by that click, with one request through
+  YouTube Music's gate (its `browse` page, the first page of songs only; an artist shows the songs of its Songs
+  shelf), kept in memory for an hour, so opening it again sends nothing. A `429`, a cool-down, a paused gate or any
+  failure is not retried: the page says why and offers Try again, which asks again only when pressed.
 - SoundCloud finds songs only (the first 50), so it is asked under the `All` and `Songs` type chips, and under its
   own source chip, which hides the type chips. A song that is blocked, DRM-protected or only a preview is listed
   as one that cannot be played. The others play and queue like any song; a song both services know plays from

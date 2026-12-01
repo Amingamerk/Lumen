@@ -6,9 +6,11 @@
   import GateNotice from '../lib/components/GateNotice.svelte';
   import HitList from '../lib/components/HitList.svelte';
   import TrackList from '../lib/components/TrackList.svelte';
+  import { releasePointerFocus } from '../lib/focus';
   import { countLabel, hitLabel } from '../lib/format';
   import type {
     AccountStatus,
+    HitRow,
     SearchKind,
     SearchStatus,
     ServiceStatus,
@@ -41,6 +43,8 @@
     /** Plays the chosen result. */
     onplay: (trackId: string) => void;
     onqueue: (trackId: string, placement: QueuePlacement) => void;
+    /** Opens the page of an album, artist or playlist. */
+    onopen: (hit: HitRow) => void;
     /** Ctrl+F asked for the search box. */
     focusWanted: boolean;
     onfocused: () => void;
@@ -61,6 +65,7 @@
     onsoundcloudresume,
     onplay,
     onqueue,
+    onopen,
     focusWanted,
     onfocused,
   }: Props = $props();
@@ -384,7 +389,7 @@
           <h2 id="search-top" class="shelf-title mb-3">Top result</h2>
           <div class="@container">
             <div class="grid gap-6 @3xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-              <div class="bg-deck flex items-center gap-5 rounded-[18px] p-5">
+              <div class="bg-deck relative flex items-center gap-5 rounded-[18px] p-5">
                 <div class="size-24 shrink-0 {top.best.kind === 'artist' ? '[&_.art]:rounded-full' : ''}">
                   <CoverArt title={top.best.title} trackId={top.best.hasArt ? top.best.id : null} />
                 </div>
@@ -397,6 +402,18 @@
                     {#if topLine}<span aria-hidden="true"> · </span>{topLine}{/if}
                   </p>
                 </div>
+                {#if top.best.openable}
+                  <!-- Lies over the whole card. -->
+                  <button
+                    type="button"
+                    class="row-play !rounded-[18px]"
+                    aria-label="Open {top.best.title}"
+                    onclick={(event) => {
+                      releasePointerFocus(event);
+                      onopen(top.best);
+                    }}
+                  ></button>
+                {/if}
               </div>
               {#if top.songs.length}
                 <TrackList tracks={top.songs} labelledby="search-top" {onplay} compact />
@@ -423,7 +440,7 @@
         {#if shelf.hits.length}
           <section aria-labelledby={shelf.id}>
             <h2 id={shelf.id} class="shelf-title mb-3">{shelf.title}</h2>
-            <HitList hits={shelf.hits} labelledby={shelf.id} />
+            <HitList hits={shelf.hits} labelledby={shelf.id} {onopen} />
           </section>
         {/if}
       {/each}

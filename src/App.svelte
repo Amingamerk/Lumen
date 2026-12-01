@@ -26,6 +26,7 @@
   import Home from './routes/Home.svelte';
   import Library from './routes/Library.svelte';
   import Playlist from './routes/Playlist.svelte';
+  import HitPage from './routes/HitPage.svelte';
   import Search from './routes/Search.svelte';
 
   interface Props {
@@ -63,7 +64,9 @@
   provideRadio((trackId) => void player.startRadio(trackId));
 
   const route = $derived(store.navigation?.route);
-  const pageKey = $derived(route?.view === 'playlist' ? `playlist/${route.id}` : route?.view);
+  const pageKey = $derived(
+    route?.view === 'playlist' || route?.view === 'hit' ? `${route.view}/${route.id}` : route?.view,
+  );
   const queueOpen = $derived(store.navigation?.queueOpen ?? false);
   /** The stores whose failures the banner shows. */
   const failable = $derived([
@@ -225,6 +228,7 @@
         onsoundcloudresume={() => void soundcloud.resume()}
         onplay={(trackId) => void player.playSearchResult(trackId)}
         onqueue={queueTrack}
+        onopen={(hit) => void store.navigate({ view: 'hit', id: hit.id })}
         focusWanted={searchFocusWanted}
         onfocused={() => (searchFocusWanted = false)}
       />
@@ -245,6 +249,17 @@
         {id}
         matched={spotify.matching?.matched ?? 0}
         onqueue={queueTrack}
+      />
+    {:else if route?.view === 'hit'}
+      {@const id = route.id}
+      <HitPage
+        {catalog}
+        {library}
+        {playlists}
+        {id}
+        onplay={(trackId) => void player.playSearchResult(trackId)}
+        onqueue={queueTrack}
+        onback={() => void store.navigate({ view: 'search' })}
       />
     {/if}
   </MainFrame>

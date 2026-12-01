@@ -4,7 +4,7 @@ use super::gate::GateClock;
 use super::search::Parsed;
 use super::service::YouTube;
 use super::transport::Transport;
-use crate::catalog::{Results, SearchKind, SourceKind, SourceRef, Track};
+use crate::catalog::{Hit, Results, SearchKind, SourceKind, SourceRef, Track};
 use crate::secrets::SecretStore;
 use crate::sources::{Source, SourceError};
 
@@ -40,6 +40,14 @@ impl<S: SecretStore + Send + Sync, T: Transport, C: GateClock> Source for YouTub
     fn kept_related(&self, reference: &SourceRef) -> Option<Vec<Track>> {
         let own = reference.kind == SourceKind::YouTube;
         own.then(|| self.kept(&reference.id)).flatten()
+    }
+
+    async fn page(
+        &self,
+        hit: &Hit,
+        wanted: impl Fn() -> bool + Send + Sync,
+    ) -> Result<Vec<Track>, SourceError> {
+        Ok(self.page_songs(hit, wanted).await?)
     }
 }
 

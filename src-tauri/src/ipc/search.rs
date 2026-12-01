@@ -3,15 +3,16 @@
 use std::sync::Arc;
 
 use tauri::{AppHandle, Manager, Runtime, State};
+use uuid::Uuid;
 
 use super::account::AccountHandle;
 use super::soundcloud::SoundCloudHandle;
 use super::{EventSink, IpcError, SharedState, lock, spotify_player, spotify_search};
-use crate::catalog::{Results, SearchKind, SearchView, SourceFilter, SourceKind};
+use crate::catalog::{HitPageView, Results, SearchKind, SearchView, SourceFilter, SourceKind};
 use crate::library::Library;
 use crate::sources::youtube::{Parsed, ServiceError};
 use crate::sources::{Source, SourceError};
-use crate::state::{Cached, Service, Ticket};
+use crate::state::{Cached, PageAsk, Service, Ticket};
 
 /// Sent when the search view changes. Mirrored in `src/lib/ipc.ts`.
 pub const SEARCH_CHANGED: &str = "search-changed";
@@ -206,6 +207,38 @@ pub async fn set_search_kind<R: Runtime>(
     answer(&app, &state, &account, &soundcloud, &submitted.tickets).await
 }
 
+/// The page a search hit opened, once the Hit route is showing: the songs
+/// Rust holds for it, or one request through the gate of the hit's service. The
+/// webview only names the hit; nothing is sent before it is opened.
+#[tauri::command]
+pub async fn get_hit_page(
+    state: State<'_, SharedState>,
+    account: State<'_, AccountHandle>,
+    id: Uuid,
+) -> Result<HitPageView, IpcError> {
+    let youtube = Arc::clone(account.youtube());
+    page_with(&*youtube, &state, id).await
+}
+
+/// Takes the page of the hit `id` from `source`, unless the state holds it.
+async fn page_with(
+    source: &impl Source,
+    state: &SharedState,
+    id: Uuid,
+) -> Result<HitPageView, IpcError> {
+    let hit = match lock(state).page_for(id)? {
+        PageAsk::Done(view) => return Ok(view),
+        PageAsk::Ask(hit) => hit,
+    };
+    let wanted = || lock(state).is_page_wanted(id);
+    let outcome = match source.page(&hit, wanted).await {
+        Ok(songs) => Ok(songs),
+        Err(SourceError::Service(error)) => Err(error),
+        Err(SourceError::Unsupported) => Err(ServiceError::Unexpected),
+    };
+    Ok(lock(state).finish_page(id, outcome)?)
+}
+
 /// Drops a service's live results after its account has changed.
 pub fn account_changed<R: Runtime>(app: &AppHandle<R>, service: Service) {
     let state = app.state::<SharedState>();
@@ -340,5 +373,74 @@ mod tests {
         let source = FakeSource::answering(Ok(Results::of_songs(vec![song(1)])));
 
         assert_eq!(search_with(&source, &state, &old, None).await, None);
+    }
+
+    /// A state whose last search found one album, id 42, and that has opened it.
+    fn opened_album() -> SharedState {
+        let state = SharedState::default();
+        let ticket = ticket(&state, "ada");
+        let album = crate::catalog::Hit {
+            id: Uuid::from_u128(42),
+            kind: crate::catalog::HitKind::Album,
+            title: "Night Market".to_owned(),
+            by: vec!["Ada Brook".to_owned()],
+            detail: None,
+            artwork_url: None,
+            page: Some(crate::catalog::SourceRef::youtube("MPREfakeAlbum")),
+        };
+        let found = Results {
+            albums: vec![album],
+            ..Results::default()
+        };
+        lock(&state).finish_search(&ticket, Ok(Parsed::Found(Box::new(found))));
+        lock(&state)
+            .navigate(crate::state::Route::Hit {
+                id: Uuid::from_u128(42),
+            })
+            .unwrap();
+        state
+    }
+
+    #[tokio::test]
+    async fn an_opened_page_asks_its_source_once_and_then_the_state_holds_it() {
+        let state = opened_album();
+        let id = Uuid::from_u128(42);
+        let source = FakeSource::answering(Ok(Results::default())).listing(Ok(vec![song(1)]));
+
+        let first = page_with(&source, &state, id).await.unwrap();
+        let again = page_with(&source, &state, id).await.unwrap();
+
+        assert_eq!(first.status, crate::catalog::PageStatus::Ready);
+        assert_eq!(first.tracks.len(), 1);
+        assert_eq!(again, first);
+        assert_eq!(source.paged(), [id]);
+    }
+
+    #[tokio::test]
+    async fn a_page_that_fails_says_why_and_asks_again_when_opened_again() {
+        let state = opened_album();
+        let id = Uuid::from_u128(42);
+        let source = FakeSource::answering(Ok(Results::default()))
+            .listing(Err(ServiceError::Offline.into()));
+
+        let view = page_with(&source, &state, id).await.unwrap();
+        page_with(&source, &state, id).await.unwrap();
+
+        assert_eq!(view.status, crate::catalog::PageStatus::Offline);
+        assert_eq!(source.paged(), [id, id]);
+    }
+
+    #[tokio::test]
+    async fn a_source_with_no_pages_gives_an_unexpected_page_and_a_page_not_open_is_refused() {
+        let state = opened_album();
+        let id = Uuid::from_u128(42);
+        let source = FakeSource::answering(Ok(Results::default()));
+
+        let view = page_with(&source, &state, id).await.unwrap();
+
+        assert_eq!(view.status, crate::catalog::PageStatus::Unexpected);
+        let other = Uuid::from_u128(9);
+        assert!(page_with(&source, &state, other).await.is_err());
+        assert_eq!(source.paged(), [id]);
     }
 }

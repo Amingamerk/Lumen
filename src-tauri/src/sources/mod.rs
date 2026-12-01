@@ -3,7 +3,7 @@
 
 use std::future::Future;
 
-use crate::catalog::{Results, SearchKind, SourceRef, Track};
+use crate::catalog::{Hit, Results, SearchKind, SourceRef, Track};
 
 mod headers;
 pub mod soundcloud;
@@ -45,6 +45,19 @@ pub trait Source: Send + Sync {
     /// The answer [`Self::related`] would give without sending anything: one it
     /// still has for `reference`.
     fn kept_related(&self, reference: &SourceRef) -> Option<Vec<Track>>;
+
+    /// The songs of the album, artist or playlist `hit` stands for. Sends one
+    /// request at most, and none for an answer it still has or if `wanted` says
+    /// no once it is this page's turn. A service whose hits have no page says
+    /// [`SourceError::Unsupported`] and sends nothing.
+    fn page(
+        &self,
+        hit: &Hit,
+        wanted: impl Fn() -> bool + Send + Sync,
+    ) -> impl Future<Output = Result<Vec<Track>, SourceError>> + Send {
+        let _ = (hit, wanted);
+        async { Err(SourceError::Unsupported) }
+    }
 }
 
 /// A stand-in for a service, for the tests of the modules that use sources.
@@ -52,20 +65,37 @@ pub trait Source: Send + Sync {
 pub(crate) mod testing {
     use std::sync::Mutex;
 
+    use uuid::Uuid;
+
     use super::*;
 
     /// Answers every search the same way and remembers what was asked.
     pub struct FakeSource {
         answer: Result<Results, SourceError>,
+        page: Result<Vec<Track>, SourceError>,
         searched: Mutex<Vec<(String, SearchKind)>>,
+        paged: Mutex<Vec<Uuid>>,
     }
 
     impl FakeSource {
         pub fn answering(answer: Result<Results, SourceError>) -> Self {
             Self {
                 answer,
+                page: Err(SourceError::Unsupported),
                 searched: Mutex::default(),
+                paged: Mutex::default(),
             }
+        }
+
+        /// What it lists for any page it is asked for.
+        pub fn listing(mut self, page: Result<Vec<Track>, SourceError>) -> Self {
+            self.page = page;
+            self
+        }
+
+        /// The hits whose pages it was asked for, in order.
+        pub fn paged(&self) -> Vec<Uuid> {
+            self.paged.lock().unwrap().clone()
         }
 
         /// The queries it was asked, with their chips, in order.
@@ -101,6 +131,18 @@ pub(crate) mod testing {
 
         fn kept_related(&self, _reference: &SourceRef) -> Option<Vec<Track>> {
             None
+        }
+
+        async fn page(
+            &self,
+            hit: &Hit,
+            wanted: impl Fn() -> bool + Send + Sync,
+        ) -> Result<Vec<Track>, SourceError> {
+            self.paged.lock().unwrap().push(hit.id);
+            if !wanted() {
+                return Err(youtube::ServiceError::Gate(youtube::GateError::Superseded).into());
+            }
+            self.page.clone()
         }
     }
 }

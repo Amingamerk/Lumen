@@ -14,6 +14,7 @@ const hit = (overrides: Partial<HitRow> & Pick<HitRow, 'id' | 'kind' | 'title'>)
   by: [],
   detail: null,
   hasArt: true,
+  openable: false,
   ...overrides,
 });
 

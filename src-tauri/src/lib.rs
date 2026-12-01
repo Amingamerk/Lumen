@@ -84,6 +84,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::get_track_slice,
             ipc::get_search,
             ipc::search::submit_search,
+            ipc::search::get_hit_page,
             ipc::search::set_search_filter,
             ipc::search::set_search_kind,
             ipc::toggle_queue,

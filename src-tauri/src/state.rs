@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::catalog::{
-    Catalog, CollectionDetail, Hit, HitRow, Library, Results, SearchKind, SearchStatus, SearchView,
-    SourceFilter, SourceKind, SourceRef, TopView, Track, TrackRow, TrackSlice, Unplayable,
+    Catalog, CollectionDetail, Hit, HitPageView, HitRow, Library, PageStatus, Results, SearchKind,
+    SearchStatus, SearchView, SourceFilter, SourceKind, SourceRef, TopView, Track, TrackRow,
+    TrackSlice, Unplayable,
 };
 use crate::sources::youtube::{GateError, Parsed, ServiceError, search_key};
 
@@ -19,7 +20,13 @@ pub enum Route {
     Home,
     Search,
     Library,
-    Playlist { id: String },
+    Playlist {
+        id: String,
+    },
+    /// The page of an album, artist or playlist that a search hit opened.
+    Hit {
+        id: Uuid,
+    },
 }
 
 /// Whether the command line asks for the 5,000-track sample playlist.
@@ -84,6 +91,8 @@ pub enum StateError {
     NotInSearch { id: Uuid },
     #[error("this song has nothing to play from")]
     NothingToPlay,
+    #[error("the result {id} has no page to open")]
+    NoPage { id: Uuid },
 }
 
 fn unknown_collection(id: &str) -> StateError {
@@ -327,12 +336,42 @@ fn in_turns<I: Iterator<Item = TrackRow>>(mut lists: Vec<I>) -> Vec<TrackRow> {
     }
 }
 
+/// The page a hit opened: the hit, and the songs its service listed.
+#[derive(Debug)]
+struct OpenedPage {
+    hit: Hit,
+    status: PageStatus,
+    /// What the service listed, kept whole: the services' own ids stay here.
+    tracks: Vec<Track>,
+}
+
+impl OpenedPage {
+    fn view(&self) -> HitPageView {
+        HitPageView {
+            hit: HitRow::from(&self.hit),
+            status: self.status,
+            tracks: self.tracks.iter().map(TrackRow::from).collect(),
+        }
+    }
+}
+
+/// What opening a page has to do.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PageAsk {
+    /// The page is held already: nothing is sent.
+    Done(HitPageView),
+    /// The service has to be asked for the songs of this hit.
+    Ask(Hit),
+}
+
 #[derive(Debug)]
 pub struct AppState {
     navigation: NavigationState,
     /// Shared with the player, which has a lock of its own.
     catalog: Arc<Catalog>,
     search: SearchState,
+    /// The page of the hit that was opened last.
+    opened: Option<OpenedPage>,
 }
 
 impl Default for AppState {
@@ -374,6 +413,7 @@ impl AppState {
             },
             catalog,
             search: SearchState::default(),
+            opened: None,
         }
     }
 
@@ -391,6 +431,9 @@ impl AppState {
             && self.catalog.collection(id).is_none()
         {
             return Err(unknown_collection(id));
+        }
+        if let Route::Hit { id } = &route {
+            self.open_hit(*id)?;
         }
         Ok(self.navigate_known(route))
     }
@@ -463,9 +506,101 @@ impl AppState {
 
     fn found_track(&self, id: Uuid) -> Option<&Track> {
         let search = &self.search;
+        let listed = self.opened.iter().flat_map(|page| &page.tracks);
         SERVICES
             .iter()
             .find_map(|&service| search.share(service).found.track(id))
+            .or_else(|| listed.into_iter().find(|track| track.id == id))
+    }
+
+    /// The album, artist or playlist among the live results, or the page that
+    /// is open, if it has a page to open.
+    fn openable_hit(&self, id: Uuid) -> Option<&Hit> {
+        let search = &self.search;
+        let opened = self.opened.iter().map(|page| &page.hit);
+        SERVICES
+            .iter()
+            .find_map(|&service| search.share(service).found.hit(id))
+            .or_else(|| opened.into_iter().find(|hit| hit.id == id))
+            .filter(|hit| hit.page.is_some())
+    }
+
+    /// Makes the hit `id` the page that is open, unless it already is.
+    fn open_hit(&mut self, id: Uuid) -> Result<(), StateError> {
+        if self.opened.as_ref().is_some_and(|page| page.hit.id == id) {
+            return Ok(());
+        }
+        let hit = self
+            .openable_hit(id)
+            .cloned()
+            .ok_or(StateError::NoPage { id })?;
+        self.opened = Some(OpenedPage {
+            hit,
+            status: PageStatus::Loading,
+            tracks: Vec::new(),
+        });
+        Ok(())
+    }
+
+    /// What the page of the hit `id` needs: its songs if they are held, or the
+    /// hit to ask the service about. The page has to be the one that is open.
+    pub fn page_for(&mut self, id: Uuid) -> Result<PageAsk, StateError> {
+        let page = self
+            .opened
+            .as_mut()
+            .filter(|page| page.hit.id == id)
+            .ok_or(StateError::NoPage { id })?;
+        if matches!(page.status, PageStatus::Ready | PageStatus::Empty) {
+            return Ok(PageAsk::Done(page.view()));
+        }
+        page.status = PageStatus::Loading;
+        Ok(PageAsk::Ask(page.hit.clone()))
+    }
+
+    /// Whether the page of `id` is still the one that is open, as a request for
+    /// its songs waits its turn.
+    pub fn is_page_wanted(&self, id: Uuid) -> bool {
+        self.opened.as_ref().is_some_and(|page| page.hit.id == id)
+    }
+
+    /// Takes the answer to a request for the songs of the page `id`. An answer
+    /// for a page that is no longer open is refused.
+    pub fn finish_page(
+        &mut self,
+        id: Uuid,
+        outcome: Result<Vec<Track>, ServiceError>,
+    ) -> Result<HitPageView, StateError> {
+        let page = self
+            .opened
+            .as_mut()
+            .filter(|page| page.hit.id == id)
+            .ok_or(StateError::NoPage { id })?;
+        page.status = match outcome {
+            Ok(tracks) => {
+                page.status = if tracks.is_empty() {
+                    PageStatus::Empty
+                } else {
+                    PageStatus::Ready
+                };
+                page.tracks = tracks;
+                page.status
+            }
+            Err(ServiceError::Offline) => PageStatus::Offline,
+            Err(ServiceError::Unexpected | ServiceError::NoClientId | ServiceError::Unsaved) => {
+                PageStatus::Unexpected
+            }
+            Err(ServiceError::Gate(GateError::Superseded)) => PageStatus::Loading,
+            Err(
+                ServiceError::Disconnected
+                | ServiceError::Expired
+                | ServiceError::Gate(GateError::CoolingDown | GateError::Paused)
+                | ServiceError::Rejected
+                | ServiceError::RateLimited
+                | ServiceError::Blocked
+                | ServiceError::SearchPaused,
+            ) => PageStatus::Blocked,
+        };
+        Ok(page.view())
     }
 
     /// The live result `id` if only Spotify's web player can play it.
@@ -492,9 +627,16 @@ impl AppState {
 
     /// Where the picture of a song or hit among the live results lives.
     pub fn result_artwork(&self, id: Uuid) -> Option<String> {
+        let opened = self.opened.iter().flat_map(|page| {
+            let hit = (page.hit.id == id).then_some(page.hit.artwork_url.as_deref());
+            let track = page.tracks.iter().find(|track| track.id == id);
+            hit.flatten()
+                .or_else(|| track.and_then(|track| track.artwork_url.as_deref()))
+        });
         SERVICES
             .iter()
             .find_map(|&service| self.search.share(service).found.artwork(id))
+            .or_else(|| opened.into_iter().next())
             .map(str::to_owned)
     }
 
@@ -1501,6 +1643,7 @@ mod tests {
             by: vec!["Ada Brook".to_owned()],
             detail: Some("2021".to_owned()),
             artwork_url: Some("https://art.invalid/a.jpg".to_owned()),
+            page: Some(SourceRef::youtube("MPREfakeAlbum")),
         };
         Parsed::Found(Box::new(Results {
             albums: vec![hit("Night Market")],
@@ -1581,6 +1724,209 @@ mod tests {
         state.submit_search("ada", SourceFilter::SoundCloud);
         let own = state.set_search_kind(SearchKind::Albums, "ada", nothing_cached());
         assert_eq!(own.tickets, []);
+    }
+
+    /// A state whose last search found one YouTube Music album, id 42, with a page.
+    fn state_with_album() -> AppState {
+        let mut state = AppState::default();
+        let ticket = submit(&mut state, "ada");
+        state.finish_search(&ticket, Ok(found_hits())).unwrap();
+        state
+    }
+
+    fn album_route() -> Route {
+        Route::Hit {
+            id: Uuid::from_u128(42),
+        }
+    }
+
+    fn album_songs() -> Vec<Track> {
+        vec![
+            song_from(SourceKind::YouTube, 61, "First"),
+            song_from(SourceKind::YouTube, 62, "Second"),
+        ]
+    }
+
+    #[test]
+    fn a_hit_with_a_page_can_be_opened() {
+        let mut state = state_with_album();
+
+        let navigation = state.navigate(album_route()).unwrap().unwrap();
+
+        assert_eq!(navigation.route, album_route());
+        assert_eq!(navigation.revision, 1);
+    }
+
+    #[test]
+    fn a_hit_that_has_no_page_or_is_not_found_cannot_be_opened() {
+        let mut state = AppState::default();
+        let ticket = submit(&mut state, "ada");
+        let mut found = Results::of_songs(vec![song("Live")]);
+        let mut pageless = match found_hits() {
+            Parsed::Found(f) => f.albums[0].clone(),
+            Parsed::NoResults => unreachable!(),
+        };
+        pageless.id = Uuid::from_u128(43);
+        pageless.page = None;
+        found.albums = vec![pageless];
+        state
+            .finish_search(&ticket, Ok(Parsed::Found(Box::new(found))))
+            .unwrap();
+
+        // A song is no page, a hit with no page has none to open, and nothing
+        // else was found.
+        for id in [7, 43, 99] {
+            let route = Route::Hit {
+                id: Uuid::from_u128(id),
+            };
+            let id = Uuid::from_u128(id);
+            assert_eq!(state.navigate(route), Err(StateError::NoPage { id }));
+        }
+        assert_eq!(state.snapshot().navigation.route, Route::Home);
+        let rows = state.search_view().albums;
+        assert!(!rows[0].openable);
+    }
+
+    #[test]
+    fn found_hits_say_which_ones_open() {
+        let state = state_with_album();
+
+        assert!(state.search_view().albums[0].openable);
+    }
+
+    #[test]
+    fn a_page_is_asked_for_once_and_then_held() {
+        let mut state = state_with_album();
+        state.navigate(album_route()).unwrap();
+        let id = Uuid::from_u128(42);
+
+        let PageAsk::Ask(hit) = state.page_for(id).unwrap() else {
+            panic!("nothing was asked yet");
+        };
+        assert_eq!(hit.page, Some(SourceRef::youtube("MPREfakeAlbum")));
+        assert!(state.is_page_wanted(id));
+        let view = state.finish_page(id, Ok(album_songs())).unwrap();
+
+        assert_eq!(view.status, PageStatus::Ready);
+        assert_eq!(view.hit.title, "Night Market");
+        let titles: Vec<&str> = view.tracks.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, ["First", "Second"]);
+        assert_eq!(state.page_for(id), Ok(PageAsk::Done(view)));
+    }
+
+    #[test]
+    fn a_page_with_no_songs_is_empty_and_is_not_asked_again() {
+        let mut state = state_with_album();
+        state.navigate(album_route()).unwrap();
+        let id = Uuid::from_u128(42);
+        state.page_for(id).unwrap();
+
+        let view = state.finish_page(id, Ok(Vec::new())).unwrap();
+
+        assert_eq!(view.status, PageStatus::Empty);
+        assert!(matches!(state.page_for(id), Ok(PageAsk::Done(_))));
+    }
+
+    #[test]
+    fn each_failure_to_load_a_page_has_its_status_and_is_asked_again() {
+        for (error, status) in [
+            (ServiceError::Offline, PageStatus::Offline),
+            (ServiceError::Unexpected, PageStatus::Unexpected),
+            (ServiceError::Expired, PageStatus::Blocked),
+            (ServiceError::RateLimited, PageStatus::Blocked),
+            (
+                ServiceError::Gate(GateError::CoolingDown),
+                PageStatus::Blocked,
+            ),
+            (ServiceError::Gate(GateError::Paused), PageStatus::Blocked),
+            (
+                ServiceError::Gate(GateError::Superseded),
+                PageStatus::Loading,
+            ),
+        ] {
+            let mut state = state_with_album();
+            state.navigate(album_route()).unwrap();
+            let id = Uuid::from_u128(42);
+            state.page_for(id).unwrap();
+
+            let view = state.finish_page(id, Err(error)).unwrap();
+
+            assert_eq!((view.status, view.tracks.len()), (status, 0), "{error:?}");
+            assert!(
+                matches!(state.page_for(id), Ok(PageAsk::Ask(_))),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_songs_of_a_page_are_picked_queued_and_pictured_like_search_results() {
+        let mut state = state_with_album();
+        state.navigate(album_route()).unwrap();
+        let id = Uuid::from_u128(42);
+        state.page_for(id).unwrap();
+        state.finish_page(id, Ok(album_songs())).unwrap();
+
+        let (source, row) = state.search_pick(Uuid::from_u128(62)).unwrap();
+        assert_eq!(source.kind, SourceKind::YouTube);
+        assert_eq!(row.title, "Second");
+        assert_eq!(
+            state.known_track(Uuid::from_u128(61)).unwrap().title,
+            "First"
+        );
+        assert_eq!(
+            state.result_artwork(Uuid::from_u128(61)).as_deref(),
+            Some("https://art.invalid/61.jpg")
+        );
+        // The page's own picture is the hit's.
+        assert_eq!(
+            state.result_artwork(id).as_deref(),
+            Some("https://art.invalid/a.jpg")
+        );
+    }
+
+    #[test]
+    fn a_page_stays_open_when_the_search_it_came_from_changes() {
+        let mut state = state_with_album();
+        state.navigate(album_route()).unwrap();
+        let id = Uuid::from_u128(42);
+        state.page_for(id).unwrap();
+        state.finish_page(id, Ok(album_songs())).unwrap();
+
+        state.submit_search("something else", SourceFilter::All);
+
+        assert!(matches!(state.page_for(id), Ok(PageAsk::Done(_))));
+        assert!(state.search_pick(Uuid::from_u128(61)).is_ok());
+    }
+
+    #[test]
+    fn opening_another_hit_drops_the_first_and_its_late_answer() {
+        let mut state = AppState::default();
+        let ticket = submit(&mut state, "ada");
+        let mut found = match found_hits() {
+            Parsed::Found(f) => *f,
+            Parsed::NoResults => unreachable!(),
+        };
+        let mut second = found.albums[0].clone();
+        second.id = Uuid::from_u128(43);
+        second.title = "Other".to_owned();
+        found.albums.push(second);
+        state
+            .finish_search(&ticket, Ok(Parsed::Found(Box::new(found))))
+            .unwrap();
+        let (first, other) = (Uuid::from_u128(42), Uuid::from_u128(43));
+        state.navigate(album_route()).unwrap();
+        state.page_for(first).unwrap();
+
+        state.navigate(Route::Hit { id: other }).unwrap();
+
+        assert!(!state.is_page_wanted(first));
+        assert_eq!(
+            state.finish_page(first, Ok(album_songs())),
+            Err(StateError::NoPage { id: first })
+        );
+        assert!(state.search_pick(Uuid::from_u128(61)).is_err());
+        assert!(state.is_page_wanted(other));
     }
 
     #[test]
