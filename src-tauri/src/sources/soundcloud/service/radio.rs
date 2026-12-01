@@ -79,6 +79,12 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         }
     }
 
+    /// The name of the login whose kept radios may be shown, if one is signed
+    /// in. Sends nothing and does not ask the gate.
+    pub fn shown_login(&self) -> Option<String> {
+        self.radio_login().ok().map(|(_, login)| login)
+    }
+
     /// The login a radio may be had for, kept or asked for.
     fn radio_login(&self) -> Result<(u64, String), ServiceError> {
         let inner = self.lock();

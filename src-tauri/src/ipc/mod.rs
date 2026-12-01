@@ -6,6 +6,7 @@ pub mod account;
 pub mod art;
 #[cfg(debug_assertions)]
 mod break_url;
+pub mod home;
 pub mod library;
 mod login_window;
 pub mod matching;

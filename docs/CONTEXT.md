@@ -39,7 +39,27 @@ Some consecutive rows of one list (`offset`, `limit`, at most 200) with the list
 stays in Rust; the playlist route asks for the slices it is about to show.
 
 ### Shelf
-One horizontal row of Collection cards on Home.
+One horizontal row of cards on Home: of songs or of Collections. **Recently played**, **Liked songs** and **Your
+playlists** show the library as it changes; the **Recommendation rows** follow them.
+
+### Recommendation rows
+Three shelves of songs on Home, each at most 8 long and hidden when it has nothing to show. Rust builds them from
+the library and the kept **Radio** answers once for each visit of Home, so they stay put while it is open, and
+sends no request to any service for them (their cards' **Artwork** loads as any card's does). Each follows the
+**Recommender**'s rules: one song once (copies count as one), only songs that can be played, at most 2 by one
+artist in a row. No song is in two rows; they are filled in the order below, except that **Rediscover** comes before
+the artists' songs. Pressing a card queues its row and plays from that card.
+
+- **Because you played X**: songs of the kept radio answers of X, the latest heard (not skipped or failed) of the
+  last 50 different songs that has one for a signed-in login (YouTube Music or SoundCloud) and less than 24 hours
+  old. Both services' answers are mixed and ordered as a **Radio** does it, without the user's own songs: songs
+  played lately are left out unless nothing else is left, often-skipped ones go further back. Never X itself. The
+  songs shown are kept in the library, so that they can be played.
+- **More from artists you like**: library songs by artists with a liked song or at least 3 finished plays, the
+  highest score first (skipped songs rank down). None of the last 50 different songs played, unless nothing else is
+  left (then the one heard longest ago first).
+- **Rediscover**: songs that are liked or have at least 3 heard plays and were not played in the last 30 days (one
+  never played in Lumen counts), the highest score first. The 30 days stand in for the last-50 rule here.
 
 ### Search
 A query plus a source chip (`All`, `YouTube` or `SoundCloud`) and a type chip (`All`, `Songs`, `Albums`, `Artists`
@@ -392,7 +412,7 @@ YouTube, Spotify and SoundCloud each have a gate, with the same rules and a stat
 | `catalog` | Domain shapes, the static fixtures (tests and `--list` only), Home shelves, catalog search, Track slices | Call services, store data |
 | `resolver` | `SourceRef` -> `StreamInfo` | Decide queue order |
 | `queue` | Order, shuffle, repeat, pre-resolve timing | Talk to services directly |
-| `recs` | Autoplay picks, and a **Radio**'s mix and rules, from the library's likes and history | Play audio, send requests, make the player wait for the database |
+| `recs` | Autoplay picks, the **Recommendation rows**, and a **Radio**'s mix and rules, from the library's likes and history | Play audio, send requests, make the player wait for the database |
 | `audio` | Engine (libmpv), playback state, transport rules | Resolve URLs |
 | `library` | SQLite: Tracks, likes, history, local playlists (caches and Matches later) | Store secrets |
 | `art` | Artwork: fetch from allowlisted hosts, resize, cap and keep on disk, answer `lumen://art` | Send a remote address to the webview, send cookies, use the account gate |
