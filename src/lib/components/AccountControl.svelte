@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DisconnectButton from './DisconnectButton.svelte';
   import type { AccountStatus, ServiceStatus } from '../ipc';
   import GateNotice from './GateNotice.svelte';
 
@@ -44,7 +45,9 @@
   <div class="mt-2.5 flex flex-wrap gap-1.5">
     <button type="button" class="chip" onclick={onsignin}>{SIGN_IN[status]}</button>
     {#if status !== 'disconnected'}
-      <button type="button" class="chip" onclick={ondisconnect}>Disconnect</button>
+      {#key status}
+        <DisconnectButton {ondisconnect} />
+      {/key}
     {/if}
   </div>
 </section>

@@ -96,8 +96,11 @@
   });
 
   /** Rust decides whether the playlist exists. */
-  const queueTrack = (trackId: string, placement: QueuePlacement) =>
-    void player.queueTrack(trackId, placement);
+  async function queueTrack(trackId: string, placement: QueuePlacement, title: string) {
+    const queued = await player.queueTrack(trackId, placement);
+    if (!queued) return;
+    player.say(placement === 'next' ? `${title} will play next` : `Added ${title} to the queue`);
+  }
   const openPlaylist = (id: string) => void store.navigate({ view: 'playlist', id });
 
   /** Makes a playlist, then opens it. */
@@ -111,13 +114,18 @@
     const picking = playlists.picking;
     const made = await playlists.create(name);
     if (!made) return;
-    if (picking) await playlists.add(made.id, picking.trackId);
+    if (picking && (await playlists.add(made.id, picking.trackId))) {
+      player.say(`Added ${picking.title} to ${made.name}`);
+    }
     playlists.stopChoosing();
   }
 
   async function addTo(playlistId: string) {
     const picking = playlists.picking;
-    if (picking) await playlists.add(playlistId, picking.trackId);
+    if (picking && (await playlists.add(playlistId, picking.trackId))) {
+      const name = playlists.playlists?.find((playlist) => playlist.id === playlistId)?.name;
+      player.say(name ? `Added ${picking.title} to ${name}` : `Added ${picking.title} to a playlist`);
+    }
     playlists.stopChoosing();
   }
 
@@ -269,6 +277,10 @@
 <!-- A new notice is a new element, so it is announced again. -->
 {#key player.notice}
   {#if player.notice}
-    <Toast message={player.notice.message} ondismiss={() => player.dismissNotice()} />
+    <Toast
+      message={player.notice.message}
+      info={player.notice.from === 'info'}
+      ondismiss={() => player.dismissNotice()}
+    />
   {/if}
 {/key}

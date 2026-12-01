@@ -271,6 +271,32 @@ describe('player store', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('clears a short confirmation after four seconds', () => {
+    vi.useFakeTimers();
+    const player = new PlayerStore(fakeBridge());
+
+    player.say('Added Song to the queue');
+    expect(player.notice?.message).toBe('Added Song to the queue');
+    vi.advanceTimersByTime(3999);
+    expect(player.notice).not.toBeNull();
+    vi.advanceTimersByTime(1);
+
+    expect(player.notice).toBeNull();
+  });
+
+  it('does not let a confirmation replace a playback failure notice', async () => {
+    vi.useFakeTimers();
+    const { bridge, player } = await connected();
+    bridge.emitPlayer(playerState({ revision: 2, status: 'error', error: 'Song could not play' }));
+    const before = player.notice;
+    expect(before?.from).toBe('playback');
+
+    player.say('Added Song to the queue');
+    vi.advanceTimersByTime(5000);
+
+    expect(player.notice).toBe(before);
+  });
+
   it('never polls', async () => {
     vi.useFakeTimers();
     const { bridge } = await connected();

@@ -34,7 +34,7 @@
     /** Without it, rows have no button for adding to a playlist. */
     onadd?: (track: TrackRow) => void;
     /** Without it, rows have no buttons for the queue. */
-    onqueue?: (trackId: string, placement: QueuePlacement) => void;
+    onqueue?: (trackId: string, placement: QueuePlacement, title: string) => void;
     /** Called with a row's position and song. Without it, rows have no remove button. */
     onremove?: (position: number, track: TrackRow) => void;
   }
@@ -185,7 +185,7 @@
             {#if onqueue && playable}
               <QueueButtons
                 title={track.title}
-                onqueue={(placement) => onqueue(track.id, placement)}
+                onqueue={(placement) => onqueue(track.id, placement, track.title)}
               />
             {/if}
             {#if radio && playable}

@@ -13,7 +13,7 @@
     imports: SoundcloudImportStore;
     library: LibraryStore;
     playlists: PlaylistsStore;
-    onqueue: (trackId: string, placement: QueuePlacement) => void;
+    onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
   }
 
   let { imports, library, playlists, onqueue }: Props = $props();
