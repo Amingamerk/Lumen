@@ -1,4 +1,4 @@
-﻿# Tests the pure helpers of milestone-check.ps1 (options, song and queue reading, media session choice, result table).
+# Tests the pure helpers of milestone-check.ps1 (options, song and queue reading, media session choice, result table).
 # Run: pwsh -NoProfile -File scripts/milestone-check.test.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0

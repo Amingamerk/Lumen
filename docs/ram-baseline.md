@@ -2,6 +2,30 @@
 
 Measured with [`scripts/measure-ram.ps1`](../scripts/measure-ram.ps1) (summed `WorkingSetPrivate` across the app and every descendant process). MB means 1,048,576 bytes.
 
+## Milestone 9 end-of-milestone check (#197, 2026-12-01)
+
+Release build of `dev` at `7a95e91`, `scripts/ram-run.ps1` (3 launches, then the Spotify phase with 3 launches, 3
+Spotify starts), WebView2 158.0.4370.45. MB means 1,048,576 bytes.
+
+| Scenario | Run 1 | Run 2 | Run 3 | Median | Limit | Verdict |
+|---|---|---|---|---|---|---|
+| Idle, Home | 105.0 MB | 101.9 MB | 107.1 MB | **105.0 MB** | 200 MB | pass |
+| 5,000-row playlist open | 107.4 MB | 101.8 MB | 108.3 MB | **107.4 MB** | 200 MB | pass |
+| Search + resolve, sampled peak | 355.2 MB | 382.9 MB | 354.2 MB | **355.2 MB** | transient | accepted exception (#78) |
+| Playing, 5,000-row playlist open | 122.6 MB | 125.9 MB | 128.0 MB | **125.9 MB** | 200 MB | pass |
+| Playing, sampled peak over 30 s | 124.9 MB | 127.9 MB | 130.8 MB | **127.9 MB** | 200 MB | pass |
+| CPU, playing, minimized | 0.2 % | 0.2 % | 0.1 % | **0.2 %** | 2 % | pass |
+| Idle after playback ended | 123.4 MB | 87.1 MB | 126.2 MB | **123.4 MB** | 200 MB | pass |
+| Spotify: start, sampled peak | 619.1 MB | 548.0 MB | 539.2 MB | **548.0 MB** | 550 MB | median pass, 2.0 MB spare; run 1 was 69.1 MB over |
+| Spotify: playing, 5,000-row playlist open | 309.8 MB | 280.4 MB | 281.1 MB | **281.1 MB** | 550 MB | pass |
+| Spotify: playing, sampled peak over 30 s | 314.0 MB | 292.0 MB | 291.1 MB | **292.0 MB** | 550 MB | pass |
+| Spotify: after the window closed | 109.7 MB | 109.0 MB | 111.1 MB | **109.7 MB** | 200 MB | pass |
+
+The Spotify start peak sits at the cap: the median has 2.0 MB spare and the first launch (a cold window) went over
+the cap. The start peak lasts about half a second. The second-song start peak of a reused window (#197 follow-up 1)
+was not measured. `scripts/milestone-check.ps1 -Milestone 9` hung twice, right after it reopened the app on the kept
+library, and was stopped, so its checks did not run.
+
 ## Milestone 9: Spotify playback window (#197)
 
 Measured 2026-11-30 with [`scripts/ram-run.ps1`](../scripts/ram-run.ps1) on release builds, WebView2 158.0.4370.45.

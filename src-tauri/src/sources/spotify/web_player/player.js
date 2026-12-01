@@ -1,7 +1,8 @@
 // Runs in Spotify's web player before its own scripts. It reads what the player
 // shows and presses the player's own buttons. It reads no keys, stream addresses
 // or audio data. While an ad is up the only button it presses is the player's
-// own skip.
+// own skip. It also keeps the volume slider at its top during ads (the ad itself
+// stays muted), so the song after the ad is not quieter than Lumen's volume.
 //
 // Every media element is muted here until Rust says the song asked for is what
 // plays, and again at once when the page shows an ad or anything else, so that
