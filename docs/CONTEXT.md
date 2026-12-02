@@ -22,8 +22,7 @@ cannot be had leaves the placeholder cover showing.
 
 ### Playlist, Album and Collection
 A playlist is an ordered list of Tracks that someone put together; an album is a release by its artists.
-**Collection** is the word for either one: both are shown as cards. Albums and the sample playlists exist
-only as test fixtures. What the user sees are **local playlists**: made, renamed and deleted by the user,
+**Collection** is the word for either one: both are shown as cards. Sample playlists and albums exist as test and `--list` fixtures; live albums, artists and playlists also open from Search on the hit page (`HitPage`). What the user sees in their library are **local playlists**: made, renamed and deleted by the user,
 stored in the library, listed in the sidebar and in the Library view, and opened on the playlist route.
 An **imported playlist** is a local playlist copied from Spotify or SoundCloud, marked as such, with that
 service's name, cover and order. A re-import writes it again in place. It is read-only: it can be deleted, but not renamed, and its
@@ -225,7 +224,7 @@ a song is chosen or resolved), with its start time, the time it actually sounded
 a failed load adds no row and no listened time. The Library view's **Recently played** lists each song once, the
 latest play first. A file made by a newer Lumen, or a damaged one, is reported and left as it is; likes and
 history stay off until it is dealt with. It also holds the **kept streams** of the Resolver, the **match** cache, the
-kept **Radio** answers and a few **settings** (shuffle and repeat). Pressing a song of the library, or a row of a
+kept **Radio** answers and a few **settings** (shuffle, repeat and volume). Pressing a song of the library, or a row of a
 local playlist, queues that whole list and plays from the row. A run with `--list` opens a **throwaway library**
 in the system's temp folder, holding one sample playlist of 5,000 songs, and never reads or writes the user's
 `library.db`. The sample songs count as never to be matched, so such a run searches for none of them. With
@@ -271,8 +270,7 @@ is needed to play it:
 | `available_at` | Optional earliest time to use the URL; wait for it before loading |
 | headers | HTTP headers mpv must send, including the pinned `User-Agent` |
 
-The current and next 1-2 queue entries are resolved (only the current one until queued playback of real audio
-in Milestone 4). HTTP 403, an expired URL or a stall means resolve again; mpv does not do it.
+The current and next 1-2 queue entries are resolved ahead. HTTP 403, an expired URL or a stall means resolve again; mpv does not do it.
 
 ### SoundCloud import
 "Import from SoundCloud" in the Library reads the likes and then the playlists the account itself made, once, when
@@ -380,8 +378,8 @@ requests Lumen sends itself.
 
 ### Match
 A cached mapping from a Spotify Track to a playable `YouTube` (else `SoundCloud`) `SourceRef`, with its
-scores (artist, title, duration and overall), kept in the library. ISRC search first, then title/artist/duration scoring. With no match anywhere, the Track is greyed
-out, skipped, and a toast is shown. A matched Track carries the Match's ref after its own, read from the cache
+scores (artist, title, duration and overall), kept in the library. ISRC search first, then title/artist/duration scoring. With no match anywhere (and no connected Spotify playback account), the Track is greyed
+out, skipped, and a toast is shown; when the playback account is connected, unmatched Spotify tracks play in the web player. A matched Track carries the Match's ref after its own, read from the cache
 each time and never stored with the Track, so it plays through the Queue as that item. A duration score of 0
 means one of the two lengths was unknown.
 
@@ -480,7 +478,7 @@ YouTube, Spotify and SoundCloud each have a gate, with the same rules and a stat
 | `queue` | Order, shuffle, repeat, pre-resolve timing | Talk to services directly |
 | `recs` | Autoplay picks, the **Recommendation rows**, and a **Radio**'s mix and rules, from the library's likes and history | Play audio, send requests, make the player wait for the database |
 | `audio` | Engine (libmpv), playback state, transport rules | Resolve URLs |
-| `library` | SQLite: Tracks, likes, history, local playlists (caches and Matches later) | Store secrets |
+| `library` | SQLite: Tracks, likes, history, local/imported playlists, kept streams, Matches, Radio answers, Spotify gate, settings | Store secrets |
 | `art` | Artwork: fetch from allowlisted hosts, resize, cap and keep on disk, answer `lumen://art` | Send a remote address to the webview, send cookies, use the account gate |
 
 ## Invariants

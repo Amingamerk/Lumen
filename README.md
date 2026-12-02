@@ -8,16 +8,17 @@ Lumen aims to look and feel like Spotify or YouTube Music on the desktop, while 
 
 ## Features
 
-Planned (see [Status](#status)):
+Implemented on `dev` (see [Status](#status)):
 
-- One search across YouTube Music and SoundCloud.
-- One mixed queue: tracks from any source play back to back, with shuffle, repeat and gapless-style pre-resolving of upcoming tracks.
-- Log in to each service inside the app. No API keys or developer apps needed.
-- Import Spotify playlists and liked songs. Spotify is used for metadata only, and imported tracks play by matching them on YouTube Music.
-- Recommendations and radio that combine YouTube Music radio and your own play, skip and like history.
-- Local library in SQLite: liked songs, playlists, play history.
-- Global media keys and the Windows media overlay.
-- Dark, Spotify-inspired layout (sidebar, card grid, player bar, queue panel) with Lumen's own name, colors and logo.
+- Unified search across YouTube Music, SoundCloud, and Spotify (when the separate playback account is connected), with album, artist and playlist hit pages.
+- One mixed queue: tracks from any source play back to back, with shuffle, repeat, drag-to-reorder, jump-to-song, and gapless-style pre-resolving of upcoming tracks.
+- In-app login per service with no API keys or developer apps needed.
+- Spotify library import (playlists and liked songs) with automatic YouTube Music / SoundCloud matching, a match-review screen, and optional playback inside Spotify's web player on a separate account ([ADR 0004](docs/adr/0004-spotify-playback-web-player.md)) with per-song source switching.
+- SoundCloud search, playback, and library import (likes and playlists).
+- Recommendations and radio combining YouTube Music radio, SoundCloud related tracks, and local play, skip and like history, plus Home recommendation rows and paced autoplay refills.
+- Local SQLite library: liked songs, local and imported playlists, play history, stream-URL cache, artwork cache.
+- Global media keys, keyboard shortcuts, and the Windows media overlay.
+- Dark, Spotify-inspired layout (sidebar, card shelves, virtualized track tables, player bar, queue panel) with Lumen's own name, colors and logo.
 
 ## Stack
 
@@ -25,29 +26,30 @@ Planned (see [Status](#status)):
 |---|---|
 | App shell | Rust + Tauri 2 (WebView2) |
 | Frontend | Svelte 5, TypeScript, Vite, Tailwind CSS |
-| Audio | libmpv via the `libmpv2` crate |
-| Stream resolving | `yt-dlp` sidecar (bundled with Deno), behind a swappable resolver trait |
+| Audio | libmpv via the `libmpv2` crate (plus hidden WebView2 Spotify web player per [ADR 0004](docs/adr/0004-spotify-playback-web-player.md)) |
+| Stream resolving | `yt-dlp` sidecar (bundled with Deno) for YouTube and web-API resolver for SoundCloud, behind a swappable resolver trait |
 | Database | SQLite via `rusqlite` |
 | Media keys | `souvlaki` |
-| Login / secrets | In-app login windows; sessions stored in Windows Credential Manager via `keyring` |
+| Login / secrets | In-app login windows; sessions stored in Windows Credential Manager via `keyring-core` |
 
 All heavy work (network, stream resolving, audio, database, recommendations, image resizing) lives in Rust. The webview only renders and mirrors player state from Rust events. The full spec is in [docs/PROJECT.md](docs/PROJECT.md).
 
 ## Status
 
-Early stage. The app shell runs on a static sample catalog, you can sign in to YouTube Music, and libmpv plays a local audio file passed with `--play-file` (see [Build](#build)). Nothing is streamed from a service yet. Work happens one milestone at a time:
+Active development on `dev`. Core playback, library, queue, Spotify import, SoundCloud, Spotify web-player playback, and recommendations are implemented; Milestone 9 (#197) and Milestone 6 scripted sign-off are the remaining gates before promoting `dev` to `main`. Milestones are built in this order:
 
-0. Spikes: yt-dlp + libmpv playback, and measuring the real Tauri RAM baseline
-1. Skeleton UI
-2. YouTube Music playback
-3. SQLite library + resolver trait
-4. Queue + media keys
-5. Spotify import
-6. Recommendations
-7. SoundCloud
-8. Polish
+0. Spikes (yt-dlp + libmpv playback, RAM baseline, in-app login) - **Done**
+1. Skeleton UI - **Done**
+2. YouTube Music playback - **Done**
+3. SQLite library + resolver trait - **Done**
+4. Queue + media keys - **Done**
+5. Spotify import - **Done**
+7. SoundCloud - **Done**
+9. Spotify playback (hidden web player, separate account) - **Implemented on `dev`, sign-off pending (#197)**
+6. Recommendations (radio, autoplay, Home rows) - **Implemented on `dev`, scripted sign-off pending**
+8. Polish (UX refinements, settings, mini-player, Discord status, installer, yt-dlp auto-update) - **In progress**
 
-Performance target: at most 200 MB RAM, idle and while playing a large playlist (summed private working set of all processes), while aiming for about 100 MB idle and 150 MB playing. Measurements per milestone: see [docs/ram-baseline.md](docs/ram-baseline.md).
+Performance target: hard cap 200 MB RAM idle and while playing a 5,000-track playlist (summed private working set of all processes), aiming for ~100 MB idle and ~150 MB playing; 550 MB cap while the hidden Spotify playback window is open ([ADR 0004](docs/adr/0004-spotify-playback-web-player.md)). Latest `dev` 3-launch medians: 105.0 MB idle, 125.9 MB playing, 281.1 MB Spotify playing ([docs/ram-baseline.md](docs/ram-baseline.md)).
 
 ## How Lumen is built
 
@@ -115,6 +117,6 @@ Lumen tries to behave like one ordinary user's client: one session per service, 
 
 Lumen is for personal use only. It talks to YouTube, SoundCloud and Spotify through unofficial means (your logged-in web session, yt-dlp, a scraped SoundCloud `client_id`), which their terms of service do not allow. That is a real risk to your own accounts (warnings, blocks, in the worst case a ban), not a formality. Use accounts you can afford to lose. Do not use it commercially and do not redistribute audio. Lumen is not a downloader; any caching exists only for smooth playback.
 
-Spotify is used for metadata only. Lumen never plays Spotify audio.
+Spotify library import is metadata only. Optional Spotify playback runs inside Spotify's own web player in a hidden WebView2 window on a separate account ([ADR 0004](docs/adr/0004-spotify-playback-web-player.md)); Lumen never adds its own audio element for Spotify and never downloads or records audio.
 
 Lumen is not affiliated with Spotify, YouTube or SoundCloud. The layout is inspired by Spotify, but the name, colors and logo are Lumen's own.

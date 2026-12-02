@@ -1,11 +1,11 @@
 ---
 name: lumen-ram-check
-description: Measure Lumen release RAM usage with scripts/ram-run.ps1 (drives the app) and scripts/measure-ram.ps1 against the 200 MB cap (soft targets 100 MB idle / 150 MB playing) at the end of a milestone or after app changes.
+description: Measure Lumen release RAM usage with scripts/ram-run.ps1 (drives the app) and scripts/measure-ram.ps1 against the 200 MB cap (550 MB with Spotify web player open) at the end of a milestone only.
 ---
 
 # Lumen RAM Check
 
-Procedure for measuring real RAM against the budget in `docs/PROJECT.md` section 2 (hard cap `<= 200 MB` idle and playing + 5,000-row playlist; soft targets about 100 MB idle and 150 MB playing). `.claude/agents/ram-budget-auditor.md` is the read-only reviewer checklist; this skill is the measurement procedure.
+Procedure for measuring real RAM against the budget in `docs/PROJECT.md` section 2 (hard cap `<= 200 MB` idle and playing + 5,000-row playlist; soft targets ~100 MB idle and ~150 MB playing; `<= 550 MB` while the hidden Spotify playback window is open per ADR 0004). Run at the end of a milestone only, never per ticket. `.claude/agents/ram-budget-auditor.md` is the read-only reviewer checklist; this skill is the measurement procedure.
 
 ## Rules
 
@@ -29,10 +29,10 @@ timeout 30m pnpm tauri build --no-bundle 2>&1 | tail -n 20
 One command launches the release `lumen.exe` fresh three times, drives it over UI Automation and prints the table with 3-run medians (needs an interactive desktop; keep the window untouched):
 
 ```powershell
-pwsh -File scripts/ram-run.ps1            # -Runs 1..3, -Login adds the login-window launches, -ExePath, -OutDir
+pwsh -File scripts/ram-run.ps1            # -Runs 1..3, -Login adds login-window launches, -NoSpotify skips Spotify phase, -ExePath, -OutDir
 ```
 
-Per launch: idle, 5,000-row playlist, one search + one resolve (sampled peak), playing, sampled steady peak, CPU while minimized, idle after the track ended. It writes `summary.md`, `summary.json` and per-launch logs under `src-tauri/target/ram-run/<timestamp>/`. Searches and resolves are paced (one of each per launch, no retries). Tests of its pure helpers: `pwsh -File scripts/ram-run.test.ps1`.
+Per launch: idle, 5,000-row playlist, one search + one resolve (sampled peak), playing, sampled steady peak, CPU while minimized, idle after the track ended, plus the Spotify playback phase (unless `-NoSpotify`). It writes `summary.md`, `summary.json` and per-launch logs under `src-tauri/target/ram-run/<timestamp>/`. Searches and resolves are paced (one of each per launch, no retries). Tests of its pure helpers: `pwsh -File scripts/ram-run.test.ps1`.
 
 For a single reading of an already running app, use `scripts/measure-ram.ps1` directly:
 
@@ -41,7 +41,7 @@ pwsh -File scripts/measure-ram.ps1 -ProcessName lumen
 # Add -AsJson for structured output, or -ProcessId <pid> -WaitSeconds 30
 ```
 
-Note transient `yt-dlp` + Deno resolve peaks separately (see `docs/ram-baseline.md`); never hide them. The login-window peak is also transient and has no budget; the reading 60 s after close is judged against 100 MB.
+Note transient `yt-dlp` + Deno resolve peaks separately (see `docs/ram-baseline.md`); never hide them. The login-window peak is also transient and has no budget; the reading 60 s after close is judged against the 200 MB cap (soft target 100 MB).
 
 ## Step 3: Clean up and report
 

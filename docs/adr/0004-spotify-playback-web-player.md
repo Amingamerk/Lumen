@@ -57,12 +57,9 @@ closed. The owner was told and decided **go** on 2026-11-29.
 
 ## Consequences
 
-- Peak memory while a Spotify track plays is about 2.5 times the normal cap. Everything else keeps the 200 MB
-  cap, and Milestone 9 measures the real figure with Lumen and the web player together.
+- Peak memory while a Spotify track plays is up to ~2.5x the normal cap (Milestone 9 measured 281.1 MB median while playing and 548.0 MB median cold-start peak, with launch 1 hitting 619.1 MB under investigation in #197). Everything else keeps the 200 MB cap.
 - Search adds requests from a second client, with a TLS and header profile that is not the browser's, to the
   session the web player uses. That raises the risk to that account.
-- The account risk grows: one more unofficial use, on an account the owner can afford to lose. Without a cap
-  on starts, heavy use of Spotify's own songs raises it further; matched songs staying on their Match keeps
-  that use lower.
+- The account risk grows: skipping ads on a free account is the main behavior Spotify's User Guidelines forbid. Desk research (2026-11-27) found that the most common enforcement against unofficial web/desktop clients is breakage (token/TOTP/GraphQL changes), while suspension or ban risk on a personal free account is plausible (~10-25%/yr, low confidence). Keeping playback on a separate account, backing up playlists, and keeping matched songs on their Match mitigate that risk.
 - Playback depends on the web player's page structure (selectors), which can change without notice. Isolate it
   in one module and fail over to matching.

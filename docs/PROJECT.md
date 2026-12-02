@@ -3,7 +3,7 @@
 > A lightweight desktop music player that combines
 > YouTube Music, SoundCloud and Spotify into one library, one queue and one recommendation engine.
 
-Last updated: 2026-11-26 (plan review applied, see [research notes](#11-research-and-decisions)).
+Last updated: 2026-12-03 (status, layout, and RAM baselines updated through Milestone 9 / Milestone 6 / Milestone 8 progress).
 
 ## 1. Goal
 
@@ -68,7 +68,7 @@ ended read 109.2, 127.9 and 128.3 MB. Full numbers: [ram-baseline.md](ram-baseli
 
 Owner decisions (Amin), recorded as given:
 
-> Resolve peak (387-407 MB for ~5.5 s): accepted as a documented exception for M2 — transient, serialized, one
+> Resolve peak (387-407 MB for ~5.5 s): accepted as a documented exception for M2 - transient, serialized, one
 > resolve at a time. Follow-up ticket #78 (Milestone 4) tries to cut it.
 
 > Idle after playback ended (109.2 MB, one reading): accepted by Amin as is.
@@ -87,20 +87,18 @@ parses the whole player script each time, and the playing app plus `yt-dlp` alon
 [ram-baseline.md](ram-baseline.md). The owner accepted this short peak as a known exception on 2026-11-29
 ("its allowed").
 
-**Measured at the end of Milestone 4 (2026-11-29, release build, 3-run medians):** 101.3 MB idle on Home, 124.0 MB
-playing with the 5,000-row playlist open, 124.3 MB idle after playback; the search + resolve peak is 365.8 MB
-(accepted transient). Full table: [ram-baseline.md](ram-baseline.md).
+**Measured across milestones (release builds, 3-run medians, full tables in [ram-baseline.md](ram-baseline.md)):**
+- **M3 (2026-11-28):** 98.4 MB idle, 99.8 MB 5k list, 126.4 MB playing, 121.2 MB idle-after.
+- **M4 (2026-11-29):** 101.3 MB idle, 100.2 MB 5k list, 124.0 MB playing, 124.3 MB idle-after, 365.8 MB resolve peak.
+- **M5 (2026-11-29):** 97.5 MB idle, 102.7 MB 5k list, 121.8 MB playing, 123.4 MB idle-after, 339.5 MB resolve peak.
+- **M7 (2026-11-30):** 102.5 MB idle, 104.7 MB 5k list, 130.5 MB playing, 131.1 MB idle-after, 364.3 MB resolve peak.
+- **M9 / M6 on `dev` (`7a95e91`, 2026-12-01):** 105.0 MB idle, 107.4 MB 5k list, 125.9 MB playing, 123.4 MB idle-after, 355.2 MB resolve peak; Spotify phase: **281.1 MB** playing, **109.7 MB** after close, **548.0 MB** start peak median (run 1 peaked at 619.1 MB cold; tracked in #197).
 
 **Spotify playback exception (2026-11-29, [ADR 0004](adr/0004-spotify-playback-web-player.md)):** while the hidden Spotify web player window is open the
-hard cap is **550 MB** in total (spike #79: 372 MB for the web player alone while playing, about 500 MB with
-Lumen, not measured together). The window opens only for a Spotify track that is playing or next and is destroyed
+hard cap is **550 MB** in total. The window opens only for a Spotify track that is playing or next and is destroyed
 as soon as there is none; then the 200 MB cap applies again.
 
-**Measured at the end of Milestone 7 (2026-11-30, release build, 3-run medians):** 102.5 MB idle on Home, 130.5 MB
-playing with the 5,000-row playlist open, 131.1 MB idle after playback; the search + resolve peak is 364.3 MB
-(accepted transient). Full table: [ram-baseline.md](ram-baseline.md).
-
-Measure at the end of every milestone. If a feature breaks the budget, fix it before moving on.
+Measure at the end of every milestone (3-launch `scripts/ram-run.ps1`; never per ticket). If a feature breaks the budget, fix it before moving on.
 
 ### Rules that keep it light
 1. **All heavy work lives in Rust**: networking, stream resolving, audio, database, recommendations,
@@ -127,21 +125,20 @@ Measure at the end of every milestone. If a feature breaks the budget, fix it be
 | YouTube / YouTube Music stream resolving | **`yt-dlp` sidecar (primary)**, run as `yt-dlp -J`, bundled together with **Deno** (JS runtime yt-dlp needs since 2025.11.12). Pinned version, auto-updated. |
 | YouTube Music account, search, library | In-app login; ytmusicapi-style browser auth (the logged-in web cookies + web client headers). The same cookies are passed to yt-dlp. `rustypipe` optional for search and metadata only (see decisions below) |
 | SoundCloud | In-app login; the web login's OAuth token plus the scraped public `client_id` (same method yt-dlp uses) against the web client's internal API |
-| Spotify | In-app login; web player token derived from the login cookie (`sp_dc`), **metadata only** (playlists, liked songs, followed artists). Most fragile part: Spotify changed token generation in 2025 (TOTP), expect breakage. No developer app. |
-| Audio playback | **libmpv** via the `libmpv2` crate (streaming, buffering, gapless, codecs) |
+| Spotify | In-app login; web player token derived from the login cookie (`sp_dc`), metadata import (playlists, liked songs) via Pathfinder + `spclient`, plus optional web-player playback & live search on a separate free playback account ([ADR 0004](adr/0004-spotify-playback-web-player.md)). Most fragile part: Spotify changed token generation in 2025 (TOTP), expect breakage. No developer app. |
+| Audio playback | **libmpv** via the `libmpv2` crate (streaming, buffering, gapless, codecs), plus hidden WebView2 Spotify web player per ADR 0004 |
 | Database | SQLite via **`rusqlite`** (lighter and faster to build than `sqlx`) |
 | Media keys / Windows media overlay | `souvlaki` |
 | Discord status (later) | `discord-rich-presence` |
-| Recommendations | YouTube Music radio + own history (ListenBrainz optional later). No Last.fm key. |
-| Secrets | Session cookies / tokens stored in Windows Credential Manager via `keyring`. Never in plain files, never committed. |
+| Recommendations | YouTube Music radio + SoundCloud related tracks + own history (ListenBrainz optional later). No Last.fm key. |
+| Secrets | Session cookies / tokens stored in Windows Credential Manager via `keyring-core` (`windows-native-keyring-store`). Never in plain files (except the ADR 0001 temp cookie jar and ADR 0004 playback profile), never committed. |
 
 ### Stack decisions
 - **yt-dlp is the primary resolver, not a fallback.** `rustypipe` has had no release since 2025-04-23, needs a
   separate PO-token binary (`rustypipe-botguard`) for the web client, and is GPL-3. Linking it makes the
-  whole binary GPL-3, which is acceptable for personal use only. It stays optional and is not on the
-  critical path.
-- Spike mpv's own `ytdl_hook` too, but note it does not re-resolve expired URLs, so Lumen resolves itself
-  and hands mpv a direct URL (or `edl://` for split audio/video streams). Prefer `bestaudio`.
+  whole binary GPL-3, which is acceptable for personal use only. It is not linked and not on the critical path.
+- `mpv`'s own `ytdl_hook` was ruled out in Milestone 0 because it does not re-resolve expired URLs; Lumen resolves itself
+  and hands mpv a direct URL (`bestaudio`).
 - Resolving sits behind a **resolver trait with swappable backends**: yt-dlp first, native Rust second,
   something like Piped third.
 - **License:** decide before publishing anything. Personal use means GPL-3 is fine.
@@ -382,8 +379,7 @@ view-count bonus spreads 0-15 from the least to the most played of the eight, an
 no count Lumen can read (English and Danish are read). The explicit mark comes with the ISRC from track metadata.
 
 **Unmatched or low-confidence tracks:**
-- No match on YouTube Music -> try SoundCloud -> otherwise grey the track out, skip it during playback and
-  show a toast.
+- No match on YouTube Music -> try SoundCloud -> if the separate Spotify playback account is connected, play in Spotify's hidden web player ([ADR 0004](adr/0004-spotify-playback-web-player.md)); otherwise grey the track out, skip it during playback and show a toast.
 - A match that is more than 3 s off in duration, or below the confidence threshold, goes to the
   **review list** where I can fix it manually. Corrections are cached.
 
@@ -466,8 +462,7 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
     shelves of songs, albums, artists and playlists, each row led by its thumbnail. No Shuffle or Mix button on
     the page; each song has **Start radio** on its row. An album, artist or playlist row (and the Top Result card)
     opens its hit page, a list of its songs that play and queue; a hit that cannot open is not pressable.
-  - Playlist / album page: header with large artwork and a **background gradient taken from the
-    artwork's dominant color**, then a virtualized track list.
+  - Playlist / album page: header with large artwork and a background gradient (currently a deterministic placeholder tone; **dominant-color extraction from artwork** is planned for Milestone 8), then a virtualized track list.
 - **Player bar (bottom)**: artwork + title, like and **Start radio**, controls, seek bar, volume, queue button.
 - **Start radio** is a button on every playable song row (search, library, playlists, import lists and the Queue)
   and in the player bar, except on a Search result only Spotify has.
@@ -479,14 +474,11 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
 
 ## 6. Project structure
 
-The target layout is documented in [CLAUDE.md](../CLAUDE.md) under "Repo layout". Rust code lives in
-`src-tauri/src/` split into `ipc/`, `catalog/`, `audio/`, `queue/`, `sources/`, `resolver/`, `library/`,
-`matching/`, `recs/`, `art/` and `media/`, plus `state.rs` for navigation, search and catalog state and `secrets.rs` for
-sessions in Credential Manager (split into chunks); the Svelte app lives in `src/`; spikes in `spikes/`; developer scripts in `scripts/`; docs in `docs/`. `catalog/` holds the domain
+The layout is summarized in [CLAUDE.md](../CLAUDE.md) under "Repo layout". Rust code lives in `src-tauri/src/` (`main.rs` entrypoint, `lib.rs` Tauri setup and command/protocol registration, `state.rs` for navigation/search/catalog state, `secrets.rs` for chunked Credential Manager storage via `keyring-core`), split into `ipc/`, `catalog/`, `audio/`, `queue/`, `sources/`, `resolver/`, `library/`, `matching/`, `recs/`, `art/` and `media/`. The Svelte 5 app lives in `src/` (`routes/`: `Home`, `Search`, `Library`, `Playlist`, `HitPage`; `lib/stores/` mirroring Rust events; `lib/components/` including `Sidebar`, `PlayerBar`, `TrackList`, `TrackTable`, `PlaylistCard`, `TrackCard`, `Shelf`, `QueuePanel`, `HitList`, `ReviewMatches`). Spikes live in `spikes/`, developer scripts in `scripts/`, and docs in `docs/`. `catalog/` holds the domain
 shapes, the views built from them, search and Track slices; its static fixtures (sample playlists and albums,
 and a generated 5,000-Track playlist) are used by tests and, through `--list`, to fill a throwaway library. The
-app itself starts with an empty catalog. `library/` keeps Tracks, likes, history, the user's local playlists
-(`playlists.rs`), the kept stream URLs and the match cache; a playlist page gets only the rows it shows, as slices from SQLite. `ipc/library.rs` and
+app itself starts with an empty catalog. `library/` keeps Tracks, likes, history (`listening.rs`), Home data (`home.rs`), local playlists
+(`playlists.rs`), kept stream URLs (`streams.rs`), match cache (`matches.rs`, `review.rs`), kept radio answers (`radio.rs`), Spotify playback gate (`spotify_gate.rs`), and the serialized write handle (`writer.rs`); a playlist page gets only the rows it shows, as slices from SQLite. `ipc/library.rs` and
 `ipc/playlists.rs` run every database command on a blocking thread, and `--list` opens its library in the temp
 folder, never the user's own. It marks the sample songs as having no match, so the matching queue asks no
 service about them; `--list --keep-list` reopens that library as the last run left it.
@@ -515,7 +507,7 @@ transport, still defined under `sources/youtube/`, with a gate state of its own.
 their words, and a shelf or row of an unknown shape is skipped) and keeps recent results in memory, one entry per
 query and chip.
 
-`sources/mod.rs` holds the `Source` trait and `sources/youtube/source.rs` implements it over the service.
+`sources/mod.rs` holds the `Source` trait, `sources/headers.rs` builds consistent web-client headers, and `sources/youtube/source.rs` implements `Source` over the service.
 
 `sources/spotify/` imports the liked songs and the playlists: the captured session (`session.rs`), the web
 player's requests and replies (`web.rs`, `totp.rs`, `page.rs`, `playlists.rs`, and `isrc.rs` for a song's track
@@ -570,60 +562,52 @@ a radio, and `home.rs` (with `taste/rows.rs`) builds Home's recommendation rows,
 `resolver/` holds the `Resolver` trait, the `SoundCloudResolver` (`soundcloud.rs`) and `YtDlpResolver`, which runs the bundled yt-dlp and
 Deno for one video at a time through that gate: the arguments (`args.rs`), the temporary cookie jar (`jar.rs`),
 the process tree (`process.rs`), reading the answer (`stream.rs`), the in-memory stream cache and the streams kept
-in the library (`kept.rs`, over `library/streams.rs`). `ipc/` connects these to the UI (`account.rs`, `search.rs`, `playback.rs`, `recovery.rs`),
-and `audio/` holds the engines (libmpv, and `route.rs` over it and the web player) and the player, including stream
+in the library (`kept.rs`, over `library/streams.rs`). `ipc/` connects these to the UI (`account.rs`, `home.rs`, `radio.rs`, `review.rs`, `search.rs`, `playback.rs`, `recovery.rs`, plus service and library modules), `queue/` handles queue state and shuffle/repeat modes (`modes.rs`), `media/` owns global media keys and SMTC identity (`identity.rs`, `smtc.rs`),
+and `audio/` holds the engines (libmpv, and `route.rs` over it and the web player) and the player (`player/*`), including pre-resolve (`ahead.rs`), stream
 recovery, the fall back from the web player to a song's match (`player/web.rs`) and the user's change of source
 (`player/switch.rs`).
 
 ## 7. Milestones
 
-0. **Spikes** (before any UI, throwaway code in `spikes/`):
+0. **Spikes** *(Done)* (before any UI, records in `spikes/`):
    - a. Bare Rust binary: `yt-dlp` (with Deno) resolves one YouTube Music track and libmpv plays it.
-     Also try mpv's own `ytdl_hook` for comparison, and check lean mpv settings.
-   - b. Tauri hello world plus a script that sums the **private working set of all processes**
-     (app + every `msedgewebview2`). Records the real idle RAM baseline and decides whether the budget in
-     section 2 stays or is relaxed.
-   - c. Login spike: a Tauri login window for YouTube Music, SoundCloud and Spotify; confirm each login works
-     inside WebView2, capture the session, and make one authenticated call per service (YTM library,
-     SoundCloud likes, Spotify liked songs via the web token).
-1. **Skeleton** - Tauri 2 + Svelte + Tailwind, dark layout with sidebar, main view and player bar
-   (static data). Measure baseline RAM.
-2. **YouTube Music playback** - search YouTube Music, click to play through libmpv, play/pause,
+   - b. Tauri hello world plus `scripts/measure-ram.ps1` summing private working set of all processes.
+   - c. Login spikes: Tauri login windows for YouTube Music, SoundCloud and Spotify with one authenticated call each.
+1. **Skeleton** *(Done)* - Tauri 2 + Svelte + Tailwind, dark layout with sidebar, main view and player bar
+   (static data). Measured baseline RAM.
+2. **YouTube Music playback** *(Done)* - search YouTube Music, click to play through libmpv, play/pause,
    seek, volume, progress events to the UI.
-3. **SQLite library + resolver trait** - `rusqlite`: liked songs, local playlists, play history, artwork
+3. **SQLite library + resolver trait** *(Done)* - `rusqlite`: liked songs, local playlists, play history, artwork
    cache, stream-URL expiry and match caches. The `Source` and `Resolver` traits land here, before the queue.
-4. **Queue + media keys** - add / play next / reorder / remove, shuffle, repeat, pre-resolve next 1-2
+4. **Queue + media keys** *(Done)* - add / play next / reorder / remove, shuffle, repeat, pre-resolve next 1-2
    tracks, re-resolve on 403, media keys + Windows media overlay.
-5. **Spotify import** - in-app login (web token), paced import of playlists + liked songs, YouTube matching with cache,
+5. **Spotify import** *(Done)* - in-app login (web token), paced import of playlists + liked songs, YouTube matching with cache,
    fallback chain (YTM -> SoundCloud -> grey out + toast) and the "couldn't match" review list.
-7. **SoundCloud** - search + playback in the same queue, source badges, combined search view.
-   Last of the sources because it is the shakiest (scraped `client_id` + web login token).
-   Runs before Milestone 6 (decided 2026-11-29): recommendations then draw on every source, and the
-   SoundCloud fallback for unmatched Spotify songs exists before recommendations pick songs.
-9. **Spotify playback** - Spotify tracks play in Spotify's web player in a hidden WebView2 window on a separate
-   account, watched by the safety gate. A matched song plays from its match unless the user picks Spotify; matching
-   is also the fallback. Runs after 7 and before 6 (decided 2026-11-29): every
-   source plays before recommendations ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
-6. **Recommendations** - radio from any track, Home screen rows, skip/like signals.
-8. **Polish** - artwork-color gradients, animations, settings page, mini-player, Discord status,
-   installer, auto-update of yt-dlp.
+7. **SoundCloud** *(Done)* - search + playback in the same queue, source badges, combined search view, library import, SoundCloud fallback for unmatched Spotify songs.
+   Runs before Milestone 6 (decided 2026-11-29) so recommendations draw on every source.
+9. **Spotify playback** *(Implemented on `dev`; sign-off pending in #197)* - Spotify tracks play in Spotify's web player in a hidden WebView2 window on a separate
+   account, watched by the safety gate, plus live Spotify search (#207) and per-song source switcher (#205). Runs after 7 and before 6 ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
+6. **Recommendations** *(Implemented on `dev`; scripted sign-off pending)* - radio from any track, paced autoplay refills, Home screen rows, skip/like signals.
+8. **Polish** *(In progress)* -
+   - Done on `dev`: dark theme/palette polish, dialog focus trap + shortcut pausing (#214), persistent volume (#213), queue jump (#216), scroll preservation (#210), page load retries (#211), closable error banner (#212), disconnect confirm + queue toast (#217), search hit pages for YTM albums/artists/playlists (#215), history-jump autoplay fix (#226).
+   - Remaining: follow-ups (#221, #230, #196, #194, #186, #136, #122, #123), artwork-color gradients, settings page, mini-player, Discord status, installer, auto-update of yt-dlp.
 
-Each milestone ends with: it builds, it works in the real app, and RAM is within budget.
+Each milestone ends with: it builds, it works in the real app, and RAM is within budget (3-launch `scripts/ram-run.ps1`).
 
 ## 8. Setup / requirements
 
 - Rust (stable) with the MSVC toolchain, Node 20+, pnpm, Tauri CLI, Tauri 2 prerequisites for Windows
   (WebView2 is built into Windows 11).
 - `libmpv` DLL (`libmpv-2.dll`) bundled next to the exe.
-- `yt-dlp.exe` and `deno.exe` as Tauri sidecars; the app checks for yt-dlp updates.
+- `yt-dlp.exe` and `deno.exe` as Tauri sidecars (`scripts/fetch-pinned-binaries.ps1`); yt-dlp auto-update planned in Milestone 8.
 - Accounts for the services I want to use (YouTube Music, SoundCloud, Spotify). No API keys, no developer apps:
   each service is connected by logging in inside Lumen (see section 3b).
-- Session data is stored with `keyring` (Windows Credential Manager), never committed.
+- Session data is stored with `keyring-core` (Windows Credential Manager), never committed.
 
 ### Spotify notes
 - Spotify's library is read through the web player token (liked songs, playlists, followed artists). Playback
   goes through the web player itself on a separate account (Milestone 9, [ADR 0004](adr/0004-spotify-playback-web-player.md)).
-  The token flow is unofficial and has changed before (TOTP, 2025). Only liked songs were read in Milestone 0.
+  The token flow is unofficial and has changed before (TOTP, 2025).
 - List the library through Pathfinder `fetchLibraryTracks`, not REST `/v1/me/tracks` (HTTP 429 with a web
   player token).
 - ISRC is not in the Pathfinder response. `spclient` track metadata has it (10 of 10 sampled); fetch it lazily,
@@ -635,28 +619,28 @@ Each milestone ends with: it builds, it works in the real app, and RAM is within
 
 | Risk | Mitigation |
 |---|---|
-| YouTube changes break stream extraction, or needs PO tokens / SABR | yt-dlp as primary with pinned version and auto-update, bundled Deno + yt-dlp-ejs, swappable resolver backends |
+| YouTube changes break stream extraction, or needs PO tokens / SABR | yt-dlp as primary with pinned version (auto-update in M8), bundled Deno + yt-dlp-ejs, swappable resolver backends |
 | Stream URLs expire mid-play | Store expiry, pre-resolve next 1-2 tracks, re-resolve on 403 or stall |
-| RAM budget exceeded (WebView2, sidecars) | Hard cap 200 MB idle and playing since 2026-11-28, with 100 / 150 MB soft targets ([ram-baseline.md](ram-baseline.md)). Open risks: transient yt-dlp / Deno resolve peaks (about 350 to 380 MB after #78, serialized, still over the cap), idle after playback above 100 MB, and login windows (destroy on capture, re-measure). Virtual lists, thumbnails only, lean mpv settings |
-| SoundCloud `client_id` rotates, new official API credentials need a paid plan | Scrape and re-scrape automatically on 401/403 (once, then retry once), add retry on the stream-URL step; SoundCloud is last in the order |
-| SoundCloud Google sign-in popup does not open in WebView2 | Email/password sign-in works; Milestone 7 handles OAuth popups or guides to email/password |
+| RAM budget exceeded (WebView2, sidecars) | Hard cap 200 MB idle and playing since 2026-11-28, with 100 / 150 MB soft targets ([ram-baseline.md](ram-baseline.md)). Accepted transient exception: serialized yt-dlp / Deno resolve peaks (~355-380 MB after #78). Virtual lists, thumbnails only, lean mpv settings |
+| SoundCloud `client_id` rotates, new official API credentials need a paid plan | Scrape and re-scrape automatically on 401/403 (once, then retry once), retry on stream-URL step |
+| SoundCloud Google sign-in popup does not open in WebView2 | Email/password sign-in works; login flow guides to email/password |
 | Spotify web token flow changes again (TOTP, `client-token`, Pathfinder query hash) | Worked on 2026-11-26 (TOTP v61). Import does not depend on playback; isolate in one module; manual re-login |
-| Spotify web player playback (Milestone 9): page changes, skipped ads raising the ban risk, account warnings, about 500 MB while playing | Separate account, matched songs stay on their match unless the user picks Spotify, stop at the first 429; window destroyed when no Spotify track is playing or next; matching as the fallback ([ADR 0004](adr/0004-spotify-playback-web-player.md)) |
+| Spotify web player playback (Milestone 9): page changes, skipped ads raising the ban risk, account warnings, ~281 MB playing / ~548 MB start peak | Separate account, matched songs stay on their match unless the user picks Spotify, stop at the first 429; window destroyed when no Spotify track is playing or next; matching as the fallback ([ADR 0004](adr/0004-spotify-playback-web-player.md)); cold start peak > 550 MB tracked in #197 |
 | Spotify rate limits (REST `/v1/me/tracks` answered 429) | Use Pathfinder, fetch ISRCs lazily and paced, honor 429 with a cool-down |
-| Account flagged or banned for unofficial access | Section 3c: one session per service, low rates, backoff, caching, resolve only current + next 1-2, pause on 429/captcha. Not a guarantee |
-| Session cookies leaked or expired | Credential Manager only, re-login on 401/403, never log tokens |
-| Google blocks login in embedded webviews | Not blocked in the Milestone 0 live check; fallback is importing cookies from a logged-in browser |
-| Wrong Spotify -> YouTube matches | spotDL-style scoring, review list for > 3 s off, manual "fix match", cached corrections |
-| GPL-3 if `rustypipe` is linked | Keep it optional; personal use only; decide the license before publishing |
-| Unofficial APIs and terms of service (YouTube and SoundCloud forbid this) | Personal use only, no redistribution of audio. This is a real risk, not a formality |
+| Account flagged or banned for unofficial access | Section 3c: one session per service (except ADR 0004 separate playback account), low rates, backoff, caching, resolve only current + next 1-2, pause on 429/captcha. Not a guarantee |
+| Session cookies leaked or expired | Credential Manager only (`keyring-core`), re-login on 401/403, never log tokens |
+| Google blocks login in embedded webviews | Not blocked in live checks; fallback is importing cookies from a logged-in browser |
+| Wrong Spotify -> YouTube matches | spotDL-style scoring, review list for > 3 s off or score < 80, manual "fix match" or "keep Spotify", cached corrections |
+| GPL-3 if `rustypipe` is linked | Not linked; keep optional and decide license before publishing |
+| Unofficial APIs and terms of service (YouTube, SoundCloud and Spotify forbid this) | Personal use only, no redistribution of audio. This is a real risk, not a formality |
 
-## 10. Conventions for working with Claude
+## 10. Conventions for working with agents
 
-- One milestone at a time; small, reviewable steps.
-- Rust: `cargo clippy` clean, `thiserror` for errors in modules, `anyhow` at the top level.
+- One milestone at a time; small, reviewable vertical-slice tickets.
+- Rust: `cargo clippy --all-targets -- -D warnings` clean, `thiserror` for errors in modules, `anyhow` at the top level.
 - Frontend never calls external services directly - always through Rust commands.
 - All player state lives in Rust; the UI is a mirror updated by events.
-- After each step: run the app, check it works, check RAM.
+- Measure RAM with the 3-launch `scripts/ram-run.ps1` only at the end of a milestone (never per ticket).
 
 ## 11. Research and decisions
 
@@ -667,7 +651,7 @@ the spotDL matching code (`spotdl/providers/audio/base.py`, `utils/matching.py`)
 
 | Question | Verdict | Record |
 |---|---|---|
-| RAM budget | Hard cap 200 MB idle and playing (soft targets 100 / 150 MB); transient resolve and login-window peaks are open (section 2) | [ram-baseline.md](ram-baseline.md) |
+| RAM budget | Hard cap 200 MB idle and playing (soft targets 100 / 150 MB); transient resolve and login-window peaks documented (section 2) | [ram-baseline.md](ram-baseline.md) |
 | Playback and resolver | yt-dlp + Deno resolves and libmpv plays; yt-dlp behind the `Resolver` trait | [ADR 0001](adr/0001-ytdlp-primary-resolver.md) |
 | yt-dlp client set, signed in | Defaults (Opus 251); `web_music,web` needs a PO token for audio on a free account | [ADR 0003](adr/0003-ytdlp-client-set.md) |
 | YouTube Music login | Works in WebView2; authenticated library call and resolve passed | [ADR 0002](adr/0002-in-app-login-no-api-keys.md) |
@@ -675,11 +659,9 @@ the spotDL matching code (`spotdl/providers/audio/base.py`, `utils/matching.py`)
 | Spotify login | Works; Pathfinder for liked songs, `spclient` metadata for ISRC, REST answers 429 | [ADR 0002](adr/0002-in-app-login-no-api-keys.md) |
 | Domain model | Terms and boundaries for Milestone 1 onwards | [CONTEXT.md](CONTEXT.md) |
 
-### Still unverified (check in later milestones)
+### Still unverified
 
-- `souvlaki` quirks with Tauri.
-- Cold start latency.
-- RAM returning to budget after the login window closes for YouTube Music and Spotify.
-- The transient Deno resolve peak inside the real app.
-- SABR streaming status.
-- Licence terms of the libmpv build (the spike used a build published as LGPL).
+- Cold start latency (target <= 1.5 s to usable UI).
+- RAM returning to budget after closing the Spotify login window.
+- SABR streaming status / YouTube extraction changes over time.
+- Cold Spotify playback window start peak consistently below 550 MB (#197) and reused-window second-song start peak.
