@@ -6,7 +6,7 @@ Closes #
 
 ## How to check
 
-<!-- Commands run, what you saw in the real app, RAM numbers if relevant. -->
+<!-- Commands run and what you saw in the real app (RAM numbers at milestone end only). -->
 
 ## Checklist
 

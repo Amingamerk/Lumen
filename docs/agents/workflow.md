@@ -14,7 +14,7 @@ How agents set up, run and tear down ticket work in Lumen. CLAUDE.md links here;
 One review per PR, sized by risk:
 
 - Docs, measurement and config-only PRs: the coordinator reviews the diff itself.
-- PRs that change Rust or Svelte code: one independent review (`.claude/agents/pr-reviewer.md`) that checks out the PR head, runs the suites with time limits and names the head SHA. Add the `account-safety-auditor` checklist when sources, login or the resolver change.
+- PRs that change Rust or Svelte code: one independent review (using the `.claude/agents/pr-reviewer.md` checklist - run on the configured reviewer from `claude/model-chooser.md`, such as OpenCode `github-copilot/auto`, `opencode/hy4-flash-free`, Codex, or a fresh Claude session) that checks out the PR head, runs checks when CI has not covered them, and names the head SHA. Add the `account-safety-auditor` checklist when sources, login or the resolver change.
 - A fix after review gets a re-check of the changed lines only, not a full new review.
 
 ## Worktree setup
@@ -78,11 +78,10 @@ git worktree prune
 git fetch origin dev:dev
 ```
 
-After a `dev` -> `main` promotion, check that `dev` still exists on GitHub. The repo's "automatically delete head branches" setting deletes it on merge; push it back at the commit that was promoted:
+After a `dev` -> `main` promotion, verify `dev` still exists on GitHub (`dev` is branch-protected against deletion and force-push since 2026-11-28, so this is a quick sanity check):
 
 ```bash
-git ls-remote --heads origin dev || true
-git push origin <promoted dev SHA>:refs/heads/dev   # only if it is gone
+git ls-remote --heads origin dev
 ```
 
 `rmdir` first, because `git worktree remove` is slow on (or fails on) deep `node_modules` and `target` trees on Windows, and some hooks hold plain `rm -rf`.

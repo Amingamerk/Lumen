@@ -47,7 +47,7 @@ A cold Rust build in a fresh worktree takes several minutes and is not a hang. C
 
 ## Report format
 
-Report the exact commands run and one pass/fail line per check (including any failures), plus any RAM numbers if app code changed:
+Report the exact commands run and one pass/fail line per check (including any failures). Do not run RAM measurements for tickets; RAM is measured only at milestone end.
 
 ```text
 Checks:
