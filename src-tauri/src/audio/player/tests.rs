@@ -1,0 +1,780 @@
+use super::*;
+use crate::audio::FakeEngine;
+use crate::audio::simulated::ManualClock;
+use crate::catalog::{LONG_PLAYLIST_ID, Track};
+use crate::recs::StaticRecommender;
+
+type TestPlayer = Player<SimulatedEngine<ManualClock>>;
+
+/// A Recommender with nothing to offer, so the Queue can run out.
+struct Silent;
+
+impl Recommender for Silent {
+    fn recommend(&self, _: &[Uuid], _: Uuid, _: &[Uuid]) -> Option<Uuid> {
+        None
+    }
+}
+
+fn build(
+    catalog: Catalog,
+    recommender: impl FnOnce(Arc<Catalog>) -> Box<dyn Recommender>,
+) -> (TestPlayer, ManualClock) {
+    let catalog = Arc::new(catalog);
+    let clock = ManualClock::default();
+    let engine = SimulatedEngine::new(clock.clone());
+    let recommender = recommender(Arc::clone(&catalog));
+    (Player::new(engine, catalog, recommender), clock)
+}
+
+fn idle() -> (TestPlayer, ManualClock) {
+    build(Catalog::default(), |c| Box::new(StaticRecommender::new(c)))
+}
+
+/// `night-shift` is tracks 24, 25, 26, 1 and 3; track 24 lasts 375 s.
+fn playing(row: usize) -> (TestPlayer, ManualClock) {
+    let (mut player, clock) = idle();
+    player.play_collection("night-shift", row).unwrap();
+    (player, clock)
+}
+
+/// The same, with nothing to play once the Queue runs out.
+fn finite(row: usize) -> (TestPlayer, ManualClock) {
+    let (mut player, clock) = build(Catalog::default(), |_| Box::new(Silent));
+    player.play_collection("night-shift", row).unwrap();
+    (player, clock)
+}
+
+/// A player over a catalog of `count` Tracks, ten seconds each.
+fn small(count: u128) -> (TestPlayer, ManualClock) {
+    let tracks = (1..=count)
+        .map(|n| Track {
+            id: Uuid::from_u128(n),
+            title: format!("Track {n}"),
+            artists: vec!["Mira Sol".to_owned()],
+            album: None,
+            duration_ms: 10_000,
+            artwork_url: None,
+            isrc: None,
+            sources: vec![SourceRef {
+                kind: SourceKind::YouTube,
+                id: format!("ref-{n}"),
+            }],
+        })
+        .collect();
+    build(Catalog::of(tracks), |c| Box::new(StaticRecommender::new(c)))
+}
+
+fn secs(n: u64) -> Duration {
+    Duration::from_secs(n)
+}
+
+fn millis(n: u64) -> Duration {
+    Duration::from_millis(n)
+}
+
+fn track_of(state: &PlayerState) -> u128 {
+    state.current.as_ref().unwrap().track.id.as_u128()
+}
+
+fn key_of(state: &PlayerState) -> u32 {
+    state.current.as_ref().unwrap().key
+}
+
+fn autoplaying(state: &PlayerState) -> bool {
+    state.current.as_ref().unwrap().autoplay
+}
+
+/// Track number and autoplay mark of what is waiting.
+fn upcoming(player: &TestPlayer) -> Vec<(u128, bool)> {
+    player
+        .queue_slice(0, MAX_SLICE)
+        .items
+        .iter()
+        .map(|item| (item.track.id.as_u128(), item.autoplay))
+        .collect()
+}
+
+fn changed(event: Option<PlayerEvent>) -> PlayerState {
+    match event {
+        Some(PlayerEvent::Changed(state)) => state,
+        other => panic!("expected a change, got {other:?}"),
+    }
+}
+
+#[test]
+fn starts_idle() {
+    let state = idle().0.state();
+
+    assert_eq!(state.status, PlaybackStatus::Idle);
+    assert_eq!(state.current, None);
+    assert_eq!(state.volume, 80);
+    assert_eq!((state.position_ms, state.duration_ms), (0, 0));
+    assert_eq!((state.upcoming, state.can_next), (0, false));
+}
+
+#[test]
+fn playing_a_row_queues_the_collection() {
+    let (mut player, _) = idle();
+
+    let state = player.play_collection("night-shift", 1).unwrap();
+
+    assert_eq!(track_of(&state), 25);
+    assert_eq!(state.status, PlaybackStatus::Playing);
+    assert_eq!((state.position_ms, state.duration_ms), (0, 248_000));
+    assert_eq!(state.upcoming, 3);
+    assert!(!autoplaying(&state));
+    assert_eq!(upcoming(&player), [(26, false), (1, false), (3, false)]);
+    assert_eq!(player.state(), state);
+}
+
+#[test]
+fn clicking_the_playing_row_restarts_it() {
+    let (mut player, clock) = playing(0);
+    clock.advance(secs(10));
+
+    let state = player.play_collection("night-shift", 0).unwrap();
+
+    assert_eq!((track_of(&state), state.position_ms), (24, 0));
+}
+
+#[test]
+fn a_bad_collection_index_or_track_changes_nothing() {
+    let (mut player, _) = playing(1);
+    let before = player.state();
+
+    assert_eq!(
+        player.play_collection("nope", 0),
+        Err(PlayerError::UnknownCollection {
+            id: "nope".to_owned()
+        })
+    );
+    assert_eq!(
+        player.play_collection("night-shift", 5),
+        Err(PlayerError::Queue(QueueError::OutOfRange {
+            index: 5,
+            len: 5
+        }))
+    );
+    let unknown = Uuid::from_u128(999);
+    assert_eq!(
+        player.play_tracks(vec![Uuid::from_u128(1), unknown], 0),
+        Err(PlayerError::UnknownTrack { id: unknown })
+    );
+
+    assert_eq!(player.state(), before);
+}
+
+#[test]
+fn toggle_pauses_and_resumes_in_place() {
+    let (mut player, clock) = playing(0);
+    clock.advance(secs(5));
+
+    let paused = player.toggle_play().unwrap();
+    clock.advance(secs(10));
+    let resumed = player.toggle_play().unwrap();
+
+    assert_eq!(
+        (paused.status, paused.position_ms),
+        (PlaybackStatus::Paused, 5_000)
+    );
+    assert_eq!(
+        (resumed.status, resumed.position_ms),
+        (PlaybackStatus::Playing, 5_000)
+    );
+    assert!(resumed.revision > paused.revision);
+}
+
+#[test]
+fn idle_transport_does_nothing() {
+    let (mut player, _) = idle();
+
+    assert_eq!(player.toggle_play(), None);
+    assert_eq!(player.next_track(), None);
+    assert_eq!(player.previous_track(), None);
+    assert_eq!(player.seek(1_000), None);
+    assert_eq!(player.seek_by(1_000), None);
+    assert_eq!(player.on_engine_event(EngineEvent::Ended), None);
+    assert_eq!(player.state().revision, 0);
+}
+
+#[test]
+fn seek_clamps_to_the_track() {
+    let (mut player, _) = playing(0);
+
+    assert_eq!(player.seek(10_000).unwrap().position_ms, 10_000);
+    assert_eq!(player.seek(-5).unwrap().position_ms, 0);
+    assert_eq!(player.seek(999_999_999).unwrap().position_ms, 375_000);
+}
+
+#[test]
+fn seeking_to_where_it_is_changes_nothing() {
+    let (mut player, _) = playing(0);
+
+    assert_eq!(player.seek(0), None);
+    assert_eq!(player.seek_by(-5_000), None);
+}
+
+#[test]
+fn seek_by_uses_the_true_position() {
+    let (mut player, clock) = playing(0);
+    clock.advance(millis(10_700));
+
+    assert_eq!(player.seek_by(5_000).unwrap().position_ms, 15_700);
+    assert_eq!(player.seek_by(i64::MIN).unwrap().position_ms, 0);
+    assert_eq!(player.seek_by(i64::MAX).unwrap().position_ms, 375_000);
+}
+
+#[test]
+fn seeking_to_the_end_ends_the_track_once_it_plays() {
+    let (mut player, _) = playing(0);
+    player.toggle_play();
+    player.seek(375_000);
+    assert_eq!((player.next_wake(), player.tick()), (None, None));
+
+    player.toggle_play();
+
+    assert_eq!(player.next_wake(), Some(Duration::ZERO));
+    assert_eq!(track_of(&changed(player.tick())), 25);
+}
+
+#[test]
+fn volume_clamps_and_repeats_stay_quiet() {
+    let (mut player, _) = idle();
+
+    assert_eq!(player.set_volume(-1).unwrap().volume, 0);
+    assert_eq!(player.set_volume(300).unwrap().volume, 100);
+    assert_eq!(player.set_volume(100), None);
+    assert_eq!(player.change_volume(-5).unwrap().volume, 95);
+    assert_eq!(player.change_volume(i64::MAX).unwrap().volume, 100);
+    assert_eq!(player.change_volume(5), None);
+    assert_eq!(player.change_volume(i64::MIN).unwrap().volume, 0);
+    assert_eq!(player.state().status, PlaybackStatus::Idle);
+}
+
+#[test]
+fn next_plays_the_following_entry_even_when_paused() {
+    let (mut player, clock) = playing(1);
+    clock.advance(secs(5));
+    player.toggle_play();
+
+    let state = player.next_track().unwrap();
+
+    assert_eq!(track_of(&state), 26);
+    assert_eq!(
+        (state.status, state.position_ms),
+        (PlaybackStatus::Playing, 0)
+    );
+}
+
+#[test]
+fn next_on_the_last_entry_does_nothing_without_a_recommendation() {
+    let (mut player, clock) = finite(4);
+    clock.advance(secs(5));
+    let before = player.state();
+
+    assert_eq!(player.next_track(), None);
+
+    assert_eq!(player.state(), before);
+    assert!(!before.can_next);
+}
+
+#[test]
+fn previous_after_three_seconds_restarts() {
+    let (mut player, clock) = playing(1);
+    let key = key_of(&player.state());
+    clock.advance(millis(3_001));
+
+    let state = player.previous_track().unwrap();
+
+    assert_eq!((key_of(&state), state.position_ms), (key, 0));
+}
+
+#[test]
+fn previous_at_three_seconds_goes_back() {
+    let (mut player, clock) = playing(1);
+    clock.advance(millis(3_000));
+    player.toggle_play();
+
+    let state = player.previous_track().unwrap();
+
+    assert_eq!(track_of(&state), 24);
+    assert_eq!(
+        (state.status, state.position_ms),
+        (PlaybackStatus::Playing, 0)
+    );
+}
+
+#[test]
+fn previous_on_the_first_entry_restarts_it() {
+    let (mut player, clock) = playing(0);
+    let key = key_of(&player.state());
+    clock.advance(secs(1));
+
+    let state = player.previous_track().unwrap();
+
+    assert_eq!((key_of(&state), state.position_ms), (key, 0));
+}
+
+#[test]
+fn a_finished_track_advances_and_keeps_playing() {
+    let (mut player, clock) = playing(0);
+    clock.advance(secs(375));
+
+    let state = changed(player.tick());
+
+    assert_eq!(track_of(&state), 25);
+    assert_eq!(
+        (state.status, state.position_ms),
+        (PlaybackStatus::Playing, 0)
+    );
+}
+
+#[test]
+fn the_last_track_ends_paused_at_zero_and_can_replay_without_a_recommendation() {
+    let (mut player, clock) = finite(4);
+    let key = key_of(&player.state());
+    clock.advance(secs(1_000));
+
+    let ended = changed(player.tick());
+
+    assert_eq!(
+        (ended.status, ended.position_ms),
+        (PlaybackStatus::Paused, 0)
+    );
+    assert_eq!(key_of(&ended), key);
+    assert_eq!(player.next_wake(), None);
+    assert_eq!(
+        player.toggle_play().map(|s| s.status),
+        Some(PlaybackStatus::Playing)
+    );
+}
+
+#[test]
+fn a_late_wake_advances_one_track_only() {
+    let (mut player, clock) = playing(0);
+    clock.advance(secs(3_600));
+
+    let state = changed(player.tick());
+
+    assert_eq!((track_of(&state), state.position_ms), (25, 0));
+    assert_eq!(player.tick(), None);
+}
+
+#[test]
+fn a_tick_reports_each_second_once() {
+    let (mut player, clock) = playing(0);
+    let revision = player.state().revision;
+    assert_eq!(player.tick(), None);
+
+    clock.advance(millis(1_000));
+    assert_eq!(
+        player.tick(),
+        Some(PlayerEvent::Position(PlayerPosition {
+            revision,
+            position_ms: 1_000
+        }))
+    );
+    clock.advance(millis(100));
+    assert_eq!(player.tick(), None);
+    assert_eq!(player.state().revision, revision);
+}
+
+#[test]
+fn a_tick_skips_the_second_a_command_just_sent() {
+    let (mut player, _) = playing(0);
+
+    player.seek(5_000);
+
+    assert_eq!(player.tick(), None);
+}
+
+#[test]
+fn a_paused_player_never_asks_to_be_woken() {
+    let (mut player, _) = idle();
+    assert_eq!(player.next_wake(), None);
+
+    player.play_collection("night-shift", 0).unwrap();
+    assert_eq!(player.next_wake(), Some(secs(1)));
+    player.toggle_play();
+
+    assert_eq!(player.next_wake(), None);
+}
+
+#[test]
+fn moving_an_entry_changes_what_plays_next() {
+    let (mut player, _) = playing(0);
+    let before = player.state();
+    let items = player.queue_slice(0, 10).items;
+
+    let moved = player
+        .move_queue_entry(items[3].key, Some(items[0].key))
+        .unwrap()
+        .unwrap();
+
+    assert!(moved.queue_revision > before.queue_revision);
+    assert!(moved.revision > before.revision);
+    assert_eq!(track_of(&player.next_track().unwrap()), 3);
+}
+
+#[test]
+fn a_move_that_changes_nothing_or_names_no_entry() {
+    let (mut player, _) = playing(0);
+    let last = player.queue_slice(0, 10).items[3].key;
+
+    assert_eq!(player.move_queue_entry(last, None), Ok(None));
+    assert_eq!(
+        player.move_queue_entry(999, None),
+        Err(PlayerError::Queue(QueueError::UnknownEntry { key: 999 }))
+    );
+}
+
+#[test]
+fn a_queue_slice_is_only_the_window() {
+    let (mut player, _) = idle();
+    player.play_collection(LONG_PLAYLIST_ID, 0).unwrap();
+
+    let slice = player.queue_slice(100, 30);
+
+    assert_eq!(
+        (slice.offset, slice.total, slice.items.len()),
+        (100, 4_999, 30)
+    );
+    assert_eq!(slice.items[0].track.id.as_u128(), 10_101);
+    assert_eq!(slice.queue_revision, player.state().queue_revision);
+}
+
+#[test]
+fn a_queue_slice_is_capped_and_safe_past_the_end() {
+    let (mut player, _) = idle();
+    assert_eq!(player.queue_slice(0, 10).total, 0);
+    player.play_collection(LONG_PLAYLIST_ID, 0).unwrap();
+
+    assert_eq!(player.queue_slice(0, usize::MAX).items.len(), 200);
+    for offset in [9_999, usize::MAX] {
+        let slice = player.queue_slice(offset, 10);
+        assert_eq!((slice.items.len(), slice.total), (0, 4_999));
+    }
+}
+
+#[test]
+fn state_stays_small_for_a_huge_queue() {
+    let (mut player, _) = idle();
+
+    let state = player.play_collection(LONG_PLAYLIST_ID, 0).unwrap();
+
+    assert_eq!(state.upcoming, 4_999);
+    assert!(serde_json::to_vec(&state).unwrap().len() < 1_024);
+}
+
+// Autoplay.
+
+#[test]
+fn the_last_entry_can_go_next_when_there_is_a_recommendation() {
+    let (player, _) = playing(4);
+
+    let state = player.state();
+
+    assert!(state.can_next);
+    assert_eq!(state.upcoming, 0);
+}
+
+#[test]
+fn next_on_the_last_entry_continues_with_a_recommendation() {
+    let (mut player, _) = playing(4);
+    player.toggle_play();
+    let before = player.state();
+
+    let state = player.next_track().unwrap();
+
+    assert!(autoplaying(&state));
+    assert_eq!(
+        (state.status, state.position_ms),
+        (PlaybackStatus::Playing, 0)
+    );
+    // Track 3 is by Mira Sol, like track 1, which was heard just before.
+    // Track 2 is the first of that artist's that was not.
+    assert_eq!(track_of(&state), 2);
+    assert_eq!((state.upcoming, state.can_next), (AUTOPLAY_AHEAD, true));
+    assert!(state.queue_revision > before.queue_revision);
+    assert!(upcoming(&player).iter().all(|(_, autoplay)| *autoplay));
+}
+
+#[test]
+fn the_last_track_ending_continues_with_a_recommendation() {
+    let (mut player, clock) = playing(4);
+    clock.advance(secs(1_000));
+
+    let state = changed(player.tick());
+
+    assert!(autoplaying(&state));
+    assert_eq!(
+        (state.status, state.position_ms),
+        (PlaybackStatus::Playing, 0)
+    );
+    assert_eq!(state.upcoming, 5);
+}
+
+#[test]
+fn autoplay_keeps_five_picks_waiting_without_repeats() {
+    let (mut player, _) = playing(4);
+    let mut heard: Vec<u128> = vec![24, 25, 26, 1, 3];
+
+    for _ in 0..100 {
+        let state = player.next_track().unwrap();
+        let current = track_of(&state);
+        let waiting = upcoming(&player);
+
+        let mut recent = heard.iter().rev().take(RECENT_HISTORY);
+        assert!(!recent.any(|heard| *heard == current));
+        assert_eq!(waiting.len(), 5);
+        assert!(
+            waiting
+                .iter()
+                .all(|&(track, autoplay)| { autoplay && track != current && track < 10_000 })
+        );
+        let mut distinct: Vec<u128> = waiting.iter().map(|w| w.0).collect();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(distinct.len(), 5);
+        heard.push(current);
+    }
+}
+
+#[test]
+fn the_next_pick_is_the_one_that_was_waiting() {
+    let (mut player, _) = playing(4);
+    player.next_track();
+    let waiting = upcoming(&player)[0].0;
+
+    assert_eq!(track_of(&player.next_track().unwrap()), waiting);
+}
+
+#[test]
+fn autoplay_picks_the_same_way_every_time() {
+    let run = || {
+        let (mut player, _) = playing(4);
+        (0..10)
+            .map(|_| track_of(&player.next_track().unwrap()))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(run(), run());
+}
+
+#[test]
+fn going_back_keeps_the_picks_and_adds_none() {
+    let (mut player, _) = playing(4);
+    let pick = track_of(&player.next_track().unwrap());
+    let waiting = upcoming(&player);
+
+    let back = player.previous_track().unwrap();
+
+    assert_eq!((track_of(&back), autoplaying(&back)), (3, false));
+    assert_eq!(back.upcoming, 6);
+    assert_eq!(track_of(&player.next_track().unwrap()), pick);
+    assert_eq!(upcoming(&player), waiting);
+}
+
+#[test]
+fn a_new_collection_drops_the_picks() {
+    let (mut player, _) = playing(4);
+    player.next_track();
+
+    let state = player.play_collection("night-shift", 0).unwrap();
+
+    assert_eq!(state.upcoming, 4);
+    assert!(upcoming(&player).iter().all(|(_, autoplay)| !autoplay));
+}
+
+#[test]
+fn a_two_track_catalog_never_stops_or_repeats_at_once() {
+    let (mut player, _) = small(2);
+    player.play_tracks(vec![Uuid::from_u128(1)], 0).unwrap();
+
+    let heard: Vec<u128> = (0..6)
+        .map(|_| track_of(&player.next_track().unwrap()))
+        .collect();
+
+    assert_eq!(heard, [2, 1, 2, 1, 2, 1]);
+}
+
+#[test]
+fn a_one_track_catalog_stops_paused_at_zero() {
+    let (mut player, clock) = small(1);
+    let started = player.play_tracks(vec![Uuid::from_u128(1)], 0).unwrap();
+    assert!(!started.can_next);
+    assert_eq!(player.next_track(), None);
+    clock.advance(secs(10));
+
+    let ended = changed(player.tick());
+
+    assert_eq!(
+        (ended.status, ended.position_ms),
+        (PlaybackStatus::Paused, 0)
+    );
+    assert_eq!((ended.upcoming, ended.can_next), (0, false));
+}
+
+#[test]
+fn an_empty_catalog_stays_idle() {
+    let (mut player, _) = small(0);
+
+    assert_eq!(
+        player.play_tracks(Vec::new(), 0),
+        Err(PlayerError::Queue(QueueError::OutOfRange {
+            index: 0,
+            len: 0
+        }))
+    );
+    assert_eq!(player.next_track(), None);
+    assert_eq!(player.state().status, PlaybackStatus::Idle);
+    assert!(!player.state().can_next);
+}
+
+#[test]
+fn a_failed_autoplay_entry_is_reported_to_the_recommender() {
+    use std::sync::Mutex;
+
+    struct Remember(Arc<Mutex<Vec<Uuid>>>);
+    impl Recommender for Remember {
+        fn recommend(&self, _: &[Uuid], _: Uuid, _: &[Uuid]) -> Option<Uuid> {
+            None
+        }
+
+        fn failed_pick(&self, id: Uuid) {
+            self.0.lock().unwrap().push(id);
+        }
+    }
+
+    let failed = Arc::new(Mutex::new(Vec::new()));
+    let (mut player, _) = build(Catalog::default(), |_| {
+        Box::new(Remember(Arc::clone(&failed)))
+    });
+    player.play_collection("night-shift", 4).unwrap();
+    let dead = Uuid::from_u128(999_999);
+    player.queue.append_autoplay(dead);
+
+    player.next_track();
+
+    assert_eq!(*failed.lock().unwrap(), [dead]);
+}
+
+#[test]
+fn recommendation_does_not_look_up_the_pick() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Pick(Uuid);
+    impl Recommender for Pick {
+        fn recommend(&self, _: &[Uuid], _: Uuid, _: &[Uuid]) -> Option<Uuid> {
+            Some(self.0)
+        }
+    }
+
+    struct CountingLookup(Arc<AtomicUsize>);
+    impl TrackLookup for CountingLookup {
+        fn track(&self, _: Uuid) -> Option<Track> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            None
+        }
+    }
+
+    let pick = Uuid::from_u128(999_999);
+    let (mut player, _) = build(Catalog::default(), |_| Box::new(Pick(pick)));
+    let lookups = Arc::new(AtomicUsize::new(0));
+    player.set_tracks(Box::new(CountingLookup(Arc::clone(&lookups))));
+    player.play_collection("night-shift", 4).unwrap();
+
+    assert_eq!(player.recommendation(), Some(pick));
+    assert_eq!(lookups.load(Ordering::Relaxed), 0);
+}
+
+/// A player over an engine the test drives, with a song being resolved.
+fn resolving() -> (Player<FakeEngine>, FakeEngine, u32) {
+    let engine = FakeEngine::default();
+    let catalog = Arc::new(Catalog::default());
+    let mut player = Player::new(engine.clone(), catalog, Box::new(Silent));
+    let row = TrackRow::untagged("Paper".to_owned());
+    let (key, _) = player.begin_stream(SourceRef::youtube("dQw4w9WgXcQ"), row);
+    (player, engine, key)
+}
+
+fn stream() -> Media {
+    Media::Stream {
+        url: "https://a.googlevideo.com/x".to_owned(),
+        headers: Vec::new(),
+        expires_at: None,
+    }
+}
+
+#[test]
+fn a_chosen_stream_shows_as_loading_and_loads_nothing_yet() {
+    let (mut player, engine, key) = resolving();
+
+    let state = player.state();
+
+    assert_eq!(state.status, PlaybackStatus::Loading);
+    assert_eq!(state.current.unwrap().track.title, "Paper");
+    assert!(!state.can_next && !state.can_previous);
+    assert!(player.awaits(key));
+    assert_eq!(engine.fake().stops, 1);
+    assert!(engine.fake().loads.is_empty());
+    // The old media's last events are not about this song.
+    assert_eq!(player.on_engine_event(EngineEvent::Failed), None);
+    assert_eq!(player.on_engine_event(EngineEvent::Ended), None);
+    assert_eq!(player.seek(1_000), None);
+}
+
+#[test]
+fn a_resolved_stream_is_loaded_and_plays() {
+    let (mut player, engine, key) = resolving();
+
+    let state = player.finish_stream(key, Ok(stream())).unwrap();
+
+    assert_eq!(state.status, PlaybackStatus::Loading);
+    assert_eq!(engine.fake().loads, [(stream(), Duration::ZERO)]);
+    assert!(engine.fake().playing);
+    let loaded = changed(player.on_engine_event(EngineEvent::Loaded));
+    assert_eq!(loaded.status, PlaybackStatus::Playing);
+}
+
+#[test]
+fn a_pause_while_loading_is_kept() {
+    let (mut player, engine, key) = resolving();
+    player.toggle_play().unwrap();
+
+    let state = player.finish_stream(key, Ok(stream())).unwrap();
+
+    assert_eq!(state.status, PlaybackStatus::Paused);
+    assert!(!engine.fake().playing);
+}
+
+#[test]
+fn only_the_newest_choice_is_loaded() {
+    let (mut player, engine, old) = resolving();
+    let row = TrackRow::untagged("Newer".to_owned());
+    let (new, _) = player.begin_stream(SourceRef::youtube("aaaaaaaaaaa"), row);
+
+    assert!(!player.awaits(old));
+    assert_eq!(player.finish_stream(old, Ok(stream())), None);
+    assert_eq!(player.finish_stream(old, Err("no".to_owned())), None);
+    assert!(engine.fake().loads.is_empty());
+    assert!(player.finish_stream(new, Ok(stream())).is_some());
+}
+
+#[test]
+fn a_failed_resolve_says_why_and_can_be_asked_for_again() {
+    let (mut player, engine, key) = resolving();
+    assert_eq!(player.failed_stream(), None);
+
+    let reason = "this song is unavailable".to_owned();
+    let state = player.finish_stream(key, Err(reason)).unwrap();
+
+    assert_eq!(state.status, PlaybackStatus::Error);
+    assert_eq!(
+        state.error.as_deref(),
+        Some("Lumen could not play “Paper”: this song is unavailable.")
+    );
+    assert_eq!(player.failed_stream().unwrap().0.id, "dQw4w9WgXcQ");
+    assert_eq!(player.toggle_play(), None);
+    assert!(engine.fake().loads.is_empty());
+}
