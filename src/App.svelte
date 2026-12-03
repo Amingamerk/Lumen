@@ -7,42 +7,29 @@
   import QueuePanel from './lib/components/QueuePanel.svelte';
   import Sidebar from './lib/components/Sidebar.svelte';
   import Toast from './lib/components/Toast.svelte';
-  import { tauriBridge, type QueuePlacement } from './lib/ipc';
   import { shortcutFor } from './lib/shortcuts';
-  import { AccountStore } from './lib/stores/account.svelte';
+  import Home from './routes/Home.svelte';
+  import Library from './routes/Library.svelte';
+  import Playlist from './routes/Playlist.svelte';
+  import HitPage from './routes/HitPage.svelte';
+  import Search from './routes/Search.svelte';
+  import type { AppProps } from './lib/appActions';
+  import { createAppActions } from './lib/appActions';
   import { AppStore } from './lib/stores/app.svelte';
   import { CatalogStore } from './lib/stores/catalog.svelte';
   import { LibraryStore } from './lib/stores/library.svelte';
   import { PlayerStore } from './lib/stores/player.svelte';
   import { PlaylistsStore } from './lib/stores/playlists.svelte';
   import { QueueStore } from './lib/stores/queue.svelte';
+  import { AccountStore } from './lib/stores/account.svelte';
+  import { YoutubeStore } from './lib/stores/youtube.svelte';
   import { SoundcloudStore } from './lib/stores/soundcloud.svelte';
-  import { SoundcloudImportStore } from './lib/stores/soundcloudImport.svelte';
   import { SpotifyStore } from './lib/stores/spotify.svelte';
+  import { SpotifyPlaybackStore } from './lib/stores/spotifyPlayback.svelte';
+  import { SoundcloudImportStore } from './lib/stores/soundcloudImport.svelte';
   import { providePlayback } from './lib/playback';
   import { provideRadio } from './lib/radio';
-  import { SpotifyPlaybackStore } from './lib/stores/spotifyPlayback.svelte';
-  import { YoutubeStore } from './lib/stores/youtube.svelte';
-  import Home from './routes/Home.svelte';
-  import Library from './routes/Library.svelte';
-  import Playlist from './routes/Playlist.svelte';
-  import HitPage from './routes/HitPage.svelte';
-  import Search from './routes/Search.svelte';
-
-  interface Props {
-    store?: AppStore;
-    catalog?: CatalogStore;
-    library?: LibraryStore;
-    player?: PlayerStore;
-    playlists?: PlaylistsStore;
-    queue?: QueueStore;
-    account?: AccountStore;
-    youtube?: YoutubeStore;
-    soundcloud?: SoundcloudStore;
-    spotify?: SpotifyStore;
-    spotifyAccount?: SpotifyPlaybackStore;
-    soundcloudImport?: SoundcloudImportStore;
-  }
+  import { tauriBridge } from './lib/ipc';
 
   let {
     store = new AppStore(tauriBridge),
@@ -57,9 +44,8 @@
     spotify = new SpotifyStore(tauriBridge),
     spotifyAccount = new SpotifyPlaybackStore(tauriBridge),
     soundcloudImport = new SoundcloudImportStore(tauriBridge),
-  }: Props = $props();
+  }: AppProps = $props();
 
-  // With it, songs still waiting for a match can be played.
   providePlayback(() => spotifyAccount.status?.connected ?? false);
   provideRadio((trackId) => void player.startRadio(trackId));
 
@@ -68,7 +54,6 @@
     route?.view === 'playlist' || route?.view === 'hit' ? `${route.view}/${route.id}` : route?.view,
   );
   const queueOpen = $derived(store.navigation?.queueOpen ?? false);
-  /** The stores whose failures the banner shows. */
   const failable = $derived([
     store,
     catalog,
@@ -82,13 +67,10 @@
     spotifyAccount,
   ]);
 
-  /** All of them, so no older error takes the place of a closed one. */
   function clearErrors() {
     for (const source of failable) source.error = null;
   }
 
-  // An error belongs to the page it happened on. This is here because the main
-  // frame, with the banner in it, is built anew for each page.
   let errorsPage: string | undefined;
   $effect(() => {
     const now = pageKey;
@@ -98,41 +80,14 @@
     });
   });
 
-  /** Rust decides whether the playlist exists. */
-  async function queueTrack(trackId: string, placement: QueuePlacement, title: string) {
-    const queued = await player.queueTrack(trackId, placement);
-    if (!queued) return;
-    player.say(placement === 'next' ? `${title} will play next` : `Added ${title} to the queue`);
-  }
-  const openPlaylist = (id: string) => void store.navigate({ view: 'playlist', id });
+  const {
+    queueTrack,
+    openPlaylist,
+    createAndOpen,
+    createAndAdd,
+    addTo,
+  } = createAppActions(() => player, () => playlists, () => store);
 
-  /** Makes a playlist, then opens it. */
-  async function createAndOpen(name: string) {
-    const made = await playlists.create(name);
-    if (made) openPlaylist(made.id);
-  }
-
-  /** Makes a playlist for the song being chosen for, and puts it in. */
-  async function createAndAdd(name: string) {
-    const picking = playlists.picking;
-    const made = await playlists.create(name);
-    if (!made) return;
-    if (picking && (await playlists.add(made.id, picking.trackId))) {
-      player.say(`Added ${picking.title} to ${made.name}`);
-    }
-    playlists.stopChoosing();
-  }
-
-  async function addTo(playlistId: string) {
-    const picking = playlists.picking;
-    if (picking && (await playlists.add(playlistId, picking.trackId))) {
-      const name = playlists.playlists?.find((playlist) => playlist.id === playlistId)?.name;
-      player.say(name ? `Added ${picking.title} to ${name}` : `Added ${picking.title} to a playlist`);
-    }
-    playlists.stopChoosing();
-  }
-
-  /** Set by Ctrl+F until the search box has taken the focus. */
   let searchFocusWanted = $state(false);
 
   function onkeydown(event: KeyboardEvent) {
@@ -289,7 +244,6 @@
   />
 {/if}
 
-<!-- A new notice is a new element, so it is announced again. -->
 {#key player.notice}
   {#if player.notice}
     <Toast
