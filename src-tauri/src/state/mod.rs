@@ -6,7 +6,7 @@ mod route;
 mod search;
 
 pub use page::PageAsk;
-pub use route::{wants_kept_list, wants_list, Route};
+pub use route::{Route, wants_kept_list, wants_list};
 pub use search::{Cached, Service, Submitted, Ticket};
 
 use std::sync::Arc;
@@ -20,8 +20,8 @@ use crate::catalog::{
 };
 use crate::sources::youtube::{GateError, Parsed, ServiceError, search_key};
 
-use page::{OpenedPage, FAILURES};
-use search::{combined, in_turns, SearchState, Share, SERVICES};
+use page::{FAILURES, OpenedPage};
+use search::{SERVICES, SearchState, Share, combined, in_turns};
 
 /// The current route plus a counter that grows with every change, so the UI can
 /// drop a snapshot that arrives after a newer event.
@@ -563,7 +563,6 @@ impl AppState {
     }
 }
 
-
 #[cfg(test)]
 pub(super) mod test_support {
     use uuid::Uuid;
@@ -656,7 +655,11 @@ pub(super) mod test_support {
 
     /// The ticket of a search that only YouTube Music is asked.
     pub fn submit(state: &mut super::AppState, query: &str) -> super::Ticket {
-        only(state.submit_search(query, crate::catalog::SourceFilter::YouTube).tickets)
+        only(
+            state
+                .submit_search(query, crate::catalog::SourceFilter::YouTube)
+                .tickets,
+        )
     }
 
     /// The two tickets of a search of both services.

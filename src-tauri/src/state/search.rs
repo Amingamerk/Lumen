@@ -252,7 +252,7 @@ mod search_tests {
     use crate::sources::youtube::{GateError, Parsed, ServiceError};
     use crate::state::test_support::{
         cached_youtube, cloud, clouds, found_hits, nothing_cached, only, shown, song, song_from,
-        songs, spots, spotify_song, submit, submit_both, with_spotify,
+        songs, spotify_song, spots, submit, submit_both, with_spotify,
     };
     use crate::state::{AppState, Cached, Service, StateError, Submitted, Ticket};
 
