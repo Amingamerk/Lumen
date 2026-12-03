@@ -205,8 +205,7 @@ mod tests {
     use super::super::super::tests::RecordingSink;
     use super::*;
     use crate::audio::{
-        FakeEngine, PlaybackStatus, PlayerEvent, PlayerPosition, PlayerState, SimulatedEngine,
-        SystemClock,
+        FakeEngine, PlaybackStatus, PlayerEvent, PlayerPosition, SimulatedEngine, SystemClock,
     };
 
     /// A player that can play the catalog's samples.
