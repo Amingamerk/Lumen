@@ -135,16 +135,16 @@ impl Share {
 pub(super) struct SearchState {
     pub(super) query: String,
     pub(super) filter: SourceFilter,
-    pub(super) /// The type chip.
-    kind: SearchKind,
+    /// The type chip.
+    pub(super) kind: SearchKind,
     pub(super) revision: u64,
-    pub(super) /// The number of the newest live search of any service.
-    newest: u64,
+    /// The number of the newest live search of any service.
+    pub(super) newest: u64,
     pub(super) youtube: Share,
     pub(super) soundcloud: Share,
     pub(super) spotify: Share,
-    pub(super) /// Whether the playback account is connected.
-    spotify_connected: bool,
+    /// Whether the playback account is connected.
+    pub(super) spotify_connected: bool,
 }
 
 impl SearchState {
