@@ -94,6 +94,7 @@ impl<E: Engine> Player<E> {
             Some((source, row)) => {
                 if let Some(direct) = &mut self.direct {
                     direct.source = Some(source);
+                    direct.web = false;
                     direct.row = row;
                 }
                 self.plan_replacement();

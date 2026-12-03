@@ -239,3 +239,22 @@ fn the_repeat_check_of_the_current_song_reads_no_library() {
 
     assert!(on_it.player.web_comes_next());
 }
+
+#[test]
+fn a_match_found_for_a_paused_spotify_only_song_releases_the_window_without_library_reads() {
+    let mut rig = rig(1, &[], &[1]);
+    rig.library.waiting.lock().unwrap().push(Uuid::from_u128(1));
+    rig.ready(false);
+    rig.play(1, 0);
+    let request = rig.player.due_match().expect("a match is asked for");
+    rig.library.spotify(1, true);
+    rig.player.set_repeat(Repeat::One);
+
+    rig.player
+        .finish_match(request.ticket)
+        .expect("the match is installed");
+
+    let reads = rig.library.reads();
+    assert!(!rig.player.web_comes_next());
+    assert_eq!(rig.library.reads(), reads);
+}
