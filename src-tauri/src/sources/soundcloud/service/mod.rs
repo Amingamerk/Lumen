@@ -80,7 +80,7 @@ pub(super) enum Public {
 }
 
 impl Public {
-    pub(super) fn judge(self, from: &str, reply: Response) -> (Verdict, Result<Page, Failure>) {
+    fn judge(self, from: &str, reply: Response) -> (Verdict, Result<Page, Failure>) {
         // Neutral when it worked: only the signed-in reply is progress, or a
         // scrape would wipe the backoff between two tries.
         match (self, reply.status) {
