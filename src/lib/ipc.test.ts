@@ -52,7 +52,7 @@ const invokeCases: InvokeCase[] = [
   ],
   ['setSearchFilter', 'setSearchFilter', ['all'], 'set_search_filter', [{ filter: 'all' }]],
   ['setSearchKind', 'setSearchKind', ['songs'], 'set_search_kind', [{ kind: 'songs' }]],
-  ['getHitPage', 'getHitPage', ['hit-1'], 'get_hit_page', [{ id: 'hit-1' }], { hit: {} }],
+  ['getHitPage', 'getHitPage', ['hit-1', true], 'get_hit_page', [{ id: 'hit-1', retry: true }], { hit: {} }],
   ['getPlayerState', 'getPlayerState', [], 'get_player_state', undefined, { status: 'idle' }],
   ['getQueue', 'getQueue', [10, 20], 'get_queue', [{ offset: 10, limit: 20 }], { items: [] }],
   [

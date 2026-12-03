@@ -24,7 +24,7 @@ Stream headers are applied before `loadfile`:
 
 ## Event thread and error handling
 
-- `MpvEvents::wait` blocks in `wait_event` on its own OS thread (`mpv-events`, started in `ipc/player.rs`), so a paused player never wakes. Dropping `MpvEngine` sends `quit` and ends it.
+- `MpvEvents::wait` blocks in `wait_event` on its own OS thread (`mpv-events`, started in `ipc/player/runtime.rs`), so a paused player never wakes. Dropping `MpvEngine` sends `quit` and ends it.
 - Only `time-pos` and `duration` are observed. `mpv_events::translate` turns events into `EngineEvent`s and spaces progress at least 250 ms apart.
 - Events are ignored until the new file's `StartFile`, so a replaced file reports nothing more. `PlaybackRestart` means loaded; the timeline is read then.
 - Handle both `Ok(Event::EndFile(reason))` and `Err(_)`:

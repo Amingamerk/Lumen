@@ -3,13 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 import ErrorBanner from './ErrorBanner.svelte';
 
 describe('ErrorBanner', () => {
-  const onDismiss = vi.fn();
-
   it('renders error message when sources have errors', () => {
     render(ErrorBanner, {
       sources: [{ error: 'Failed to load', failedAt: Date.now() }],
       loaded: true,
-      ondismiss: onDismiss,
+      ondismiss: vi.fn(),
     });
 
     expect(screen.getByRole('alert')).toBeTruthy();
@@ -20,7 +18,7 @@ describe('ErrorBanner', () => {
     render(ErrorBanner, {
       sources: [{ error: 'Some error', failedAt: Date.now() }],
       loaded: false,
-      ondismiss: onDismiss,
+      ondismiss: vi.fn(),
     });
 
     expect(screen.getByRole('alert')).toBeTruthy();
@@ -31,13 +29,14 @@ describe('ErrorBanner', () => {
     render(ErrorBanner, {
       sources: [],
       loaded: true,
-      ondismiss: onDismiss,
+      ondismiss: vi.fn(),
     });
 
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('calls ondismiss on button click', async () => {
+    const onDismiss = vi.fn();
     render(ErrorBanner, {
       sources: [{ error: 'Failed', failedAt: Date.now() }],
       loaded: true,
@@ -52,7 +51,7 @@ describe('ErrorBanner', () => {
     render(ErrorBanner, {
       sources: [{ error: 'Failed', failedAt: Date.now() }],
       loaded: true,
-      ondismiss: onDismiss,
+      ondismiss: vi.fn(),
     });
 
     const button = screen.getByRole('button', { name: 'Dismiss the error' });
@@ -63,7 +62,7 @@ describe('ErrorBanner', () => {
     render(ErrorBanner, {
       sources: [{ error: 'Failed', failedAt: Date.now() }],
       loaded: true,
-      ondismiss: onDismiss,
+      ondismiss: vi.fn(),
     });
 
     const alertDiv = screen.getByRole('alert');

@@ -1,16 +1,16 @@
-import type { QueuePlacement } from '../lib/ipc';
-import type { AppStore } from '../lib/stores/app.svelte';
-import type { CatalogStore } from '../lib/stores/catalog.svelte';
-import type { LibraryStore } from '../lib/stores/library.svelte';
-import type { PlayerStore } from '../lib/stores/player.svelte';
-import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
-import type { QueueStore } from '../lib/stores/queue.svelte';
-import type { AccountStore } from '../lib/stores/account.svelte';
-import type { YoutubeStore } from '../lib/stores/youtube.svelte';
-import type { SoundcloudStore } from '../lib/stores/soundcloud.svelte';
-import type { SpotifyStore } from '../lib/stores/spotify.svelte';
-import type { SpotifyPlaybackStore } from '../lib/stores/spotifyPlayback.svelte';
-import type { SoundcloudImportStore } from '../lib/stores/soundcloudImport.svelte';
+import type { QueuePlacement } from './ipc';
+import type { AccountStore } from './stores/account.svelte';
+import type { AppStore } from './stores/app.svelte';
+import type { CatalogStore } from './stores/catalog.svelte';
+import type { LibraryStore } from './stores/library.svelte';
+import type { PlayerStore } from './stores/player.svelte';
+import type { PlaylistsStore } from './stores/playlists.svelte';
+import type { QueueStore } from './stores/queue.svelte';
+import type { SoundcloudStore } from './stores/soundcloud.svelte';
+import type { SoundcloudImportStore } from './stores/soundcloudImport.svelte';
+import type { SpotifyStore } from './stores/spotify.svelte';
+import type { SpotifyPlaybackStore } from './stores/spotifyPlayback.svelte';
+import type { YoutubeStore } from './stores/youtube.svelte';
 
 export interface AppProps {
   store?: AppStore;
@@ -32,13 +32,14 @@ export function createAppActions(
   getPlaylists: () => PlaylistsStore,
   getStore: () => AppStore,
 ) {
-  /** Rust decides whether the playlist exists. */
   async function queueTrack(trackId: string, placement: QueuePlacement, title: string) {
     const player = getPlayer();
     const queued = await player.queueTrack(trackId, placement);
     if (!queued) return;
     player.say(placement === 'next' ? `${title} will play next` : `Added ${title} to the queue`);
   }
+
+  /** Rust decides whether the playlist exists. */
   const openPlaylist = (id: string) => void getStore().navigate({ view: 'playlist', id });
 
   /** Makes a playlist, then opens it. */

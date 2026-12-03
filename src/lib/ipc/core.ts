@@ -1,9 +1,8 @@
-// The only door to Rust. Types mirror src-tauri/src/state.rs and src-tauri/src/catalog/.
+// The only door to Rust. Types mirror src-tauri/src/state/ and src-tauri/src/catalog/.
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { libraryBridge } from './library';
 import { playerBridge } from './player';
-
 
 export type SourceKind = 'youtube' | 'soundcloud' | 'spotify';
 
@@ -313,7 +312,7 @@ export interface ServiceStatus {
 }
 
 // The SoundCloud account. Mirrors
-// src-tauri/src/sources/soundcloud/service.rs. The webview never learns more
+// src-tauri/src/sources/soundcloud/service/. The webview never learns more
 // about the session than this.
 
 export interface SoundcloudStatus {
