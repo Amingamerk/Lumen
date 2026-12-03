@@ -23,7 +23,9 @@ const LIFETIME: Duration = Duration::from_secs(3_600);
 
 /// The songs a browse reply lists for `hit`, each once, in its order. `None`
 /// for a reply with a layout Lumen does not know. A song that the service greys
-/// out, or that shows no length, is skipped, and so is a row that plays nothing.
+/// out is skipped, and so is a row that plays nothing. On an album or playlist
+/// a row without a length is skipped too; an artist's page shows none, so its
+/// songs keep a length of 0, which reads as unknown.
 ///
 /// An album's rows name no artists and no album, so the hit's own are used; a
 /// compilation has none, so each row names its own instead. A row is read by
@@ -90,10 +92,16 @@ fn song(row: &Value, hit: &Hit) -> Option<Track> {
             .map(|c| runs(c).collect())
             .unwrap_or_default()
     };
-    let duration = row["fixedColumns"][0]["musicResponsiveListItemFixedColumnRenderer"]["text"]
+    let length = row["fixedColumns"][0]["musicResponsiveListItemFixedColumnRenderer"]["text"]
         ["runs"][0]["text"]
         .as_str()
-        .and_then(|clock| duration_ms(clock.trim()))?;
+        .and_then(|clock| duration_ms(clock.trim()));
+    // An artist's songs shelf shows no lengths at all; 0 stands for unknown.
+    let duration = match length {
+        Some(length) => length,
+        None if hit.kind == HitKind::Artist => 0,
+        None => return None,
+    };
     let mut artists: Vec<String> = Vec::new();
     let album = if hit.kind == HitKind::Album {
         if hit.by.is_empty() {
@@ -330,6 +338,9 @@ mod tests {
     const COMPILATION: &str = include_str!("../fixtures/album_compilation_page.json");
     const PLAYLIST: &str = include_str!("../fixtures/playlist_page.json");
     const ARTIST: &str = include_str!("../fixtures/artist_page.json");
+    /// Daft Punk's page as YouTube Music sent it (2026-12-03), cut down to its
+    /// songs shelf and one carousel.
+    const ARTIST_REAL: &str = include_str!("../fixtures/artist_page_real.json");
     const NO_SONGS: &str = include_str!("../fixtures/artist_page_empty.json");
     const STRANGE: &str = include_str!("../fixtures/unknown_page.json");
 
@@ -424,6 +435,28 @@ mod tests {
         assert_eq!(titles(&found), ["Paper Lanterns", "Salt Road"]);
         assert_eq!(found[0].artists, ["Ada Brook"]);
         assert_eq!(found[0].album.as_deref(), Some("Night Market"));
+    }
+
+    #[test]
+    fn a_real_artist_page_lists_its_top_songs_without_a_length() {
+        let found = read(ARTIST_REAL, HitKind::Artist).unwrap();
+
+        assert_eq!(
+            titles(&found),
+            [
+                "Instant Crush (feat. Julian Casablancas)",
+                "Get Lucky (Radio Edit - feat. Pharrell Williams and Nile Rodgers)",
+                "One More Time (Radio Edit)",
+                "Around the World",
+                "Harder, Better, Faster, Stronger",
+            ]
+        );
+        let first = &found[0];
+        assert_eq!(first.artists, ["Daft Punk", "Julian Casablancas"]);
+        assert_eq!(first.album.as_deref(), Some("Random Access Memories"));
+        assert_eq!(first.sources, [SourceRef::youtube("khnokW3Mw24")]);
+        // The page shows no length: it is unknown until the song plays.
+        assert_eq!(first.duration_ms, 0);
     }
 
     #[test]
