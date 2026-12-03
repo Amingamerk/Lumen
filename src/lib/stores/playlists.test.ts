@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeBridge } from '../testing';
 import { PlaylistsStore } from './playlists.svelte';
+import { FIRST_RETRY_MS } from './trackWindow.svelte';
 
 function setUp() {
   const bridge = fakeBridge();
@@ -8,6 +9,8 @@ function setUp() {
 }
 
 describe('PlaylistsStore', () => {
+  afterEach(() => vi.useRealTimers());
+
   it('knows nothing before Rust has said, then mirrors the list', async () => {
     const { bridge, playlists } = setUp();
     expect(playlists.playlists).toBeNull();
@@ -75,6 +78,25 @@ describe('PlaylistsStore', () => {
     expect(playlists.playlists).toHaveLength(1);
     await playlists.rename('night-shift', 'Fine');
     expect(playlists.error).toBeNull();
+  });
+
+  it('raises a playlist slice error only once while its retry streak continues', async () => {
+    vi.useFakeTimers();
+    const { bridge, playlists } = setUp();
+    bridge.failSlices = 'playlist unavailable';
+    const window = playlists.windowOf('night-shift', 2);
+
+    window.show(0, 20);
+    await vi.advanceTimersByTimeAsync(0);
+    const failedAt = playlists.failedAt;
+    expect(playlists.error).toBe('playlist unavailable');
+
+    playlists.error = null;
+    await vi.advanceTimersByTimeAsync(FIRST_RETRY_MS);
+
+    expect(playlists.error).toBeNull();
+    expect(playlists.failedAt).toBe(failedAt);
+    window.stop();
   });
 
   it('holds the song being chosen for until the choice is over', () => {

@@ -1,4 +1,4 @@
-import { describeError } from '../errors';
+import { setFailure } from '../errors';
 import type { Bridge, Candidate, Matching, ReviewRow, SpotifyImport } from '../ipc';
 import { TrackWindow } from './trackWindow.svelte';
 
@@ -11,8 +11,11 @@ export class SpotifyStore {
   matching = $state.raw<Matching | null>(null);
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
+  failedAt = $state.raw(0);
 
   readonly #bridge: Bridge;
+  #commandFailure: { error: string; failedAt: number } | null = null;
+  #sliceFailure: { error: string; failedAt: number } | null = null;
 
   constructor(bridge: Bridge) {
     this.#bridge = bridge;
@@ -28,7 +31,7 @@ export class SpotifyStore {
       stops.push(await this.#bridge.onMatchingChanged((status) => this.#applyMatching(status)));
       this.#applyMatching(await this.#bridge.getMatching());
     } catch (error) {
-      this.error = describeError(error);
+      this.#failCommand(error);
     }
     return () => stops.forEach((stop) => stop());
   }
@@ -51,10 +54,10 @@ export class SpotifyStore {
     return new TrackWindow(async (offset, limit) => {
       try {
         const slice = await this.#bridge.getSpotifySlice(offset, limit);
-        this.error = null;
+        this.#clearSliceFailure();
         return slice;
       } catch (error) {
-        this.error = describeError(error);
+        this.#failSlice(error);
         throw error;
       }
     }, total);
@@ -65,10 +68,10 @@ export class SpotifyStore {
     return new TrackWindow(async (offset, limit) => {
       try {
         const slice = await this.#bridge.getReviewSlice(offset, limit);
-        this.error = null;
+        this.#clearSliceFailure();
         return slice;
       } catch (error) {
-        this.error = describeError(error);
+        this.#failSlice(error);
         throw error;
       }
     });
@@ -111,11 +114,36 @@ export class SpotifyStore {
   async #send(command: () => Promise<void>): Promise<boolean> {
     try {
       await command();
-      this.error = null;
+      this.#clearCommandFailure();
       return true;
     } catch (error) {
-      this.error = describeError(error);
+      this.#failCommand(error);
       return false;
     }
+  }
+
+  #failCommand(error: unknown) {
+    this.#commandFailure = setFailure(this, error);
+  }
+
+  #failSlice(error: unknown) {
+    this.#sliceFailure = setFailure(this, error);
+  }
+
+  #clearCommandFailure() {
+    this.#commandFailure = null;
+    this.#showLatestFailure();
+  }
+
+  #clearSliceFailure() {
+    this.#sliceFailure = null;
+    this.#showLatestFailure();
+  }
+
+  #showLatestFailure() {
+    const latest = [this.#commandFailure, this.#sliceFailure]
+      .filter((failure) => failure !== null)
+      .sort((left, right) => right.failedAt - left.failedAt)[0];
+    this.error = latest?.error ?? null;
   }
 }

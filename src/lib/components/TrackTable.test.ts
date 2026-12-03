@@ -1,5 +1,5 @@
 import { fireEvent, render, within } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { trackSlice } from '../testing';
 import { TrackWindow } from '../stores/trackWindow.svelte';
 import TrackTable from './TrackTable.svelte';
@@ -17,7 +17,10 @@ function setUp(total: number, known: number | null = total) {
   const scroller = document.createElement('div');
   scroller.setAttribute('data-scroller', '');
   document.body.append(scroller);
-  render(TrackTable, { target: scroller, props: { tracks, labelledby: 'heading', onplay: () => {} } });
+  const view = render(TrackTable, {
+    target: scroller,
+    props: { tracks, labelledby: 'heading', onplay: () => {} },
+  });
   Object.defineProperty(scroller, 'clientHeight', { value: VIEWPORT, configurable: true });
   const body = within(scroller).getAllByRole('rowgroup')[1];
   const scrollTo = async (scrolled: number) => {
@@ -28,7 +31,7 @@ function setUp(total: number, known: number | null = total) {
     within(scroller)
       .queryAllByRole('row')
       .filter((row) => row.getAttribute('aria-rowindex') !== '1');
-  return { asked, scrollTo, rows, scroller };
+  return { asked, scrollTo, rows, scroller, unmount: () => view.unmount(), tracks };
 }
 
 describe('TrackTable', () => {
@@ -41,6 +44,15 @@ describe('TrackTable', () => {
     // Only the page the table opened on.
     expect(asked).toEqual([0]);
     expect(within(scroller).getByRole('table').getAttribute('aria-rowcount')).toBe('101');
+  });
+
+  it('stops asking for a window when its table unmounts', async () => {
+    const { tracks, unmount } = setUp(100);
+    const stop = vi.spyOn(tracks, 'stop');
+
+    unmount();
+
+    expect(stop).toHaveBeenCalledOnce();
   });
 
   it('draws the last rows once the scroll position is back within the list', async () => {

@@ -220,6 +220,10 @@ describe('Library', () => {
       expect(main().getByRole('table').getAttribute('aria-rowcount')).toBe('400'),
     );
     await table().findByText('Song s301');
+    const updatedRow = table()
+      .getAllByRole('row')
+      .find((each) => each.getAttribute('aria-rowindex') === '302');
+    expect(updatedRow && within(updatedRow).getByText('Song s301')).toBeTruthy();
   });
 
   it('reports a library it could not open, and leaves the rest working', async () => {

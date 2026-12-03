@@ -1,4 +1,4 @@
-import { describeError } from '../errors';
+import { setFailure } from '../errors';
 import type { Bridge, QueueSlice } from '../ipc';
 
 /** The upcoming rows the queue panel shows. The whole Queue stays in Rust. */
@@ -8,6 +8,7 @@ export class QueueStore {
   /** The same for the entries played before, the latest first. */
   played = $state.raw<QueueSlice | null>(null);
   error = $state.raw<string | null>(null);
+  failedAt = $state.raw(0);
 
   readonly #bridge: Bridge;
   // Answers can arrive out of order; only the latest request counts.
@@ -27,7 +28,7 @@ export class QueueStore {
       this.slice = slice;
       this.error = null;
     } catch (error) {
-      if (ticket === this.#requests) this.error = describeError(error);
+      if (ticket === this.#requests) setFailure(this, error);
     }
   }
 
@@ -40,7 +41,7 @@ export class QueueStore {
       this.played = slice;
       this.error = null;
     } catch (error) {
-      if (ticket === this.#playedRequests) this.error = describeError(error);
+      if (ticket === this.#playedRequests) setFailure(this, error);
     }
   }
 }

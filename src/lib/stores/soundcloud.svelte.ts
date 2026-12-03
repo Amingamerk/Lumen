@@ -1,10 +1,11 @@
-import { describeError } from '../errors';
+import { setFailure } from '../errors';
 import type { Bridge, SoundcloudStatus } from '../ipc';
 
 /** The SoundCloud account and its gate, as Rust reports them. */
 export class SoundcloudStore {
   status = $state.raw<SoundcloudStatus | null>(null);
   error = $state.raw<string | null>(null);
+  failedAt = $state.raw(0);
 
   readonly #bridge: Bridge;
 
@@ -19,7 +20,7 @@ export class SoundcloudStore {
       stop = await this.#bridge.onSoundcloudChanged((status) => this.#apply(status));
       this.#apply(await this.#bridge.getSoundcloudStatus());
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
     return () => stop();
   }
@@ -46,7 +47,7 @@ export class SoundcloudStore {
       await command();
       this.error = null;
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
   }
 

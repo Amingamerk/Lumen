@@ -1,4 +1,4 @@
-import { describeError } from '../errors';
+import { setFailure } from '../errors';
 import type { Bridge, NavigationState, Route } from '../ipc';
 
 /** A read-only mirror of the state Rust owns. It changes only on what Rust sends. */
@@ -6,6 +6,7 @@ export class AppStore {
   navigation = $state.raw<NavigationState | null>(null);
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
+  failedAt = $state.raw(0);
 
   readonly #bridge: Bridge;
 
@@ -22,7 +23,7 @@ export class AppStore {
       const snapshot = await this.#bridge.getAppState();
       this.#apply(snapshot.navigation);
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
     return disconnect;
   }
@@ -40,7 +41,7 @@ export class AppStore {
       await command();
       this.error = null;
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
   }
 

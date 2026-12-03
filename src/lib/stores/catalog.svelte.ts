@@ -1,4 +1,4 @@
-import { describeError } from '../errors';
+import { setFailure } from '../errors';
 import type {
   Bridge,
   HitPage,
@@ -22,6 +22,7 @@ export class CatalogStore {
   hitPage = $state.raw<HitPage | null>(null);
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
+  failedAt = $state.raw(0);
 
   readonly #bridge: Bridge;
   #homeAsks = 0;
@@ -45,7 +46,7 @@ export class CatalogStore {
       stops.push(await this.#bridge.onHistoryChanged(refresh));
       stops.push(await this.#bridge.onPlaylistsChanged(refresh));
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
     return () => stops.forEach((stop) => stop());
   }
@@ -131,7 +132,7 @@ export class CatalogStore {
       keep(await request());
       this.error = null;
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
   }
 }

@@ -182,6 +182,23 @@ describe('the review list', () => {
     expect(await main().findByText('Lamplighter')).toBeTruthy();
   });
 
+  it('keeps a refused Keep Spotify reason through a matching revision reload', async () => {
+    const bridge = await openReview([doubtful()]);
+    bridge.failCommands = 'the Spotify version could not be kept';
+
+    await fireEvent.click(button('Keep the Spotify version for Harbor Lights'));
+    expect((await main().findByRole('alert')).textContent).toContain('could not be kept');
+
+    bridge.failCommands = null;
+    const reloads = bridge.calls.filter((call) => call === 'getReviewSlice').length;
+    bridge.emitMatching(matching({ revision: 1, state: 'matching' }));
+
+    await waitFor(() =>
+      expect(bridge.calls.filter((call) => call === 'getReviewSlice').length).toBeGreaterThan(reloads),
+    );
+    expect(main().getByRole('alert').textContent).toContain('could not be kept');
+  });
+
   it('still says why after an accept Rust refused', async () => {
     const bridge = await openReview([doubtful()]);
     await main().findByText('Harbor Lights');

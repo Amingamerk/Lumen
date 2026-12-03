@@ -13,20 +13,24 @@ async function failed() {
 }
 
 describe('spotify store', () => {
-  it('forgets an earlier error once a slice of songs loads', async () => {
+  it('keeps a failed command error after a slice of songs loads', async () => {
     const { spotify } = await failed();
 
-    spotify.songs(1).show(0, 1);
+    const songs = spotify.songs(1);
+    songs.show(0, 1);
 
-    await vi.waitFor(() => expect(spotify.error).toBeNull());
+    await vi.waitFor(() => expect(songs.total).toBe(0));
+    expect(spotify.error).toBe('no library');
   });
 
-  it('forgets an earlier error once a slice of the review list loads', async () => {
+  it('keeps a failed command error after a slice of the review list loads', async () => {
     const { spotify } = await failed();
 
-    spotify.reviews().show(0, 0);
+    const reviews = spotify.reviews();
+    reviews.show(0, 0);
 
-    await vi.waitFor(() => expect(spotify.error).toBeNull());
+    await vi.waitFor(() => expect(reviews.total).not.toBeNull());
+    expect(spotify.error).toBe('no library');
   });
 
   it('says whether Rust took an accepted or kept match', async () => {

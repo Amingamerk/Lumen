@@ -1,10 +1,11 @@
-import { describeError } from '../errors';
+import { setFailure } from '../errors';
 import type { Bridge, ServiceStatus } from '../ipc';
 
 /** The YouTube gate and session check, as Rust reports them. */
 export class YoutubeStore {
   status = $state.raw<ServiceStatus | null>(null);
   error = $state.raw<string | null>(null);
+  failedAt = $state.raw(0);
 
   readonly #bridge: Bridge;
 
@@ -19,7 +20,7 @@ export class YoutubeStore {
       stop = await this.#bridge.onYoutubeStatusChanged((status) => this.#apply(status));
       this.#apply(await this.#bridge.getYoutubeStatus());
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
     return () => stop();
   }
@@ -29,7 +30,7 @@ export class YoutubeStore {
       await this.#bridge.resumeYoutube();
       this.error = null;
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
   }
 
