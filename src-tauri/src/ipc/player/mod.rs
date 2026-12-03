@@ -4,12 +4,7 @@ mod commands;
 mod handle;
 mod runtime;
 
-pub use commands::{
-    change_volume, clear_queue, cycle_repeat, get_player_state, get_queue, get_queue_history,
-    jump_to_queue_entry, move_queue_entry, next_track, play_collection, play_search_result,
-    previous_track, queue_track, remove_queue_entry, seek, seek_by, set_volume, switch_source,
-    toggle_play, toggle_shuffle,
-};
+pub use commands::*;
 pub use handle::{Pending, PlayerHandle};
 pub use runtime::{AudioThread, start, stop};
 
