@@ -3,14 +3,24 @@ import { describe, expect, it, vi } from 'vitest';
 import GateNotice from './GateNotice.svelte';
 
 describe('GateNotice', () => {
-  const onResume = vi.fn();
+  it('renders nothing when the gate is ready and there is no check problem', () => {
+    const { container } = render(GateNotice, {
+      service: 'YouTube Music',
+      gate: { state: 'ready' },
+      check: undefined,
+      onresume: vi.fn(),
+    });
+
+    expect(container.querySelector('div[data-blocked]')).toBeNull();
+    expect(container.textContent?.trim()).toBe('');
+  });
 
   it('shows paused state with reason and resume button', async () => {
     render(GateNotice, {
       service: 'YouTube Music',
       gate: { state: 'paused', reason: 'botCheck' },
       check: 'offline' as const,
-      onresume: onResume,
+      onresume: vi.fn(),
     });
 
     const button = screen.getByRole('button', { name: 'Resume' });
@@ -25,7 +35,7 @@ describe('GateNotice', () => {
       service: 'SoundCloud',
       gate: { state: 'coolingDown', untilMs: Date.now() + 3600000 },
       check: undefined,
-      onresume: onResume,
+      onresume: vi.fn(),
     });
 
     const coolingText = screen.getByText(/SoundCloud asked Lumen to slow down/);
@@ -40,7 +50,7 @@ describe('GateNotice', () => {
       service: 'YouTube Music',
       gate: { state: 'ready' },
       check: 'offline' as const,
-      onresume: onResume,
+      onresume: vi.fn(),
     });
 
     const problemText = screen.getByText(/Could not reach YouTube Music/);
@@ -52,7 +62,7 @@ describe('GateNotice', () => {
       service: 'YouTube Music',
       gate: { state: 'paused', reason: 'botCheck' },
       check: 'offline' as const,
-      onresume: onResume,
+      onresume: vi.fn(),
     });
 
     const outerDiv = container.querySelector('div[aria-live="polite"]');
@@ -64,7 +74,7 @@ describe('GateNotice', () => {
       service: 'YouTube Music',
       gate: { state: 'paused', reason: 'botCheck' },
       check: 'offline' as const,
-      onresume: onResume,
+      onresume: vi.fn(),
     });
 
     const noticeDiv = container.querySelector('div[data-blocked]');
@@ -72,6 +82,7 @@ describe('GateNotice', () => {
   });
 
   it('calls onresume on resume button click', async () => {
+    const onResume = vi.fn();
     render(GateNotice, {
       service: 'YouTube Music',
       gate: { state: 'paused', reason: 'botCheck' },

@@ -13,6 +13,8 @@
   }
 
   let { player, onclose, view, upcoming, playedCount, onToggleView }: Props = $props();
+
+  const current = $derived(player.state?.current ?? null);
 </script>
 
 <div class="flex items-center justify-between gap-3">
@@ -29,6 +31,17 @@
     <XIcon size={16} aria-hidden="true" />
   </button>
 </div>
+
+{#if current}
+  {@const artists = current.track.artists.join(', ')}
+  <section>
+    <h3 class="queue-label">Now playing</h3>
+    <p class="truncate text-[15px] font-semibold" title={current.track.title}>
+      {current.track.title}
+    </p>
+    <p class="text-ink-faint truncate text-[13px]" title={artists}>{artists}</p>
+  </section>
+{/if}
 
 <div class="flex items-center justify-between gap-3">
   <h3 class="queue-label">{view === 'history' ? 'History' : 'Next up'}</h3>

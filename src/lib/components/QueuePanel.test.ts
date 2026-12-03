@@ -37,6 +37,9 @@ describe('QueuePanel', () => {
     expect(screen.getByText('Mira Sol, Juno Park')).toBeTruthy();
     expect(await screen.findByRole('button', { name: 'Play Track 1' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Play Track 2' })).toBeTruthy();
+
+    const headings = screen.getAllByRole('heading').map((el) => el.textContent?.trim());
+    expect(headings).toEqual(['Queue', 'Now playing', 'Next up']);
   });
 
   it('closes when the close action is used', async () => {

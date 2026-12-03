@@ -33,7 +33,6 @@
   const EDGE = 40;
   const STEP = 8;
 
-  const current = $derived(player.state?.current ?? null);
   const upcoming = $derived(player.state?.upcoming ?? 0);
   const playedCount = $derived(player.state?.history ?? 0);
   const queueRevision = $derived(player.state?.queueRevision);
@@ -209,17 +208,6 @@
       showing = view === 'history' ? 'next' : 'history';
     }}
   />
-
-  {#if current}
-    {@const artists = current.track.artists.join(', ')}
-    <section>
-      <h3 class="queue-label">Now playing</h3>
-      <p class="truncate text-[15px] font-semibold" title={current.track.title}>
-        {current.track.title}
-      </p>
-      <p class="text-ink-faint truncate text-[13px]" title={artists}>{artists}</p>
-    </section>
-  {/if}
 
   {#if total === 0}
     <p class="text-ink-faint">Nothing up next</p>

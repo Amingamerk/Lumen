@@ -7,7 +7,7 @@ import type {
   QueueSlice,
 } from './core';
 
-/** Must match the names in src-tauri/src/ipc/player.rs. */
+/** Must match the names in src-tauri/src/ipc/player/. */
 const PLAYER_CHANGED = 'player-changed';
 const PLAYER_POSITION = 'player-position';
 /** Must match the name in src-tauri/src/ipc/spotify_player.rs. */

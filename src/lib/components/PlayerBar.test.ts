@@ -138,11 +138,11 @@ describe('PlayerBar', () => {
   });
 
   it('offers a retry only after playback failed', async () => {
-    const { player, button, bar } = open(playerState({ status: 'error' }));
+    const { bridge, player, button, bar } = open(playerState({ status: 'error' }));
 
     expect(bar().getByText('Could not play')).toBeTruthy();
     await fireEvent.click(button('Try again'));
-    expect(button('Try again')).toBeTruthy();
+    expect(bridge.commands).toEqual([['togglePlay']]);
 
     player.state = playerState({ status: 'playing' });
     await waitFor(() => expect(bar().queryByText('Try again')).toBeNull());

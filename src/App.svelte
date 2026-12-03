@@ -46,6 +46,7 @@
     soundcloudImport = new SoundcloudImportStore(tauriBridge),
   }: AppProps = $props();
 
+  // With it, songs still waiting for a match can be played.
   providePlayback(() => spotifyAccount.status?.connected ?? false);
   provideRadio((trackId) => void player.startRadio(trackId));
 
@@ -54,6 +55,7 @@
     route?.view === 'playlist' || route?.view === 'hit' ? `${route.view}/${route.id}` : route?.view,
   );
   const queueOpen = $derived(store.navigation?.queueOpen ?? false);
+  /** The stores whose failures the banner shows. */
   const failable = $derived([
     store,
     catalog,
@@ -67,10 +69,13 @@
     spotifyAccount,
   ]);
 
+  /** All of them, so no older error takes the place of a closed one. */
   function clearErrors() {
     for (const source of failable) source.error = null;
   }
 
+  // An error belongs to the page it happened on. This is here because the main
+  // frame, with the banner in it, is built anew for each page.
   let errorsPage: string | undefined;
   $effect(() => {
     const now = pageKey;
@@ -88,6 +93,7 @@
     addTo,
   } = createAppActions(() => player, () => playlists, () => store);
 
+  /** Set by Ctrl+F until the search box has taken the focus. */
   let searchFocusWanted = $state(false);
 
   function onkeydown(event: KeyboardEvent) {
@@ -244,6 +250,7 @@
   />
 {/if}
 
+<!-- A new notice is a new element, so it is announced again. -->
 {#key player.notice}
   {#if player.notice}
     <Toast

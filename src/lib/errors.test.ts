@@ -33,10 +33,10 @@ describe('setFailure', () => {
 
   it('records a repeated failure with a new number instead of keeping the first', () => {
     const state = freshState();
-    setFailure(state, new Error('again'));
+    const first = setFailure(state, new Error('again'));
     const repeated = setFailure(state, new Error('again'));
 
-    expect(repeated.failedAt).toBeGreaterThan(1);
+    expect(repeated.failedAt).toBeGreaterThan(first.failedAt);
     expect(state.error).toBe('again');
   });
 
