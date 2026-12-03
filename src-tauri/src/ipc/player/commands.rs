@@ -307,6 +307,7 @@ mod tests {
             p.play_collection("night-shift", 0).map(Some)
         })
     }
+    #[test]
     fn a_command_announces_the_new_state_once() {
         let handle = handle();
         let sink = RecordingSink::default();
@@ -316,6 +317,7 @@ mod tests {
         assert_eq!(*sink.states.borrow(), [lock(&handle.player).state()]);
         assert_eq!(sink.states.borrow()[0].revision, 1);
     }
+    #[test]
     fn a_no_op_stays_quiet() {
         let handle = handle();
         let sink = RecordingSink::default();
@@ -324,6 +326,7 @@ mod tests {
 
         assert!(sink.states.borrow().is_empty());
     }
+    #[test]
     fn a_failed_command_stays_quiet() {
         let handle = handle();
         let sink = RecordingSink::default();
@@ -337,6 +340,7 @@ mod tests {
         );
         assert!(sink.states.borrow().is_empty());
     }
+    #[test]
     fn a_sample_track_is_refused_in_words_and_changes_nothing() {
         let (handle, _) = real();
         let sink = RecordingSink::default();
@@ -349,6 +353,7 @@ mod tests {
         );
         assert!(sink.states.borrow().is_empty());
     }
+    #[test]
     fn a_spotify_hit_is_kept_and_plays_by_itself_in_the_web_player() {
         let library = Arc::new(memory().0);
         let engine = FakeEngine::default();
@@ -384,6 +389,7 @@ mod tests {
         );
         assert_eq!(sink.states.borrow().len(), 1);
     }
+    #[test]
     fn player_payloads_serialize_for_the_ui() {
         let track = TrackRow {
             id: Uuid::from_u128(7),

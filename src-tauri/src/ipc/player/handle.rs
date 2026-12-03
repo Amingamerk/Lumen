@@ -526,6 +526,7 @@ mod tests {
                 .unwrap();
         }
     }
+    #[test]
     fn a_toggle_is_decided_and_done_under_one_lock() {
         let handle = handle();
         let sink = RecordingSink::default();
@@ -542,6 +543,7 @@ mod tests {
         assert!(held, "another change could slip in before the toggle");
         assert_eq!(handle.state().status, PlaybackStatus::Paused);
     }
+    #[test]
     fn playing_a_list_announces_the_chosen_song_once_and_a_bad_start_stays_quiet() {
         let engine = FakeEngine::default();
         let handle = PlayerHandle::new(Arc::new(Catalog::empty()), Box::new(engine.clone()));
@@ -561,6 +563,7 @@ mod tests {
         assert_eq!(states[0].status, PlaybackStatus::Loading);
         assert!(engine.fake().loads.is_empty());
     }
+    #[test]
     fn a_library_song_goes_to_the_web_player_by_its_spotify_id_only() {
         let (library, _) = memory();
         let tracks = LibraryTracks::new(Arc::new(library), Box::new(|| false), Box::new(|| true));
@@ -585,6 +588,7 @@ mod tests {
         assert!(!tracks.web_ready());
         assert!(tracks.web_connected());
     }
+    #[test]
     fn shuffle_and_repeat_are_announced_and_survive_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("lumen.db");
@@ -616,6 +620,7 @@ mod tests {
         let state = lock(&after.player).state();
         assert_eq!((state.shuffle, state.repeat), (true, Repeat::One));
     }
+    #[test]
     fn modes_go_back_off_for_the_next_launch_too() {
         let (library, _) = memory();
         let handle_before = handle();
@@ -635,6 +640,7 @@ mod tests {
         assert_eq!(library.setting("shuffle").unwrap().as_deref(), Some("off"));
         assert_eq!(library.setting("repeat").unwrap().as_deref(), Some("off"));
     }
+    #[test]
     fn a_new_or_unreadable_setting_leaves_the_mode_off() {
         let (library, _) = memory();
         let fresh = handle();
@@ -648,6 +654,7 @@ mod tests {
         assert_eq!(lock(&fresh.player).modes(), (false, Repeat::Off));
         assert_eq!(lock(&fresh.player).state().revision, 0);
     }
+    #[test]
     fn the_volume_survives_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("lumen.db");
@@ -668,6 +675,7 @@ mod tests {
 
         assert_eq!(lock(&after.player).state().volume, 30);
     }
+    #[test]
     fn a_missing_or_invalid_volume_falls_back_to_80() {
         let (library, _) = memory();
         let fresh = handle();
@@ -681,6 +689,7 @@ mod tests {
         }
         assert_eq!(lock(&fresh.player).state().revision, 0);
     }
+    #[test]
     fn a_restored_volume_reaches_the_engine() {
         let (library, _) = memory();
         library.set_setting("volume", "0").unwrap();
@@ -689,6 +698,7 @@ mod tests {
         assert_eq!(lock(&handle.player).state().volume, 0);
         assert_eq!(engine.fake().volume, 0);
     }
+    #[test]
     fn without_a_library_the_modes_still_change() {
         let handle = handle();
         let sink = RecordingSink::default();

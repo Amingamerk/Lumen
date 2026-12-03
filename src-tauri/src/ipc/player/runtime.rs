@@ -222,6 +222,7 @@ mod tests {
         let handle = PlayerHandle::new(Arc::default(), Box::new(engine.clone()));
         (handle, engine)
     }
+    #[test]
     fn stopping_ends_the_event_thread_while_it_holds_the_player() {
         let (engine, events) = MpvEngine::silent().expect("libmpv-2.dll starts");
         let shutdown = engine.shutdown_handle();
@@ -236,6 +237,7 @@ mod tests {
         assert!(audio.stop(), "the event thread is still running");
         drop(handle);
     }
+    #[test]
     fn an_event_of_a_song_the_engine_let_go_of_is_dropped() {
         let (handle, _) = real();
         let sink = RecordingSink::default();
@@ -246,6 +248,7 @@ mod tests {
         assert!(sink.states.borrow().is_empty());
         assert_eq!(handle.state().status, PlaybackStatus::Loading);
     }
+    #[test]
     fn a_launch_file_is_loaded_and_the_engine_is_relayed() {
         let (handle, engine) = real();
         let sink = RecordingSink::default();
@@ -266,6 +269,7 @@ mod tests {
         assert_eq!(statuses, [PlaybackStatus::Playing, PlaybackStatus::Error]);
         assert_eq!(sink.positions.borrow().len(), 1);
     }
+    #[test]
     fn engine_events_go_out_as_changes_or_positions() {
         let handle = handle();
         let sink = RecordingSink::default();
