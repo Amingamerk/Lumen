@@ -370,9 +370,9 @@ describe('an imported playlist', () => {
     }));
     render(App, { props: appStores(bridge) });
 
-    const last = await sidebar().findByRole('link', { name: 'List 59, playlist' });
-
-    const order = last.closest('li')?.style.getPropertyValue('--order');
-    expect(Number(order)).toBeLessThanOrEqual(12);
+    expect(await sidebar().findByRole('link', { name: 'List 0, playlist' })).toBeTruthy();
+    const playlistList = sidebar().getByRole('list', { name: 'Playlists' });
+    expect(playlistList.children.length).toBeLessThan(30);
+    expect(within(playlistList).queryByRole('link', { name: 'List 59, playlist' })).toBeNull();
   });
 });

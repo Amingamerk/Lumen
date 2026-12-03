@@ -4,7 +4,7 @@
   import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircleIcon';
   import ClockCounterClockwiseIcon from 'phosphor-svelte/lib/ClockCounterClockwiseIcon';
   import ReviewMatches from '../lib/components/ReviewMatches.svelte';
-  import PlaylistCard from '../lib/components/PlaylistCard.svelte';
+  import VirtualPlaylistGrid from '../lib/components/VirtualPlaylistGrid.svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';
   import SoundcloudImport from '../lib/components/SoundcloudImport.svelte';
   import SpotifyImport from '../lib/components/SpotifyImport.svelte';
@@ -151,13 +151,11 @@
   {:else if playlists.playlists}
     <section class="mt-9" aria-labelledby="library-playlists">
       <h2 id="library-playlists" class="shelf-title mb-2">Playlists</h2>
-      <ul class="card-grid">
-        {#each playlists.playlists as playlist (playlist.id)}
-          <li class="min-w-0">
-            <PlaylistCard {playlist} {onopen} />
-          </li>
-        {/each}
-      </ul>
+      <VirtualPlaylistGrid
+        playlists={playlists.playlists}
+        labelledby="library-playlists"
+        {onopen}
+      />
     </section>
   {/if}
 </div>
