@@ -243,7 +243,7 @@ async fn a_service_that_fails_leaves_a_radio_from_the_history_and_a_notice() {
         assert_eq!(
             notice,
             Some(format!(
-                "No YouTube Music radio: {why}. These songs come from your own history."
+                "No YouTube Music radio: {why}. These songs come from your library."
             ))
         );
         assert_eq!(rig.upcoming(), ["Song 2", "Song 3"], "{why}");
@@ -261,7 +261,7 @@ async fn signed_out_sends_nothing_and_says_so() {
         notice.as_deref(),
         Some(
             "No YouTube Music radio: not signed in to YouTube Music. \
-             These songs come from your own history."
+             These songs come from your library."
         )
     );
     assert_eq!(rig.upcoming(), ["Song 2"]);
@@ -385,7 +385,7 @@ async fn both_services_failing_leaves_a_radio_from_the_history_alone() {
         Some(
             "No YouTube Music radio: could not reach YouTube Music. \
              No SoundCloud related songs: could not reach SoundCloud. \
-             These songs come from your own history."
+             These songs come from your library."
         )
     );
     assert_eq!(rig.upcoming(), ["Song 1", "Song 2", "Song 3"]);
@@ -498,7 +498,7 @@ async fn with_nothing_to_queue_the_queue_is_left_and_a_notice_says_so() {
         notice.as_deref(),
         Some(
             "No radio from “Song 1”: not signed in to YouTube Music, \
-             and your history has no other song."
+             and your library has no other song."
         )
     );
     assert_eq!(rig.current(), "Song 1");
@@ -536,7 +536,9 @@ async fn a_newer_radio_leaves_the_older_ones_answer_out_of_the_queue() {
         .unwrap();
 
     let answer = async {
-        yield_now().await;
+        while rig.transport.sent() == 0 {
+            yield_now().await;
+        }
         let new = rig.player.claim_radio();
         rig.player
             .start_radio(&rig.sink, new, second.id, second.id)

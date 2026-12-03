@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::Duration;
 
 use tokio::sync::Semaphore;
@@ -11,7 +12,7 @@ use tokio::task::yield_now;
 
 use super::*;
 use crate::audio::TrackLookup;
-use crate::catalog::{Results, SearchKind};
+use crate::catalog::{Results, SearchKind, SourceKind, SourceRef};
 use crate::library::testing::{memory, song};
 use crate::queue::Repeat;
 use crate::recs::RECENT_HISTORY;
@@ -49,6 +50,7 @@ struct Fake {
     /// When each request was sent, and about which song.
     sent: Mutex<Vec<(u64, String)>>,
     kept: Mutex<HashMap<String, Vec<Track>>>,
+    kept_threads: Mutex<Vec<thread::ThreadId>>,
     made: AtomicU32,
     /// Takes a permit for each answer.
     answers: Semaphore,
@@ -61,6 +63,7 @@ impl Fake {
             library,
             sent: Mutex::default(),
             kept: Mutex::default(),
+            kept_threads: Mutex::default(),
             made: AtomicU32::new(1_000),
             answers: Semaphore::new(Semaphore::MAX_PERMITS),
             failing: Mutex::default(),
@@ -118,6 +121,10 @@ impl Source for Fake {
     }
 
     fn kept_related(&self, reference: &SourceRef) -> Option<Vec<Track>> {
+        self.kept_threads
+            .lock()
+            .unwrap()
+            .push(thread::current().id());
         if reference.kind != SourceKind::YouTube {
             return None;
         }
@@ -245,6 +252,86 @@ async fn a_kept_answer_is_used_without_a_request() {
     rig.play(1);
     rig.turn().await;
     assert_eq!(rig.youtube.sent(), 1);
+}
+
+#[tokio::test]
+async fn kept_radio_answers_are_read_on_a_blocking_thread() {
+    let rig = rig(2);
+    rig.youtube.keep("video000002", &[50, 51]);
+    rig.play(2);
+    let due = rig.player.due_refill().expect("refill due");
+    let seed = rig.library.track(due.seed).unwrap().unwrap();
+    let caller = thread::current().id();
+
+    offered(&rig.services(), &rig.player, &rig.library, &seed, due)
+        .await
+        .unwrap();
+
+    let worker = rig.youtube.kept_threads.lock().unwrap()[0];
+    assert_ne!(worker, caller);
+}
+
+#[tokio::test]
+async fn claiming_a_refill_does_not_block_the_async_worker() {
+    let rig = rig(2);
+    rig.play(2);
+    let due = rig.player.due_refill().expect("refill due");
+    let seed = rig.library.track(due.seed).unwrap().unwrap();
+    let library = Arc::clone(&rig.library);
+    let (ready, is_ready) = std::sync::mpsc::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let holder = thread::spawn(move || {
+        let _busy = library.hold();
+        ready.send(()).unwrap();
+        let _ = wait.recv();
+    });
+    is_ready.recv_timeout(Duration::from_secs(1)).unwrap();
+
+    let awake = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let pulse = Arc::clone(&awake);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        pulse.store(true, Ordering::SeqCst);
+    });
+    let pulse = Arc::clone(&awake);
+    let (observed, before_release) = std::sync::mpsc::channel();
+    let watcher = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(50));
+        let _ = observed.send(pulse.load(Ordering::SeqCst));
+        let _ = release.send(());
+    });
+
+    let result = offered(&rig.services(), &rig.player, &rig.library, &seed, due).await;
+
+    watcher.join().unwrap();
+    holder.join().unwrap();
+    assert!(before_release.recv().unwrap());
+    assert!(!result.unwrap().youtube.is_empty());
+}
+
+#[tokio::test]
+async fn a_cached_answer_gives_the_other_service_only_grace_to_answer() {
+    let rig = rig(2);
+    let mut seed = other(2);
+    seed.sources.push(SourceRef {
+        kind: SourceKind::SoundCloud,
+        id: "sc-seed-2".to_owned(),
+    });
+    rig.library.keep(&seed).unwrap();
+    rig.youtube.keep("video000002", &[50, 51]);
+    rig.soundcloud
+        .answers
+        .forget_permits(Semaphore::MAX_PERMITS);
+    rig.play(2);
+    let due = rig.player.due_refill().expect("refill due");
+
+    let completed = tokio::time::timeout(Duration::from_millis(500), rig.fill(due)).await;
+
+    assert!(
+        completed.is_ok(),
+        "a cached answer should bound the other ask"
+    );
+    assert!(rig.upcoming().iter().any(|&(id, _)| id == 50));
 }
 
 #[tokio::test]

@@ -159,6 +159,8 @@ pub struct Player<E: Engine> {
     shut: Vec<SourceKind>,
     /// Where plays are written.
     log: Box<dyn PlayLog>,
+    /// Queue tracks whose audio has started recently during this session.
+    played_tracks: Vec<Uuid>,
     /// The play in progress, from the moment its audio starts.
     listen: Option<history::Listen>,
     /// Why the next change of song ends the play, if not by being replaced.
@@ -201,6 +203,7 @@ impl<E: Engine> Player<E> {
             dropped: None,
             shut: Vec::new(),
             log: Box::new(NoLog),
+            played_tracks: Vec::new(),
             listen: None,
             end_reason: None,
             log_closed: false,
@@ -850,18 +853,29 @@ impl<E: Engine> Player<E> {
         pick.is_some()
     }
 
+    /// The Queue's recent autoplay entries, newest last and limited like plays.
+    fn recent_autoplay_history(&self) -> Vec<Uuid> {
+        let mut recent = self.played_tracks.clone();
+        for entry in self.queue.history().iter().filter(|entry| entry.autoplay) {
+            if !recent.contains(&entry.track) {
+                recent.push(entry.track);
+            }
+        }
+        if recent.len() > RECENT_HISTORY {
+            recent.drain(..recent.len() - RECENT_HISTORY);
+        }
+        recent
+    }
+
     /// What the Recommender would put at the end of the Queue.
     fn recommendation(&self) -> Option<Uuid> {
         let current = self.queue.current()?;
         let history = self.queue.history();
-        let recent: Vec<Uuid> = history[history.len().saturating_sub(RECENT_HISTORY)..]
-            .iter()
-            .map(|entry| entry.track)
-            .collect();
+        let recent = self.recent_autoplay_history();
+        let tail: Vec<Uuid> = history.iter().map(|entry| entry.track).collect();
         let upcoming: Vec<Uuid> = self.queue.upcoming().iter().map(|e| e.track).collect();
         self.recommender
-            .recommend(&recent, current.track, &upcoming)
-            .filter(|id| self.find(*id).is_some())
+            .recommend_with_tail(&recent, &tail, current.track, &upcoming)
     }
 
     /// An entry's key, row and autoplay mark.
@@ -1530,18 +1544,60 @@ mod tests {
     }
 
     #[test]
-    fn a_pick_the_catalog_does_not_know_is_ignored() {
-        struct Stranger;
-        impl Recommender for Stranger {
+    fn a_failed_autoplay_entry_is_reported_to_the_recommender() {
+        use std::sync::Mutex;
+
+        struct Remember(Arc<Mutex<Vec<Uuid>>>);
+        impl Recommender for Remember {
             fn recommend(&self, _: &[Uuid], _: Uuid, _: &[Uuid]) -> Option<Uuid> {
-                Some(Uuid::from_u128(999_999))
+                None
+            }
+
+            fn failed_pick(&self, id: Uuid) {
+                self.0.lock().unwrap().push(id);
             }
         }
-        let (mut player, _) = build(Catalog::default(), |_| Box::new(Stranger));
-        let state = player.play_collection("night-shift", 4).unwrap();
 
-        assert!(!state.can_next);
-        assert_eq!(player.next_track(), None);
+        let failed = Arc::new(Mutex::new(Vec::new()));
+        let (mut player, _) = build(Catalog::default(), |_| {
+            Box::new(Remember(Arc::clone(&failed)))
+        });
+        player.play_collection("night-shift", 4).unwrap();
+        let dead = Uuid::from_u128(999_999);
+        player.queue.append_autoplay(dead);
+
+        player.next_track();
+
+        assert_eq!(*failed.lock().unwrap(), [dead]);
+    }
+
+    #[test]
+    fn recommendation_does_not_look_up_the_pick() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct Pick(Uuid);
+        impl Recommender for Pick {
+            fn recommend(&self, _: &[Uuid], _: Uuid, _: &[Uuid]) -> Option<Uuid> {
+                Some(self.0)
+            }
+        }
+
+        struct CountingLookup(Arc<AtomicUsize>);
+        impl TrackLookup for CountingLookup {
+            fn track(&self, _: Uuid) -> Option<Track> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                None
+            }
+        }
+
+        let pick = Uuid::from_u128(999_999);
+        let (mut player, _) = build(Catalog::default(), |_| Box::new(Pick(pick)));
+        let lookups = Arc::new(AtomicUsize::new(0));
+        player.set_tracks(Box::new(CountingLookup(Arc::clone(&lookups))));
+        player.play_collection("night-shift", 4).unwrap();
+
+        assert_eq!(player.recommendation(), Some(pick));
+        assert_eq!(lookups.load(Ordering::Relaxed), 0);
     }
 
     /// A player over an engine the test drives, with a song being resolved.

@@ -1,7 +1,7 @@
 //! The one stored session: what state it is in, and the only ways to change it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
 
@@ -25,6 +25,12 @@ pub struct LoginAttempt(u64);
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Generation(u64);
 
+impl Generation {
+    pub(crate) fn matches(self, value: u64) -> bool {
+        self.0 == value
+    }
+}
+
 /// Why there is no session to send.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Unusable {
@@ -36,7 +42,7 @@ pub enum Unusable {
 pub struct Account<S> {
     inner: Mutex<Inner<S>>,
     /// Changed only under the lock, read without it.
-    generation: AtomicU64,
+    generation: Arc<AtomicU64>,
 }
 
 struct Inner<S> {
@@ -58,7 +64,7 @@ impl<S: SecretStore> Account<S> {
                 pending: None,
                 rejected: false,
             }),
-            generation: AtomicU64::new(0),
+            generation: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -110,6 +116,10 @@ impl<S: SecretStore> Account<S> {
 
     pub fn generation(&self) -> Generation {
         Generation(self.generation.load(Ordering::SeqCst))
+    }
+
+    pub(crate) fn generation_clock(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.generation)
     }
 
     /// The stored session, if it may be sent.

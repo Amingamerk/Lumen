@@ -336,6 +336,11 @@ impl<E: Engine> Player<E> {
                     "Lumen skipped “A missing song”: it is not in the library any more.".to_owned()
                 }
             };
+            // A failed autoplay song is remembered for this player session, so
+            // a dead pick is not asked for again after the Queue changes.
+            if entry.autoplay && !self.is_listening_to(entry.key) {
+                self.recommender.failed_pick(entry.track);
+            }
             // A barred song shows that on its row, so passing over it needs no
             // notice.
             skips += usize::from(barred.is_none());
@@ -377,6 +382,14 @@ impl<E: Engine> Player<E> {
     /// The current queued song cannot be played. Says so and goes on with the
     /// next entry; with none to go on to, or too many passed over, it stops.
     pub(super) fn skip_entry(&mut self, reason: &str) {
+        let failed_pick = self
+            .queue
+            .current()
+            .filter(|entry| entry.autoplay && !self.is_listening_to(entry.key))
+            .map(|entry| entry.track);
+        if let Some(id) = failed_pick {
+            self.recommender.failed_pick(id);
+        }
         let Some(direct) = &self.direct else {
             return;
         };

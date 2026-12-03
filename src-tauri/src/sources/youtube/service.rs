@@ -112,7 +112,7 @@ pub struct YouTube<S, T, C> {
     /// Where radio answers are kept, once the library is open.
     pub(super) radios: OnceLock<Arc<Library>>,
     /// Held while a radio is written or all are dropped.
-    pub(super) radio_writes: Mutex<()>,
+    pub(super) radio_writes: Arc<Mutex<()>>,
     /// The check, and the session it is about.
     check: Mutex<(Generation, Check)>,
     status: watch::Sender<ServiceStatus>,
@@ -142,7 +142,7 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
             searches: Mutex::default(),
             pages: Mutex::default(),
             radios: OnceLock::new(),
-            radio_writes: Mutex::default(),
+            radio_writes: Arc::default(),
             check: Mutex::default(),
             status,
             announce: Box::new(announce),

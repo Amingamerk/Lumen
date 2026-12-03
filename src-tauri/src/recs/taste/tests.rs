@@ -108,6 +108,33 @@ impl Shelf {
         self.snapshot(&WEIGHTS).signals(id(n)).unwrap().clone()
     }
 
+    fn pick_with_tail(
+        &self,
+        weights: &Weights,
+        recent: &[u128],
+        tail: &[u128],
+        current: u128,
+        upcoming: &[u128],
+    ) -> Option<u128> {
+        let ids = |list: &[u128]| list.iter().copied().map(id).collect::<Vec<_>>();
+        let recent = ids(recent);
+        let tail = ids(tail);
+        let upcoming = ids(upcoming);
+        self.snapshot(weights)
+            .pick_with_tail(
+                weights,
+                self.library.now_ms(),
+                PickContext {
+                    recently_played: &recent,
+                    tail: &tail,
+                    current: id(current),
+                    upcoming: &upcoming,
+                    failed: &[],
+                },
+            )
+            .map(|id| id.as_u128())
+    }
+
     fn pick_with(
         &self,
         weights: &Weights,
@@ -345,6 +372,26 @@ fn the_fifty_are_different_songs_however_often_each_played() {
     }
 
     assert_eq!(shelf.all_picks(), [3, 1, 2]);
+}
+
+#[test]
+fn unplayed_history_does_not_hold_a_song_back_but_still_counts_for_artist_spacing() {
+    let shelf = Shelf::of(3);
+    shelf.library.like(&song(1)).unwrap();
+    let same_artist = Shelf::new();
+    same_artist.add(&by(1, &["Mira Sol"]));
+    same_artist.add(&by(2, &["Mira Sol"]));
+    same_artist.add(&by(3, &["Mira Sol"]));
+    same_artist.add(&song(4));
+
+    assert_eq!(
+        shelf.pick_with_tail(&WEIGHTS, &[], &[2, 3], 999_999, &[]),
+        Some(1)
+    );
+    assert_eq!(
+        same_artist.pick_with_tail(&WEIGHTS, &[], &[1, 2], 999_999, &[1, 2]),
+        Some(4)
+    );
 }
 
 #[test]
