@@ -18,8 +18,11 @@ function inMain(selector: string): HTMLElement {
   return found;
 }
 
-async function openPlaylist(count: number, bridge = fakeBridge()) {
-  bridge.lists[0].entries = trackSlice(0, count, count).tracks;
+async function openPlaylist(count: number, bridge = fakeBridge(), durationMs = 201_000) {
+  bridge.lists[0].entries = trackSlice(0, count, count).tracks.map((track) => ({
+    ...track,
+    durationMs,
+  }));
   const view = render(App, {
     props: appStores(bridge),
   });
@@ -60,6 +63,13 @@ describe('playlist page', () => {
     expect(text).toContain('Playlist');
     expect(text).toContain('5,000 tracks');
     expect(text).toContain('279 hr 10 min');
+  });
+
+  it('leaves out the total length when every song length is unknown', async () => {
+    await openPlaylist(2, fakeBridge(), 0);
+
+    const text = inMain('header p').textContent?.replace(/\s+/g, ' ').trim();
+    expect(text).toBe('Playlist 2 tracks');
   });
 
   it('lights the backdrop with the colour of the cover', async () => {
@@ -138,6 +148,7 @@ describe('playlist page', () => {
   it('says so when a playlist is empty and asks for no rows', async () => {
     const { bridge } = await openPlaylist(0);
 
+    expect(inMain('header p').textContent?.replace(/\s+/g, ' ').trim()).toBe('Playlist 0 tracks');
     expect(main().getByRole('heading', { name: 'No songs here yet' })).toBeTruthy();
     expect(main().queryByRole('table')).toBeNull();
     expect(bridge.slices).toEqual([]);
