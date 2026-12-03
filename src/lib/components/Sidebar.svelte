@@ -81,6 +81,8 @@
   let naming = $state(false);
   let name = $state('');
   let box = $state<HTMLInputElement>();
+  let playlistNav = $state<HTMLDivElement>();
+  let createButton = $state<HTMLButtonElement>();
 
   async function startNaming() {
     naming = true;
@@ -88,12 +90,15 @@
     box?.focus();
   }
 
-  function finishNaming(event: SubmitEvent) {
+  async function finishNaming(event: SubmitEvent) {
     event.preventDefault();
     if (!name.trim()) return;
     oncreate(name);
     name = '';
     naming = false;
+    await tick();
+    const currentPlaylistLink = playlistNav?.querySelector<HTMLAnchorElement>('a[aria-current="page"]');
+    (currentPlaylistLink ?? createButton)?.focus();
   }
 
   function cancelNaming() {
@@ -132,7 +137,7 @@
   </ul>
 
   <h2 id="playlists-title" class="section-title">Playlists</h2>
-  <div class="scroller playlist-nav" data-scroller>
+  <div bind:this={playlistNav} class="scroller playlist-nav" data-scroller>
     {#if naming}
       <form class="px-1 py-1" onsubmit={finishNaming}>
         <input
@@ -150,7 +155,7 @@
         />
       </form>
     {:else}
-      <button type="button" class="nav-link h-10 w-full gap-3" onclick={startNaming}>
+      <button bind:this={createButton} type="button" class="nav-link h-10 w-full gap-3" onclick={startNaming}>
         <PlusIcon size={18} aria-hidden="true" />
         New playlist
       </button>
