@@ -598,6 +598,15 @@
     margin-inline: -10px;
   }
 
+  .playlist-grid-viewport {
+    width: 100%;
+  }
+
+  .playlist-grid-row,
+  .playlist-nav-row {
+    border-bottom: 0;
+  }
+
   .card {
     display: flex;
     flex-direction: column;
