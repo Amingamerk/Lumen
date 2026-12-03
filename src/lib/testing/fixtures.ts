@@ -1,5 +1,6 @@
 // Test fixtures and initial data helpers
 import type {
+  AppSnapshot,
   Matching,
   PlayerState,
   QueueSlice,
@@ -110,9 +111,9 @@ export function queueSlice(
   };
 }
 
-export function snapshot() {
+export function snapshot(): AppSnapshot {
   return {
-    navigation: { route: { view: 'home' as const }, queueOpen: false, revision: 0 },
+    navigation: { route: { view: 'home' }, queueOpen: false, revision: 0 },
   };
 }
 
