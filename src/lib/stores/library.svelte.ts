@@ -1,5 +1,5 @@
 import { SvelteSet } from 'svelte/reactivity';
-import { describeError } from '../errors';
+import { setFailure } from '../errors';
 import type { Bridge, LibrarySummary, PlayList, SourceKind, TrackRow, TrackSlice } from '../ipc';
 import { TrackWindow } from './trackWindow.svelte';
 
@@ -19,6 +19,7 @@ export class LibraryStore {
   revision = $state.raw(0);
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
+  failedAt = $state.raw(0);
 
   readonly #bridge: Bridge;
   readonly #liked = new SvelteSet<string>();
@@ -51,7 +52,7 @@ export class LibraryStore {
         this.#seen = summary.revision;
       }
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
     return () => stops.forEach((stop) => stop());
   }
@@ -69,7 +70,7 @@ export class LibraryStore {
       for (const id of unknown) this.#known.add(id);
       for (const id of liked) this.#liked.add(id);
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
   }
 
@@ -123,7 +124,7 @@ export class LibraryStore {
         learn(slice.tracks);
         return slice;
       } catch (error) {
-        this.error = describeError(error);
+        setFailure(this, error);
         throw error;
       }
     }, total);
@@ -150,7 +151,7 @@ export class LibraryStore {
       await command();
       this.error = null;
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
   }
 }

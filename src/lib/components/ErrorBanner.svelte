@@ -2,12 +2,12 @@
 <script lang="ts">
   import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircleIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
-  import { untrack } from 'svelte';
   import { releasePointerFocus } from '../focus';
 
   /** A store that says why its last request failed. */
   interface Source {
     error: string | null;
+    failedAt: number;
   }
 
   interface Props {
@@ -19,18 +19,12 @@
 
   let { sources, loaded, ondismiss }: Props = $props();
 
-  /** The sources that have an error, the one that failed last first. */
-  let failed = $state.raw<Source[]>([]);
-
-  for (const source of untrack(() => sources)) {
-    $effect(() => {
-      const failing = source.error !== null;
-      untrack(() => {
-        const others = failed.filter((other) => other !== source);
-        failed = failing ? [source, ...others] : others;
-      });
-    });
-  }
+  /** The most recently failed source stays at the top, even for repeated messages. */
+  const failed = $derived(
+    [...sources]
+      .filter((source) => source.error !== null)
+      .sort((left, right) => right.failedAt - left.failedAt),
+  );
 
   const message = $derived(failed[0]?.error);
 </script>

@@ -1,5 +1,5 @@
-import { SvelteMap } from 'svelte/reactivity';
-import { describeError } from '../errors';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { setFailure } from '../errors';
 import type { Bridge, PlaylistsChanged, PlaylistSummary } from '../ipc';
 import { TrackWindow } from './trackWindow.svelte';
 
@@ -20,6 +20,7 @@ export class PlaylistsStore {
   picking = $state.raw<Pick | null>(null);
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
+  failedAt = $state.raw(0);
 
   readonly #bridge: Bridge;
   /** For each playlist, the revision of the event that last changed it. */
@@ -38,7 +39,7 @@ export class PlaylistsStore {
       stop = await this.#bridge.onPlaylistsChanged((change) => this.#apply(change));
       this.#apply(await this.#bridge.getPlaylists());
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
     return () => stop();
   }
@@ -54,13 +55,18 @@ export class PlaylistsStore {
 
   /** A new window onto one playlist's entries, for one version of it. */
   windowOf(id: string, total: number | null = null): TrackWindow {
+    const failedOffsets = new SvelteSet<number>();
     return new TrackWindow(async (offset, limit) => {
       try {
         const slice = await this.#bridge.getPlaylistSlice(id, offset, limit);
+        failedOffsets.delete(offset);
         this.error = null;
         return slice;
       } catch (error) {
-        this.error = describeError(error);
+        if (!failedOffsets.has(offset)) {
+          failedOffsets.add(offset);
+          setFailure(this, error);
+        }
         throw error;
       }
     }, total);
@@ -73,7 +79,7 @@ export class PlaylistsStore {
       this.error = null;
       return made;
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
       return null;
     }
   }
@@ -118,7 +124,7 @@ export class PlaylistsStore {
       this.error = null;
       return true;
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
       return false;
     }
   }

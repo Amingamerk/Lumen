@@ -1,10 +1,11 @@
-import { describeError } from '../errors';
+import { setFailure } from '../errors';
 import type { Bridge, SpotifyPlayback } from '../ipc';
 
 /** The separate Spotify playback account, as Rust reports it. */
 export class SpotifyPlaybackStore {
   status = $state.raw<SpotifyPlayback | null>(null);
   error = $state.raw<string | null>(null);
+  failedAt = $state.raw(0);
 
   readonly #bridge: Bridge;
 
@@ -20,7 +21,7 @@ export class SpotifyPlaybackStore {
       stop = await this.#bridge.onSpotifyPlaybackChanged((status) => this.#apply(status));
       this.#apply(await this.#bridge.getSpotifyPlayback());
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
     return () => stop();
   }
@@ -39,7 +40,7 @@ export class SpotifyPlaybackStore {
       await command();
       this.error = null;
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
   }
 

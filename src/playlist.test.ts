@@ -178,7 +178,11 @@ describe('playlist page', () => {
     await waitFor(() =>
       expect(main().getByRole('table').getAttribute('aria-rowcount')).toBe('5000'),
     );
-    expect(main().getByText('Track 302')).toBeTruthy();
+    await waitFor(() => {
+      const updatedRow = rows().find((each) => each.getAttribute('aria-rowindex') === '302');
+      expect(updatedRow && within(updatedRow).getByText('Track 302')).toBeTruthy();
+    });
+    expect(main().queryByText('Track 301')).toBeNull();
   });
 
   it('opens each playlist at its own top, with its own rows', async () => {

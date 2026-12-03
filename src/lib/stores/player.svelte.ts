@@ -1,4 +1,4 @@
-import { describeError } from '../errors';
+import { describeError, setFailure } from '../errors';
 import type { Bridge, PlayerPosition, PlayerState, QueuePlacement, SourceKind } from '../ipc';
 
 /** How long the player bar says that an ad was skipped. */
@@ -26,6 +26,7 @@ export class PlayerStore {
   positionMs = $state.raw(0);
   /** Why mirroring could not start, if it could not. */
   error = $state.raw<string | null>(null);
+  failedAt = $state.raw(0);
   notice = $state.raw<Notice | null>(null);
   /** Rust has just left a Spotify song because of an ad: true for a few seconds. */
   adSkipped = $state.raw(false);
@@ -54,7 +55,7 @@ export class PlayerStore {
       stops.push(await this.#bridge.onSpotifyAdSkipped(() => this.#sayAdSkipped()));
       this.#apply(await this.#bridge.getPlayerState());
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
     return () => {
       stops.forEach((stop) => stop());

@@ -1,4 +1,4 @@
-import { describeError } from '../errors';
+import { setFailure } from '../errors';
 import type { Bridge, SoundcloudImport } from '../ipc';
 import { TrackWindow } from './trackWindow.svelte';
 
@@ -9,8 +9,11 @@ export class SoundcloudImportStore {
   status = $state.raw<SoundcloudImport | null>(null);
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
+  failedAt = $state.raw(0);
 
   readonly #bridge: Bridge;
+  #commandFailure: { error: string; failedAt: number } | null = null;
+  #sliceFailure: { error: string; failedAt: number } | null = null;
 
   constructor(bridge: Bridge) {
     this.#bridge = bridge;
@@ -24,7 +27,7 @@ export class SoundcloudImportStore {
       stop = await this.#bridge.onSoundcloudImportChanged((status) => this.#apply(status));
       this.#apply(await this.#bridge.getSoundcloudImport());
     } catch (error) {
-      this.error = describeError(error);
+      this.#failCommand(error);
     }
     return () => stop();
   }
@@ -43,10 +46,10 @@ export class SoundcloudImportStore {
     return new TrackWindow(async (offset, limit) => {
       try {
         const slice = await this.#bridge.getSoundcloudSlice(offset, limit);
-        this.error = null;
+        this.#clearSliceFailure();
         return slice;
       } catch (error) {
-        this.error = describeError(error);
+        this.#failSlice(error);
         throw error;
       }
     }, total);
@@ -59,9 +62,34 @@ export class SoundcloudImportStore {
   async #send(command: () => Promise<void>): Promise<void> {
     try {
       await command();
-      this.error = null;
+      this.#clearCommandFailure();
     } catch (error) {
-      this.error = describeError(error);
+      this.#failCommand(error);
     }
+  }
+
+  #failCommand(error: unknown) {
+    this.#commandFailure = setFailure(this, error);
+  }
+
+  #failSlice(error: unknown) {
+    this.#sliceFailure = setFailure(this, error);
+  }
+
+  #clearCommandFailure() {
+    this.#commandFailure = null;
+    this.#showLatestFailure();
+  }
+
+  #clearSliceFailure() {
+    this.#sliceFailure = null;
+    this.#showLatestFailure();
+  }
+
+  #showLatestFailure() {
+    const latest = [this.#commandFailure, this.#sliceFailure]
+      .filter((failure) => failure !== null)
+      .sort((left, right) => right.failedAt - left.failedAt)[0];
+    this.error = latest?.error ?? null;
   }
 }

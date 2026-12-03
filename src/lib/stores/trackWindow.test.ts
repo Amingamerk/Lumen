@@ -131,7 +131,7 @@ describe('TrackWindow', () => {
     expect(tracks.row((MAX_PAGES + 2) * PAGE_SIZE - 1)).toBeDefined();
   });
 
-  it('asks again for a failed page when the window next moves', async () => {
+  it('does not retry a failed page before its backoff when the window moves', async () => {
     const { tracks, asked, answers, show } = setUp();
     await show(0);
     answers.next = () => Promise.reject('catalog unavailable');
@@ -142,8 +142,8 @@ describe('TrackWindow', () => {
     answers.next = (offset, limit) => trackSlice(offset, limit, 5000);
     await show(101);
 
-    expect(asked).toEqual([0, 100, 100]);
-    expect(tracks.row(100)?.title).toBe('Track 101');
+    expect(asked).toEqual([0, 100]);
+    expect(tracks.row(100)).toBeUndefined();
   });
 
   it('does not ask again when the window has not moved', async () => {
@@ -158,14 +158,14 @@ describe('TrackWindow', () => {
     expect(tracks.row(100)).toBeUndefined();
   });
 
-  it('asks at most once per move for a page that keeps failing', async () => {
+  it('does not let repeated moves bypass a pending retry', async () => {
     const { asked, answers, show } = setUp();
     await show(0);
     answers.next = () => Promise.reject('catalog unavailable');
 
     for (const start of [100, 101, 102, 103]) await show(start);
 
-    expect(asked).toEqual([0, 100, 100, 100, 100]);
+    expect(asked).toEqual([0, 100]);
   });
 
   it('asks again for a page that failed while it was pushed out, when the window returns', async () => {
@@ -178,8 +178,8 @@ describe('TrackWindow', () => {
 
     await show(100);
 
-    expect(asked).toEqual([0, 100, 100]);
-    expect(tracks.row(100)?.title).toBe('Track 101');
+    expect(asked).toEqual([0, 100]);
+    expect(tracks.row(100)).toBeUndefined();
   });
 
   it('asks for nothing more of an empty list', async () => {
@@ -315,6 +315,50 @@ describe('TrackWindow retries', () => {
     expect(tracks.row(0)?.title).toBe('Track 1');
   });
 
+  it('backs off range changes within a failing page', async () => {
+    const { tracks, asked, answers, wait } = setUpTimed();
+    tracks.show(0, 0);
+    await wait(0);
+    answers.next = () => Promise.reject('catalog unavailable');
+    tracks.show(100, 120);
+    await wait(0);
+
+    answers.next = (offset, limit) => trackSlice(offset, limit, 5000);
+    tracks.show(101, 121);
+    await wait(0);
+    expect(asked).toEqual([0, 100]);
+
+    await wait(FIRST_RETRY_MS - 1);
+    expect(asked).toEqual([0, 100]);
+    await wait(1);
+
+    expect(asked).toEqual([0, 100, 100]);
+    expect(tracks.row(100)?.title).toBe('Track 101');
+  });
+
+  it('clears a stale backoff timer after a page succeeds', async () => {
+    const { tracks, asked, answers, wait } = setUpTimed();
+    answers.next = () => Promise.reject('catalog unavailable');
+    tracks.show(0, 0);
+    await wait(0);
+    await wait(FIRST_RETRY_MS);
+
+    answers.next = (offset, limit) => trackSlice(offset, limit, 5000);
+    tracks.refresh();
+    await wait(0);
+    answers.next = () => Promise.reject('catalog unavailable');
+    tracks.refresh();
+    await wait(0);
+    const afterFailure = asked.length;
+
+    answers.next = (offset, limit) => trackSlice(offset, limit, 5000);
+    await wait(FIRST_RETRY_MS - 1);
+    expect(asked).toHaveLength(afterFailure);
+    await wait(1);
+
+    expect(asked).toHaveLength(afterFailure + 1);
+  });
+
   it('waits longer after each failure and stops asking once the page arrives', async () => {
     const { tracks, asked, answers, wait } = setUpTimed();
     answers.next = () => Promise.reject('catalog unavailable');
@@ -364,7 +408,7 @@ describe('TrackWindow retries', () => {
 
     answers.next = (offset, limit) => trackSlice(offset, limit, 5000);
     tracks.show(0, 0);
-    await wait(0);
+    await wait(FIRST_RETRY_MS * 2);
 
     expect(asked).toEqual([0, 0]);
     expect(tracks.row(0)).toBeDefined();

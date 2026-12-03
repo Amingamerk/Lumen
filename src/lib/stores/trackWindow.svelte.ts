@@ -30,6 +30,8 @@ export class TrackWindow<Row = TrackRow> {
   readonly #pages = new SvelteMap<number, Row[]>();
   /** The numbers of the held pages, the longest unused first. */
   #used: number[] = [];
+  /** Pages waiting for a retry because their most recent request failed. */
+  readonly #failed = new SvelteSet<number>();
   #pending: number[] = [];
   #wanted: number[] = [];
   /** Pages that changed while they were on their way. */
@@ -63,7 +65,7 @@ export class TrackWindow<Row = TrackRow> {
   /**
    * Makes sure the rows from `start` up to `end` are here or on their way. Cheap
    * to call on every scroll: nothing happens until the window moves. A page that
-   * failed is asked for again when it does, and by itself after a pause.
+   * failed is retried after its backoff, whether the window stays or moves.
    */
   show(start: number, end: number): void {
     this.#stopped = false;
@@ -80,7 +82,8 @@ export class TrackWindow<Row = TrackRow> {
       const held = this.#used.includes(page);
       if (held) this.#touch(page);
       if (!this.#pending.includes(page) && (!held || this.#due.includes(page))) {
-        void this.#fetch(page);
+        if (this.#failed.has(page)) this.#retryLater();
+        else void this.#fetch(page);
       }
     }
   }
@@ -88,8 +91,7 @@ export class TrackWindow<Row = TrackRow> {
   /** Stops asking by itself. The next `show` starts again. */
   stop(): void {
     this.#stopped = true;
-    clearTimeout(this.#timer);
-    this.#timer = undefined;
+    this.#clearRetryTimer();
     this.#shown = '';
   }
 
@@ -133,11 +135,15 @@ export class TrackWindow<Row = TrackRow> {
       this.#keep(page, slice.tracks);
       this.total = slice.total;
       this.#due = this.#due.filter((other) => other !== page);
-      if (!this.#inView().some((other) => this.#due.includes(other))) this.#delay = FIRST_RETRY_MS;
+      this.#failed.delete(page);
+      this.#clearRetryTimer();
+      this.#delay = FIRST_RETRY_MS;
+      this.#retryLater();
     } catch {
-      // The loader reports it. The page is asked for again when the window next
-      // moves, and after a pause that doubles each time, never in a loop.
+      // The loader reports it. A retry waits for the backoff, even if the window
+      // moves before then; the pause doubles each time, never in a loop.
       if (!this.#due.includes(page)) this.#due.push(page);
+      this.#failed.add(page);
       this.#retryLater();
     } finally {
       this.#pending = this.#pending.filter((other) => other !== page);
@@ -145,13 +151,18 @@ export class TrackWindow<Row = TrackRow> {
     }
   }
 
+  #clearRetryTimer() {
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+  }
+
   #retryLater() {
     if (this.#stopped || this.#timer !== undefined) return;
-    if (!this.#inView().some((page) => this.#due.includes(page))) return;
+    if (!this.#inView().some((page) => this.#failed.has(page))) return;
     this.#timer = setTimeout(() => {
       this.#timer = undefined;
       for (const page of this.#inView()) {
-        if (this.#due.includes(page) && !this.#pending.includes(page)) void this.#fetch(page);
+        if (this.#failed.has(page) && !this.#pending.includes(page)) void this.#fetch(page);
       }
     }, this.#delay);
     this.#delay = Math.min(this.#delay * 2, LONGEST_RETRY_MS);
