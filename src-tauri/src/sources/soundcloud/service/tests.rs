@@ -6,7 +6,6 @@ use tokio::task::yield_now;
 use super::*;
 use crate::catalog::{Results, SearchKind};
 use crate::secrets::fake::MemoryStore;
-use crate::sources::Source;
 use crate::sources::soundcloud::search::fake as found;
 use crate::sources::soundcloud::session::fake::{TOKEN, session};
 use crate::sources::youtube::testing::{FakeClock, FakeTransport, TempDir};
