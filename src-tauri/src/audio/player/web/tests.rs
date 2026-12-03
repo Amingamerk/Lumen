@@ -1,7 +1,7 @@
 //! Queued Spotify songs over a fake engine: when they play in Spotify's own web
 //! player, and when their match does.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -32,6 +32,8 @@ struct Library {
     waiting: Arc<Mutex<Vec<Uuid>>>,
     /// The sources their service will not stream.
     barred: Arc<Mutex<Vec<SourceRef>>>,
+    /// The reads made of it by the player.
+    reads: Arc<AtomicUsize>,
 }
 
 fn spotify_id(n: u128) -> String {
@@ -47,6 +49,7 @@ fn web(n: u128) -> Media {
 
 impl TrackLookup for Library {
     fn track(&self, id: Uuid) -> Option<Track> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
         self.tracks.track(id)
     }
 
@@ -100,6 +103,11 @@ impl Library {
         track.sources.insert(0, spotify);
         self.tracks.add(track);
     }
+
+    /// The reads made of the library so far.
+    fn reads(&self) -> usize {
+        self.reads.load(Ordering::SeqCst)
+    }
 }
 
 /// A queue of `count` songs, those in `matched` and `unmatched` from Spotify,
@@ -112,6 +120,7 @@ fn rig(count: u128, matched: &[u128], unmatched: &[u128]) -> Rig {
         connected: Arc::new(AtomicBool::new(true)),
         waiting: Arc::default(),
         barred: Arc::default(),
+        reads: Arc::default(),
     };
     for &n in matched {
         library.spotify(n, true);

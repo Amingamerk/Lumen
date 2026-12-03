@@ -24,6 +24,7 @@ fn on_the_web(key: u32, queued: bool, media: Media, track: &Track, at: Duration)
         queued,
         media: Some(media),
         source: source.cloned(),
+        web: true,
         row: TrackRow {
             unmatched: false,
             ..TrackRow::from(track)
@@ -68,8 +69,11 @@ impl<E: Engine> Player<E> {
             if self.on_web() && playing == Some(current.key) {
                 return true;
             }
-            let track = self.tracks.track(current.track);
-            track.is_some_and(|track| self.tracks.web_only(&track))
+            // What the song is played by was kept where it started: the check
+            // reads the entry, not the library.
+            self.direct
+                .as_ref()
+                .is_some_and(|direct| direct.key == current.key && direct.web)
         })
     }
 

@@ -151,6 +151,7 @@ impl<E: Engine> Player<E> {
             queued: true,
             media: Some(held.media),
             source: Some(held.source),
+            web: self.tracks.web_only(&track),
             row: TrackRow::from(&track),
             recovery: Recovery::default(),
         });

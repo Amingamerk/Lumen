@@ -200,3 +200,42 @@ fn a_song_played_by_itself_keeps_no_window() {
 
     assert!(!rig.keeps());
 }
+
+#[test]
+fn the_repeat_check_of_the_current_song_reads_no_library() {
+    // Repeat brings the current song round to itself on every commit, so what
+    // keeps the window must be held on the song's own entry, read or not. A
+    // matched song is on its match, and keeps no window.
+    let mut matched = rig(1, &[1], &[]);
+    matched.play(1, 0);
+    matched.resolve();
+    matched.opens(200);
+    matched.player.set_repeat(Repeat::All);
+
+    let reads = matched.library.reads();
+    for _ in 0..3 {
+        assert!(!matched.player.web_comes_next());
+    }
+    assert_eq!(matched.library.reads(), reads);
+
+    // A Spotify-only song that cannot start yet is its own answer: it keeps
+    // the window, with no library read all the same.
+    let mut paused = rig(1, &[], &[1]);
+    paused.ready(false);
+    paused.play(1, 0);
+    paused.player.set_repeat(Repeat::All);
+
+    let reads = paused.library.reads();
+    for _ in 0..3 {
+        assert!(paused.player.web_comes_next());
+    }
+    assert_eq!(paused.library.reads(), reads);
+
+    // A song already in the web player is kept as it was.
+    let mut on_it = rig(1, &[], &[1]);
+    on_it.play(1, 0);
+    on_it.opens(200);
+    on_it.player.set_repeat(Repeat::All);
+
+    assert!(on_it.player.web_comes_next());
+}

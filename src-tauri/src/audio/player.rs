@@ -96,6 +96,9 @@ struct Direct {
     media: Option<Media>,
     /// What a resolved stream is of.
     source: Option<SourceRef>,
+    /// Whether Spotify's own player plays the song: the entry is on it now,
+    /// or nothing else streams it.
+    web: bool,
     row: TrackRow,
     recovery: Recovery,
 }
@@ -305,6 +308,7 @@ impl<E: Engine> Player<E> {
         self.direct = Some(Direct {
             key,
             queued: false,
+            web: matches!(media, Media::Spotify { .. }),
             media: Some(media),
             source: None,
             row,
@@ -326,6 +330,7 @@ impl<E: Engine> Player<E> {
             queued: false,
             media: None,
             source: Some(source),
+            web: false,
             row,
             recovery: Recovery::default(),
         });
