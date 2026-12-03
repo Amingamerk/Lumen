@@ -68,9 +68,11 @@ describe('SpotifyImport', () => {
 
     expect(await screen.findByText(/The import is paused/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Resume import' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Cancel import' })).toBeTruthy();
 
     await fireEvent.click(screen.getByRole('button', { name: 'Resume import' }));
-    expect(bridge.commands).toEqual([['importFromSpotify']]);
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel import' }));
+    expect(bridge.commands).toEqual([['importFromSpotify'], ['cancelSpotifyImport']]);
   });
 
   it('offers to try again after the import stopped', async () => {
@@ -127,11 +129,15 @@ describe('SpotifyImport', () => {
   });
 
   it('says why the cool-down will end and can be cancelled', async () => {
+    const untilMs = new Date(2026, 10, 30, 14, 5).getTime();
     const { bridge } = open(
-      spotifyImport({ state: 'coolingDown', untilMs: Date.now() + 60_000, imported: 0, read: 1, total: 2, playlists: null, signInKept: false }),
+      spotifyImport({ state: 'coolingDown', untilMs, imported: 0, read: 1, total: 2, playlists: null, signInKept: false }),
     );
+    const time = new Date(untilMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-    expect(await screen.findByText(/Spotify asked Lumen to slow down/)).toBeTruthy();
+    expect(
+      await screen.findByText(`Spotify asked Lumen to slow down. The import goes on after ${time}.`),
+    ).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Resume import' })).toBeNull();
 
     await fireEvent.click(screen.getByRole('button', { name: 'Cancel import' }));

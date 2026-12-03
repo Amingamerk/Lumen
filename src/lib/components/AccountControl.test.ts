@@ -44,12 +44,15 @@ describe('AccountControl', () => {
     expect(onsignin).toHaveBeenCalledTimes(1);
   });
 
-  it('offers to sign in when the account is signed out and nothing to disconnect', () => {
-    const { box } = open('disconnected');
+  it('offers to sign in when the account is signed out and nothing to disconnect', async () => {
+    const { onsignin, box } = open('disconnected');
 
     expect(within(box).getByText('Disconnected')).toBeTruthy();
     expect(within(box).getByRole('button', { name: 'Sign in' })).toBeTruthy();
     expect(within(box).queryByRole('button', { name: 'Disconnect' })).toBeNull();
+
+    await fireEvent.click(within(box).getByRole('button', { name: 'Sign in' }));
+    expect(onsignin).toHaveBeenCalledTimes(1);
   });
 
   it('asks before it disconnects and only on the second answer', async () => {

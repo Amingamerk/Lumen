@@ -64,9 +64,11 @@ describe('SoundcloudImport', () => {
 
     expect(await screen.findByText(/The last import was not finished/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Resume import' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Cancel import' })).toBeTruthy();
 
     await fireEvent.click(screen.getByRole('button', { name: 'Resume import' }));
-    expect(bridge.commands).toEqual([['importFromSoundcloud']]);
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel import' }));
+    expect(bridge.commands).toEqual([['importFromSoundcloud'], ['cancelSoundcloudImport']]);
   });
 
   it('offers to try again after the import stopped', async () => {

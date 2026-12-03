@@ -45,14 +45,16 @@ describe('SpotifyPlaybackControl', () => {
   });
 
   it('says when the pause runs out', () => {
+    const untilMs = new Date(2026, 10, 30, 14, 5).getTime();
     const { box } = open({
       revision: 0,
       connected: true,
       problem: null,
-      paused: { kind: 'until', untilMs: new Date(2026, 10, 30, 14, 5).getTime() },
+      paused: { kind: 'until', untilMs },
     });
+    const time = new Date(untilMs).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
-    expect(within(box).getByText(/Spotify playback paused until/)).toBeTruthy();
+    expect(within(box).getByText(`Spotify playback paused until ${time}`)).toBeTruthy();
   });
 
   it('says why playback is off', () => {
