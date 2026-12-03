@@ -282,8 +282,8 @@ mod tests {
     use super::super::handle::{LibraryTracks, command};
     use super::*;
     use crate::audio::{
-        FakeEngine, FakeTracks, NowPlaying, PlaybackStatus, PlayerPosition, PlayerState, QueueItem,
-        QueueSlice, SimulatedEngine, Skipped, SystemClock,
+        FakeEngine, FakeTracks, Media, NowPlaying, PlaybackStatus, PlayerPosition, PlayerState,
+        QueueItem, QueueSlice, SimulatedEngine, Skipped, SystemClock,
     };
     use crate::catalog::{Catalog, SourceKind, SourceRef, SourceTag, TrackRow};
     use crate::library::testing::memory;

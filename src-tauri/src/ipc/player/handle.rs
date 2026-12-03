@@ -7,9 +7,11 @@ use super::super::{EventSink, IpcError, lock};
 use super::AppPlayer;
 #[cfg(test)]
 use crate::audio::EngineEvent;
+#[cfg(test)]
+use crate::audio::QueueSlice;
 use crate::audio::{
     DEFAULT_VOLUME, Engine, Media, Placement, PlaybackStatus, Player, PlayerError, PlayerState,
-    QueueSlice, RadioContext, RadioTicket, Refill, RefillTicket, TrackLookup, file_media,
+    RadioContext, RadioTicket, Refill, RefillTicket, TrackLookup, file_media,
 };
 use crate::catalog::{Catalog, SourceKind, SourceRef, Track, TrackRow, Unplayable};
 use crate::library::{Library, PlayLog};
@@ -56,7 +58,7 @@ impl PlayerHandle {
 
     /// A player whose Queue finds its songs in `tracks`.
     #[cfg(test)]
-    pub(super) fn with_tracks(
+    pub(in crate::ipc) fn with_tracks(
         catalog: Arc<Catalog>,
         engine: Box<dyn Engine>,
         tracks: Box<dyn TrackLookup>,
@@ -69,7 +71,7 @@ impl PlayerHandle {
     /// A player whose autoplay picks from `library` as it is now, timed by
     /// `clock`.
     #[cfg(test)]
-    pub(super) fn picking_from(
+    pub(in crate::ipc) fn picking_from(
         library: Arc<Library>,
         tracks: Box<dyn TrackLookup>,
         clock: crate::sources::youtube::testing::FakeClock,
@@ -88,7 +90,7 @@ impl PlayerHandle {
 
     /// The song that waits for its stream gets one and starts.
     #[cfg(test)]
-    pub(super) fn open_song(&self) {
+    pub(in crate::ipc) fn open_song(&self) {
         let mut player = lock(&self.player);
         let fetch = player.due_fetch().expect("a fetch is due");
         let media = Media::Stream {
@@ -101,7 +103,7 @@ impl PlayerHandle {
     }
 
     #[cfg(test)]
-    pub(super) fn set_repeat(&self, repeat: Repeat) {
+    pub(in crate::ipc) fn set_repeat(&self, repeat: Repeat) {
         lock(&self.player).set_repeat(repeat);
     }
 

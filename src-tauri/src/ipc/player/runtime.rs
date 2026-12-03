@@ -13,7 +13,6 @@ use super::super::{EventSink, IpcError, SharedState, lock, radio, recovery, spot
 use super::AppPlayer;
 use super::handle::{LibraryTracks, PlayerHandle};
 use crate::audio::{EngineEvent, MpvEngine, MpvEvents, MpvShutdown, PlayerEvent, RoutingEngine};
-use crate::catalog::Catalog;
 use crate::library::Library;
 use crate::recs::{LibraryRecommender, NoPicks, Recommender};
 

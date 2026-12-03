@@ -6,7 +6,7 @@ mod runtime;
 
 pub use commands::*;
 pub use handle::{Pending, PlayerHandle};
-pub use runtime::{AudioThread, start, stop};
+pub use runtime::{start, stop};
 
 use crate::audio::{Engine, Player};
 
