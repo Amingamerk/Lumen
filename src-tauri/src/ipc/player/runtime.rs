@@ -1,0 +1,285 @@
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use tauri::{AppHandle, Manager, Runtime};
+use tokio::sync::Notify;
+
+use super::super::account::AccountHandle;
+use super::super::playback::AppResolver;
+use super::super::soundcloud::SoundCloudHandle;
+use super::super::{EventSink, IpcError, SharedState, lock, radio, recovery, spotify_player};
+use super::AppPlayer;
+use super::handle::{LibraryTracks, PlayerHandle};
+use crate::audio::{EngineEvent, MpvEngine, MpvEvents, MpvShutdown, PlayerEvent, RoutingEngine};
+use crate::catalog::Catalog;
+use crate::library::Library;
+use crate::recs::{LibraryRecommender, NoPicks, Recommender};
+
+/// How long [`AudioThread::stop`] waits for mpv to shut down.
+const STOP_PATIENCE: Duration = Duration::from_secs(2);
+
+/// The thread that reads mpv's events. It holds the player, and with it the
+/// engine, so dropping the engine cannot end it: [`AudioThread::stop`] does.
+pub struct AudioThread {
+    shutdown: MpvShutdown,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl AudioThread {
+    fn new(shutdown: MpvShutdown, thread: JoinHandle<()>) -> Self {
+        Self {
+            shutdown,
+            thread: Mutex::new(Some(thread)),
+        }
+    }
+
+    /// Tells mpv to quit and waits a little for the thread to end. Whether it
+    /// ended; if not, the process exit ends it.
+    pub fn stop(&self) -> bool {
+        self.shutdown.shut_down();
+        let Some(thread) = lock(&self.thread).take() else {
+            return true;
+        };
+        let started = Instant::now();
+        while !thread.is_finished() {
+            if started.elapsed() >= STOP_PATIENCE {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        thread.join().is_ok()
+    }
+}
+
+/// What autoplay picks from: the library, if it can be read. Playback goes on
+/// without picks when it cannot.
+fn recommender(library: Option<&Arc<Library>>) -> Box<dyn Recommender> {
+    let Some(library) = library else {
+        return Box::new(NoPicks);
+    };
+    match LibraryRecommender::start(Arc::clone(library)) {
+        Ok(recommender) => Box::new(recommender),
+        Err(error) => {
+            eprintln!("lumen: autoplay is off: {error}");
+            Box::new(NoPicks)
+        }
+    }
+}
+
+/// Sets the player up over libmpv, plays `file` if the launch asked for one,
+/// and starts listening to mpv.
+pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::Result<()> {
+    let catalog = lock(app.state::<SharedState>().inner()).catalog();
+    let (mpv, events) = MpvEngine::new()?;
+    let shutdown = mpv.shutdown_handle();
+    // Spotify songs go to Spotify's web player, everything else to libmpv.
+    let (web, driving) = spotify_player::engine(app);
+    let library = super::super::library::open_shared(app);
+    let handle = PlayerHandle::with_recommender(
+        catalog,
+        Box::new(RoutingEngine::new(mpv, web)),
+        recommender(library.as_ref()),
+    );
+    if let Some(writer) = super::super::library::play_log(app) {
+        handle.log_to(Box::new(writer));
+    }
+    let refill_library = library.clone();
+    if let Some(library) = library {
+        handle.restore_modes(&library);
+        handle.restore_volume(&library);
+        let sink = app.clone();
+        let account = app.clone();
+        lock(&handle.player).set_tracks(Box::new(LibraryTracks::new(
+            library,
+            Box::new(move || spotify_player::ready(&sink)),
+            Box::new(move || spotify_player::connected(&account)),
+        )));
+    }
+    if let Some(path) = file {
+        handle.play_file(path);
+    }
+    let player = Arc::clone(&handle.player);
+    let wake = Arc::new(Notify::new());
+    let changed = Arc::clone(&wake);
+    let refill = Arc::new(Notify::new());
+    let queued = Arc::clone(&refill);
+    lock(&player).on_change(move || {
+        changed.notify_one();
+        queued.notify_one();
+    });
+    if let Some(library) = refill_library {
+        radio::refill_after(app, handle.clone(), library, refill);
+    }
+    app.manage(handle);
+    tauri::async_runtime::spawn(recovery::watch(
+        app.clone(),
+        Arc::clone(&player),
+        Arc::clone(app.state::<AccountHandle>().youtube()),
+        Arc::clone(app.state::<SoundCloudHandle>().service()),
+        Arc::clone(app.state::<Arc<AppResolver>>().inner()),
+        wake,
+    ));
+    let sink = app.clone();
+    let thread = listen(events, move |event| {
+        // A failure means the window is gone: nobody is left to tell.
+        let _ = relay(&player, event, &sink);
+    })?;
+    app.manage(AudioThread::new(shutdown, thread));
+    let player = Arc::clone(&app.state::<PlayerHandle>().player);
+    let sink = app.clone();
+    spotify_player::run(app, driving, move |web, generation, event| {
+        let current = || web.is_current(generation);
+        // A failure means the window is gone: nobody is left to tell.
+        let _ = relay_current(&player, current, event, &sink);
+    });
+    Ok(())
+}
+
+/// Ends playback before the app exits, so mpv shuts down cleanly.
+pub fn stop<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(audio) = app.try_state::<AudioThread>() {
+        audio.stop();
+    }
+    // The song that plays now ends with the app, and the history says so.
+    if let Some(handle) = app.try_state::<PlayerHandle>() {
+        lock(&handle.player).shutdown();
+    }
+}
+
+/// Hands each event mpv reports to `heard`, on a thread of its own, until mpv
+/// shuts down.
+fn listen(
+    mut events: MpvEvents,
+    mut heard: impl FnMut(EngineEvent) + Send + 'static,
+) -> std::io::Result<JoinHandle<()>> {
+    thread::Builder::new()
+        .name("mpv-events".to_owned())
+        .spawn(move || {
+            while let Some(event) = events.wait() {
+                heard(event);
+            }
+        })
+}
+
+/// Gives the player what the engine heard, and tells the UI what came of it.
+fn relay(
+    player: &Mutex<AppPlayer>,
+    event: EngineEvent,
+    sink: &impl EventSink,
+) -> Result<(), IpcError> {
+    relay_current(player, || true, event, sink)
+}
+
+/// As [`relay`], unless `current` says that the event is of a song the engine
+/// has let go of. It is asked under the player's lock, so no load comes between.
+fn relay_current(
+    player: &Mutex<AppPlayer>,
+    current: impl FnOnce() -> bool,
+    event: EngineEvent,
+    sink: &impl EventSink,
+) -> Result<(), IpcError> {
+    // The lock is released before the event goes out. The revision keeps order.
+    let heard = {
+        let mut player = lock(player);
+        current().then(|| player.on_engine_event(event)).flatten()
+    };
+    match heard {
+        Some(heard) => announce(&heard, sink),
+        None => Ok(()),
+    }
+}
+
+/// Sends what the engine found out.
+fn announce(event: &PlayerEvent, sink: &impl EventSink) -> Result<(), IpcError> {
+    match event {
+        PlayerEvent::Changed(state) => sink.player_changed(state),
+        PlayerEvent::Position(position) => sink.player_position(position),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::super::super::tests::RecordingSink;
+    use super::*;
+    use crate::audio::{
+        FakeEngine, PlaybackStatus, PlayerEvent, PlayerPosition, PlayerState, SimulatedEngine,
+        SystemClock,
+    };
+    use crate::catalog::Catalog;
+
+    /// A player that can play the catalog's samples.
+    fn handle() -> PlayerHandle {
+        let engine = SimulatedEngine::new(SystemClock::default());
+        PlayerHandle::new(Arc::default(), Box::new(engine))
+    }
+
+    /// A player over an engine like libmpv: real audio only.
+    fn real() -> (PlayerHandle, FakeEngine) {
+        let engine = FakeEngine::default();
+        let handle = PlayerHandle::new(Arc::default(), Box::new(engine.clone()));
+        (handle, engine)
+    }
+    fn stopping_ends_the_event_thread_while_it_holds_the_player() {
+        let (engine, events) = MpvEngine::silent().expect("libmpv-2.dll starts");
+        let shutdown = engine.shutdown_handle();
+        let handle = PlayerHandle::new(Arc::default(), Box::new(engine));
+        let player = Arc::clone(&handle.player);
+        let thread = listen(events, move |_| {
+            let _ = lock(&player).state();
+        })
+        .unwrap();
+        let audio = AudioThread::new(shutdown, thread);
+
+        assert!(audio.stop(), "the event thread is still running");
+        drop(handle);
+    }
+    fn an_event_of_a_song_the_engine_let_go_of_is_dropped() {
+        let (handle, _) = real();
+        let sink = RecordingSink::default();
+        handle.play_file(PathBuf::from(r"C:\music	one.wav"));
+
+        relay_current(&handle.player, || false, EngineEvent::Failed, &sink).unwrap();
+
+        assert!(sink.states.borrow().is_empty());
+        assert_eq!(handle.state().status, PlaybackStatus::Loading);
+    }
+    fn a_launch_file_is_loaded_and_the_engine_is_relayed() {
+        let (handle, engine) = real();
+        let sink = RecordingSink::default();
+
+        handle.play_file(PathBuf::from(r"C:\music\tone.wav"));
+        let state = lock(&handle.player).state();
+        assert_eq!(state.status, PlaybackStatus::Loading);
+        assert_eq!(state.current.unwrap().track.title, "tone");
+
+        engine.fake().duration = std::time::Duration::from_secs(9);
+        relay(&handle.player, EngineEvent::Loaded, &sink).unwrap();
+        engine.fake().position = std::time::Duration::from_secs(2);
+        relay(&handle.player, EngineEvent::Progress, &sink).unwrap();
+        relay(&handle.player, EngineEvent::Progress, &sink).unwrap();
+        relay(&handle.player, EngineEvent::Failed, &sink).unwrap();
+
+        let statuses: Vec<PlaybackStatus> = sink.states.borrow().iter().map(|s| s.status).collect();
+        assert_eq!(statuses, [PlaybackStatus::Playing, PlaybackStatus::Error]);
+        assert_eq!(sink.positions.borrow().len(), 1);
+    }
+    fn engine_events_go_out_as_changes_or_positions() {
+        let handle = handle();
+        let sink = RecordingSink::default();
+        let state = lock(&handle.player).state();
+        let position = PlayerPosition {
+            revision: 2,
+            position_ms: 3_000,
+        };
+
+        announce(&PlayerEvent::Changed(state.clone()), &sink).unwrap();
+        announce(&PlayerEvent::Position(position), &sink).unwrap();
+
+        assert_eq!(*sink.states.borrow(), [state]);
+        assert_eq!(*sink.positions.borrow(), [position]);
+    }
+}

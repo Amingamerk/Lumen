@@ -1,0 +1,489 @@
+use std::sync::Arc;
+
+use tauri::{AppHandle, Runtime, State};
+use uuid::Uuid;
+
+use super::super::library::{LibraryHandle, blocking, find_track};
+use super::super::playback::{play_stream, resolve_in_background};
+use super::super::{EventSink, IpcError, SharedState, lock};
+use super::AppPlayer;
+use super::handle::{PlayerHandle, command};
+use crate::audio::{Placement, PlayerState, QueueSlice};
+use crate::catalog::{SourceKind, Track};
+use crate::library::Library;
+
+#[tauri::command]
+pub fn get_player_state(player: State<'_, PlayerHandle>) -> PlayerState {
+    player.state()
+}
+
+#[tauri::command]
+pub fn play_collection<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, PlayerHandle>,
+    id: String,
+    index: usize,
+) -> Result<(), IpcError> {
+    command(&player, &app, |p| p.play_collection(&id, index).map(Some))
+}
+
+#[tauri::command]
+pub async fn play_search_result<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, SharedState>,
+    player: State<'_, PlayerHandle>,
+    library: State<'_, LibraryHandle>,
+    track_id: Uuid,
+) -> Result<(), IpcError> {
+    // The app's lock is released before the player's is taken.
+    let on_spotify = lock(&state).web_pick(track_id);
+    if let Some(track) = on_spotify {
+        let (player, library) = (player.inner().clone(), library.inner().clone());
+        return blocking(move || play_on_spotify(&player, library.library()?, &app, &track)).await;
+    }
+    let (source, row) = lock(&state).search_pick(track_id)?;
+    play_stream(&app, &player, source, row)
+}
+
+/// Keeps a search hit that only Spotify plays, and plays it as a Queue of its
+/// own in the web player.
+fn play_on_spotify(
+    player: &PlayerHandle,
+    library: &Library,
+    sink: &impl EventSink,
+    track: &Track,
+) -> Result<(), IpcError> {
+    let kept = library.keep(track)?;
+    player.play_list(sink, vec![kept], 0, Some(SourceKind::Spotify))
+}
+
+#[tauri::command]
+pub fn toggle_play<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, PlayerHandle>,
+) -> Result<(), IpcError> {
+    if let Some((source, pending)) = player.toggle(&app)? {
+        resolve_in_background(&app, pending, source);
+    }
+    Ok(())
+}
+
+/// Goes on with the current song from another of its sources.
+#[tauri::command]
+pub fn switch_source<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, PlayerHandle>,
+    source: SourceKind,
+) -> Result<(), IpcError> {
+    command(&player, &app, |p| p.switch_source(source))
+}
+
+#[tauri::command]
+pub fn next_track<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, PlayerHandle>,
+) -> Result<(), IpcError> {
+    player.next(&app)
+}
+
+#[tauri::command]
+pub fn previous_track<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, PlayerHandle>,
+) -> Result<(), IpcError> {
+    player.previous(&app)
+}
+
+#[tauri::command]
+pub fn seek<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, PlayerHandle>,
+    position_ms: i64,
+) -> Result<(), IpcError> {
+    player.seek(&app, position_ms)
+}
+
+#[tauri::command]
+pub fn seek_by<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, PlayerHandle>,
+    delta_ms: i64,
+) -> Result<(), IpcError> {
+    command(&player, &app, |p| Ok(p.seek_by(delta_ms)))
+}
+
+#[tauri::command]
+pub async fn set_volume<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, PlayerHandle>,
+    library: State<'_, LibraryHandle>,
+    volume: i64,
+) -> Result<(), IpcError> {
+    let (player, library) = (player.inner().clone(), library.inner().clone());
+    blocking(move || {
+        let library = library.library().ok().map(Arc::as_ref);
+        player.change_volume_kept(&app, library, |p| p.set_volume(volume))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn change_volume<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, PlayerHandle>,
+    library: State<'_, LibraryHandle>,
+    delta: i64,
+) -> Result<(), IpcError> {
+    let (player, library) = (player.inner().clone(), library.inner().clone());
+    blocking(move || {
+        let library = library.library().ok().map(Arc::as_ref);
+        player.change_volume_kept(&app, library, |p| p.change_volume(delta))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn toggle_shuffle<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, PlayerHandle>,
+    library: State<'_, LibraryHandle>,
+) -> Result<(), IpcError> {
+    let (player, library) = (player.inner().clone(), library.inner().clone());
+    blocking(move || {
+        let library = library.library().ok().map(Arc::as_ref);
+        player.change_modes(&app, library, AppPlayer::toggle_shuffle)
+    })
+    .await
+}
+
+/// Moves the repeat mode on: off, all, one.
+#[tauri::command]
+pub async fn cycle_repeat<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, PlayerHandle>,
+    library: State<'_, LibraryHandle>,
+) -> Result<(), IpcError> {
+    let (player, library) = (player.inner().clone(), library.inner().clone());
+    blocking(move || {
+        let library = library.library().ok().map(Arc::as_ref);
+        player.change_modes(&app, library, AppPlayer::cycle_repeat)
+    })
+    .await
+}
+
+/// The visible window of the upcoming entries. Their rows come from the library,
+/// so this waits on a blocking thread.
+#[tauri::command]
+pub async fn get_queue(
+    player: State<'_, PlayerHandle>,
+    offset: usize,
+    limit: usize,
+) -> Result<QueueSlice, IpcError> {
+    let player = Arc::clone(&player.player);
+    blocking(move || Ok(lock(&player).queue_slice(offset, limit))).await
+}
+
+/// The visible window of the entries played before the current one, the latest
+/// first.
+#[tauri::command]
+pub async fn get_queue_history(
+    player: State<'_, PlayerHandle>,
+    offset: usize,
+    limit: usize,
+) -> Result<QueueSlice, IpcError> {
+    let player = Arc::clone(&player.player);
+    blocking(move || Ok(lock(&player).history_slice(offset, limit))).await
+}
+
+#[tauri::command]
+pub fn move_queue_entry<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, PlayerHandle>,
+    key: u32,
+    before: Option<u32>,
+) -> Result<(), IpcError> {
+    command(&player, &app, |p| p.move_queue_entry(key, before))
+}
+
+/// Adds a song to the Queue: one of the results on show, a catalog song, what
+/// plays now or one the library holds. The song is kept in the library first,
+/// so the Queue finds it by id, and nothing is asked of any service.
+#[tauri::command]
+pub async fn queue_track<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, SharedState>,
+    player: State<'_, PlayerHandle>,
+    library: State<'_, LibraryHandle>,
+    track_id: Uuid,
+    placement: Placement,
+) -> Result<(), IpcError> {
+    // The app's lock is released before the player's is taken.
+    let (known, is_sample) = {
+        let state = lock(&state);
+        (
+            state.known_track(track_id),
+            state.catalog().track(track_id).is_some(),
+        )
+    };
+    let current = player.current_track();
+    let known = known.or_else(|| current.clone().filter(|track| track.id == track_id));
+    let handle = library.inner().clone();
+    let id = blocking(move || {
+        if is_sample {
+            return Ok(track_id);
+        }
+        let track = find_track(&handle, known, track_id)?;
+        let library = handle.library()?;
+        // A stand-alone song that plays now becomes the first entry.
+        if let Some(current) = current {
+            library.keep(&current)?;
+        }
+        Ok(library.keep(&track)?)
+    })
+    .await?;
+    player.enqueue(&app, id, placement)
+}
+
+/// Plays an entry of the queue panel now: an upcoming one, with those before
+/// it passed over, or a played one again.
+#[tauri::command]
+pub fn jump_to_queue_entry<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, PlayerHandle>,
+    key: u32,
+) -> Result<(), IpcError> {
+    command(&player, &app, |p| p.jump_to_entry(key))
+}
+
+#[tauri::command]
+pub fn remove_queue_entry<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, PlayerHandle>,
+    key: u32,
+) -> Result<(), IpcError> {
+    command(&player, &app, |p| p.remove_queue_entry(key).map(Some))
+}
+
+/// Drops the upcoming entries. The current song keeps playing.
+#[tauri::command]
+pub fn clear_queue<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, PlayerHandle>,
+) -> Result<(), IpcError> {
+    command(&player, &app, |p| Ok(p.clear_queue()))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::super::super::lock;
+    use super::super::super::tests::RecordingSink;
+    use super::super::handle::{LibraryTracks, command};
+    use super::*;
+    use crate::audio::{
+        FakeEngine, FakeTracks, NowPlaying, PlaybackStatus, PlayerPosition, PlayerState, QueueItem,
+        QueueSlice, SimulatedEngine, Skipped, SystemClock,
+    };
+    use crate::catalog::{Catalog, SourceKind, SourceRef, SourceTag, TrackRow};
+    use crate::library::testing::memory;
+    use crate::queue::Repeat;
+
+    /// A player that can play the catalog's samples.
+    fn handle() -> PlayerHandle {
+        let engine = SimulatedEngine::new(SystemClock::default());
+        PlayerHandle::new(Arc::default(), Box::new(engine))
+    }
+
+    /// A player over an engine like libmpv: real audio only.
+    fn real() -> (PlayerHandle, FakeEngine) {
+        let engine = FakeEngine::default();
+        let handle = PlayerHandle::new(Arc::default(), Box::new(engine.clone()));
+        (handle, engine)
+    }
+
+    fn play(handle: &PlayerHandle, sink: &RecordingSink) -> Result<(), IpcError> {
+        command(handle, sink, |p| {
+            p.play_collection("night-shift", 0).map(Some)
+        })
+    }
+    fn a_command_announces_the_new_state_once() {
+        let handle = handle();
+        let sink = RecordingSink::default();
+
+        play(&handle, &sink).unwrap();
+
+        assert_eq!(*sink.states.borrow(), [lock(&handle.player).state()]);
+        assert_eq!(sink.states.borrow()[0].revision, 1);
+    }
+    fn a_no_op_stays_quiet() {
+        let handle = handle();
+        let sink = RecordingSink::default();
+
+        command(&handle, &sink, |p| Ok(p.toggle_play())).unwrap();
+
+        assert!(sink.states.borrow().is_empty());
+    }
+    fn a_failed_command_stays_quiet() {
+        let handle = handle();
+        let sink = RecordingSink::default();
+
+        let error = command(&handle, &sink, |p| p.play_collection("nope", 0).map(Some))
+            .expect_err("there is no such collection");
+
+        assert_eq!(
+            serde_json::to_value(&error).unwrap(),
+            json!("no playlist or album has the id “nope”")
+        );
+        assert!(sink.states.borrow().is_empty());
+    }
+    fn a_sample_track_is_refused_in_words_and_changes_nothing() {
+        let (handle, _) = real();
+        let sink = RecordingSink::default();
+
+        let error = play(&handle, &sink).expect_err("samples have no audio");
+
+        assert_eq!(
+            serde_json::to_value(&error).unwrap(),
+            json!("sample track, cannot be played")
+        );
+        assert!(sink.states.borrow().is_empty());
+    }
+    fn a_spotify_hit_is_kept_and_plays_by_itself_in_the_web_player() {
+        let library = Arc::new(memory().0);
+        let engine = FakeEngine::default();
+        let handle = PlayerHandle::with_tracks(
+            Arc::new(Catalog::empty()),
+            Box::new(engine.clone()),
+            Box::new(LibraryTracks::new(
+                Arc::clone(&library),
+                Box::new(|| true),
+                Box::new(|| true),
+            )),
+        );
+        let sink = RecordingSink::default();
+        let mut hit = FakeTracks::track(1);
+        hit.sources = vec![SourceRef {
+            kind: SourceKind::Spotify,
+            id: "4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+        }];
+
+        play_on_spotify(&handle, &library, &sink, &hit).unwrap();
+
+        assert_eq!(library.track(hit.id).unwrap(), Some(hit.clone()));
+        let state = handle.state();
+        assert_eq!((state.history, state.upcoming), (0, 0));
+        assert_eq!(state.current.unwrap().track.title, hit.title);
+        let loaded: Vec<Media> = engine.fake().loads.iter().map(|l| l.0.clone()).collect();
+        assert_eq!(
+            loaded,
+            [Media::Spotify {
+                track_id: "4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+                title: hit.title,
+            }]
+        );
+        assert_eq!(sink.states.borrow().len(), 1);
+    }
+    fn player_payloads_serialize_for_the_ui() {
+        let track = TrackRow {
+            id: Uuid::from_u128(7),
+            title: "Harbor Lights".to_owned(),
+            artists: vec!["Mira Sol".to_owned()],
+            album: None,
+            duration_ms: 201_000,
+            has_art: true,
+            unmatched: false,
+            unplayable: None,
+            sources: vec![SourceTag {
+                source: SourceKind::YouTube,
+                badge: "YT",
+            }],
+        };
+        let wire_track = serde_json::to_value(&track).unwrap();
+        let state = PlayerState {
+            revision: 4,
+            status: PlaybackStatus::Playing,
+            current: Some(NowPlaying {
+                key: 2,
+                track: track.clone(),
+                autoplay: false,
+                alone: false,
+            }),
+            service: Some(SourceKind::Spotify),
+            position_ms: 1_000,
+            duration_ms: 201_000,
+            volume: 80,
+            can_next: true,
+            can_previous: true,
+            upcoming: 5,
+            history: 2,
+            queue_revision: 3,
+            shuffle: true,
+            repeat: Repeat::One,
+            error: None,
+            skipped: Some(Box::new(Skipped {
+                key: 1,
+                message: "Lumen skipped “Harbor Lights”.".to_owned(),
+            })),
+        };
+
+        assert_eq!(
+            serde_json::to_value(&state).unwrap(),
+            json!({
+                "revision": 4,
+                "status": "playing",
+                "current": { "key": 2, "track": wire_track, "autoplay": false, "alone": false },
+                "service": "spotify",
+                "positionMs": 1_000,
+                "durationMs": 201_000,
+                "volume": 80,
+                "canNext": true,
+                "canPrevious": true,
+                "upcoming": 5,
+                "history": 2,
+                "queueRevision": 3,
+                "shuffle": true,
+                "repeat": "one",
+                "error": null,
+                "skipped": { "key": 1, "message": "Lumen skipped “Harbor Lights”." }
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(PlayerPosition {
+                revision: 4,
+                position_ms: 2_000
+            })
+            .unwrap(),
+            json!({ "revision": 4, "positionMs": 2_000 })
+        );
+        let slice = QueueSlice {
+            queue_revision: 3,
+            offset: 0,
+            total: 5,
+            items: vec![QueueItem {
+                key: 8,
+                track,
+                autoplay: true,
+            }],
+        };
+        assert_eq!(
+            serde_json::to_value(&slice).unwrap(),
+            json!({
+                "queueRevision": 3,
+                "offset": 0,
+                "total": 5,
+                "items": [{ "key": 8, "track": wire_track, "autoplay": true }]
+            })
+        );
+        for (status, wire) in [
+            (PlaybackStatus::Idle, "idle"),
+            (PlaybackStatus::Loading, "loading"),
+            (PlaybackStatus::Paused, "paused"),
+            (PlaybackStatus::Reconnecting, "reconnecting"),
+            (PlaybackStatus::Ended, "ended"),
+            (PlaybackStatus::Error, "error"),
+        ] {
+            assert_eq!(serde_json::to_value(status).unwrap(), json!(wire));
+        }
+    }
+}

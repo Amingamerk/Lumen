@@ -1,0 +1,699 @@
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use uuid::Uuid;
+
+use super::super::{EventSink, IpcError, lock};
+use super::AppPlayer;
+#[cfg(test)]
+use crate::audio::EngineEvent;
+use crate::audio::{
+    DEFAULT_VOLUME, Engine, Media, Placement, PlaybackStatus, Player, PlayerError, PlayerState,
+    QueueSlice, RadioContext, RadioTicket, Refill, RefillTicket, TrackLookup, file_media,
+};
+use crate::catalog::{Catalog, SourceKind, SourceRef, Track, TrackRow, Unplayable};
+use crate::library::{Library, PlayLog};
+use crate::queue::Repeat;
+#[cfg(test)]
+use crate::recs::LibraryRecommender;
+use crate::recs::Recommender;
+use crate::sources::spotify::web_player::is_track_id;
+
+/// The settings shuffle and repeat are kept under.
+const SHUFFLE_SETTING: &str = "shuffle";
+const REPEAT_SETTING: &str = "repeat";
+/// The volume is kept under this setting too.
+const VOLUME_SETTING: &str = "volume";
+
+/// The player behind its own lock, so playback never waits for a search. Clones
+/// share it, so one can move to a blocking thread.
+#[derive(Clone)]
+pub struct PlayerHandle {
+    pub(super) player: Arc<Mutex<AppPlayer>>,
+    /// Held while shuffle and repeat are written.
+    saving: Arc<Mutex<()>>,
+}
+
+impl PlayerHandle {
+    pub(super) fn with_recommender(
+        catalog: Arc<Catalog>,
+        engine: Box<dyn Engine>,
+        recommender: Box<dyn Recommender>,
+    ) -> Self {
+        let player = Arc::new(Mutex::new(Player::new(engine, catalog, recommender)));
+        Self {
+            player,
+            saving: Arc::default(),
+        }
+    }
+
+    /// A player that picks from the catalog.
+    #[cfg(test)]
+    pub(super) fn new(catalog: Arc<Catalog>, engine: Box<dyn Engine>) -> Self {
+        let recommender = crate::recs::StaticRecommender::new(Arc::clone(&catalog));
+        Self::with_recommender(catalog, engine, Box::new(recommender))
+    }
+
+    /// A player whose Queue finds its songs in `tracks`.
+    #[cfg(test)]
+    pub(super) fn with_tracks(
+        catalog: Arc<Catalog>,
+        engine: Box<dyn Engine>,
+        tracks: Box<dyn TrackLookup>,
+    ) -> Self {
+        let handle = Self::new(catalog, engine);
+        lock(&handle.player).set_tracks(tracks);
+        handle
+    }
+
+    /// A player whose autoplay picks from `library` as it is now, timed by
+    /// `clock`.
+    #[cfg(test)]
+    pub(super) fn picking_from(
+        library: Arc<Library>,
+        tracks: Box<dyn TrackLookup>,
+        clock: crate::sources::youtube::testing::FakeClock,
+    ) -> Self {
+        let recommender = LibraryRecommender::new(library);
+        recommender.refresh();
+        let engine = Box::new(crate::audio::FakeEngine::default());
+        let catalog = Arc::new(Catalog::empty());
+        let handle = Self::with_recommender(catalog, engine, Box::new(recommender));
+        let mut player = lock(&handle.player);
+        player.set_tracks(tracks);
+        player.set_clock(clock);
+        drop(player);
+        handle
+    }
+
+    /// The song that waits for its stream gets one and starts.
+    #[cfg(test)]
+    pub(super) fn open_song(&self) {
+        let mut player = lock(&self.player);
+        let fetch = player.due_fetch().expect("a fetch is due");
+        let media = Media::Stream {
+            url: "https://a.googlevideo.com/x".to_owned(),
+            headers: Vec::new(),
+            expires_at: None,
+        };
+        player.finish_fetch(fetch.ticket, Ok(media));
+        player.on_engine_event(EngineEvent::Loaded);
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_repeat(&self, repeat: Repeat) {
+        lock(&self.player).set_repeat(repeat);
+    }
+
+    /// Where the plays of this run are written.
+    pub(super) fn log_to(&self, log: Box<dyn PlayLog>) {
+        lock(&self.player).set_log(log);
+    }
+
+    /// The song that is current, as the library would keep it.
+    pub fn current_track(&self) -> Option<Track> {
+        lock(&self.player).current_track()
+    }
+
+    /// Plays a file before the UI is there to ask: it reads the state later.
+    pub(super) fn play_file(&self, path: PathBuf) {
+        let (media, row) = file_media(path);
+        lock(&self.player).play_media(media, row);
+    }
+}
+
+/// The library's Tracks, found by id for the Queue.
+pub(super) struct LibraryTracks {
+    library: Arc<Library>,
+    /// Whether Spotify's web player may start a song now.
+    web_ready: Box<dyn Fn() -> bool + Send + Sync>,
+    /// Whether the playback account is connected.
+    web_connected: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
+impl LibraryTracks {
+    pub(super) fn new(
+        library: Arc<Library>,
+        web_ready: Box<dyn Fn() -> bool + Send + Sync>,
+        web_connected: Box<dyn Fn() -> bool + Send + Sync>,
+    ) -> Self {
+        Self {
+            library,
+            web_ready,
+            web_connected,
+        }
+    }
+}
+
+impl TrackLookup for LibraryTracks {
+    fn track(&self, id: Uuid) -> Option<Track> {
+        self.library.track(id).ok().flatten()
+    }
+
+    fn waiting(&self, id: Uuid) -> bool {
+        self.library.spotify_waiting(id).unwrap_or(false)
+    }
+
+    fn unplayable(&self, track: &Track) -> Option<Unplayable> {
+        self.library.unplayable(track).ok().flatten()
+    }
+
+    fn web_media(&self, track: &Track) -> Option<Media> {
+        let song = track
+            .sources
+            .iter()
+            .find(|source| source.kind == SourceKind::Spotify && is_track_id(&source.id))?;
+        Some(Media::Spotify {
+            track_id: song.id.clone(),
+            title: track.title.clone(),
+        })
+    }
+
+    fn web_ready(&self) -> bool {
+        (self.web_ready)()
+    }
+
+    fn web_connected(&self) -> bool {
+        (self.web_connected)()
+    }
+}
+
+/// A song waiting for its stream. It outlives the command that chose it.
+pub struct Pending {
+    player: Arc<Mutex<AppPlayer>>,
+    key: u32,
+}
+
+impl Pending {
+    /// Whether it is still the song to play.
+    pub fn wanted(&self) -> bool {
+        lock(&self.player).awaits(self.key)
+    }
+
+    /// The change the outcome made, if it was still wanted.
+    pub fn finish(&self, outcome: Result<Media, String>) -> Option<PlayerState> {
+        lock(&self.player).finish_stream(self.key, outcome)
+    }
+}
+
+impl PlayerHandle {
+    /// Queues the Tracks by id, plays the one at `start`, from `source` if one
+    /// was picked, and announces it.
+    pub fn play_list(
+        &self,
+        sink: &impl EventSink,
+        tracks: Vec<Uuid>,
+        start: usize,
+        source: Option<SourceKind>,
+    ) -> Result<(), IpcError> {
+        command(self, sink, |p| {
+            p.play_list_from(tracks, start, source).map(Some)
+        })
+    }
+
+    /// Plays the Spotify version of a library song by itself and announces it.
+    pub fn play_spotify(&self, sink: &impl EventSink, track: Uuid) -> Result<(), IpcError> {
+        command(self, sink, |p| p.play_spotify(track).map(Some))
+    }
+
+    /// Reads again what plays the songs to come, after a match changed.
+    pub fn matches_changed(&self, sink: &impl EventSink) -> Result<(), IpcError> {
+        command(self, sink, |p| Ok(Some(p.matches_changed())))
+    }
+
+    /// Adds a song the library knows to the Queue and announces it.
+    pub fn enqueue(
+        &self,
+        sink: &impl EventSink,
+        track: Uuid,
+        placement: Placement,
+    ) -> Result<(), IpcError> {
+        command(self, sink, |p| p.enqueue(track, placement))
+    }
+
+    /// A radio has been asked for: any that still waits is replaced by it.
+    pub fn claim_radio(&self) -> RadioTicket {
+        lock(&self.player).claim_radio()
+    }
+
+    pub fn awaits_radio(&self, ticket: RadioTicket) -> bool {
+        lock(&self.player).awaits_radio(ticket)
+    }
+
+    /// The seed of a radio plays, or goes on, and that is announced. `false`
+    /// for a radio that has been replaced.
+    pub fn start_radio(
+        &self,
+        sink: &impl EventSink,
+        ticket: RadioTicket,
+        seed: Uuid,
+        shown: Uuid,
+    ) -> Result<bool, IpcError> {
+        // The lock is released before the event goes out. The revision keeps order.
+        let changed = lock(&self.player).start_radio(ticket, seed, shown);
+        if let Some(state) = &changed {
+            sink.player_changed(state)?;
+        }
+        Ok(changed.is_some())
+    }
+
+    pub fn radio_context(&self, ticket: RadioTicket) -> Option<RadioContext> {
+        lock(&self.player).radio_context(ticket)
+    }
+
+    /// The radio of `ticket` has had its say, with songs or without.
+    pub fn end_radio(&self, ticket: RadioTicket) {
+        lock(&self.player).end_radio(ticket);
+    }
+
+    pub fn due_refill(&self) -> Option<Refill> {
+        lock(&self.player).due_refill()
+    }
+
+    pub fn wants_refill(&self, ticket: RefillTicket) -> bool {
+        lock(&self.player).wants_refill(ticket)
+    }
+
+    pub fn refill_context(&self, ticket: RefillTicket) -> Option<RadioContext> {
+        lock(&self.player).refill_context(ticket)
+    }
+
+    /// Appends the songs of a refill and announces it. `false` if they were not
+    /// taken.
+    pub fn finish_refill(
+        &self,
+        sink: &impl EventSink,
+        ticket: RefillTicket,
+        context: &RadioContext,
+        songs: Vec<Uuid>,
+    ) -> Result<bool, IpcError> {
+        let changed = lock(&self.player).finish_refill(ticket, context, songs);
+        if let Some(state) = &changed {
+            sink.player_changed(state)?;
+        }
+        Ok(changed.is_some())
+    }
+
+    /// Queues the songs of a radio and announces it. `false` if the radio has
+    /// been replaced or had nothing to add.
+    pub fn finish_radio(
+        &self,
+        sink: &impl EventSink,
+        ticket: RadioTicket,
+        songs: Vec<Uuid>,
+    ) -> Result<bool, IpcError> {
+        let changed = lock(&self.player).finish_radio(ticket, songs);
+        if let Some(state) = &changed {
+            sink.player_changed(state)?;
+        }
+        Ok(changed.is_some())
+    }
+
+    #[cfg(test)]
+    pub fn queue_slice(&self, offset: usize, limit: usize) -> QueueSlice {
+        lock(&self.player).queue_slice(offset, limit)
+    }
+
+    /// Shows `row` as loading and announces it.
+    pub fn begin_stream(
+        &self,
+        sink: &impl EventSink,
+        source: SourceRef,
+        row: TrackRow,
+    ) -> Result<Pending, IpcError> {
+        // The lock is released before the event goes out. The revision keeps order.
+        let (key, state) = lock(&self.player).begin_stream(source, row);
+        sink.player_changed(&state)?;
+        Ok(Pending {
+            player: Arc::clone(&self.player),
+            key,
+        })
+    }
+}
+
+/// The transport commands, as the UI and the media keys give them.
+impl PlayerHandle {
+    pub fn state(&self) -> PlayerState {
+        lock(&self.player).state()
+    }
+
+    /// Plays or pauses. A stream that failed is asked for again instead, and
+    /// returned for the caller to resolve.
+    pub fn toggle(&self, sink: &impl EventSink) -> Result<Option<(SourceRef, Pending)>, IpcError> {
+        self.toggle_if(sink, |_| true)
+    }
+
+    /// Like [`PlayerHandle::toggle`], if `wanted` says so of the status as it
+    /// stands. Nothing else can change the player in between.
+    pub fn toggle_if(
+        &self,
+        sink: &impl EventSink,
+        wanted: impl FnOnce(PlaybackStatus) -> bool,
+    ) -> Result<Option<(SourceRef, Pending)>, IpcError> {
+        // The lock is released before the event goes out. The revision keeps order.
+        let (retried, changed) = {
+            let mut player = lock(&self.player);
+            if !wanted(player.state().status) {
+                return Ok(None);
+            }
+            match player.retry_stream() {
+                Some((source, key, state)) => (Some((source, key)), Some(state)),
+                None => (None, player.toggle_play()),
+            }
+        };
+        if let Some(state) = changed {
+            sink.player_changed(&state)?;
+        }
+        Ok(retried.map(|(source, key)| {
+            let player = Arc::clone(&self.player);
+            (source, Pending { player, key })
+        }))
+    }
+
+    pub fn next(&self, sink: &impl EventSink) -> Result<(), IpcError> {
+        command(self, sink, |p| Ok(p.next_track()))
+    }
+
+    pub fn previous(&self, sink: &impl EventSink) -> Result<(), IpcError> {
+        command(self, sink, |p| Ok(p.previous_track()))
+    }
+
+    pub fn seek(&self, sink: &impl EventSink, position_ms: i64) -> Result<(), IpcError> {
+        command(self, sink, |p| Ok(p.seek(position_ms)))
+    }
+}
+
+impl PlayerHandle {
+    /// Takes up shuffle and repeat as the last run left them. A setting that
+    /// is missing or cannot be read means off.
+    pub(super) fn restore_modes(&self, library: &Library) {
+        let kept = |key| library.setting(key).ok().flatten();
+        let shuffle = kept(SHUFFLE_SETTING).as_deref() == Some("on");
+        let repeat = match kept(REPEAT_SETTING).as_deref() {
+            Some("all") => Repeat::All,
+            Some("one") => Repeat::One,
+            _ => Repeat::Off,
+        };
+        let mut player = lock(&self.player);
+        player.set_shuffle(shuffle);
+        player.set_repeat(repeat);
+    }
+
+    /// Takes up the volume as the last run left it. A setting that is missing,
+    /// not a number or above 100 means the default.
+    pub(super) fn restore_volume(&self, library: &Library) {
+        let volume = library
+            .setting(VOLUME_SETTING)
+            .ok()
+            .flatten()
+            .and_then(|kept| kept.parse::<u8>().ok())
+            .filter(|volume| *volume <= 100)
+            .unwrap_or(DEFAULT_VOLUME);
+        lock(&self.player).set_volume(i64::from(volume));
+    }
+
+    /// Changes the volume, announces it and keeps it for the next launch.
+    /// Writes to the database, so it belongs on a blocking thread.
+    pub(super) fn change_volume_kept(
+        &self,
+        sink: &impl EventSink,
+        library: Option<&Library>,
+        act: impl FnOnce(&mut AppPlayer) -> Option<PlayerState>,
+    ) -> Result<(), IpcError> {
+        let announced = command(self, sink, |p| Ok(act(p)));
+        if let Some(library) = library {
+            // Read once it is this write's turn, so the last write is the latest.
+            let _turn = lock(&self.saving);
+            let volume = lock(&self.player).state().volume;
+            if let Err(error) = library.set_setting(VOLUME_SETTING, &volume.to_string()) {
+                eprintln!("lumen: could not keep the volume: {error}");
+            }
+        }
+        announced
+    }
+
+    /// Changes shuffle or repeat, announces it and keeps both for the next
+    /// launch. Writes to the database, so it belongs on a blocking thread.
+    pub(super) fn change_modes(
+        &self,
+        sink: &impl EventSink,
+        library: Option<&Library>,
+        act: impl FnOnce(&mut AppPlayer) -> Option<PlayerState>,
+    ) -> Result<(), IpcError> {
+        let announced = command(self, sink, |p| Ok(act(p)));
+        if let Some(library) = library {
+            self.save_modes(library);
+        }
+        announced
+    }
+
+    fn save_modes(&self, library: &Library) {
+        // The player is read once it is this write's turn, so the last write
+        // holds the latest modes.
+        let _turn = lock(&self.saving);
+        let (shuffle, repeat) = lock(&self.player).modes();
+        let shuffle = if shuffle { "on" } else { "off" };
+        let repeat = match repeat {
+            Repeat::Off => "off",
+            Repeat::All => "all",
+            Repeat::One => "one",
+        };
+        let saved = library
+            .set_setting(SHUFFLE_SETTING, shuffle)
+            .and_then(|()| library.set_setting(REPEAT_SETTING, repeat));
+        // The modes hold for this run either way.
+        if let Err(error) = saved {
+            eprintln!("lumen: could not keep shuffle and repeat: {error}");
+        }
+    }
+}
+
+/// Runs one change on the player. Only a real change is announced; the answer to
+/// a command is the event.
+pub(super) fn command(
+    handle: &PlayerHandle,
+    sink: &impl EventSink,
+    act: impl FnOnce(&mut AppPlayer) -> Result<Option<PlayerState>, PlayerError>,
+) -> Result<(), IpcError> {
+    // The lock is released before the event goes out. The revision keeps order.
+    let changed = act(&mut lock(&handle.player))?;
+    if let Some(state) = changed {
+        sink.player_changed(&state)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::super::super::tests::RecordingSink;
+    use super::*;
+    use crate::audio::{FakeEngine, FakeTracks, SimulatedEngine, SystemClock};
+    use crate::catalog::{Catalog, SourceKind, SourceRef};
+    use crate::library::testing::{library_at, memory, reopen};
+    use crate::queue::Repeat;
+
+    /// A player that can play the catalog's samples.
+    fn handle() -> PlayerHandle {
+        let engine = SimulatedEngine::new(SystemClock::default());
+        PlayerHandle::new(Arc::default(), Box::new(engine))
+    }
+
+    /// A player over an engine like libmpv: real audio only.
+    fn real() -> (PlayerHandle, FakeEngine) {
+        let engine = FakeEngine::default();
+        let handle = PlayerHandle::new(Arc::default(), Box::new(engine.clone()));
+        (handle, engine)
+    }
+
+    fn play(handle: &PlayerHandle, sink: &RecordingSink) -> Result<(), IpcError> {
+        command(handle, sink, |p| {
+            p.play_collection("night-shift", 0).map(Some)
+        })
+    }
+
+    /// Changes the modes as the two commands do.
+    fn press(handle: &PlayerHandle, library: Option<&Library>, sink: &RecordingSink) {
+        handle
+            .change_modes(sink, library, AppPlayer::toggle_shuffle)
+            .unwrap();
+        for _ in 0..2 {
+            handle
+                .change_modes(sink, library, AppPlayer::cycle_repeat)
+                .unwrap();
+        }
+    }
+    fn a_toggle_is_decided_and_done_under_one_lock() {
+        let handle = handle();
+        let sink = RecordingSink::default();
+        play(&handle, &sink).unwrap();
+        let mut held = false;
+
+        handle
+            .toggle_if(&sink, |status| {
+                held = handle.player.try_lock().is_err();
+                status == PlaybackStatus::Playing
+            })
+            .unwrap();
+
+        assert!(held, "another change could slip in before the toggle");
+        assert_eq!(handle.state().status, PlaybackStatus::Paused);
+    }
+    fn playing_a_list_announces_the_chosen_song_once_and_a_bad_start_stays_quiet() {
+        let engine = FakeEngine::default();
+        let handle = PlayerHandle::new(Arc::new(Catalog::empty()), Box::new(engine.clone()));
+        lock(&handle.player).set_tracks(Box::new(FakeTracks::of(3)));
+        let sink = RecordingSink::default();
+
+        handle
+            .play_list(&sink, FakeTracks::ids(3), 1, None)
+            .unwrap();
+        let refused = handle.play_list(&sink, FakeTracks::ids(3), 3, None);
+
+        assert!(refused.is_err());
+        let states = sink.states.borrow();
+        assert_eq!(states.len(), 1);
+        assert_eq!(states[0].current.as_ref().unwrap().track.title, "Track 2");
+        assert_eq!((states[0].history, states[0].upcoming), (1, 1));
+        assert_eq!(states[0].status, PlaybackStatus::Loading);
+        assert!(engine.fake().loads.is_empty());
+    }
+    fn a_library_song_goes_to_the_web_player_by_its_spotify_id_only() {
+        let (library, _) = memory();
+        let tracks = LibraryTracks::new(Arc::new(library), Box::new(|| false), Box::new(|| true));
+        let mut track = FakeTracks::track(1);
+        assert_eq!(tracks.web_media(&track), None);
+
+        track.sources.push(SourceRef {
+            kind: SourceKind::Spotify,
+            id: "not an id".to_owned(),
+        });
+        assert_eq!(tracks.web_media(&track), None);
+
+        track.sources[1].id = "4uLU6hMCjMI75M1A2tKUQC".to_owned();
+        let media = tracks.web_media(&track);
+        assert_eq!(
+            media,
+            Some(Media::Spotify {
+                track_id: "4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+                title: track.title.clone(),
+            })
+        );
+        assert!(!tracks.web_ready());
+        assert!(tracks.web_connected());
+    }
+    fn shuffle_and_repeat_are_announced_and_survive_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lumen.db");
+        let (library, _) = library_at(&path);
+        let before = handle();
+        let sink = RecordingSink::default();
+
+        press(&before, Some(&library), &sink);
+
+        let announced: Vec<_> = sink
+            .states
+            .borrow()
+            .iter()
+            .map(|s| (s.shuffle, s.repeat))
+            .collect();
+        assert_eq!(
+            announced,
+            [
+                (true, Repeat::Off),
+                (true, Repeat::All),
+                (true, Repeat::One)
+            ]
+        );
+        drop(library);
+
+        let after = handle();
+        after.restore_modes(&reopen(&path));
+
+        let state = lock(&after.player).state();
+        assert_eq!((state.shuffle, state.repeat), (true, Repeat::One));
+    }
+    fn modes_go_back_off_for_the_next_launch_too() {
+        let (library, _) = memory();
+        let handle_before = handle();
+        let sink = RecordingSink::default();
+        press(&handle_before, Some(&library), &sink);
+        handle_before
+            .change_modes(&sink, Some(&library), AppPlayer::toggle_shuffle)
+            .unwrap();
+        handle_before
+            .change_modes(&sink, Some(&library), AppPlayer::cycle_repeat)
+            .unwrap();
+
+        let after = handle();
+        after.restore_modes(&library);
+
+        assert_eq!(lock(&after.player).modes(), (false, Repeat::Off));
+        assert_eq!(library.setting("shuffle").unwrap().as_deref(), Some("off"));
+        assert_eq!(library.setting("repeat").unwrap().as_deref(), Some("off"));
+    }
+    fn a_new_or_unreadable_setting_leaves_the_mode_off() {
+        let (library, _) = memory();
+        let fresh = handle();
+        fresh.restore_modes(&library);
+        assert_eq!(lock(&fresh.player).modes(), (false, Repeat::Off));
+
+        library.set_setting("shuffle", "maybe").unwrap();
+        library.set_setting("repeat", "twice").unwrap();
+        fresh.restore_modes(&library);
+
+        assert_eq!(lock(&fresh.player).modes(), (false, Repeat::Off));
+        assert_eq!(lock(&fresh.player).state().revision, 0);
+    }
+    fn the_volume_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lumen.db");
+        let (library, _) = library_at(&path);
+        let before = handle();
+        let sink = RecordingSink::default();
+
+        before
+            .change_volume_kept(&sink, Some(&library), |p| p.set_volume(35))
+            .unwrap();
+        before
+            .change_volume_kept(&sink, Some(&library), |p| p.change_volume(-5))
+            .unwrap();
+        drop(library);
+
+        let after = handle();
+        after.restore_volume(&reopen(&path));
+
+        assert_eq!(lock(&after.player).state().volume, 30);
+    }
+    fn a_missing_or_invalid_volume_falls_back_to_80() {
+        let (library, _) = memory();
+        let fresh = handle();
+        fresh.restore_volume(&library);
+        assert_eq!(lock(&fresh.player).state().volume, 80);
+
+        for bad in ["loud", "-3", "101", "", "35.5"] {
+            library.set_setting("volume", bad).unwrap();
+            fresh.restore_volume(&library);
+            assert_eq!(lock(&fresh.player).state().volume, 80, "{bad:?}");
+        }
+        assert_eq!(lock(&fresh.player).state().revision, 0);
+    }
+    fn a_restored_volume_reaches_the_engine() {
+        let (library, _) = memory();
+        library.set_setting("volume", "0").unwrap();
+        let (handle, engine) = real();
+        handle.restore_volume(&library);
+        assert_eq!(lock(&handle.player).state().volume, 0);
+        assert_eq!(engine.fake().volume, 0);
+    }
+    fn without_a_library_the_modes_still_change() {
+        let handle = handle();
+        let sink = RecordingSink::default();
+
+        press(&handle, None, &sink);
+
+        assert_eq!(lock(&handle.player).modes(), (true, Repeat::One));
+        assert_eq!(sink.states.borrow().len(), 3);
+    }
+}
