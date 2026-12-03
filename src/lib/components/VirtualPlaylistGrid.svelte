@@ -41,30 +41,21 @@
     return () => observer.disconnect();
   });
 
-  const rows = $derived.by(() =>
-    Array.from({ length: Math.ceil(playlists.length / columns) }, (_, row) =>
-      playlists.slice(row * columns, (row + 1) * columns),
-    ),
-  );
 </script>
 
 <div class="playlist-grid-viewport" bind:this={viewport}>
   <VirtualRows
-    items={rows}
+    items={playlists}
     {rowHeight}
+    {columns}
+    columnGap={COLUMN_GAP}
     {labelledby}
-    key={(row) => row[0].id}
-    class="playlist-grid-rows"
-    rowClass="playlist-grid-row"
+    key={(playlist) => playlist.id}
+    class="card-grid"
+    rowClass="playlist-grid-item"
   >
-    {#snippet row(playlistsInRow)}
-      <ul class="card-grid">
-        {#each playlistsInRow as playlist (playlist.id)}
-          <li class="min-w-0">
-            <PlaylistCard {playlist} {onopen} />
-          </li>
-        {/each}
-      </ul>
+    {#snippet row(playlist)}
+      <PlaylistCard {playlist} {onopen} />
     {/snippet}
   </VirtualRows>
 </div>

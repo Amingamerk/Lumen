@@ -72,6 +72,12 @@
     { view: 'library', label: 'Library', Icon: BooksIcon },
   ] as const;
 
+  const activePlaylistIndex = $derived.by(() => {
+    if (route?.view !== 'playlist' || !playlists) return undefined;
+    const index = playlists.findIndex((playlist) => playlist.id === route.id);
+    return index >= 0 ? index : undefined;
+  });
+
   let naming = $state(false);
   let name = $state('');
   let box = $state<HTMLInputElement>();
@@ -153,6 +159,7 @@
       <VirtualRows
         items={playlists}
         rowHeight={40}
+        scrollToIndex={activePlaylistIndex}
         labelledby="playlists-title"
         key={(playlist) => playlist.id}
         class="playlist-nav-rows"

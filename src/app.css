@@ -602,7 +602,7 @@
     width: 100%;
   }
 
-  .playlist-grid-row,
+  .playlist-grid-item,
   .playlist-nav-row {
     border-bottom: 0;
   }

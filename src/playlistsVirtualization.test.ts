@@ -35,7 +35,9 @@ describe('playlist virtualization', () => {
 
     const playlistList = sidebar().getByRole('list', { name: 'Playlists' });
     expect(playlistList.children.length).toBeLessThan(30);
-    expect(within(playlistList).getByRole('link', { name: 'Playlist 1, playlist' })).toBeTruthy();
+    const first = within(playlistList).getByRole('link', { name: 'Playlist 1, playlist' });
+    expect(first.parentElement?.getAttribute('aria-posinset')).toBe('1');
+    expect(first.parentElement?.getAttribute('aria-setsize')).toBe('500');
     expect(within(playlistList).queryByRole('link', { name: 'Playlist 500, playlist' })).toBeNull();
 
     const scroller = screen
@@ -47,10 +49,22 @@ describe('playlist virtualization', () => {
     await fireEvent.scroll(scroller);
 
     await waitFor(() => {
-      expect(within(playlistList).getByRole('link', { name: 'Playlist 200, playlist' })).toBeTruthy();
+      const target = within(playlistList).getByRole('link', { name: 'Playlist 200, playlist' });
+      expect(target.parentElement?.getAttribute('aria-posinset')).toBe('200');
+      expect(target.parentElement?.getAttribute('aria-setsize')).toBe('500');
     });
     expect(within(playlistList).queryByRole('link', { name: 'Playlist 1, playlist' })).toBeNull();
     expect(playlistList.children.length).toBeLessThan(30);
+
+    await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
+    const firstCard = await main().findByRole('link', { name: /^Playlist 1,/ });
+    await fireEvent.click(firstCard);
+
+    await waitFor(() => {
+      expect(within(playlistList).getByRole('link', { name: 'Playlist 1, playlist' }).getAttribute('aria-current')).toBe(
+        'page',
+      );
+    });
   });
 
   it('keeps the Library grid window bounded and updates it when scrolled', async () => {
@@ -59,7 +73,9 @@ describe('playlist virtualization', () => {
 
     const playlistList = await main().findByRole('list', { name: 'Playlists' });
     expect(playlistList.children.length).toBeLessThan(30);
-    expect(within(playlistList).getByRole('link', { name: /^Playlist 1,/ })).toBeTruthy();
+    const first = within(playlistList).getByRole('link', { name: /^Playlist 1,/ });
+    expect(first.parentElement?.getAttribute('aria-posinset')).toBe('1');
+    expect(first.parentElement?.getAttribute('aria-setsize')).toBe('500');
     expect(within(playlistList).queryByRole('link', { name: /^Playlist 500,/ })).toBeNull();
 
     const scroller = screen.getByRole('main').querySelector<HTMLElement>('[data-scroller]');
@@ -73,7 +89,9 @@ describe('playlist virtualization', () => {
     await fireEvent.scroll(scroller);
 
     await waitFor(() => {
-      expect(within(playlistList).getByRole('link', { name: /^Playlist 200,/ })).toBeTruthy();
+      const target = within(playlistList).getByRole('link', { name: /^Playlist 200,/ });
+      expect(target.parentElement?.getAttribute('aria-posinset')).toBe('200');
+      expect(target.parentElement?.getAttribute('aria-setsize')).toBe('500');
     });
     expect(within(playlistList).queryByRole('link', { name: /^Playlist 1,/ })).toBeNull();
     expect(playlistList.children.length).toBeLessThan(30);
