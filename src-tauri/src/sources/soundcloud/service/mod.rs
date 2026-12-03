@@ -25,7 +25,7 @@ mod status;
 mod streaming;
 
 pub use account::SoundCloud;
-pub(super) use faults::Failure;
+use faults::Failure;
 pub use faults::StreamFault;
 pub use library::{Got, Want};
 pub use status::{LoginAttempt, Status};

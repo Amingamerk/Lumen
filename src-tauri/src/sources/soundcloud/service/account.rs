@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use tokio::sync::watch;
 
+use super::super::session::Profile;
 use super::scrape::{self, Found};
-use super::session::Profile;
 use super::web;
 use super::{
     Announce, Failure, Inner, LoginAttempt, MAX_BROKEN_BUNDLES, MAX_REDIRECTS, Page, Public, Run,
