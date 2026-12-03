@@ -27,8 +27,9 @@ const LIFETIME: Duration = Duration::from_secs(3_600);
 /// a row without a length is skipped too; an artist's page shows none, so its
 /// songs keep a length of 0, which reads as unknown.
 ///
-/// An album's rows name no artists and no album, so the hit's own are used; a
-/// compilation has none, so each row names its own instead. A row is read by
+/// An album's rows name no album, so the hit's own is used. A row that links
+/// artists of its own, as a compilation's rows do, keeps them; any other row
+/// takes the hit's artists. A row is read by
 /// where it leads and what it plays, never by its words.
 pub(super) fn songs(reply: &Value, hit: &Hit) -> Option<Vec<Track>> {
     let sections = sections(reply)?;
@@ -104,12 +105,12 @@ fn song(row: &Value, hit: &Hit) -> Option<Track> {
     };
     let mut artists: Vec<String> = Vec::new();
     let album = if hit.kind == HitKind::Album {
-        if hit.by.is_empty() {
-            // A compilation's rows name their own artists.
-            for at in 1..columns.len() {
-                artists.extend(linked(&line(at), "_ARTIST").map(str::to_owned));
-            }
-        } else {
+        // A compilation's rows name their own artists, where the album says
+        // "Various Artists" or nobody.
+        for at in 1..columns.len() {
+            artists.extend(linked(&line(at), "_ARTIST").map(str::to_owned));
+        }
+        if artists.is_empty() {
             artists = hit.by.clone();
         }
         Some(hit.title.clone())
@@ -336,6 +337,9 @@ mod tests {
 
     const ALBUM: &str = include_str!("../fixtures/album_page.json");
     const COMPILATION: &str = include_str!("../fixtures/album_compilation_page.json");
+    /// A compilation's page as YouTube Music sent it (2026-12-03), cut down to
+    /// its first three rows.
+    const COMPILATION_REAL: &str = include_str!("../fixtures/album_compilation_page_real.json");
     const PLAYLIST: &str = include_str!("../fixtures/playlist_page.json");
     const ARTIST: &str = include_str!("../fixtures/artist_page.json");
     /// Daft Punk's page as YouTube Music sent it (2026-12-03), cut down to its
@@ -397,6 +401,32 @@ mod tests {
         assert_eq!(found[0].artists, ["Ada Brook", "The Tin Owls"]);
         assert_eq!(found[1].artists, ["Nils Harbor"]);
         assert_eq!(found[0].album.as_deref(), Some("Night Market"));
+    }
+
+    #[test]
+    fn a_real_compilation_lists_each_rows_own_artists_over_various_artists() {
+        // The search names a compilation's artist "Various Artists".
+        let compilation = Hit {
+            title: "70s HITS - 100 Greatest Songs of the 1970s".to_owned(),
+            by: vec!["Various Artists".to_owned()],
+            ..hit(HitKind::Album)
+        };
+
+        let found = songs(
+            &serde_json::from_str(COMPILATION_REAL).unwrap(),
+            &compilation,
+        )
+        .unwrap();
+
+        let artists: Vec<&[String]> = found.iter().map(|t| t.artists.as_slice()).collect();
+        assert_eq!(
+            artists,
+            [["Fleetwood Mac"], ["Carly Simon"], ["Candi Staton"]]
+        );
+        assert_eq!(
+            found[0].album.as_deref(),
+            Some("70s HITS - 100 Greatest Songs of the 1970s")
+        );
     }
 
     #[test]
