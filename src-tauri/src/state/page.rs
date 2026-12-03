@@ -35,11 +35,10 @@ pub enum PageAsk {
 mod page_tests {
     use uuid::Uuid;
 
-    use crate::catalog::{PageStatus, SearchStatus, SourceFilter, SourceKind, SourceRef};
+    use crate::catalog::{PageStatus, Results, SourceFilter, SourceKind, SourceRef};
     use crate::sources::youtube::{GateError, Parsed, ServiceError};
     use crate::state::test_support::{
-        album_route, album_songs, cloud, clouds, found_hits, playlist_route, song, song_from,
-        songs, state_with_album, submit, submit_both,
+        album_route, album_songs, clouds, found_hits, song, state_with_album, submit, submit_both,
     };
     use crate::state::{AppState, PageAsk, Route, StateError};
 

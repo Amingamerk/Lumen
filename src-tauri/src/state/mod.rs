@@ -15,8 +15,9 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::catalog::{
-    Catalog, CollectionDetail, Hit, HitPageView, Library, PageStatus, SearchKind, SearchStatus,
-    SearchView, SourceFilter, SourceKind, SourceRef, TopView, Track, TrackRow, TrackSlice,
+    Catalog, CollectionDetail, Hit, HitPageView, HitRow, Library, PageStatus, Results, SearchKind,
+    SearchStatus, SearchView, SourceFilter, SourceKind, SourceRef, TopView, Track, TrackRow,
+    TrackSlice,
 };
 use crate::sources::youtube::{GateError, Parsed, ServiceError, search_key};
 

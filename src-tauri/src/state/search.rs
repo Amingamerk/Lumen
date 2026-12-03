@@ -32,7 +32,7 @@ impl Service {
     }
 
     /// The type chip as this service is asked it.
-    fn kind(self, chosen: SearchKind) -> SearchKind {
+    pub(super) fn kind(self, chosen: SearchKind) -> SearchKind {
         match self {
             Self::YouTube => chosen,
             Self::SoundCloud | Self::Spotify => SearchKind::Songs,
@@ -69,7 +69,7 @@ pub struct Cached {
 }
 
 impl Cached {
-    fn take(&mut self, service: Service) -> Result<Option<Parsed>, ServiceError> {
+    pub(super) fn take(&mut self, service: Service) -> Result<Option<Parsed>, ServiceError> {
         let taken = match service {
             Service::YouTube => &mut self.youtube,
             Service::SoundCloud => &mut self.soundcloud,
@@ -246,15 +246,15 @@ mod search_tests {
     use uuid::Uuid;
 
     use crate::catalog::{
-        Hit, HitKind, Results, SearchKind, SearchStatus, SearchView, SourceFilter, SourceKind,
-        SourceRef, Track, TrackRow, Unplayable,
+        Results, SearchKind, SearchStatus, SourceFilter, SourceKind, SourceRef, TrackRow,
+        Unplayable,
     };
     use crate::sources::youtube::{GateError, Parsed, ServiceError};
     use crate::state::test_support::{
-        cached_youtube, cloud, clouds, found_hits, nothing_cached, only, shown, song, song_from,
-        songs, spotify_song, spots, submit, submit_both, with_spotify,
+        cached_youtube, cloud, clouds, found_hits, nothing_cached, only, shown, song, songs,
+        spotify_song, spots, submit, submit_both, with_spotify,
     };
-    use crate::state::{AppState, Cached, Service, StateError, Submitted, Ticket};
+    use crate::state::{AppState, Cached, Service, StateError, Submitted};
 
     #[test]
     fn starts_with_a_blank_search_of_every_source() {
