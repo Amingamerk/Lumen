@@ -1,0 +1,32 @@
+// App stores factory helper
+import type { Bridge } from '../ipc';
+import { AccountStore } from '../stores/account.svelte';
+import { AppStore } from '../stores/app.svelte';
+import { CatalogStore } from '../stores/catalog.svelte';
+import { LibraryStore } from '../stores/library.svelte';
+import { PlayerStore } from '../stores/player.svelte';
+import { PlaylistsStore } from '../stores/playlists.svelte';
+import { QueueStore } from '../stores/queue.svelte';
+import { SoundcloudStore } from '../stores/soundcloud.svelte';
+import { SoundcloudImportStore } from '../stores/soundcloudImport.svelte';
+import { SpotifyStore } from '../stores/spotify.svelte';
+import { SpotifyPlaybackStore } from '../stores/spotifyPlayback.svelte';
+import { YoutubeStore } from '../stores/youtube.svelte';
+
+/** Every store the app takes, mirroring the same fake. */
+export function appStores(bridge: Bridge) {
+  return {
+    store: new AppStore(bridge),
+    catalog: new CatalogStore(bridge),
+    library: new LibraryStore(bridge),
+    player: new PlayerStore(bridge),
+    playlists: new PlaylistsStore(bridge),
+    queue: new QueueStore(bridge),
+    account: new AccountStore(bridge),
+    youtube: new YoutubeStore(bridge),
+    soundcloud: new SoundcloudStore(bridge),
+    spotify: new SpotifyStore(bridge),
+    spotifyAccount: new SpotifyPlaybackStore(bridge),
+    soundcloudImport: new SoundcloudImportStore(bridge),
+  };
+}
