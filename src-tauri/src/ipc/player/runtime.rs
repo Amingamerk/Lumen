@@ -208,7 +208,6 @@ mod tests {
         FakeEngine, PlaybackStatus, PlayerEvent, PlayerPosition, PlayerState, SimulatedEngine,
         SystemClock,
     };
-    use crate::catalog::Catalog;
 
     /// A player that can play the catalog's samples.
     fn handle() -> PlayerHandle {

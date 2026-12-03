@@ -487,8 +487,6 @@ pub(super) fn command(
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::super::super::tests::RecordingSink;
     use super::*;
     use crate::audio::{FakeEngine, FakeTracks, SimulatedEngine, SystemClock};
