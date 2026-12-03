@@ -17,6 +17,7 @@
   import type { QueueStore } from '../stores/queue.svelte';
   import { rowRange } from '../virtual';
   import RadioButton from './RadioButton.svelte';
+  import QueuePanelHeader from './QueuePanelHeader.svelte';
 
   interface Props {
     player: PlayerStore;
@@ -198,20 +199,16 @@
 />
 
 <aside id="queue-panel" class="queue-panel surface" aria-label="Queue">
-  <div class="flex items-center justify-between gap-3">
-    <h2 class="shelf-title">Queue</h2>
-    <button
-      type="button"
-      class="step"
-      aria-label="Close queue"
-      onclick={(event) => {
-        releasePointerFocus(event);
-        onclose();
-      }}
-    >
-      <XIcon size={16} aria-hidden="true" />
-    </button>
-  </div>
+  <QueuePanelHeader
+    {player}
+    {onclose}
+    {view}
+    {upcoming}
+    {playedCount}
+    onToggleView={() => {
+      showing = view === 'history' ? 'next' : 'history';
+    }}
+  />
 
   {#if current}
     {@const artists = current.track.artists.join(', ')}
@@ -224,33 +221,6 @@
     </section>
   {/if}
 
-  <div class="flex items-center justify-between gap-3">
-    <h3 class="queue-label">{view === 'history' ? 'History' : 'Next up'}</h3>
-    {#if view === 'next' && upcoming > 0}
-      <button
-        type="button"
-        class="chip"
-        onclick={(event) => {
-          releasePointerFocus(event);
-          void player.clearQueue();
-        }}
-      >
-        Clear queue
-      </button>
-    {/if}
-    {#if playedCount > 0}
-      <button
-        type="button"
-        class="chip"
-        onclick={(event) => {
-          releasePointerFocus(event);
-          showing = view === 'history' ? 'next' : 'history';
-        }}
-      >
-        {view === 'history' ? 'Show next up' : 'Show history'}
-      </button>
-    {/if}
-  </div>
   {#if total === 0}
     <p class="text-ink-faint">Nothing up next</p>
   {:else}
