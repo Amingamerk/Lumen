@@ -63,7 +63,7 @@ lumen/
 │  │  ├─ main.rs         binary entrypoint
 │  │  ├─ lib.rs          app setup, commands, plugin/protocol wiring
 │  │  ├─ ipc/            Tauri commands and event emitters
-│  │  ├─ state.rs        navigation, search and catalog state
+│  │  ├─ state/          navigation, search and catalog state
 │  │  ├─ secrets.rs      Credential Manager storage (keyring-core), split into chunks
 │  │  ├─ catalog/        domain shapes, static fixtures, views, search, track slices
 │  │  ├─ audio/          libmpv wrapper, engine routing, playback state, player recovery/source switching
