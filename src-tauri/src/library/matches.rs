@@ -109,7 +109,10 @@ fn waiting_song(
     }))
 }
 
-/// Writes a match by the matching queue: one the user settled stays.
+/// Writes a match by the matching queue, all in one atomic insert-if-absent:
+/// the first one saved for a song stays. A later save of another kind is
+/// dropped by the same rule, so an on-demand save cannot replace one the
+/// queue saved a moment earlier, and one the user settled by hand stays.
 pub(super) fn keep(
     conn: &Connection,
     found: &Match,
@@ -122,17 +125,7 @@ pub(super) fn keep(
              artist_score, title_score, duration_score, overall_score,
              to_title, to_artists, to_duration_ms)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-         ON CONFLICT(from_kind, from_id) DO UPDATE SET
-            to_kind = excluded.to_kind,
-            to_id = excluded.to_id,
-            artist_score = excluded.artist_score,
-            title_score = excluded.title_score,
-            duration_score = excluded.duration_score,
-            overall_score = excluded.overall_score,
-            to_title = excluded.to_title,
-            to_artists = excluded.to_artists,
-            to_duration_ms = excluded.to_duration_ms
-         WHERE manual = 0",
+         ON CONFLICT(from_kind, from_id) DO NOTHING",
         params![
             tracks::kind_name(found.from.kind),
             found.from.id,
@@ -179,8 +172,8 @@ pub(super) fn retry_passed_over(conn: &Connection) -> Result<(), LibraryError> {
 }
 
 impl Library {
-    /// Keeps `found`, replacing what was kept for the same song, unless the user
-    /// has settled that one.
+    /// Keeps `found`, unless the song already has a match: the first one
+    /// saved stays, whatever its kind.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn keep_match(&self, found: &Match) -> Result<(), LibraryError> {
         keep(&self.conn(), found, None)
@@ -535,21 +528,93 @@ mod tests {
         assert_eq!(again, Some(found()));
     }
 
+    /// The second of two automatic saves for the same song is dropped,
+    /// whatever the kind it points at.
     #[test]
-    fn a_later_match_replaces_the_one_kept_before() {
-        let (library, _) = memory();
-        library.keep_match(&found()).unwrap();
-        let better = Match {
-            to: SourceRef {
+    fn a_later_automatic_save_is_dropped_whatever_its_kind() {
+        let from = found().from;
+        let saves = [
+            (
+                SourceRef {
+                    kind: SourceKind::YouTube,
+                    id: "dQw4w9WgXcQ".to_owned(),
+                },
+                SourceRef {
+                    kind: SourceKind::SoundCloud,
+                    id: "42".to_owned(),
+                },
+            ),
+            (
+                SourceRef {
+                    kind: SourceKind::SoundCloud,
+                    id: "42".to_owned(),
+                },
+                SourceRef {
+                    kind: SourceKind::YouTube,
+                    id: "dQw4w9WgXcQ".to_owned(),
+                },
+            ),
+        ];
+        for (first_to, later_to) in saves {
+            let (library, _) = memory();
+            let first = Match {
+                from: from.clone(),
+                to: first_to,
+                ..found()
+            };
+            library.keep_match(&first).unwrap();
+            let later = Match {
+                from: from.clone(),
+                to: later_to,
+                ..found()
+            };
+
+            library.keep_match(&later).unwrap();
+
+            assert_eq!(library.match_for(&from).unwrap(), Some(first));
+        }
+    }
+
+    /// A YouTube Music song the user may settle on for a song.
+    fn chosen() -> Track {
+        Track {
+            id: Uuid::from_u128(1_000),
+            title: "Candidate".to_owned(),
+            sources: vec![SourceRef {
+                kind: SourceKind::YouTube,
+                id: "chosen00001".to_owned(),
+            }],
+            ..song(1_000)
+        }
+    }
+
+    /// A match the user settled by hand is never replaced, whatever kind an
+    /// automatic save arrived with.
+    #[test]
+    fn an_automatic_save_never_replaces_a_manual_match() {
+        for to in [
+            SourceRef {
+                kind: SourceKind::YouTube,
+                id: "video000009".to_owned(),
+            },
+            SourceRef {
                 kind: SourceKind::SoundCloud,
                 id: "42".to_owned(),
             },
-            ..found()
-        };
+        ] {
+            let library = with_imported(1);
+            library
+                .correct_match(Uuid::from_u128(1), &chosen())
+                .unwrap();
+            let found = Match {
+                from: imported(1).sources.remove(0),
+                to,
+                ..found()
+            };
+            library.keep_match(&found).unwrap();
 
-        library.keep_match(&better).unwrap();
-
-        assert_eq!(library.match_for(&found().from).unwrap(), Some(better));
+            assert_eq!(refs(&library, 1), ["spotify000000000000001", "chosen00001"]);
+        }
     }
 
     /// Song `n` as the import stores it: a Track only Spotify knows.
@@ -632,9 +697,11 @@ mod tests {
         let played = library.track(Uuid::from_u128(1)).unwrap().unwrap();
 
         assert_eq!(library.keep(&played).unwrap(), played.id);
+        // A later automatic save for the song is dropped: the first saved
+        // match stays.
         matched(&library, 1, "video000002");
 
-        assert_eq!(refs(&library, 1), ["spotify000000000000001", "video000002"]);
+        assert_eq!(refs(&library, 1), ["spotify000000000000001", "video000001"]);
     }
 
     #[test]
