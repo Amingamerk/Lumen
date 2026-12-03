@@ -51,6 +51,11 @@ impl<E: Engine> Player<E> {
         }
     }
 
+    /// Whether this Queue entry has started making sound in the current play.
+    pub(super) fn is_listening_to(&self, key: u32) -> bool {
+        self.listen.as_ref().is_some_and(|listen| listen.key == key)
+    }
+
     /// The time counted so far of the play of `key`, if it is the one in
     /// progress.
     pub(super) fn listened(&self, key: u32) -> Option<Duration> {
@@ -77,6 +82,13 @@ impl<E: Engine> Player<E> {
             _ => {}
         }
         let sounding = key.is_some() && self.phase == Phase::Open && self.playing;
+        if sounding && let Some(track) = self.queue.current().map(|entry| entry.track) {
+            self.played_tracks.retain(|&played| played != track);
+            self.played_tracks.push(track);
+            if self.played_tracks.len() > RECENT_HISTORY {
+                self.played_tracks.remove(0);
+            }
+        }
         match (&mut self.listen, sounding) {
             (Some(listen), true) => {
                 listen.since.get_or_insert(now);

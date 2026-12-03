@@ -14,7 +14,7 @@ mod taste;
 
 pub use home::{Logins, rows as home_rows};
 pub use live::LibraryRecommender;
-pub use radio::{Offered, pick as radio, refill};
+pub use radio::{Offered, pick_with_tail as radio_with_tail, refill_with_tail};
 #[cfg(test)]
 pub use stand_in::StaticRecommender;
 use taste::WEIGHTS;
@@ -36,6 +36,22 @@ pub trait Recommender: Send {
     /// The player asks while it holds its lock, so this must not wait for a
     /// database or a service.
     fn recommend(&self, history: &[Uuid], current: Uuid, upcoming: &[Uuid]) -> Option<Uuid>;
+
+    /// Picks with only recently played entries held back, while `tail` still
+    /// governs artist spacing. Simpler recommenders may treat the whole tail as
+    /// their history.
+    fn recommend_with_tail(
+        &self,
+        _recently_played: &[Uuid],
+        tail: &[Uuid],
+        current: Uuid,
+        upcoming: &[Uuid],
+    ) -> Option<Uuid> {
+        self.recommend(tail, current, upcoming)
+    }
+
+    /// Remembers a pick that could not start, for the lifetime of this player.
+    fn failed_pick(&self, _: Uuid) {}
 }
 
 /// Picks nothing: there is no library to pick from.

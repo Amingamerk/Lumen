@@ -489,6 +489,25 @@ fn recent_songs_stay_out_of_every_source() {
 }
 
 #[test]
+fn an_offer_sharing_a_barred_soundcloud_ref_is_barred_under_its_own_id() {
+    let shelf = Shelf::new();
+    let barred = mark_soundcloud(&shelf.library, 10);
+    let duplicate = Track {
+        id: id(99),
+        ..barred
+    };
+    let mut listening = shelf.library.listening().unwrap();
+    let offered = Offered {
+        soundcloud: vec![duplicate],
+        ..Offered::default()
+    };
+
+    let held = add_offers(&mut listening, &offered);
+
+    assert!(listening.songs[held].barred);
+}
+
+#[test]
 fn a_playable_soundcloud_upload_is_kept_over_a_barred_copy() {
     let shelf = Shelf::new();
     let barred = mark_soundcloud(&shelf.library, 10);

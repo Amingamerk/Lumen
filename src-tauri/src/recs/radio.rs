@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use uuid::Uuid;
 
-use super::taste::{Snapshot, WEIGHTS};
+use super::taste::{PickContext, Snapshot, WEIGHTS};
 use crate::catalog::{SourceKind, Track};
 use crate::library::{Library, LibraryError, LibrarySong, Listening};
 
@@ -44,6 +44,7 @@ impl Offered {
 /// own songs, or else picks from the library alone. The offered songs queued
 /// are kept in the library. `history` is what the Queue holds before `current`
 /// and `upcoming` what stays behind it.
+#[cfg(test)]
 pub fn pick(
     library: &Library,
     history: &[Uuid],
@@ -51,12 +52,42 @@ pub fn pick(
     upcoming: &[Uuid],
     offered: &Offered,
 ) -> Result<Radio, LibraryError> {
-    mix(library, history, current, upcoming, offered, Thin::Own)
+    mix(
+        library,
+        history,
+        history,
+        current,
+        upcoming,
+        offered,
+        Thin::Own,
+    )
+}
+
+/// Picks a radio while holding back only recently played songs, but applying
+/// artist spacing over the whole Queue tail.
+pub fn pick_with_tail(
+    library: &Library,
+    recently_played: &[Uuid],
+    tail: &[Uuid],
+    current: Uuid,
+    upcoming: &[Uuid],
+    offered: &Offered,
+) -> Result<Radio, LibraryError> {
+    mix(
+        library,
+        recently_played,
+        tail,
+        current,
+        upcoming,
+        offered,
+        Thin::Own,
+    )
 }
 
 /// The songs a Queue that is about to run out goes on with: as [`pick`] mixes
 /// them, but empty unless an offered song is new, neither queued nor played
 /// lately. The library alone is left to autoplay, which goes on meanwhile.
+#[cfg(test)]
 pub fn refill(
     library: &Library,
     history: &[Uuid],
@@ -67,7 +98,31 @@ pub fn refill(
     if offered.youtube.is_empty() && offered.soundcloud.is_empty() {
         return Ok(Vec::new());
     }
-    let radio = mix(library, history, current, upcoming, offered, Thin::Nothing)?;
+    refill_with_tail(library, history, history, current, upcoming, offered)
+}
+
+/// Refills from offers while holding back recently played songs separately from
+/// the full Queue tail used for artist spacing.
+pub fn refill_with_tail(
+    library: &Library,
+    recently_played: &[Uuid],
+    tail: &[Uuid],
+    current: Uuid,
+    upcoming: &[Uuid],
+    offered: &Offered,
+) -> Result<Vec<Uuid>, LibraryError> {
+    if offered.youtube.is_empty() && offered.soundcloud.is_empty() {
+        return Ok(Vec::new());
+    }
+    let radio = mix(
+        library,
+        recently_played,
+        tail,
+        current,
+        upcoming,
+        offered,
+        Thin::Nothing,
+    )?;
     Ok(radio.songs)
 }
 
@@ -82,7 +137,8 @@ enum Thin {
 
 fn mix(
     library: &Library,
-    history: &[Uuid],
+    recently_played: &[Uuid],
+    tail: &[Uuid],
     current: Uuid,
     upcoming: &[Uuid],
     offered: &Offered,
@@ -93,10 +149,11 @@ fn mix(
     let snapshot = Snapshot::new(&WEIGHTS, &listening);
     let now_ms = library.now_ms();
     let [youtube, soundcloud] = offered.ids();
-    let favourites = snapshot.favourites(&WEIGHTS, now_ms, history, OWN_LENGTH);
-    let mut songs = snapshot.radio(
+    let favourites = snapshot.favourites(&WEIGHTS, now_ms, recently_played, OWN_LENGTH);
+    let mut songs = snapshot.radio_with_tail(
         &WEIGHTS,
-        history,
+        recently_played,
+        tail,
         current,
         upcoming,
         &[
@@ -112,7 +169,7 @@ fn mix(
     if thin == Thin::Nothing {
         // A song played lately comes back only when all are: autoplay says
         // which, with the whole library to choose from.
-        let held = snapshot.held_back(&WEIGHTS, history);
+        let held = snapshot.held_back(&WEIGHTS, recently_played);
         songs.retain(|&id| {
             !snapshot
                 .song_of(id)
@@ -128,7 +185,17 @@ fn mix(
     } else if own {
         let mut queued = upcoming.to_vec();
         while queued.len() - upcoming.len() < OWN_LENGTH {
-            let next = snapshot.pick(&WEIGHTS, now_ms, history, current, &queued);
+            let next = snapshot.pick_with_tail(
+                &WEIGHTS,
+                now_ms,
+                PickContext {
+                    recently_played,
+                    tail,
+                    current,
+                    upcoming: &queued,
+                    failed: &[],
+                },
+            );
             let Some(next) = next else { break };
             queued.push(next);
         }
@@ -145,12 +212,27 @@ fn mix(
 pub(super) fn add_offers(listening: &mut Listening, offered: &Offered) -> usize {
     let held = listening.songs.len();
     let mut known: HashSet<Uuid> = listening.songs.iter().map(|s| s.track.id).collect();
+    let barred_soundcloud: HashSet<String> = listening
+        .songs
+        .iter()
+        .filter(|song| song.barred)
+        .flat_map(|song| {
+            song.track
+                .sources
+                .iter()
+                .filter(|source| source.kind == SourceKind::SoundCloud)
+                .map(|source| source.id.clone())
+        })
+        .collect();
     for track in offered.all() {
         if known.insert(track.id) {
+            let barred = track.sources.iter().any(|source| {
+                source.kind == SourceKind::SoundCloud && barred_soundcloud.contains(&source.id)
+            });
             listening.songs.push(LibrarySong {
                 track: track.clone(),
                 liked: false,
-                barred: false,
+                barred,
             });
         }
     }

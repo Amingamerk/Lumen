@@ -151,6 +151,15 @@ struct Entry {
     artists: Box<[u32]>,
 }
 
+/// The history and Queue position one pick uses.
+pub(super) struct PickContext<'a> {
+    pub recently_played: &'a [Uuid],
+    pub tail: &'a [Uuid],
+    pub current: Uuid,
+    pub upcoming: &'a [Uuid],
+    pub failed: &'a [Uuid],
+}
+
 /// The library as picks see it.
 #[derive(Debug, Default)]
 pub struct Snapshot {
@@ -239,6 +248,7 @@ impl Snapshot {
     /// that is not queued, not one of those played last and not a third in a
     /// row by one artist. When only songs played lately are left, the one heard
     /// longest ago. The limit by artist always holds.
+    #[cfg(test)]
     pub fn pick(
         &self,
         weights: &Weights,
@@ -247,20 +257,49 @@ impl Snapshot {
         current: Uuid,
         upcoming: &[Uuid],
     ) -> Option<Uuid> {
+        self.pick_with_tail(
+            weights,
+            now_ms,
+            PickContext {
+                recently_played: history,
+                tail: history,
+                current,
+                upcoming,
+                failed: &[],
+            },
+        )
+    }
+
+    /// Picks while separating what was played from the whole Queue tail used
+    /// for artist spacing.
+    pub fn pick_with_tail(
+        &self,
+        weights: &Weights,
+        now_ms: u64,
+        context: PickContext<'_>,
+    ) -> Option<Uuid> {
         let song = |id: &Uuid| self.tracks.get(id).map(|entry| entry.song);
-        let queued: HashSet<usize> = upcoming.iter().chain([&current]).filter_map(song).collect();
-        let tail: Vec<Uuid> = history
+        let queued: HashSet<usize> = context
+            .upcoming
             .iter()
-            .chain([&current])
-            .chain(upcoming)
+            .chain([&context.current])
+            .filter_map(song)
+            .collect();
+        let failed: HashSet<usize> = context.failed.iter().filter_map(song).collect();
+        let tail: Vec<Uuid> = context
+            .tail
+            .iter()
+            .chain([&context.current])
+            .chain(context.upcoming)
             .copied()
             .collect();
         let barred = self.run_artists(weights, &tail);
         let allowed = |place: usize| {
             let id = self.songs[place].pick?;
-            (!self.is_by(id, &barred) && !queued.contains(&place)).then_some(id)
+            (!self.is_by(id, &barred) && !queued.contains(&place) && !failed.contains(&place))
+                .then_some(id)
         };
-        let lately = self.lately(weights, history);
+        let lately = self.lately(weights, context.recently_played);
         let held: HashSet<usize> = lately.iter().copied().collect();
         let fresh = (0..self.songs.len())
             .filter(|place| !held.contains(place))
@@ -327,16 +366,19 @@ impl Snapshot {
     /// heard longest ago comes first. The more often skipped a song is, the
     /// further back it goes, and a third in a row by one artist waits for
     /// another one, or is left out.
-    pub fn radio(
+    /// Mixes offers while separating songs held back from the full tail used
+    /// for artist spacing.
+    pub fn radio_with_tail(
         &self,
         weights: &Weights,
-        history: &[Uuid],
+        recently_played: &[Uuid],
+        tail: &[Uuid],
         current: Uuid,
         upcoming: &[Uuid],
         offered: &[(f64, &[Uuid])],
     ) -> Vec<Uuid> {
-        let waiting = self.ordered(weights, history, current, upcoming, offered);
-        let tail: Vec<Uuid> = history
+        let waiting = self.ordered(weights, recently_played, current, upcoming, offered);
+        let tail: Vec<Uuid> = tail
             .iter()
             .chain([&current])
             .chain(upcoming)

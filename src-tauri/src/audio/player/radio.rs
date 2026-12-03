@@ -15,7 +15,9 @@ pub struct RadioTicket {
 /// What of the Queue a radio's songs are picked after.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RadioContext {
-    /// The entries before the current one, oldest first.
+    /// Recent autoplay entries to hold back unless nothing else is left.
+    pub recently_played: Vec<Uuid>,
+    /// The full entries before the current one, for artist spacing.
     pub history: Vec<Uuid>,
     pub current: Uuid,
     /// The upcoming entries that stay: those queued since the press.
@@ -91,6 +93,7 @@ impl<E: Engine> Player<E> {
     pub fn radio_context(&self, ticket: RadioTicket) -> Option<RadioContext> {
         let current = self.queue.current()?.track;
         self.awaits_radio(ticket).then(|| RadioContext {
+            recently_played: self.recent_autoplay_history(),
             history: self.queue.history().iter().map(|e| e.track).collect(),
             current,
             upcoming: self

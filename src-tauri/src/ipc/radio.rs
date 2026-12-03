@@ -165,9 +165,19 @@ fn ask<S: Source + 'static>(
 
 /// Both answers. Once one has brought songs, the other has `grace` left.
 async fn hear(
+    youtube: JoinHandle<Heard>,
+    soundcloud: JoinHandle<Heard>,
+    grace: Duration,
+) -> (Heard, Heard) {
+    hear_after(youtube, soundcloud, grace, false).await
+}
+
+/// Both answers, with a grace period already running if a kept answer exists.
+async fn hear_after(
     mut youtube: JoinHandle<Heard>,
     mut soundcloud: JoinHandle<Heard>,
     grace: Duration,
+    already_offered: bool,
 ) -> (Heard, Heard) {
     /// A task that ended without an answer says nothing.
     fn said(joined: Result<Heard, JoinError>) -> Heard {
@@ -183,12 +193,12 @@ async fn hear(
     tokio::select! {
         first = &mut youtube => {
             let first = said(first);
-            let second = rest(soundcloud, first.has_songs(), grace).await;
+            let second = rest(soundcloud, already_offered || first.has_songs(), grace).await;
             (first, second)
         }
         second = &mut soundcloud => {
             let second = said(second);
-            let first = rest(youtube, second.has_songs(), grace).await;
+            let first = rest(youtube, already_offered || second.has_songs(), grace).await;
             (first, second)
         }
     }
@@ -277,8 +287,9 @@ async fn tune<Y: Source + 'static, S: Source + 'static>(
     };
     let radio = blocking(move || {
         let (history, upcoming) = (&context.history, &context.upcoming);
-        Ok(recs::radio(
+        Ok(recs::radio_with_tail(
             &library,
+            &context.recently_played,
             history,
             context.current,
             upcoming,
@@ -291,7 +302,7 @@ async fn tune<Y: Source + 'static, S: Source + 'static>(
             "there is no other song to play".to_owned()
         } else {
             let whys: Vec<&str> = failures.iter().map(|(_, why)| why.as_str()).collect();
-            format!("{}, and your history has no other song", whys.join(", "))
+            format!("{}, and your library has no other song", whys.join(", "))
         };
         let notice = format!("No radio from “{}”: {why}.", seed.title);
         return Ok(player.awaits_radio(ticket).then_some(notice));
@@ -307,7 +318,7 @@ async fn tune<Y: Source + 'static, S: Source + 'static>(
         .map(|(what, why)| format!("{what}: {why}."))
         .collect();
     notice.push(if radio.own {
-        "These songs come from your own history.".to_owned()
+        "These songs come from your library.".to_owned()
     } else {
         "The radio goes on without it.".to_owned()
     });

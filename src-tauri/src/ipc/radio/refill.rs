@@ -51,7 +51,7 @@ async fn fill<Y: Source + 'static, S: Source + 'static>(
     let Some(seed) = blocking(move || Ok(shared.track(due.seed)?)).await? else {
         return Ok(());
     };
-    let offered = offered(services, player, library, &seed, due).await;
+    let offered = offered(services, player, library, &seed, due).await?;
     for _ in 0..PICKS {
         let Some(context) = player.refill_context(due.ticket) else {
             break;
@@ -60,8 +60,9 @@ async fn fill<Y: Source + 'static, S: Source + 'static>(
         let after = context.clone();
         let songs = blocking(move || {
             let (history, upcoming) = (&after.history, &after.upcoming);
-            Ok(recs::refill(
+            Ok(recs::refill_with_tail(
                 &shared,
+                &after.recently_played,
                 history,
                 after.current,
                 upcoming,
@@ -81,30 +82,45 @@ async fn fill<Y: Source + 'static, S: Source + 'static>(
 async fn offered<Y: Source + 'static, S: Source + 'static>(
     services: &Services<Y, S>,
     player: &PlayerHandle,
-    library: &Library,
+    library: &Arc<Library>,
     seed: &Track,
     due: Refill,
-) -> recs::Offered {
+) -> Result<recs::Offered, IpcError> {
     let mut youtube = reference(seed, SourceKind::YouTube);
     let mut soundcloud = reference(seed, SourceKind::SoundCloud);
+    let (youtube_kept, soundcloud_kept) = {
+        let youtube_service = Arc::clone(&services.youtube);
+        let soundcloud_service = Arc::clone(&services.soundcloud);
+        let youtube_reference = youtube.clone();
+        let soundcloud_reference = soundcloud.clone();
+        blocking(move || {
+            Ok((
+                youtube_reference
+                    .as_ref()
+                    .and_then(|r| youtube_service.kept_related(r)),
+                soundcloud_reference
+                    .as_ref()
+                    .and_then(|r| soundcloud_service.kept_related(r)),
+            ))
+        })
+        .await?
+    };
     let mut offered = recs::Offered::default();
-    if let Some(songs) = youtube
-        .as_ref()
-        .and_then(|r| services.youtube.kept_related(r))
-    {
+    if let Some(songs) = youtube_kept {
         offered.youtube = songs;
         youtube = None;
     }
-    if let Some(songs) = soundcloud
-        .as_ref()
-        .and_then(|r| services.soundcloud.kept_related(r))
-    {
+    if let Some(songs) = soundcloud_kept {
         offered.soundcloud = songs;
         soundcloud = None;
     }
     let asks = youtube.is_some() || soundcloud.is_some();
-    if !asks || !player.wants_refill(due.ticket) || !claim(library) {
-        return offered;
+    if !asks || !player.wants_refill(due.ticket) {
+        return Ok(offered);
+    }
+    let library = Arc::clone(library);
+    if !blocking(move || Ok(claim(&library))).await? {
+        return Ok(offered);
     }
     let wanted = || {
         let player = player.clone();
@@ -114,18 +130,22 @@ async fn offered<Y: Source + 'static, S: Source + 'static>(
     let soundcloud = ask(Arc::clone(&services.soundcloud), soundcloud, wanted());
     // A failure is not told and not tried again: the gates keep their own
     // cool-downs and pauses.
-    let (youtube, soundcloud) = hear(youtube, soundcloud, services.grace).await;
+    let already_offered = !offered.youtube.is_empty() || !offered.soundcloud.is_empty();
+    let (youtube, soundcloud) =
+        hear_after(youtube, soundcloud, services.grace, already_offered).await;
     if let Heard::Songs(songs) = youtube {
         offered.youtube = songs;
     }
     if let Heard::Songs(songs) = soundcloud {
         offered.soundcloud = songs;
     }
-    offered
+    Ok(offered)
 }
 
-/// Takes the turn to send requests, if the last one was long enough ago. A
-/// library that cannot keep the time lets nothing be sent.
+/// Takes the turn to send requests, if the last one was long enough ago. It is
+/// claimed before the services' gates are checked, so a signed-out, cooling-down
+/// or paused service can conservatively consume this refill's ten-minute slot.
+/// A library that cannot keep the time lets nothing be sent.
 fn claim(library: &Library) -> bool {
     let now = library.now_ms();
     let Ok(last) = library.setting(PACE_SETTING) else {

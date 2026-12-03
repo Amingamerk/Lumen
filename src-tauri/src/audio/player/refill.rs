@@ -78,6 +78,7 @@ impl<E: Engine> Player<E> {
         }
         let ids = |entries: &[Entry]| entries.iter().map(|e| e.track).collect();
         Some(RadioContext {
+            recently_played: self.recent_autoplay_history(),
             history: ids(self.queue.history()),
             current: self.queue.current()?.track,
             upcoming: ids(self.queue.upcoming()),

@@ -432,11 +432,11 @@ own history, with a Notice naming each service that failed. The queued songs are
 **Home rows** (the third part built): up to 8 songs each, under the shelves of recent songs, likes and playlists.
 "Because you played X" holds the songs of the kept radio answers (24 h, the signed-in logins; YouTube Music's and
 SoundCloud's mixed by their weights) of the song heard latest among the last 50 played that has one. "More from
-artists you like" holds library songs by artists with a liked song or 3 finished
-plays, none played lately unless nothing else is left. "Rediscover" holds liked songs and songs heard 3 times that
-were not played for 30 days. All follow the rules above; no song is in two rows; an empty row is hidden. Rust builds
-them from the library and the kept answers when Home is opened and sends no service request; they do not change
-while Home stays open. Pressing a card plays its row from that card.
+artists you like" holds library songs by artists with a liked song or 3 finished plays, none played lately unless
+nothing else is left. "Rediscover" holds liked songs and songs heard 3 times that were not played for 30 days. All
+follow the rules above; no song is in two rows; an empty row is hidden. Rust builds them from the library and the
+kept answers when Home is opened and sends no service request; they do not change while Home stays open. Pressing a
+card plays its row from that card.
 
 **Refill** (the fourth part built) keeps autoplay going from radio. With repeat off, a playing queued song with at most
 5 songs to come asks once for more. The seed is the last of the user's own songs in play order; while a radio runs

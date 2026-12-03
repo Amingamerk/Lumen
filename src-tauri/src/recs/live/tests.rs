@@ -61,6 +61,55 @@ fn it_reads_the_library_when_it_starts_and_again_after_a_change() {
 }
 
 #[test]
+fn continuous_changes_do_not_read_the_library_more_often_than_the_minimum_interval() {
+    let (changed, changes) = mpsc::sync_channel(1);
+    let (read, reads) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        keep_up_with(
+            &changes,
+            Duration::from_millis(10),
+            Duration::from_millis(80),
+            || {
+                let _ = read.send(Instant::now());
+                true
+            },
+        );
+    });
+    let first = reads.recv_timeout(Duration::from_secs(1)).unwrap();
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_millis(250) {
+        let _ = changed.try_send(());
+        thread::sleep(Duration::from_millis(2));
+    }
+    drop(changed);
+    worker.join().unwrap();
+    let times = std::iter::once(first)
+        .chain(reads.try_iter())
+        .collect::<Vec<_>>();
+
+    assert!(times.len() >= 3, "only read at {times:?}");
+    let sustained = times.len().saturating_sub(2);
+    assert!(
+        times
+            .windows(2)
+            .take(sustained)
+            .all(|pair| pair[1].duration_since(pair[0]) >= Duration::from_millis(70)),
+        "read too often while changes continued at {times:?}"
+    );
+}
+
+#[test]
+fn a_failed_pick_is_not_repeated_in_the_session() {
+    let library = library(2);
+    let recommender = ready(&library);
+    assert_eq!(recommender.recommend(&[], id(999_999), &[]), Some(id(1)));
+
+    recommender.failed_pick(id(1));
+
+    assert_eq!(recommender.recommend(&[], id(999_999), &[]), Some(id(2)));
+}
+
+#[test]
 fn a_pick_does_not_wait_for_the_library() {
     let library = library(1);
     let recommender = ready(&library);
@@ -109,7 +158,47 @@ fn open(player: &mut Player<FakeEngine>, engine: &FakeEngine) {
 }
 
 #[test]
-fn autoplay_appends_library_songs_from_outside_the_list() {
+fn unplayed_rows_before_the_current_track_are_not_held_back() {
+    let library = library(4);
+    library.like(&crate::library::testing::song(1)).unwrap();
+    let (mut player, _) = player(&library);
+    player.play_list(vec![id(1), id(2), id(3)], 2).unwrap();
+
+    let state = player.next_track().expect("a recommendation");
+
+    assert_eq!(state.current.unwrap().track.id, id(1));
+}
+
+#[test]
+fn a_played_list_entry_is_still_held_back() {
+    let library = library(3);
+    library.like(&crate::library::testing::song(1)).unwrap();
+    let (mut player, engine) = player(&library);
+    player.play_list(vec![id(1), id(2)], 0).unwrap();
+    open(&mut player, &engine);
+    player.next_track();
+
+    let state = player.next_track().expect("a recommendation");
+
+    assert_eq!(state.current.unwrap().track.id, id(3));
+}
+
+#[test]
+fn a_played_track_stays_held_back_after_a_new_list_replaces_the_queue() {
+    let library = library(3);
+    library.like(&crate::library::testing::song(1)).unwrap();
+    let (mut player, engine) = player(&library);
+    player.play_list(vec![id(1)], 0).unwrap();
+    open(&mut player, &engine);
+    player.play_list(vec![id(2)], 0).unwrap();
+
+    let state = player.next_track().expect("a recommendation");
+
+    assert_eq!(state.current.unwrap().track.id, id(3));
+}
+
+#[test]
+fn autoplay_can_pick_an_unplayed_row_before_the_list_start() {
     let library = library(8);
     let (mut player, engine) = player(&library);
     player.play_list(vec![id(1), id(2)], 1).unwrap();
@@ -120,7 +209,7 @@ fn autoplay_appends_library_songs_from_outside_the_list() {
 
     let current = state.current.unwrap();
     assert!(current.autoplay);
-    assert!(current.track.id.as_u128() > 2, "{:?}", current.track.id);
+    assert_eq!(current.track.id, id(1));
     assert_eq!(state.upcoming, 5);
     let waiting = player.queue_slice(0, 10).items;
     assert!(waiting.iter().all(|item| item.autoplay));

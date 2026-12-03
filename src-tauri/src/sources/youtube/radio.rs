@@ -2,6 +2,7 @@
 //! gate. Further pages are never read.
 
 use std::collections::HashSet;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 
 use serde_json::Value;
@@ -95,14 +96,14 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
         wanted: impl Fn() -> bool,
     ) -> Result<Vec<Track>, ServiceError> {
         let (_, session) = self.account().session_for_request()?;
-        if let Some(songs) = self.kept_radio(&session.login_id(), video) {
+        if let Some(songs) = self.kept_radio_blocking(&session.login_id(), video).await {
             return Ok(songs);
         }
         let outcome = self
             .through_gate(Kind::Api, wanted, |lease| async move {
                 let login = lease.session.login_id();
                 // The same seed may have been answered while this one waited.
-                if let Some(songs) = self.kept_radio(&login, video) {
+                if let Some(songs) = self.kept_radio_blocking(&login, video).await {
                     return (Verdict::Neutral, Ok(songs));
                 }
                 let build = |session: &Session, now_ms| client::radio(session, video, now_ms);
@@ -113,7 +114,8 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
                 });
                 // An answer that was paid for is kept, wanted or not.
                 if let Ok(songs) = &found {
-                    self.keep_radio(lease.generation, &login, video, songs);
+                    self.keep_radio(lease.generation, &login, video, songs)
+                        .await;
                 }
                 (verdict, found)
             })
@@ -149,18 +151,37 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
         kept.ok().flatten()
     }
 
-    fn keep_radio(&self, generation: Generation, login: &str, video: &str, songs: &[Track]) {
-        // Held, so a disconnect cannot drop the rows between check and write.
-        let _writing = self
-            .radio_writes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if generation != self.account().generation() {
+    /// Reads SQLite on the blocking pool; a failure means the radio is asked for.
+    async fn kept_radio_blocking(&self, login: &str, video: &str) -> Option<Vec<Track>> {
+        let library = self.radios.get()?.clone();
+        let (login, video) = (login.to_owned(), video.to_owned());
+        tokio::task::spawn_blocking(move || {
+            library
+                .radio(SourceKind::YouTube, &login, &video)
+                .ok()
+                .flatten()
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    async fn keep_radio(&self, generation: Generation, login: &str, video: &str, songs: &[Track]) {
+        let Some(library) = self.radios.get().cloned() else {
             return;
-        }
-        if let Some(library) = self.radios.get() {
-            let _ = library.keep_radio(SourceKind::YouTube, login, video, songs);
-        }
+        };
+        let generation_clock = self.account().generation_clock();
+        let radio_writes = Arc::clone(&self.radio_writes);
+        let (login, video, songs) = (login.to_owned(), video.to_owned(), songs.to_vec());
+        let _ = tokio::task::spawn_blocking(move || {
+            // Held, so a disconnect cannot drop the rows between check and write.
+            let _writing = radio_writes.lock().unwrap_or_else(PoisonError::into_inner);
+            if !generation.matches(generation_clock.load(Ordering::SeqCst)) {
+                return;
+            }
+            let _ = library.keep_radio(SourceKind::YouTube, &login, &video, &songs);
+        })
+        .await;
     }
 }
 
@@ -168,6 +189,8 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
 mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+    use std::thread;
     use std::time::Duration;
 
     use serde_json::json;
@@ -412,6 +435,87 @@ mod tests {
         let restarted = start(&f.dir, &f.store, &f.transport, &f.clock, &f.library);
         assert_eq!(restarted.radio(SEED, || true).await, Ok(first));
         assert_eq!(f.transport.sent(), 1);
+    }
+
+    #[tokio::test]
+    async fn reading_a_kept_radio_does_not_block_the_async_worker() {
+        let f = fixture();
+        f.transport.answer(ok(RADIO));
+        let first = radio(&f).await.unwrap();
+        let library = Arc::clone(&f.library);
+        let (ready, is_ready) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let holder = thread::spawn(move || {
+            let _busy = library.hold();
+            ready.send(()).unwrap();
+            let _ = wait.recv();
+        });
+        is_ready.recv_timeout(Duration::from_secs(1)).unwrap();
+
+        let awake = Arc::new(AtomicBool::new(false));
+        let pulse = Arc::clone(&awake);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            pulse.store(true, Ordering::SeqCst);
+        });
+        let pulse = Arc::clone(&awake);
+        let (observed, before_release) = mpsc::channel();
+        let watcher = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            let _ = observed.send(pulse.load(Ordering::SeqCst));
+            let _ = release.send(());
+        });
+
+        let cached = radio(&f).await;
+
+        watcher.join().unwrap();
+        holder.join().unwrap();
+        assert!(before_release.recv().unwrap());
+        assert_eq!(cached, Ok(first));
+    }
+
+    #[tokio::test]
+    async fn writing_a_radio_cache_does_not_block_the_async_worker() {
+        let f = fixture();
+        let held = f.transport.hold();
+        let asked = tokio::spawn({
+            let service = Arc::clone(&f.service);
+            async move { service.radio(SEED, || true).await }
+        });
+        while f.transport.sent() == 0 {
+            yield_now().await;
+        }
+        let library = Arc::clone(&f.library);
+        let (ready, is_ready) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let holder = thread::spawn(move || {
+            let _busy = library.hold();
+            ready.send(()).unwrap();
+            let _ = wait.recv();
+        });
+        is_ready.recv_timeout(Duration::from_secs(1)).unwrap();
+
+        let awake = Arc::new(AtomicBool::new(false));
+        let pulse = Arc::clone(&awake);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            pulse.store(true, Ordering::SeqCst);
+        });
+        let pulse = Arc::clone(&awake);
+        let (observed, before_release) = mpsc::channel();
+        let watcher = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            let _ = observed.send(pulse.load(Ordering::SeqCst));
+            let _ = release.send(());
+        });
+        held.send(ok(RADIO)).unwrap();
+
+        let result = asked.await.unwrap();
+
+        watcher.join().unwrap();
+        holder.join().unwrap();
+        assert!(before_release.recv().unwrap());
+        assert_eq!(result.unwrap().len(), 3);
     }
 
     #[tokio::test]
