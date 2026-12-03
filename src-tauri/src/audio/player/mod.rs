@@ -174,7 +174,6 @@ pub struct Player<E: Engine> {
 }
 
 /// Commands that may have nothing to change return `None` when they do not.
-
 impl<E: Engine> Player<E> {
     /// Marks a change and describes the result.
     fn commit(&mut self) -> PlayerState {
