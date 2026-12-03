@@ -79,7 +79,7 @@
       <EmptyState Icon={MusicNotesIcon} title="Could not reach YouTube Music">
         Check your internet connection.
         <br />
-        <button type="button" class="chip mt-4" onclick={() => void catalog.loadHitPage(id)}>
+        <button type="button" class="chip mt-4" onclick={() => void catalog.loadHitPage(id, true)}>
           Try again
         </button>
       </EmptyState>
@@ -87,13 +87,17 @@
       <EmptyState Icon={MusicNotesIcon} title="YouTube Music gave an unexpected answer">
         Three in a row pause YouTube Music.
         <br />
-        <button type="button" class="chip mt-4" onclick={() => void catalog.loadHitPage(id)}>
+        <button type="button" class="chip mt-4" onclick={() => void catalog.loadHitPage(id, true)}>
           Try again
         </button>
       </EmptyState>
     {:else if page.status === 'blocked'}
       <EmptyState Icon={MusicNotesIcon} title="YouTube Music is not asked right now">
         The sidebar says why.
+        <br />
+        <button type="button" class="chip mt-4" onclick={() => void catalog.loadHitPage(id, true)}>
+          Try again
+        </button>
       </EmptyState>
     {/if}
   </div>

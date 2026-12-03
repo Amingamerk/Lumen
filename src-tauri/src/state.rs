@@ -355,6 +355,9 @@ impl OpenedPage {
     }
 }
 
+/// How many failed pages are remembered.
+const FAILURES: usize = 8;
+
 /// What opening a page has to do.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PageAsk {
@@ -372,6 +375,9 @@ pub struct AppState {
     search: SearchState,
     /// The page of the hit that was opened last.
     opened: Option<OpenedPage>,
+    /// How recently opened pages failed, so opening one again shows the failure
+    /// without a request until the user asks for a retry.
+    failures: Vec<(Uuid, PageStatus)>,
 }
 
 impl Default for AppState {
@@ -414,6 +420,7 @@ impl AppState {
             catalog,
             search: SearchState::default(),
             opened: None,
+            failures: Vec::new(),
         }
     }
 
@@ -525,7 +532,9 @@ impl AppState {
             .filter(|hit| hit.page.is_some())
     }
 
-    /// Makes the hit `id` the page that is open, unless it already is.
+    /// Makes the hit `id` the page that is open, unless it already is. A page
+    /// that failed before keeps its failure, so nothing is sent until the user
+    /// asks for a retry.
     fn open_hit(&mut self, id: Uuid) -> Result<(), StateError> {
         if self.opened.as_ref().is_some_and(|page| page.hit.id == id) {
             return Ok(());
@@ -534,23 +543,35 @@ impl AppState {
             .openable_hit(id)
             .cloned()
             .ok_or(StateError::NoPage { id })?;
+        let status = self
+            .failures
+            .iter()
+            .find(|(failed, _)| *failed == id)
+            .map_or(PageStatus::Loading, |(_, status)| *status);
         self.opened = Some(OpenedPage {
             hit,
-            status: PageStatus::Loading,
+            status,
             tracks: Vec::new(),
         });
         Ok(())
     }
 
     /// What the page of the hit `id` needs: its songs if they are held, or the
-    /// hit to ask the service about. The page has to be the one that is open.
-    pub fn page_for(&mut self, id: Uuid) -> Result<PageAsk, StateError> {
+    /// hit to ask the service about. The page has to be the one that is open. A
+    /// failure is shown again rather than asked again, unless `again` says the
+    /// user asked for a retry.
+    pub fn page_for(&mut self, id: Uuid, again: bool) -> Result<PageAsk, StateError> {
         let page = self
             .opened
             .as_mut()
             .filter(|page| page.hit.id == id)
             .ok_or(StateError::NoPage { id })?;
-        if matches!(page.status, PageStatus::Ready | PageStatus::Empty) {
+        let held = match page.status {
+            PageStatus::Ready | PageStatus::Empty => true,
+            PageStatus::Offline | PageStatus::Unexpected | PageStatus::Blocked => !again,
+            PageStatus::Loading => false,
+        };
+        if held {
             return Ok(PageAsk::Done(page.view()));
         }
         page.status = PageStatus::Loading;
@@ -600,7 +621,18 @@ impl AppState {
                 | ServiceError::SearchPaused,
             ) => PageStatus::Blocked,
         };
-        Ok(page.view())
+        let view = page.view();
+        self.failures.retain(|(failed, _)| *failed != id);
+        if matches!(
+            view.status,
+            PageStatus::Offline | PageStatus::Unexpected | PageStatus::Blocked
+        ) {
+            if self.failures.len() >= FAILURES {
+                self.failures.remove(0);
+            }
+            self.failures.push((id, view.status));
+        }
+        Ok(view)
     }
 
     /// The live result `id` if only Spotify's web player can play it.
@@ -1800,7 +1832,7 @@ mod tests {
         state.navigate(album_route()).unwrap();
         let id = Uuid::from_u128(42);
 
-        let PageAsk::Ask(hit) = state.page_for(id).unwrap() else {
+        let PageAsk::Ask(hit) = state.page_for(id, false).unwrap() else {
             panic!("nothing was asked yet");
         };
         assert_eq!(hit.page, Some(SourceRef::youtube("MPREfakeAlbum")));
@@ -1811,7 +1843,7 @@ mod tests {
         assert_eq!(view.hit.title, "Night Market");
         let titles: Vec<&str> = view.tracks.iter().map(|t| t.title.as_str()).collect();
         assert_eq!(titles, ["First", "Second"]);
-        assert_eq!(state.page_for(id), Ok(PageAsk::Done(view)));
+        assert_eq!(state.page_for(id, false), Ok(PageAsk::Done(view)));
     }
 
     #[test]
@@ -1819,16 +1851,16 @@ mod tests {
         let mut state = state_with_album();
         state.navigate(album_route()).unwrap();
         let id = Uuid::from_u128(42);
-        state.page_for(id).unwrap();
+        state.page_for(id, false).unwrap();
 
         let view = state.finish_page(id, Ok(Vec::new())).unwrap();
 
         assert_eq!(view.status, PageStatus::Empty);
-        assert!(matches!(state.page_for(id), Ok(PageAsk::Done(_))));
+        assert!(matches!(state.page_for(id, false), Ok(PageAsk::Done(_))));
     }
 
     #[test]
-    fn each_failure_to_load_a_page_has_its_status_and_is_asked_again() {
+    fn each_failure_to_load_a_page_has_its_status_and_is_asked_again_only_on_request() {
         for (error, status) in [
             (ServiceError::Offline, PageStatus::Offline),
             (ServiceError::Unexpected, PageStatus::Unexpected),
@@ -1847,16 +1879,63 @@ mod tests {
             let mut state = state_with_album();
             state.navigate(album_route()).unwrap();
             let id = Uuid::from_u128(42);
-            state.page_for(id).unwrap();
+            state.page_for(id, false).unwrap();
 
             let view = state.finish_page(id, Err(error)).unwrap();
 
             assert_eq!((view.status, view.tracks.len()), (status, 0), "{error:?}");
+            // A failure stays as it is; only a retry, or a page that was never
+            // answered, is asked for again.
+            let held = status != PageStatus::Loading;
+            assert_eq!(
+                matches!(state.page_for(id, false), Ok(PageAsk::Ask(_))),
+                !held,
+                "{error:?}"
+            );
             assert!(
-                matches!(state.page_for(id), Ok(PageAsk::Ask(_))),
+                matches!(state.page_for(id, true), Ok(PageAsk::Ask(_))),
                 "{error:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_failed_page_is_not_asked_again_when_it_is_opened_again() {
+        let mut state = AppState::default();
+        let ticket = submit(&mut state, "ada");
+        let mut found = match found_hits() {
+            Parsed::Found(f) => *f,
+            Parsed::NoResults => unreachable!(),
+        };
+        let mut second = found.albums[0].clone();
+        second.id = Uuid::from_u128(43);
+        second.title = "Other".to_owned();
+        found.albums.push(second);
+        state
+            .finish_search(&ticket, Ok(Parsed::Found(Box::new(found))))
+            .unwrap();
+        let (first, other) = (Uuid::from_u128(42), Uuid::from_u128(43));
+
+        state.navigate(album_route()).unwrap();
+        state.page_for(first, false).unwrap();
+        state
+            .finish_page(first, Err(ServiceError::Offline))
+            .unwrap();
+        // Another hit is opened, then the failed one again.
+        state.navigate(Route::Hit { id: other }).unwrap();
+        state.page_for(other, false).unwrap();
+        state
+            .finish_page(other, Err(ServiceError::Offline))
+            .unwrap();
+        state.navigate(Route::Hit { id: first }).unwrap();
+
+        let held = state.page_for(first, false).unwrap();
+        assert!(
+            matches!(held, PageAsk::Done(_)),
+            "the failure is shown again"
+        );
+        assert_eq!(state.page_for(first, false).unwrap(), held);
+        assert!(matches!(state.page_for(first, true), Ok(PageAsk::Ask(_))));
     }
 
     #[test]
@@ -1864,7 +1943,7 @@ mod tests {
         let mut state = state_with_album();
         state.navigate(album_route()).unwrap();
         let id = Uuid::from_u128(42);
-        state.page_for(id).unwrap();
+        state.page_for(id, false).unwrap();
         state.finish_page(id, Ok(album_songs())).unwrap();
 
         let (source, row) = state.search_pick(Uuid::from_u128(62)).unwrap();
@@ -1890,12 +1969,12 @@ mod tests {
         let mut state = state_with_album();
         state.navigate(album_route()).unwrap();
         let id = Uuid::from_u128(42);
-        state.page_for(id).unwrap();
+        state.page_for(id, false).unwrap();
         state.finish_page(id, Ok(album_songs())).unwrap();
 
         state.submit_search("something else", SourceFilter::All);
 
-        assert!(matches!(state.page_for(id), Ok(PageAsk::Done(_))));
+        assert!(matches!(state.page_for(id, false), Ok(PageAsk::Done(_))));
         assert!(state.search_pick(Uuid::from_u128(61)).is_ok());
     }
 
@@ -1916,7 +1995,7 @@ mod tests {
             .unwrap();
         let (first, other) = (Uuid::from_u128(42), Uuid::from_u128(43));
         state.navigate(album_route()).unwrap();
-        state.page_for(first).unwrap();
+        state.page_for(first, false).unwrap();
 
         state.navigate(Route::Hit { id: other }).unwrap();
 

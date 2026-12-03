@@ -25,8 +25,9 @@ const LIFETIME: Duration = Duration::from_secs(3_600);
 /// for a reply with a layout Lumen does not know. A song that the service greys
 /// out, or that shows no length, is skipped, and so is a row that plays nothing.
 ///
-/// An album's rows name no artists and no album, so the hit's own are used. A
-/// row is read by where it leads and what it plays, never by its words.
+/// An album's rows name no artists and no album, so the hit's own are used; a
+/// compilation has none, so each row names its own instead. A row is read by
+/// where it leads and what it plays, never by its words.
 pub(super) fn songs(reply: &Value, hit: &Hit) -> Option<Vec<Track>> {
     let sections = sections(reply)?;
     let shelves: Vec<&Value> = sections
@@ -93,11 +94,20 @@ fn song(row: &Value, hit: &Hit) -> Option<Track> {
         ["runs"][0]["text"]
         .as_str()
         .and_then(|clock| duration_ms(clock.trim()))?;
-    let (artists, album) = if hit.kind == HitKind::Album {
-        (hit.by.clone(), Some(hit.title.clone()))
+    let mut artists: Vec<String> = Vec::new();
+    let album = if hit.kind == HitKind::Album {
+        if hit.by.is_empty() {
+            // A compilation's rows name their own artists.
+            for at in 1..columns.len() {
+                artists.extend(linked(&line(at), "_ARTIST").map(str::to_owned));
+            }
+        } else {
+            artists = hit.by.clone();
+        }
+        Some(hit.title.clone())
     } else {
         let second = line(1);
-        let mut artists: Vec<String> = linked(&second, "_ARTIST").map(str::to_owned).collect();
+        artists.extend(linked(&second, "_ARTIST").map(str::to_owned));
         if artists.is_empty() {
             // An upload names its artist without a link.
             let plain: String = second.iter().filter_map(|&run| text(run)).collect();
@@ -105,9 +115,7 @@ fn song(row: &Value, hit: &Hit) -> Option<Track> {
                 artists.push(plain.trim().to_owned());
             }
         }
-        let album =
-            (2..columns.len()).find_map(|at| linked(&line(at), "_ALBUM").next().map(str::to_owned));
-        (artists, album)
+        (2..columns.len()).find_map(|at| linked(&line(at), "_ALBUM").next().map(str::to_owned))
     };
     if title.trim().is_empty() || artists.is_empty() {
         return None;
@@ -319,6 +327,7 @@ mod tests {
     }
 
     const ALBUM: &str = include_str!("../fixtures/album_page.json");
+    const COMPILATION: &str = include_str!("../fixtures/album_compilation_page.json");
     const PLAYLIST: &str = include_str!("../fixtures/playlist_page.json");
     const ARTIST: &str = include_str!("../fixtures/artist_page.json");
     const NO_SONGS: &str = include_str!("../fixtures/artist_page_empty.json");
@@ -361,6 +370,22 @@ mod tests {
         assert_eq!(first.sources, [SourceRef::youtube("albumVideo1")]);
         assert_eq!(found[2].duration_ms, 3_723_000);
         assert_eq!(first.id.get_version_num(), 5);
+    }
+
+    #[test]
+    fn a_compilation_album_lists_each_rows_own_artists() {
+        let compilation = Hit {
+            by: Vec::new(),
+            ..hit(HitKind::Album)
+        };
+
+        let found = songs(&serde_json::from_str(COMPILATION).unwrap(), &compilation).unwrap();
+
+        // The row without artists of its own is still left out.
+        assert_eq!(titles(&found), ["Paper Lanterns", "Salt Road"]);
+        assert_eq!(found[0].artists, ["Ada Brook", "The Tin Owls"]);
+        assert_eq!(found[1].artists, ["Nils Harbor"]);
+        assert_eq!(found[0].album.as_deref(), Some("Night Market"));
     }
 
     #[test]
