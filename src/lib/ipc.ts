@@ -462,7 +462,7 @@ export interface Bridge {
    * The page of the hit the Hit route shows, with its songs, from what Rust holds or from one
    * request to the service, which only Rust makes.
    */
-  getHitPage(id: string): Promise<HitPage>;
+  getHitPage(id: string, retry: boolean): Promise<HitPage>;
   onSearchChanged(handler: (view: SearchView) => void): Promise<() => void>;
   /** Resolves with a function that stops listening. */
   onNavigationChanged(handler: (navigation: NavigationState) => void): Promise<() => void>;
@@ -653,7 +653,7 @@ export const tauriBridge: Bridge = {
   submitSearch: (query, filter) => invoke('submit_search', { query, filter }),
   setSearchFilter: (filter) => invoke('set_search_filter', { filter }),
   setSearchKind: (kind) => invoke('set_search_kind', { kind }),
-  getHitPage: (id) => invoke<HitPage>('get_hit_page', { id }),
+  getHitPage: (id, retry) => invoke<HitPage>('get_hit_page', { id, retry }),
   onSearchChanged: (handler) =>
     listen<SearchView>(SEARCH_CHANGED, (event) => handler(event.payload)),
   onNavigationChanged: (handler) =>

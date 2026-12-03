@@ -803,11 +803,14 @@ export function fakeBridge({ announce = true } = {}) {
     /** The pages Rust would list, by hit id. A hit not here has no page. */
     pages: {} as Record<string, HitPage>,
     hitPageAsks: [] as string[],
+    /** For each ask, whether the user asked for a retry. */
+    hitPageRetries: [] as boolean[],
     failHitPage: null as string | null,
     beforeHitPage: null as (() => Promise<void>) | null,
-    async getHitPage(id: string): Promise<HitPage> {
+    async getHitPage(id: string, retry: boolean): Promise<HitPage> {
       catalogCall('getHitPage');
       bridge.hitPageAsks.push(id);
+      bridge.hitPageRetries.push(retry);
       await bridge.beforeHitPage?.();
       if (bridge.failHitPage) throw new Error(bridge.failHitPage);
       const page = bridge.pages[id];

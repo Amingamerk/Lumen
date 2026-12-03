@@ -79,13 +79,14 @@ export class CatalogStore {
 
   /**
    * Asks Rust for the page of the hit `id`. Rust sends one request to the service at most, and
-   * none for a page it holds. Another page's answer, arriving late, is dropped.
+   * none for a page it holds, nor for a page that failed before unless `retry` says the user
+   * asked again. Another page's answer, arriving late, is dropped.
    */
-  async loadHitPage(id: string): Promise<void> {
+  async loadHitPage(id: string, retry = false): Promise<void> {
     const ask = ++this.#pageAsks;
     if (this.hitPage?.hit.id !== id) this.hitPage = null;
     await this.#ask(
-      () => this.#bridge.getHitPage(id),
+      () => this.#bridge.getHitPage(id, retry),
       (page) => {
         if (ask === this.#pageAsks) this.hitPage = page;
       },

@@ -209,15 +209,17 @@ pub async fn set_search_kind<R: Runtime>(
 
 /// The page a search hit opened, once the Hit route is showing: the songs
 /// Rust holds for it, or one request through the gate of the hit's service. The
-/// webview only names the hit; nothing is sent before it is opened.
+/// webview only names the hit; nothing is sent before it is opened, and a page
+/// that failed before sends nothing unless `retry` says the user asked again.
 #[tauri::command]
 pub async fn get_hit_page(
     state: State<'_, SharedState>,
     account: State<'_, AccountHandle>,
     id: Uuid,
+    retry: bool,
 ) -> Result<HitPageView, IpcError> {
     let youtube = Arc::clone(account.youtube());
-    page_with(&*youtube, &state, id).await
+    page_with(&*youtube, &state, id, retry).await
 }
 
 /// Takes the page of the hit `id` from `source`, unless the state holds it.
@@ -225,8 +227,9 @@ async fn page_with(
     source: &impl Source,
     state: &SharedState,
     id: Uuid,
+    retry: bool,
 ) -> Result<HitPageView, IpcError> {
-    let hit = match lock(state).page_for(id)? {
+    let hit = match lock(state).page_for(id, retry)? {
         PageAsk::Done(view) => return Ok(view),
         PageAsk::Ask(hit) => hit,
     };
@@ -407,8 +410,8 @@ mod tests {
         let id = Uuid::from_u128(42);
         let source = FakeSource::answering(Ok(Results::default())).listing(Ok(vec![song(1)]));
 
-        let first = page_with(&source, &state, id).await.unwrap();
-        let again = page_with(&source, &state, id).await.unwrap();
+        let first = page_with(&source, &state, id, false).await.unwrap();
+        let again = page_with(&source, &state, id, false).await.unwrap();
 
         assert_eq!(first.status, crate::catalog::PageStatus::Ready);
         assert_eq!(first.tracks.len(), 1);
@@ -417,16 +420,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_page_that_fails_says_why_and_asks_again_when_opened_again() {
+    async fn a_page_that_fails_says_why_and_is_asked_again_only_on_request() {
         let state = opened_album();
         let id = Uuid::from_u128(42);
         let source = FakeSource::answering(Ok(Results::default()))
             .listing(Err(ServiceError::Offline.into()));
 
-        let view = page_with(&source, &state, id).await.unwrap();
-        page_with(&source, &state, id).await.unwrap();
+        let view = page_with(&source, &state, id, false).await.unwrap();
+        let held = page_with(&source, &state, id, false).await.unwrap();
+        page_with(&source, &state, id, true).await.unwrap();
 
         assert_eq!(view.status, crate::catalog::PageStatus::Offline);
+        assert_eq!(held, view);
         assert_eq!(source.paged(), [id, id]);
     }
 
@@ -436,11 +441,11 @@ mod tests {
         let id = Uuid::from_u128(42);
         let source = FakeSource::answering(Ok(Results::default()));
 
-        let view = page_with(&source, &state, id).await.unwrap();
+        let view = page_with(&source, &state, id, false).await.unwrap();
 
         assert_eq!(view.status, crate::catalog::PageStatus::Unexpected);
         let other = Uuid::from_u128(9);
-        assert!(page_with(&source, &state, other).await.is_err());
+        assert!(page_with(&source, &state, other, false).await.is_err());
         assert_eq!(source.paged(), [id]);
     }
 }

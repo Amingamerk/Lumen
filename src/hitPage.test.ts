@@ -137,6 +137,26 @@ describe('Opening a search hit', () => {
 
     await screen.findByRole('region', { name: 'Songs' });
     expect(bridge.hitPageAsks).toEqual(['a1', 'a1']);
+    expect(bridge.hitPageRetries).toEqual([false, true]);
+  });
+
+  it('offers a retry while YouTube Music is not asked, and reopening asks only for the held failure', async () => {
+    const bridge = await openSearch();
+    bridge.pages.a1 = albumPage({ status: 'blocked', tracks: [] });
+    await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));
+    await screen.findByRole('heading', { name: 'YouTube Music is not asked right now' });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Back to search' }));
+    await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));
+    await screen.findByRole('heading', { name: 'YouTube Music is not asked right now' });
+    // Rust holds the failure; only a click asks the service again.
+    expect(bridge.hitPageRetries).toEqual([false, false]);
+
+    bridge.pages.a1 = albumPage();
+    await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+    await screen.findByRole('region', { name: 'Songs' });
+    expect(bridge.hitPageRetries).toEqual([false, false, true]);
   });
 
   it('keeps the answer of another page from replacing this one', async () => {
