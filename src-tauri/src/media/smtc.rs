@@ -145,6 +145,21 @@ fn key(event: &MediaControlEvent) -> Option<Key> {
         MediaControlEvent::Toggle => Some(Key::Toggle),
         MediaControlEvent::Next => Some(Key::Next),
         MediaControlEvent::Previous => Some(Key::Previous),
+        MediaControlEvent::SetPosition(MediaPosition(to)) => Some(Key::Seek(*to)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_overlays_seek_bar_asks_for_a_place_in_the_song() {
+        let to = Duration::from_secs(42);
+
+        let asked = key(&MediaControlEvent::SetPosition(MediaPosition(to)));
+
+        assert_eq!(asked, Some(Key::Seek(to)));
     }
 }

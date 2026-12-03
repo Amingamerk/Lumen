@@ -53,10 +53,22 @@ describe('account control', () => {
     );
   });
 
+  it('asks before it disconnects, and Cancel keeps the account', async () => {
+    const { bridge, region } = await openApp('connected');
+
+    await fireEvent.click(within(region).getByRole('button', { name: 'Disconnect' }));
+
+    expect(bridge.commands).toEqual([]);
+    await fireEvent.click(within(region).getByRole('button', { name: 'Cancel' }));
+    expect(within(region).getByRole('button', { name: 'Disconnect' })).toBeTruthy();
+    expect(bridge.commands).toEqual([]);
+  });
+
   it('asks Rust to disconnect', async () => {
     const { bridge, region } = await openApp('connected');
 
     await fireEvent.click(within(region).getByRole('button', { name: 'Disconnect' }));
+    await fireEvent.click(within(region).getByRole('button', { name: 'Yes, disconnect' }));
 
     expect(bridge.commands).toEqual([['disconnect']]);
   });

@@ -6,6 +6,18 @@ use super::{Album, Catalog, Playlist, SourceKind, SourceRef, Track};
 
 use SourceKind::{SoundCloud, Spotify, YouTube};
 
+/// What the ids of the samples' sources start with.
+const SAMPLE_ID: &str = "fixture-";
+
+impl SourceRef {
+    /// Whether it points at a made-up sample, which no service has. A `--list`
+    /// run's library holds such songs.
+    pub fn is_sample(&self) -> bool {
+        let number = self.id.strip_prefix(SAMPLE_ID);
+        number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    }
+}
+
 /// The generated playlist that proves long lists are windowed.
 pub const LONG_PLAYLIST_ID: &str = "long-haul";
 
@@ -234,7 +246,7 @@ fn source_refs(number: u128, kinds: &[SourceKind]) -> Vec<SourceRef> {
         .iter()
         .map(|&kind| SourceRef {
             kind,
-            id: format!("fixture-{number}"),
+            id: format!("{SAMPLE_ID}{number}"),
         })
         .collect()
 }

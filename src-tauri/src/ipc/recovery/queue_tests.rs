@@ -156,3 +156,43 @@ async fn a_refusal_by_the_account_stops_instead_of_skipping() {
     assert_eq!(state.current.unwrap().track.title, "Track 1");
     assert_eq!(state.skipped, None);
 }
+
+/// Songs only Spotify has, which matching has yet to reach, with the playback
+/// account connected.
+struct Unmatched;
+
+impl crate::audio::TrackLookup for Unmatched {
+    fn track(&self, id: uuid::Uuid) -> Option<crate::catalog::Track> {
+        let mut track = FakeTracks::track(id.as_u128());
+        track.sources[0].kind = SourceKind::Spotify;
+        Some(track)
+    }
+
+    fn waiting(&self, _: uuid::Uuid) -> bool {
+        true
+    }
+
+    fn web_connected(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_song_waiting_for_its_match_is_asked_about_once() {
+    let rig = rig(3);
+    lock(&rig.player).set_tracks(Box::new(Unmatched));
+    rig.play(0);
+    let services = Services {
+        youtube: &rig.youtube,
+        soundcloud: &rig.soundcloud,
+    };
+    let look = || step(&rig.player, services, &rig.resolver, &rig.sink);
+
+    let Next::Match(request) = look() else {
+        panic!("a match is to be asked for");
+    };
+
+    assert_eq!(request.track, uuid::Uuid::from_u128(1));
+    assert!(!matches!(look(), Next::Match(_)));
+    assert!(rig.asked().is_empty());
+}

@@ -13,7 +13,7 @@
     imports: SoundcloudImportStore;
     library: LibraryStore;
     playlists: PlaylistsStore;
-    onqueue: (trackId: string, placement: QueuePlacement) => void;
+    onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
   }
 
   let { imports, library, playlists, onqueue }: Props = $props();
@@ -88,9 +88,9 @@
       <TrackTable
         tracks={songs}
         labelledby="library-soundcloud"
-        onplay={(position) => {
+        onplay={(position, source) => {
           const row = songs.row(position);
-          if (row) void library.play({ kind: 'soundcloud' }, position, row.id);
+          if (row) void library.play({ kind: 'soundcloud' }, position, row.id, source);
         }}
         liked={(id) => library.isLiked(id)}
         onlike={(id) => void library.toggle(id)}

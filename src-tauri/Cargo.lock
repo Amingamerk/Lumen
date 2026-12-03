@@ -2374,7 +2374,9 @@ dependencies = [
  "time",
  "tokio",
  "uuid",
+ "webview2-com",
  "windows",
+ "windows-core",
  "windows-native-keyring-store",
 ]
 

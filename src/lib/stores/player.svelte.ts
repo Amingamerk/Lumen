@@ -1,11 +1,19 @@
-import { describeError } from '../errors';
-import type { Bridge, PlayerPosition, PlayerState, QueuePlacement } from '../ipc';
+import { describeError, setFailure } from '../errors';
+import type { Bridge, PlayerPosition, PlayerState, QueuePlacement, SourceKind } from '../ipc';
+
+/** How long the player bar says that an ad was skipped. */
+const AD_NOTICE_MS = 6000;
+/** How long a short confirmation, such as "Added to the queue", stays. */
+const INFO_NOTICE_MS = 4000;
 
 /** Something to tell the user. A new object each time it should be said. */
 export interface Notice {
   message: string;
-  /** A refused command is over with the next one; a failure with the failed state. */
-  from: 'command' | 'playback';
+  /**
+   * A refused command is over with the next one; a failure with the failed
+   * state; a confirmation (`info`) after a few seconds.
+   */
+  from: 'command' | 'playback' | 'info';
 }
 
 /**
@@ -18,15 +26,20 @@ export class PlayerStore {
   positionMs = $state.raw(0);
   /** Why mirroring could not start, if it could not. */
   error = $state.raw<string | null>(null);
+  failedAt = $state.raw(0);
   notice = $state.raw<Notice | null>(null);
+  /** Rust has just left a Spotify song because of an ad: true for a few seconds. */
+  adSkipped = $state.raw(false);
 
   readonly #bridge: Bridge;
+  #adTimer: ReturnType<typeof setTimeout> | undefined;
+  #infoTimer: ReturnType<typeof setTimeout> | undefined;
   // `state` again, outside the reactive graph, for ordering what arrives.
   #revision = -1;
   /** The playback failure already given notice of. */
   #failure: string | null = null;
-  /** The skipped song already given notice of. */
-  #skipped: number | null = null;
+  /** The song already given notice of: skipped, or moved to its match. */
+  #skipped: string | null = null;
 
   constructor(bridge: Bridge) {
     this.#bridge = bridge;
@@ -39,11 +52,16 @@ export class PlayerStore {
       // Listen first, so a change made while the snapshot is in flight still arrives.
       stops.push(await this.#bridge.onPlayerChanged((state) => this.#apply(state)));
       stops.push(await this.#bridge.onPlayerPosition((position) => this.#tick(position)));
+      stops.push(await this.#bridge.onSpotifyAdSkipped(() => this.#sayAdSkipped()));
       this.#apply(await this.#bridge.getPlayerState());
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
-    return () => stops.forEach((stop) => stop());
+    return () => {
+      stops.forEach((stop) => stop());
+      clearTimeout(this.#infoTimer);
+      this.#endAdNotice();
+    };
   }
 
   playSearchResult(trackId: string) {
@@ -58,6 +76,11 @@ export class PlayerStore {
       if (this.notice?.from === 'playback') this.notice = null;
     }
     return this.#send(() => this.#bridge.togglePlay());
+  }
+
+  /** Goes on with the current song from another service. Rust answers with an event. */
+  switchSource(source: SourceKind) {
+    return this.#send(() => this.#bridge.switchSource(source));
   }
 
   next() {
@@ -94,6 +117,20 @@ export class PlayerStore {
     return this.#send(() => this.#bridge.queueTrack(trackId, placement));
   }
 
+  /** The songs arrive as an event; what Rust says of the radio is given notice. */
+  async startRadio(trackId: string) {
+    let said: string | null = null;
+    const started = await this.#send(async () => {
+      said = await this.#bridge.startRadio(trackId);
+    });
+    if (started && said !== null) this.notice = { message: said, from: 'command' };
+  }
+
+  /** Plays a queue entry now; Rust answers with events. */
+  jumpToQueueEntry(key: number) {
+    return this.#send(() => this.#bridge.jumpToQueueEntry(key));
+  }
+
   removeQueueEntry(key: number) {
     return this.#send(() => this.#bridge.removeQueueEntry(key));
   }
@@ -108,6 +145,20 @@ export class PlayerStore {
 
   cycleRepeat() {
     return this.#send(() => this.#bridge.cycleRepeat());
+  }
+
+  /**
+   * A short confirmation. It goes by itself, and only if nothing newer replaced it.
+   * A playback failure notice stays: Rust says it once, so it is not ours to overwrite.
+   */
+  say(message: string) {
+    if (this.notice?.from === 'playback') return;
+    clearTimeout(this.#infoTimer);
+    const notice: Notice = { message, from: 'info' };
+    this.notice = notice;
+    this.#infoTimer = setTimeout(() => {
+      if (this.notice === notice) this.notice = null;
+    }, INFO_NOTICE_MS);
   }
 
   dismissNotice() {
@@ -136,9 +187,12 @@ export class PlayerStore {
   }
 
   #noticeSkip({ skipped }: PlayerState) {
-    if (skipped === null || skipped.key === this.#skipped) return;
-    this.#skipped = skipped.key;
-    this.notice = { message: skipped.message, from: 'playback' };
+    // The same song may get a new notice: it fell back, then had no match.
+    const said = skipped && `${skipped.key}/${skipped.message}`;
+    if (said === this.#skipped) return;
+    // A notice that is over may be given again: a song can fail a second time.
+    this.#skipped = said;
+    if (skipped !== null) this.notice = { message: skipped.message, from: 'playback' };
   }
 
   #noticeFailure({ error, current }: PlayerState) {
@@ -147,6 +201,17 @@ export class PlayerStore {
     this.#failure = failure;
     if (error !== null) this.notice = { message: error, from: 'playback' };
     else if (this.notice?.from === 'playback') this.notice = null;
+  }
+
+  #sayAdSkipped() {
+    this.#endAdNotice();
+    this.adSkipped = true;
+    this.#adTimer = setTimeout(() => this.#endAdNotice(), AD_NOTICE_MS);
+  }
+
+  #endAdNotice() {
+    clearTimeout(this.#adTimer);
+    this.adSkipped = false;
   }
 
   #tick(position: PlayerPosition) {

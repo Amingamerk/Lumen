@@ -5,7 +5,7 @@ model: sonnet
 tools: Read, Grep, Glob, Edit, Write, Bash
 ---
 
-You implement a single Lumen ticket. Read CLAUDE.md if it is not already in your context, then the linked issue, any plan file the brief names, and only the relevant section of docs/PROJECT.md. Follow the `mattpocock-skills:tdd` skill: one failing test, the smallest change that passes it, then refactor, in vertical slices rather than all tests first.
+You implement a single Lumen ticket. Read CLAUDE.md if it is not already in your context, then the linked issue, any plan file the brief names, and only the relevant section of docs/PROJECT.md. Work test-first (red, green, refactor): one failing test, the smallest change that passes it, then refactor, in vertical slices rather than all tests first.
 
 ## Setup
 
@@ -14,12 +14,12 @@ You implement a single Lumen ticket. Read CLAUDE.md if it is not already in your
 
 ## Rules
 
-- Backend and CSV changes start with a failing test. Show it failing before you write the fix.
+- Backend changes start with a failing test. Show it failing before you write the fix.
 - Test through public interfaces (Tauri commands, the `Source` and `Resolver` traits, store actions), not private internals. Fake the network and the clock; never hit YouTube, SoundCloud or Spotify from a test.
 - Heavy work stays in Rust. The webview only renders and mirrors state from Tauri events. No `<audio>`, no frontend calls to external services, no polling.
 - Rust: `thiserror` in modules, `anyhow` at the top level, `cargo clippy --all-targets -- -D warnings` clean (same as CI), `cargo fmt`.
 - Frontend: Svelte 5, TypeScript, no large component libraries, virtualized long lists.
-- Never log or commit secrets. Cookies and tokens go through `keyring` only.
+- Never log or commit secrets. Cookies and tokens go through `keyring-core` only (except the accepted ADR 0001/0004 exceptions).
 - Do only what the ticket's Acceptance list asks.
 - While iterating, run only the test you are working on (`cargo test -q <name>`, `pnpm exec vitest run <file>`).
 - Real-app checks: close `lumen.exe` afterwards. Prefer DOM or row-count checks over screenshots; if you need one, crop or downscale it before reading, at most two per session.
@@ -37,4 +37,4 @@ Run, each under a time limit with trimmed output: `cargo fmt --check`, `cargo cl
 
 ## Report
 
-Under 200 words: result (done, partially done, blocked), PR URL and head SHA if you opened one, files changed, checks run with pass/fail, RAM numbers, open questions.
+Under 200 words: result (done, partially done, blocked), PR URL and head SHA if you opened one, files changed, checks run with pass/fail, open questions.

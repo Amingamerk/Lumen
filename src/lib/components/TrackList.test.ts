@@ -44,13 +44,19 @@ describe('TrackList', () => {
     await fireEvent.click(screen.getByRole('button', { name: `Add ${row.title} to the queue` }));
 
     expect(onqueue.mock.calls).toEqual([
-      [row.id, 'next'],
-      [row.id, 'last'],
+      [row.id, 'next', row.title],
+      [row.id, 'last', row.title],
     ]);
     expect(onplay).not.toHaveBeenCalled();
     expect(
       screen.getByRole('button', { name: `Play ${row.title} by ${row.artists.join(', ')}` }),
     ).toBeTruthy();
+  });
+
+  it('has no radio button where nothing can start one', () => {
+    render(TrackList, { tracks: tracks().slice(0, 1), labelledby: 'heading', onplay: () => {} });
+
+    expect(screen.queryByRole('button', { name: /^Start radio/ })).toBeNull();
   });
 
   it('has no queue buttons without a handler', () => {

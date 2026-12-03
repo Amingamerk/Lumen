@@ -1,0 +1,362 @@
+{
+  "collection": [
+    {
+      "kind": "track",
+      "id": 201,
+      "title": "Harbour Lights",
+      "duration": 200000,
+      "full_duration": 200000,
+      "artwork_url": "https://i1.sndcdn.com/artworks-fake201-large.jpg",
+      "policy": "ALLOW",
+      "streamable": true,
+      "user": {
+        "username": "Nia Vale",
+        "avatar_url": "https://i1.sndcdn.com/avatars-fake-large.jpg"
+      },
+      "publisher_metadata": null,
+      "media": {
+        "transcodings": [
+          {
+            "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:0/fake/stream/hls",
+            "snipped": false,
+            "format": {
+              "protocol": "hls",
+              "mime_type": "audio/mpeg"
+            }
+          },
+          {
+            "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:0/fake/stream/progressive",
+            "snipped": false,
+            "format": {
+              "protocol": "progressive",
+              "mime_type": "audio/mpeg"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "track",
+      "id": 202,
+      "title": "Blocked Out",
+      "duration": 200000,
+      "full_duration": 200000,
+      "artwork_url": "https://i1.sndcdn.com/artworks-fake202-large.jpg",
+      "policy": "BLOCK",
+      "streamable": true,
+      "user": {
+        "username": "Nia Vale",
+        "avatar_url": "https://i1.sndcdn.com/avatars-fake-large.jpg"
+      },
+      "publisher_metadata": null,
+      "media": {
+        "transcodings": [
+          {
+            "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:0/fake/stream/hls",
+            "snipped": false,
+            "format": {
+              "protocol": "hls",
+              "mime_type": "audio/mpeg"
+            }
+          },
+          {
+            "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:0/fake/stream/progressive",
+            "snipped": false,
+            "format": {
+              "protocol": "progressive",
+              "mime_type": "audio/mpeg"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "track",
+      "id": 203,
+      "title": "Only A Taste",
+      "duration": 200000,
+      "full_duration": 200000,
+      "artwork_url": "https://i1.sndcdn.com/artworks-fake203-large.jpg",
+      "policy": "SNIP",
+      "streamable": true,
+      "user": {
+        "username": "Oren Pike",
+        "avatar_url": "https://i1.sndcdn.com/avatars-fake-large.jpg"
+      },
+      "publisher_metadata": null,
+      "media": {
+        "transcodings": [
+          {
+            "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:0/fake/stream/progressive",
+            "snipped": true,
+            "format": {
+              "protocol": "progressive",
+              "mime_type": "audio/mpeg"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "track",
+      "id": 204,
+      "title": "Locked Box",
+      "duration": 200000,
+      "full_duration": 200000,
+      "artwork_url": "https://i1.sndcdn.com/artworks-fake204-large.jpg",
+      "policy": "ALLOW",
+      "streamable": true,
+      "user": {
+        "username": "Oren Pike",
+        "avatar_url": "https://i1.sndcdn.com/avatars-fake-large.jpg"
+      },
+      "publisher_metadata": null,
+      "media": {
+        "transcodings": [
+          {
+            "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:0/fake/stream/ctr-encrypted-hls",
+            "snipped": false,
+            "format": {
+              "protocol": "ctr-encrypted-hls",
+              "mime_type": "audio/mpeg"
+            }
+          },
+          {
+            "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:0/fake/stream/cbc-encrypted-hls",
+            "snipped": false,
+            "format": {
+              "protocol": "cbc-encrypted-hls",
+              "mime_type": "audio/mpeg"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "track",
+      "id": 205,
+      "title": "Closed Door",
+      "duration": 200000,
+      "full_duration": 200000,
+      "artwork_url": "https://i1.sndcdn.com/artworks-fake205-large.jpg",
+      "policy": "ALLOW",
+      "streamable": false,
+      "user": {
+        "username": "Oren Pike",
+        "avatar_url": "https://i1.sndcdn.com/avatars-fake-large.jpg"
+      },
+      "publisher_metadata": null,
+      "media": {
+        "transcodings": [
+          {
+            "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:0/fake/stream/hls",
+            "snipped": false,
+            "format": {
+              "protocol": "hls",
+              "mime_type": "audio/mpeg"
+            }
+          },
+          {
+            "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:0/fake/stream/progressive",
+            "snipped": false,
+            "format": {
+              "protocol": "progressive",
+              "mime_type": "audio/mpeg"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "track",
+      "id": 206,
+      "title": "No Forms",
+      "duration": 200000,
+      "full_duration": 200000,
+      "artwork_url": "https://i1.sndcdn.com/artworks-fake206-large.jpg",
+      "policy": "ALLOW",
+      "streamable": true,
+      "user": {
+        "username": "Oren Pike",
+        "avatar_url": "https://i1.sndcdn.com/avatars-fake-large.jpg"
+      },
+      "publisher_metadata": null,
+      "media": {
+        "transcodings": []
+      }
+    },
+    {
+      "kind": "playlist",
+      "id": 900,
+      "title": "A Mix",
+      "user": {
+        "username": "Oren Pike"
+      }
+    },
+    {
+      "kind": "track",
+      "id": 123,
+      "title": "The Seed Itself",
+      "duration": 200000,
+      "full_duration": 200000,
+      "artwork_url": "https://i1.sndcdn.com/artworks-fake123-large.jpg",
+      "policy": "ALLOW",
+      "streamable": true,
+      "user": {
+        "username": "Nia Vale",
+        "avatar_url": "https://i1.sndcdn.com/avatars-fake-large.jpg"
+      },
+      "publisher_metadata": null,
+      "media": {
+        "transcodings": [
+          {
+            "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:0/fake/stream/hls",
+            "snipped": false,
+            "format": {
+              "protocol": "hls",
+              "mime_type": "audio/mpeg"
+            }
+          },
+          {
+            "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:0/fake/stream/progressive",
+            "snipped": false,
+            "format": {
+              "protocol": "progressive",
+              "mime_type": "audio/mpeg"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "track",
+      "id": 207,
+      "title": "Cut Short",
+      "duration": 200000,
+      "full_duration": 200000,
+      "artwork_url": "https://i1.sndcdn.com/artworks-fake207-large.jpg",
+      "policy": "ALLOW",
+      "streamable": true,
+      "user": {
+        "username": "Oren Pike",
+        "avatar_url": "https://i1.sndcdn.com/avatars-fake-large.jpg"
+      },
+      "publisher_metadata": null,
+      "media": {
+        "transcodings": [
+          {
+            "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:0/fake/stream/hls",
+            "snipped": true,
+            "format": {
+              "protocol": "hls",
+              "mime_type": "audio/mpeg"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "track",
+      "id": 208,
+      "title": "Glass Garden",
+      "duration": 200000,
+      "full_duration": 200000,
+      "artwork_url": "https://i1.sndcdn.com/artworks-fake208-large.jpg",
+      "policy": "ALLOW",
+      "streamable": true,
+      "user": {
+        "username": "Lumo Reed",
+        "avatar_url": "https://i1.sndcdn.com/avatars-fake-large.jpg"
+      },
+      "publisher_metadata": {
+        "artist": "Lumo Reed",
+        "album_title": "Greenhouse",
+        "isrc": "ZZFAK2400001"
+      },
+      "media": {
+        "transcodings": [
+          {
+            "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:0/fake/stream/hls",
+            "snipped": false,
+            "format": {
+              "protocol": "hls",
+              "mime_type": "audio/mpeg"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "track",
+      "id": 201,
+      "title": "Harbour Lights",
+      "duration": 200000,
+      "full_duration": 200000,
+      "artwork_url": "https://i1.sndcdn.com/artworks-fake201-large.jpg",
+      "policy": "ALLOW",
+      "streamable": true,
+      "user": {
+        "username": "Nia Vale",
+        "avatar_url": "https://i1.sndcdn.com/avatars-fake-large.jpg"
+      },
+      "publisher_metadata": null,
+      "media": {
+        "transcodings": [
+          {
+            "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:0/fake/stream/hls",
+            "snipped": false,
+            "format": {
+              "protocol": "hls",
+              "mime_type": "audio/mpeg"
+            }
+          },
+          {
+            "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:0/fake/stream/progressive",
+            "snipped": false,
+            "format": {
+              "protocol": "progressive",
+              "mime_type": "audio/mpeg"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "track",
+      "id": 209,
+      "title": "Slow Ferry",
+      "duration": 200000,
+      "full_duration": 200000,
+      "artwork_url": "https://i1.sndcdn.com/artworks-fake209-large.jpg",
+      "policy": "ALLOW",
+      "streamable": true,
+      "user": {
+        "username": "Ida Moss",
+        "avatar_url": "https://i1.sndcdn.com/avatars-fake-large.jpg"
+      },
+      "publisher_metadata": null,
+      "media": {
+        "transcodings": [
+          {
+            "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:0/fake/stream/hls",
+            "snipped": false,
+            "format": {
+              "protocol": "hls",
+              "mime_type": "audio/mpeg"
+            }
+          },
+          {
+            "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:0/fake/stream/progressive",
+            "snipped": false,
+            "format": {
+              "protocol": "progressive",
+              "mime_type": "audio/mpeg"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "next_href": "https://api-v2.soundcloud.com/tracks/123/related?offset=50&limit=50",
+  "query_urn": null
+}

@@ -1,10 +1,11 @@
-import { describeError } from '../errors';
+import { setFailure } from '../errors';
 import type { AccountStatus, Bridge } from '../ipc';
 
 /** Whether YouTube Music is connected, as Rust reports it. */
 export class AccountStore {
   status = $state.raw<AccountStatus | null>(null);
   error = $state.raw<string | null>(null);
+  failedAt = $state.raw(0);
 
   readonly #bridge: Bridge;
   // An event that beats the first answer is newer than that answer.
@@ -19,12 +20,12 @@ export class AccountStore {
     const listeners: (() => void)[] = [];
     try {
       listeners.push(await this.#bridge.onAccountChanged((status) => this.#apply(status)));
-      listeners.push(await this.#bridge.onSignInFailed((reason) => (this.error = reason)));
+      listeners.push(await this.#bridge.onSignInFailed((reason) => setFailure(this, reason)));
       const changes = this.#changes;
       const status = await this.#bridge.getAccountStatus();
       if (changes === this.#changes) this.status = status;
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
     return () => {
       for (const stop of listeners) stop();
@@ -44,7 +45,7 @@ export class AccountStore {
       await command();
       this.error = null;
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
   }
 

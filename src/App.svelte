@@ -1,43 +1,35 @@
 <script lang="ts">
-  import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircleIcon';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+  import ErrorBanner from './lib/components/ErrorBanner.svelte';
   import MainFrame from './lib/components/MainFrame.svelte';
   import PlayerBar from './lib/components/PlayerBar.svelte';
   import PlaylistPicker from './lib/components/PlaylistPicker.svelte';
   import QueuePanel from './lib/components/QueuePanel.svelte';
   import Sidebar from './lib/components/Sidebar.svelte';
   import Toast from './lib/components/Toast.svelte';
-  import { tauriBridge, type QueuePlacement } from './lib/ipc';
   import { shortcutFor } from './lib/shortcuts';
-  import { AccountStore } from './lib/stores/account.svelte';
+  import Home from './routes/Home.svelte';
+  import Library from './routes/Library.svelte';
+  import Playlist from './routes/Playlist.svelte';
+  import HitPage from './routes/HitPage.svelte';
+  import Search from './routes/Search.svelte';
+  import type { AppProps } from './lib/appActions';
+  import { createAppActions } from './lib/appActions';
   import { AppStore } from './lib/stores/app.svelte';
   import { CatalogStore } from './lib/stores/catalog.svelte';
   import { LibraryStore } from './lib/stores/library.svelte';
   import { PlayerStore } from './lib/stores/player.svelte';
   import { PlaylistsStore } from './lib/stores/playlists.svelte';
   import { QueueStore } from './lib/stores/queue.svelte';
-  import { SoundcloudStore } from './lib/stores/soundcloud.svelte';
-  import { SoundcloudImportStore } from './lib/stores/soundcloudImport.svelte';
-  import { SpotifyStore } from './lib/stores/spotify.svelte';
+  import { AccountStore } from './lib/stores/account.svelte';
   import { YoutubeStore } from './lib/stores/youtube.svelte';
-  import Home from './routes/Home.svelte';
-  import Library from './routes/Library.svelte';
-  import Playlist from './routes/Playlist.svelte';
-  import Search from './routes/Search.svelte';
-
-  interface Props {
-    store?: AppStore;
-    catalog?: CatalogStore;
-    library?: LibraryStore;
-    player?: PlayerStore;
-    playlists?: PlaylistsStore;
-    queue?: QueueStore;
-    account?: AccountStore;
-    youtube?: YoutubeStore;
-    soundcloud?: SoundcloudStore;
-    spotify?: SpotifyStore;
-    soundcloudImport?: SoundcloudImportStore;
-  }
+  import { SoundcloudStore } from './lib/stores/soundcloud.svelte';
+  import { SpotifyStore } from './lib/stores/spotify.svelte';
+  import { SpotifyPlaybackStore } from './lib/stores/spotifyPlayback.svelte';
+  import { SoundcloudImportStore } from './lib/stores/soundcloudImport.svelte';
+  import { providePlayback } from './lib/playback';
+  import { provideRadio } from './lib/radio';
+  import { tauriBridge } from './lib/ipc';
 
   let {
     store = new AppStore(tauriBridge),
@@ -50,49 +42,56 @@
     youtube = new YoutubeStore(tauriBridge),
     soundcloud = new SoundcloudStore(tauriBridge),
     spotify = new SpotifyStore(tauriBridge),
+    spotifyAccount = new SpotifyPlaybackStore(tauriBridge),
     soundcloudImport = new SoundcloudImportStore(tauriBridge),
-  }: Props = $props();
+  }: AppProps = $props();
+
+  // With it, songs still waiting for a match can be played.
+  providePlayback(() => spotifyAccount.status?.connected ?? false);
+  provideRadio((trackId) => void player.startRadio(trackId));
 
   const route = $derived(store.navigation?.route);
-  const pageKey = $derived(route?.view === 'playlist' ? `playlist/${route.id}` : route?.view);
-  const queueOpen = $derived(store.navigation?.queueOpen ?? false);
-  const error = $derived(
-    store.error ??
-      catalog.error ??
-      library.error ??
-      player.error ??
-      playlists.error ??
-      queue.error ??
-      account.error ??
-      youtube.error ??
-      soundcloud.error,
+  const pageKey = $derived(
+    route?.view === 'playlist' || route?.view === 'hit' ? `${route.view}/${route.id}` : route?.view,
   );
+  const queueOpen = $derived(store.navigation?.queueOpen ?? false);
+  /** The stores whose failures the banner shows. */
+  const failable = $derived([
+    store,
+    catalog,
+    library,
+    player,
+    playlists,
+    queue,
+    account,
+    youtube,
+    soundcloud,
+    spotifyAccount,
+  ]);
 
-  /** Rust decides whether the playlist exists. */
-  const queueTrack = (trackId: string, placement: QueuePlacement) =>
-    void player.queueTrack(trackId, placement);
-  const openPlaylist = (id: string) => void store.navigate({ view: 'playlist', id });
-
-  /** Makes a playlist, then opens it. */
-  async function createAndOpen(name: string) {
-    const made = await playlists.create(name);
-    if (made) openPlaylist(made.id);
+  /** All of them, so no older error takes the place of a closed one. */
+  function clearErrors() {
+    for (const source of failable) source.error = null;
   }
 
-  /** Makes a playlist for the song being chosen for, and puts it in. */
-  async function createAndAdd(name: string) {
-    const picking = playlists.picking;
-    const made = await playlists.create(name);
-    if (!made) return;
-    if (picking) await playlists.add(made.id, picking.trackId);
-    playlists.stopChoosing();
-  }
+  // An error belongs to the page it happened on. This is here because the main
+  // frame, with the banner in it, is built anew for each page.
+  let errorsPage: string | undefined;
+  $effect(() => {
+    const now = pageKey;
+    untrack(() => {
+      if (errorsPage !== undefined && now !== errorsPage) clearErrors();
+      errorsPage = now;
+    });
+  });
 
-  async function addTo(playlistId: string) {
-    const picking = playlists.picking;
-    if (picking) await playlists.add(playlistId, picking.trackId);
-    playlists.stopChoosing();
-  }
+  const {
+    queueTrack,
+    openPlaylist,
+    createAndOpen,
+    createAndAdd,
+    addTo,
+  } = createAppActions(() => player, () => playlists, () => store);
 
   /** Set by Ctrl+F until the search box has taken the focus. */
   let searchFocusWanted = $state(false);
@@ -135,6 +134,7 @@
       youtube.connect(),
       soundcloud.connect(),
       spotify.connect(),
+      spotifyAccount.connect(),
       soundcloudImport.connect(),
     ];
     return () => {
@@ -163,19 +163,13 @@
     onsoundclouddisconnect={() => void soundcloud.disconnect()}
     onsoundcloudcheck={() => void soundcloud.check()}
     onsoundcloudresume={() => void soundcloud.resume()}
+    spotifyPlayback={spotifyAccount.status}
+    onplaybackconnect={() => void spotifyAccount.logIn()}
+    onplaybackdisconnect={() => void spotifyAccount.disconnect()}
   />
 
   <MainFrame view={route?.view} {pageKey}>
-    {#if error}
-      <div class="alert" role="alert">
-        <WarningCircleIcon size={20} weight="fill" aria-hidden="true" />
-        {#if store.navigation}
-          <p>That did not work. Try again, or restart Lumen. Details: {error}</p>
-        {:else}
-          <p>Lumen could not load. Restart Lumen to try again. Details: {error}</p>
-        {/if}
-      </div>
-    {/if}
+    <ErrorBanner sources={failable} loaded={store.navigation !== null} ondismiss={clearErrors} />
 
     {#if route?.view === 'home'}
       <Home
@@ -195,12 +189,15 @@
         account={account.status}
         youtube={youtube.status}
         soundcloud={soundcloud.status}
+        spotifyPlayback={spotifyAccount.status}
+        onspotifyconnect={() => void spotifyAccount.logIn()}
         onsignin={() => void account.signIn()}
         onresume={() => void youtube.resume()}
         onsoundcloudlogin={() => void soundcloud.logIn()}
         onsoundcloudresume={() => void soundcloud.resume()}
         onplay={(trackId) => void player.playSearchResult(trackId)}
         onqueue={queueTrack}
+        onopen={(hit) => void store.navigate({ view: 'hit', id: hit.id })}
         focusWanted={searchFocusWanted}
         onfocused={() => (searchFocusWanted = false)}
       />
@@ -221,6 +218,17 @@
         {id}
         matched={spotify.matching?.matched ?? 0}
         onqueue={queueTrack}
+      />
+    {:else if route?.view === 'hit'}
+      {@const id = route.id}
+      <HitPage
+        {catalog}
+        {library}
+        {playlists}
+        {id}
+        onplay={(trackId) => void player.playSearchResult(trackId)}
+        onqueue={queueTrack}
+        onback={() => void store.navigate({ view: 'search' })}
       />
     {/if}
   </MainFrame>
@@ -245,6 +253,10 @@
 <!-- A new notice is a new element, so it is announced again. -->
 {#key player.notice}
   {#if player.notice}
-    <Toast message={player.notice.message} ondismiss={() => player.dismissNotice()} />
+    <Toast
+      message={player.notice.message}
+      info={player.notice.from === 'info'}
+      ondismiss={() => player.dismissNotice()}
+    />
   {/if}
 {/key}

@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import { appStores, fakeBridge, playerState, tracks } from './lib/testing';
+import { appStores, deferred, fakeBridge, playerState, tracks } from './lib/testing';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
@@ -86,7 +86,7 @@ describe('hearts', () => {
     const bridge = await openApp();
 
     bridge.emitPlayer(
-      playerState({ current: { key: 1, track: { ...tracks()[0], sources: [] }, autoplay: false } }),
+      playerState({ current: { key: 1, track: { ...tracks()[0], sources: [] }, autoplay: false, alone: false } }),
     );
     await bar().findByText('Harbor Lights');
 
@@ -171,6 +171,59 @@ describe('Library', () => {
     await within(table).findByText('Lamplighter');
     expect(within(table).getAllByRole('row')).toHaveLength(3);
     expect(bridge.calls).toContain('getRecentSlice');
+  });
+
+  it.each([
+    ['Liked songs', 'getLikedSlice'],
+    ['Recently played', 'getRecentSlice'],
+  ] as const)('keeps the length and place of %s while it reloads', async (name, command) => {
+    const ROW = 56;
+    const bridge = connected();
+    const ids = Array.from({ length: 400 }, (_, at) => `s${at}`);
+    bridge.likedIds = ids;
+    bridge.played = ids.map((id) => ({ ...tracks()[0], id, title: `Song ${id}` }));
+    for (const row of bridge.played) bridge.rowsById.set(row.id, row);
+    await openLibrary(bridge);
+    await fireEvent.click(part(name));
+    await within(await main().findByRole('table')).findByText('Song s0');
+    const scroller = screen.getByRole('main').querySelector('[data-scroller]') as HTMLElement;
+    const table = () => within(main().getByRole('table'));
+    const body = () => table().getAllByRole('rowgroup')[1];
+    Object.defineProperty(scroller, 'clientHeight', { value: 10 * ROW, configurable: true });
+    body().getBoundingClientRect = () => new DOMRect(0, -300 * ROW);
+    await fireEvent.scroll(scroller);
+    await table().findByText('Song s300');
+    const answer = bridge[command];
+    const slow = deferred<undefined>();
+    const asked: number[] = [];
+    bridge[command] = async (offset, limit) => {
+      asked.push(offset);
+      await slow.promise;
+      return answer(offset, limit);
+    };
+
+    // The first song leaves the list.
+    bridge.played = bridge.played.slice(1);
+    if (command === 'getLikedSlice') await bridge.unlikeTrack('s0');
+    else bridge.emitHistory({ revision: 1000, playedCount: 399 });
+
+    // The new length is still on its way: nothing collapses or goes to the top.
+    await waitFor(() => expect(asked.length).toBeGreaterThan(0));
+    expect(asked).not.toContain(0);
+    expect(main().getByRole('table').getAttribute('aria-rowcount')).toBe('401');
+    expect(body().style.height).toBe(`${400 * ROW}px`);
+
+    slow.resolve(undefined);
+
+    // The old rows stay until the new ones come, then the new length shows.
+    await waitFor(() =>
+      expect(main().getByRole('table').getAttribute('aria-rowcount')).toBe('400'),
+    );
+    await table().findByText('Song s301');
+    const updatedRow = table()
+      .getAllByRole('row')
+      .find((each) => each.getAttribute('aria-rowindex') === '302');
+    expect(updatedRow && within(updatedRow).getByText('Song s301')).toBeTruthy();
   });
 
   it('reports a library it could not open, and leaves the rest working', async () => {

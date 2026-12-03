@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-use crate::catalog::TrackRow;
+use crate::catalog::{SourceKind, TrackRow};
 use crate::queue::Repeat;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -29,6 +29,8 @@ pub struct NowPlaying {
     pub track: TrackRow,
     /// Whether the Recommender picked it.
     pub autoplay: bool,
+    /// Played by itself, outside the Queue: it plays from its one source.
+    pub alone: bool,
 }
 
 /// Everything about playback but the Queue's rows.
@@ -39,6 +41,9 @@ pub struct PlayerState {
     pub revision: u64,
     pub status: PlaybackStatus,
     pub current: Option<NowPlaying>,
+    /// The service whose audio the engine holds: none while nothing is loaded,
+    /// or for a file or a sample.
+    pub service: Option<SourceKind>,
     pub position_ms: u32,
     /// 0 while idle.
     pub duration_ms: u32,
@@ -62,11 +67,12 @@ pub struct PlayerState {
     pub skipped: Option<Box<Skipped>>,
 }
 
-/// A queued song that was skipped because it could not be played.
+/// What is said of a queued song: that it was skipped because it could not be
+/// played, or that it went from a service's web player to its match.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Skipped {
-    /// The Queue entry that was passed over, so the UI says it once.
+    /// The Queue entry it is of, so the UI says it once.
     pub key: u32,
     /// In words for the user: the title, never where the audio came from.
     pub message: String,

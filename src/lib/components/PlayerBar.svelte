@@ -11,10 +11,13 @@
   import SkipForwardIcon from 'phosphor-svelte/lib/SkipForwardIcon';
   import { releasePointerFocus } from '../focus';
   import type { PlaybackStatus, RepeatMode } from '../ipc';
+  import { usePlayback } from '../playback';
+  import { playableSources, SOURCE_NAMES } from '../sources';
   import type { LibraryStore } from '../stores/library.svelte';
   import type { PlayerStore } from '../stores/player.svelte';
   import CoverArt from './CoverArt.svelte';
   import LikeButton from './LikeButton.svelte';
+  import RadioButton from './RadioButton.svelte';
   import SeekBar from './SeekBar.svelte';
   import VolumeSlider from './VolumeSlider.svelte';
 
@@ -41,8 +44,19 @@
     one: 'Repeat one',
   };
 
+  const connected = usePlayback();
+
   const current = $derived(player.state?.current ?? null);
+  /**
+   * What the current song can play from. With more than one, the user picks,
+   * unless it plays by itself outside the Queue.
+   */
+  const choices = $derived(
+    current && !current.alone ? playableSources(current.track, connected()) : [],
+  );
   const idle = $derived(current === null);
+  /** Whose audio is playing, as Rust says. */
+  const service = $derived(player.state?.service ?? null);
   const status = $derived(player.state?.status ?? 'idle');
   /** A stream is on its way: there is nothing to seek in yet. */
   const waiting = $derived(status === 'loading' || status === 'reconnecting');
@@ -82,6 +96,26 @@
         {/if}
         <div class="flex items-center gap-2">
           <p class="text-ink-soft text-[12px]" role="status">{WORDS[status]}</p>
+          {#if choices.length > 1}
+            <div class="flex gap-1" role="group" aria-label="Source">
+              {#each choices as tag (tag.source)}
+                <button
+                  type="button"
+                  class="source-pill"
+                  data-source={tag.source}
+                  aria-label="Play from {SOURCE_NAMES[tag.source]}"
+                  aria-pressed={tag.source === service}
+                  title="Play from {SOURCE_NAMES[tag.source]}"
+                  translate="no"
+                  onclick={(event) => press(event, () => player.switchSource(tag.source))}
+                >
+                  {tag.badge}
+                </button>
+              {/each}
+            </div>
+          {:else if service}
+            <p class="text-ink-soft truncate text-[12px]">From {SOURCE_NAMES[service]}</p>
+          {/if}
           {#if status === 'error'}
             <button
               type="button"
@@ -91,15 +125,21 @@
               Try again
             </button>
           {/if}
+          {#if player.adSkipped}
+            <p class="text-ink-soft truncate text-[12px]" role="status">Spotify ad skipped</p>
+          {/if}
         </div>
       </div>
-      <!-- A local file belongs to no service, so there is nothing to keep. -->
+      <!-- A local file belongs to no service: nothing to keep or start from. -->
       {#if track.sources.length > 0}
         <LikeButton
           liked={library.isLiked(track.id)}
           title={track.title}
           ontoggle={() => void library.toggle(track.id)}
         />
+        {#if !track.unplayable}
+          <RadioButton title={track.title} onstart={() => void player.startRadio(track.id)} />
+        {/if}
       {/if}
     {:else}
       <div class="art-slot" aria-hidden="true">

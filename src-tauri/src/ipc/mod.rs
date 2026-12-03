@@ -6,6 +6,7 @@ pub mod account;
 pub mod art;
 #[cfg(debug_assertions)]
 mod break_url;
+pub mod home;
 pub mod library;
 mod login_window;
 pub mod matching;
@@ -13,11 +14,15 @@ pub mod media;
 pub mod playback;
 pub mod player;
 pub mod playlists;
+pub mod radio;
 mod recovery;
 pub mod review;
 pub mod search;
 pub mod soundcloud;
 pub mod spotify;
+pub mod spotify_playback;
+pub mod spotify_player;
+pub mod spotify_search;
 pub mod youtube;
 
 use serde::{Serialize, Serializer};
@@ -28,7 +33,7 @@ use crate::catalog::{CollectionDetail, Library, SearchView, TrackSlice};
 use crate::library::HomeView;
 use crate::library::LibraryError;
 use crate::secrets::SecretError;
-use crate::sources::spotify::ImportError;
+use crate::sources::spotify::{ImportError, PlaybackError};
 use crate::sources::youtube::ServiceError;
 use crate::state::{AppSnapshot, AppState, NavigationState, Route, StateError};
 
@@ -54,6 +59,8 @@ pub enum IpcError {
     Library(#[from] LibraryError),
     #[error(transparent)]
     Spotify(#[from] ImportError),
+    #[error(transparent)]
+    Playback(#[from] PlaybackError),
     #[error("that song is not on offer any more; search again")]
     NotOffered,
     #[error(transparent)]

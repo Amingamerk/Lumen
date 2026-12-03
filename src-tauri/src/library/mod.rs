@@ -1,7 +1,7 @@
 //! The SQLite library: Tracks Lumen has met, liked songs and play history. It
 //! stays on this machine and holds no secrets, only what a row shows.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rusqlite::Connection;
@@ -13,20 +13,24 @@ use crate::sources::youtube::GateClock;
 mod history;
 mod home;
 mod likes;
+mod listening;
 mod matches;
 mod playlists;
+mod radio;
 mod review;
 mod schema;
 mod settings;
 mod soundcloud;
 mod spotify;
+mod spotify_gate;
 mod streams;
 mod tracks;
 mod writer;
 
 pub use history::{EndReason, HistoryChange, NoLog, PlayId, PlayLog};
-pub use home::HomeView;
+pub use home::{HOME_CARDS, HomeView};
 pub use likes::LikeChange;
+pub use listening::{LibrarySong, Listening, Play};
 pub use matches::{Match, MatchScores, SpotifyMeta, Waiting};
 pub use playlists::PlaylistSummary;
 pub use review::ReviewLimits;
@@ -90,6 +94,8 @@ fn damaged(error: rusqlite::Error) -> LibraryError {
 
 /// The library over one SQLite file.
 pub struct Library {
+    /// The file, for reads that must not keep the connection busy.
+    path: PathBuf,
     conn: Mutex<Connection>,
     clock: Box<dyn WallClock>,
 }
@@ -124,6 +130,7 @@ impl Library {
         )?;
         schema::migrate(&mut conn)?;
         let library = Self {
+            path: path.to_owned(),
             conn: Mutex::new(conn),
             clock: Box::new(clock),
         };
@@ -162,6 +169,13 @@ impl Library {
 
     fn conn(&self) -> MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keeps every other call waiting for as long as the result lives, as a
+    /// long write would.
+    #[cfg(test)]
+    pub fn hold(&self) -> impl Drop + '_ {
+        self.conn()
     }
 }
 

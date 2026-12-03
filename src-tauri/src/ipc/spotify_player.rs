@@ -1,0 +1,514 @@
+//! Spotify's web player as the app runs it: the hidden WebView2 window on the
+//! playback account's profile, the watcher of its responses, and the safety
+//! gate that paces it. The rules are in `sources::spotify::web_player`.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tauri::webview::NewWindowResponse;
+use tauri::{
+    AppHandle, Emitter, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
+use tokio::sync::{mpsc, oneshot};
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, ICoreWebView2_2, ICoreWebView2_8,
+    ICoreWebView2_19,
+};
+use webview2_com::{WebResourceResponseReceivedEventHandler, take_pwstr};
+use windows_core::{Interface, PWSTR, w};
+
+use super::spotify_playback::SpotifyPlaybackHandle;
+use super::{MAIN_WINDOW, login_window, spotify_search};
+use crate::audio::EngineEvent;
+use crate::library::Library;
+#[cfg(test)]
+use crate::sources::spotify::web_player::LOOK_EVERY;
+use crate::sources::spotify::web_player::{
+    Action, Command, Driver, Gate, GateStore, GateStoreError, LEAVE_CALL, Page, PageError, Paused,
+    Reading, SCRIPT, Seen, WebEngine, WebHandle, action_call, classify, hear_call, location, parse,
+    state_call, track_url, web_engine,
+};
+use crate::sources::youtube::{GateClock, SystemClock};
+
+/// Told to the UI when an ad made Lumen leave a Spotify song for its match.
+/// Mirrored in `src/lib/ipc.ts`.
+pub const SPOTIFY_AD_SKIPPED: &str = "spotify-ad-skipped";
+
+/// The player window's label. No capability may name it, so Spotify's pages
+/// cannot call into Rust.
+const PLAYER_WINDOW: &str = "spotify-player";
+const BLANK_PAGE: &str = "about:blank";
+/// How the browser of both windows on the playback profile is started; two
+/// that share a profile must be started alike. Media keys and the Windows
+/// overlay are Lumen's alone: left on, Spotify's page would take them and play
+/// its own next song. Scripts are compiled for size, as the player window has a
+/// memory cap (ADR 0004). The rest is what Tauri passes when nothing is asked
+/// for.
+pub(super) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,\
+msSmartScreenProtection,HardwareMediaKeyHandling --autoplay-policy=no-user-gesture-required \
+--js-flags=--optimize-for-size";
+/// How long the window has to be ready to load a page.
+const SETUP_TIMEOUT: Duration = Duration::from_secs(10);
+/// A page that takes longer to answer counts as not answering, and the window is
+/// muted. With the half second between two looks, a change on the page is heard
+/// for about 600 ms at most.
+const ANSWER_TIMEOUT: Duration = Duration::from_millis(100);
+/// How often, and how many times, a destroyed window is looked for.
+const GONE_PAUSE: Duration = Duration::from_millis(50);
+const GONE_TRIES: u32 = 100;
+
+/// The web player the rest of the app reaches.
+pub struct SpotifyPlayer {
+    gate: Arc<Gate>,
+    /// Set once the player has its engine.
+    web: std::sync::OnceLock<WebHandle>,
+}
+
+/// The pacing history, in the library.
+struct LibraryHistory(Option<Arc<Library>>);
+
+impl GateStore for LibraryHistory {
+    fn load(&self) -> Result<Option<String>, GateStoreError> {
+        let library = self.0.as_ref().ok_or(GateStoreError)?;
+        library.spotify_gate().map_err(|_| GateStoreError)
+    }
+
+    fn save(&self, history: &str) -> Result<(), GateStoreError> {
+        let library = self.0.as_ref().ok_or(GateStoreError)?;
+        library
+            .save_spotify_gate(history)
+            .map_err(|_| GateStoreError)
+    }
+}
+
+/// Opens the gate on its saved history. Comes after the playback account, and
+/// sends nothing to Spotify.
+pub fn start<R: Runtime>(app: &AppHandle<R>) {
+    let history = LibraryHistory(super::library::open_shared(app));
+    let sink = app.clone();
+    let gate = Gate::open(history, SystemClock::default(), move || {
+        // The gate can be changed under the player's lock, so this waits for
+        // nothing.
+        let app = sink.clone();
+        tauri::async_runtime::spawn(async move { tell(app) });
+    });
+    let gate = Arc::new(gate);
+    spotify_search::start(app, Arc::clone(&gate));
+    app.manage(SpotifyPlayer {
+        gate,
+        web: std::sync::OnceLock::new(),
+    });
+    tell(app.clone());
+}
+
+/// Puts the gate's pause on the account's row, and again once a cool-down is
+/// over.
+fn tell<R: Runtime>(app: AppHandle<R>) {
+    let (Some(player), Some(account)) = (
+        app.try_state::<SpotifyPlayer>(),
+        app.try_state::<SpotifyPlaybackHandle>(),
+    ) else {
+        return;
+    };
+    let paused = player.gate.paused();
+    if !account.show_paused(paused) {
+        return;
+    }
+    let Some(Paused::Until { until_ms }) = paused else {
+        return;
+    };
+    let left = until_ms.saturating_sub(SystemClock::default().wall_ms());
+    tauri::async_runtime::spawn(async move {
+        // The gate counts in whole seconds.
+        tokio::time::sleep(Duration::from_millis(left) + Duration::from_secs(1)).await;
+        tell(app);
+    });
+}
+
+/// What [`run`] drives the engine of [`engine`] with.
+pub struct Driving {
+    handle: WebHandle,
+    commands: mpsc::UnboundedReceiver<Command>,
+}
+
+/// The web player's side of the engine, and what drives it.
+pub fn engine<R: Runtime>(app: &AppHandle<R>) -> (WebEngine, Driving) {
+    let player = app.state::<SpotifyPlayer>();
+    let sink = app.clone();
+    let (engine, handle, commands) = web_engine(Arc::clone(&player.gate), move || connected(&sink));
+    // Set once: the app makes one engine.
+    let _ = player.web.set(handle.clone());
+    (engine, Driving { handle, commands })
+}
+
+/// Starts the driver. `heard` gets what the web player reports of a song, with
+/// the handle that tells whether that song is still the one loaded.
+pub fn run<R: Runtime>(
+    app: &AppHandle<R>,
+    driving: Driving,
+    heard: impl Fn(&WebHandle, u64, EngineEvent) + Send + 'static,
+) {
+    let Driving { handle, commands } = driving;
+    let (seen, responses) = mpsc::unbounded_channel();
+    let profile = app.state::<SpotifyPlaybackHandle>().profile();
+    let page = PlayerWindow {
+        app: app.clone(),
+        profile,
+        seen,
+        prepared: false,
+    };
+    let current = handle.clone();
+    let clock = SystemClock::default();
+    let sink = app.clone();
+    let driver = Driver::new(
+        page,
+        handle,
+        commands,
+        move |generation, event| heard(&current, generation, event),
+        move || clock.monotonic(),
+    )
+    .on_ad_stop(move || {
+        // A failure means the window is gone: nobody is left to tell.
+        let _ = sink.emit_to(MAIN_WINDOW, SPOTIFY_AD_SKIPPED, ());
+    });
+    tauri::async_runtime::spawn(driver.run(responses));
+}
+
+/// Whether the playback account can be used now.
+pub fn connected<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<SpotifyPlaybackHandle>()
+        .is_some_and(|account| account.usable())
+}
+
+/// Whether a song may start in the web player now. Asks nothing of Spotify.
+pub fn ready<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<SpotifyPlayer>()
+        .is_some_and(|player| player.gate.allows_start())
+        && connected(app)
+}
+
+/// Ends the song in the web player, as the playback account is being forgotten.
+pub fn leave<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(web) = web(app) {
+        web.abort();
+    }
+}
+
+/// A new sign-in of the playback account.
+pub fn signed_in<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(player) = app.try_state::<SpotifyPlayer>() {
+        player.gate.logged_in();
+    }
+}
+
+/// Counts a load that has not played yet before the app exits.
+pub fn stop<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(web) = web(app) {
+        web.settle();
+    }
+}
+
+/// Destroys the player window, which would keep Lumen alive on its own.
+pub fn close_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    login_window::close(app, PLAYER_WINDOW)
+}
+
+fn web<R: Runtime>(app: &AppHandle<R>) -> Option<WebHandle> {
+    app.try_state::<SpotifyPlayer>()?.web.get().cloned()
+}
+
+/// The hidden window. Nothing here logs: addresses and answers of the page can
+/// carry tokens.
+struct PlayerWindow<R: Runtime> {
+    app: AppHandle<R>,
+    profile: PathBuf,
+    /// Where the response watcher reports.
+    seen: mpsc::UnboundedSender<Seen>,
+    /// Whether the window that is open is muted and watched.
+    prepared: bool,
+}
+
+impl<R: Runtime> PlayerWindow<R> {
+    fn window(&self) -> Option<WebviewWindow<R>> {
+        self.app.get_webview_window(PLAYER_WINDOW)
+    }
+
+    /// A hidden window on the playback account's profile, muted and watched
+    /// before it loads anything.
+    async fn create(&self) -> Result<WebviewWindow<R>, PageError> {
+        let blank = Url::parse(BLANK_PAGE).map_err(|_| PageError)?;
+        let window =
+            WebviewWindowBuilder::new(&self.app, PLAYER_WINDOW, WebviewUrl::External(blank))
+                .title("Lumen: Spotify player")
+                // Wide enough for the web player to show all of itself.
+                .inner_size(1280.0, 800.0)
+                .visible(false)
+                .focused(false)
+                .skip_taskbar(true)
+                .data_directory(self.profile.clone())
+                .additional_browser_args(BROWSER_ARGS)
+                .initialization_script(SCRIPT)
+                .on_navigation(login_window::allows_navigation)
+                .on_new_window(|_, _| NewWindowResponse::Deny)
+                .build()
+                .map_err(|_| PageError)?;
+        let seen = self.seen.clone();
+        on_webview(&window, move |platform| prepare(&platform, seen)).await?;
+        Ok(window)
+    }
+}
+
+impl<R: Runtime> Page for PlayerWindow<R> {
+    async fn open(&mut self, track: &str) -> Result<(), PageError> {
+        let window = match self.window().filter(|_| self.prepared) {
+            Some(window) => window,
+            None => {
+                // One that was not made ready is never used.
+                self.close().await;
+                let window = self.create().await?;
+                self.prepared = true;
+                window
+            }
+        };
+        let url = Url::parse(&track_url(track)).map_err(|_| PageError)?;
+        window.eval(LEAVE_CALL).map_err(|_| PageError)?;
+        // A full load, so nothing of the last song plays on.
+        window.navigate(url).map_err(|_| PageError)
+    }
+
+    async fn read(&mut self, volume: u8) -> Option<Reading> {
+        let window = self.window()?;
+        let location = location(&window.url().ok()?);
+        let call = state_call(volume);
+        let answer = login_window::evaluate(&window, &call);
+        let answer = tokio::time::timeout(ANSWER_TIMEOUT, answer).await;
+        let page = answer.ok().flatten().and_then(|result| parse(&result));
+        Some(Reading { location, page })
+    }
+
+    async fn press(&mut self, action: &Action, track: &str) {
+        if let Some(window) = self.window() {
+            // A press that is lost shows in the next readings.
+            let _ = window.eval(action_call(action, track));
+        }
+    }
+
+    async fn hear(&mut self, track: &str, title: &str, epoch: u64) {
+        if let Some(window) = self.window() {
+            // A word that is lost is said again at the next look.
+            let _ = window.eval(hear_call(track, title, epoch));
+        }
+    }
+
+    async fn mute(&mut self, muted: bool) -> Result<(), PageError> {
+        let window = self.window().ok_or(PageError)?;
+        on_webview(&window, move |platform| set_muted(&platform, muted)).await
+    }
+
+    async fn leave(&mut self) -> Result<(), PageError> {
+        let window = self.window().ok_or(PageError)?;
+        let blank = Url::parse(BLANK_PAGE).map_err(|_| PageError)?;
+        window.eval(LEAVE_CALL).map_err(|_| PageError)?;
+        window.navigate(blank).map_err(|_| PageError)
+    }
+
+    async fn wake(&mut self) {
+        if let Some(window) = self.window() {
+            // One that stays asleep starts nothing: the load fails in time.
+            let _ = on_webview(&window, |platform| {
+                set_seen(&platform, true)?;
+                set_memory_target(&platform, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL)
+            })
+            .await;
+        }
+    }
+
+    async fn save_memory(&mut self) {
+        if let Some(window) = self.window() {
+            // A song plays on in a window that will not give anything up.
+            let _ = on_webview(&window, |platform| {
+                set_seen(&platform, true)?;
+                // Low anew, so that it gives up again what it holds by now.
+                set_memory_target(&platform, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL)?;
+                set_memory_target(&platform, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW)
+            })
+            .await;
+        }
+    }
+
+    async fn close(&mut self) {
+        self.prepared = false;
+        // If this fails, the window is muted or about to be.
+        let _ = close_window(&self.app);
+        // Until it is gone, no new one can take its name.
+        for _ in 0..GONE_TRIES {
+            if self.window().is_none() {
+                return;
+            }
+            tokio::time::sleep(GONE_PAUSE).await;
+        }
+    }
+}
+
+/// Runs `act` on the thread that owns the window's webview, and waits for it.
+async fn on_webview<R: Runtime>(
+    window: &WebviewWindow<R>,
+    act: impl FnOnce(tauri::webview::PlatformWebview) -> windows_core::Result<()> + Send + 'static,
+) -> Result<(), PageError> {
+    let (done, outcome) = oneshot::channel();
+    window
+        .with_webview(move |platform| {
+            // Nobody listens once the wait below has timed out.
+            let _ = done.send(act(platform).is_ok());
+        })
+        .map_err(|_| PageError)?;
+    match tokio::time::timeout(SETUP_TIMEOUT, outcome).await {
+        Ok(Ok(true)) => Ok(()),
+        _ => Err(PageError),
+    }
+}
+
+fn set_muted(platform: &tauri::webview::PlatformWebview, muted: bool) -> windows_core::Result<()> {
+    // SAFETY: COM calls on the thread that owns the webview.
+    unsafe {
+        let core: ICoreWebView2_8 = platform.controller().CoreWebView2()?.cast()?;
+        core.SetIsMuted(muted)
+    }
+}
+
+/// From a low target the window's browser gives up what memory it can.
+fn set_memory_target(
+    platform: &tauri::webview::PlatformWebview,
+    level: COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL,
+) -> windows_core::Result<()> {
+    // SAFETY: COM calls on the thread that owns the webview.
+    unsafe {
+        let core: ICoreWebView2_19 = platform.controller().CoreWebView2()?.cast()?;
+        core.SetMemoryUsageTargetLevel(level)
+    }
+}
+
+/// Tells the webview whether anybody sees it, which hiding its window does not.
+/// An unseen page draws nothing and holds less, but starts no song.
+fn set_seen(platform: &tauri::webview::PlatformWebview, seen: bool) -> windows_core::Result<()> {
+    // SAFETY: a COM call on the thread that owns the webview.
+    unsafe { platform.controller().SetIsVisible(seen) }
+}
+
+/// Mutes the new window, keeps its memory down and reports every Spotify
+/// response that matters, as endpoint kind and status.
+fn prepare(
+    platform: &tauri::webview::PlatformWebview,
+    seen: mpsc::UnboundedSender<Seen>,
+) -> windows_core::Result<()> {
+    set_muted(platform, true)?;
+    // The page loads unseen and trimmed, until `wake`. Only memory rests on
+    // these two: a window that refuses one plays all the same.
+    let _ = set_seen(platform, false);
+    let _ = set_memory_target(platform, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+    let handler = WebResourceResponseReceivedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let (mut uri, mut method) = (PWSTR::null(), PWSTR::null());
+        // SAFETY: COM calls inside the event, on the thread that raised it; the
+        // strings they allocate are taken over by `take_pwstr`.
+        let (uri, method, status, retry_after) = unsafe {
+            let request = args.Request()?;
+            request.Uri(&mut uri)?;
+            let uri = take_pwstr(uri);
+            request.Method(&mut method)?;
+            let method = take_pwstr(method);
+            let response = args.Response()?;
+            let mut status = 0;
+            response.StatusCode(&mut status)?;
+            let mut retry_after = None;
+            if status == 429 {
+                let mut value = PWSTR::null();
+                let headers = response.Headers()?;
+                if headers.GetHeader(w!("Retry-After"), &mut value).is_ok() {
+                    retry_after = Some(take_pwstr(value));
+                }
+            }
+            (uri, method, status, retry_after)
+        };
+        let status = u16::try_from(status).unwrap_or(0);
+        let told = classify(&method, &uri, status, retry_after.as_deref())
+            .filter(|response| response.licence_request || response.stop.is_some());
+        if let Some(response) = told {
+            // The driver is gone only when the app closes.
+            let _ = seen.send(response);
+        }
+        Ok(())
+    }));
+    // SAFETY: COM calls on the thread that owns the webview.
+    unsafe {
+        let core: ICoreWebView2_2 = platform.controller().CoreWebView2()?.cast()?;
+        let mut token = 0;
+        core.add_WebResourceResponseReceived(&handler, &mut token)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ipc::MAIN_WINDOW;
+    use crate::library::testing::memory;
+
+    #[test]
+    fn the_player_window_is_its_own_and_in_no_capability() {
+        assert_ne!(PLAYER_WINDOW, MAIN_WINDOW);
+        assert_ne!(PLAYER_WINDOW, "spotify-playback-login");
+        let capability = include_str!("../../capabilities/default.json");
+        assert!(!capability.contains(PLAYER_WINDOW) && !capability.contains('*'));
+    }
+
+    #[test]
+    fn the_spotify_windows_compile_scripts_for_size() {
+        assert!(BROWSER_ARGS.ends_with(" --js-flags=--optimize-for-size"));
+    }
+
+    #[test]
+    fn the_spotify_windows_take_no_media_keys_and_make_no_overlay_of_their_own() {
+        assert!(BROWSER_ARGS.contains("HardwareMediaKeyHandling"));
+        // What Tauri passes unasked, which passing any replaces. The player
+        // needs the page to start a song by itself.
+        for kept in [
+            "msWebOOUI,msPdfOOUI,msSmartScreenProtection",
+            "--autoplay-policy=no-user-gesture-required",
+        ] {
+            assert!(BROWSER_ARGS.contains(kept), "{kept}");
+        }
+        // Two windows on one profile must be started alike.
+        for source in [
+            include_str!("spotify_player.rs"),
+            include_str!("spotify_playback.rs"),
+        ] {
+            let code = source
+                .split(
+                    "#[cfg(test)]
+mod tests",
+                )
+                .next()
+                .unwrap_or(source);
+            assert!(code.contains(".additional_browser_args("));
+        }
+    }
+
+    #[test]
+    fn a_change_on_the_page_is_heard_for_about_600_ms_at_most() {
+        assert!(LOOK_EVERY + ANSWER_TIMEOUT <= Duration::from_millis(600));
+    }
+
+    #[test]
+    fn the_gate_history_lives_in_the_library_and_is_unusable_without_one() {
+        let (library, _) = memory();
+        let history = LibraryHistory(Some(Arc::new(library)));
+
+        history.save("kept").unwrap();
+
+        assert_eq!(history.load().unwrap().as_deref(), Some("kept"));
+        let none = LibraryHistory(None);
+        assert!(none.load().is_err() && none.save("lost").is_err());
+    }
+}

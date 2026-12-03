@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import { appStores, fakeBridge, trackSlice } from './lib/testing';
+import { appStores, deferred, fakeBridge, trackSlice } from './lib/testing';
 
 /** Matches ROW_HEIGHT; the viewport fits ten rows. */
 const ROW = 56;
@@ -150,6 +150,39 @@ describe('playlist page', () => {
     await openPlaylist(5000, bridge);
 
     expect((await screen.findByRole('alert')).textContent).toContain('tracks unavailable');
+  });
+
+  it('keeps its length and place while it reloads after a song is removed', async () => {
+    const { bridge } = await openPlaylist(5000);
+    await waitFor(() => expect(row(1)).toBeTruthy());
+    await scrollTo(300 * ROW);
+    await waitFor(() => expect(main().getByText('Track 301')).toBeTruthy());
+    const slow = deferred<undefined>();
+    bridge.beforeSlice = () => slow.promise;
+    bridge.slices.length = 0;
+
+    await fireEvent.click(
+      main().getByRole('button', { name: 'Remove Track 301 from this playlist' }),
+    );
+
+    // The new length is still on its way: nothing collapses or goes to the top.
+    await waitFor(() => expect(bridge.slices.length).toBeGreaterThan(0));
+    expect(main().getByRole('table').getAttribute('aria-rowcount')).toBe('5001');
+    expect(main().getAllByRole('rowgroup')[1].style.height).toBe(`${5000 * ROW}px`);
+    expect(row(301)).toBeTruthy();
+    expect(bridge.slices.map((slice) => slice.offset)).not.toContain(0);
+
+    slow.resolve(undefined);
+
+    // The old rows stay until the new ones come, then the new length shows.
+    await waitFor(() =>
+      expect(main().getByRole('table').getAttribute('aria-rowcount')).toBe('5000'),
+    );
+    await waitFor(() => {
+      const updatedRow = rows().find((each) => each.getAttribute('aria-rowindex') === '302');
+      expect(updatedRow && within(updatedRow).getByText('Track 302')).toBeTruthy();
+    });
+    expect(main().queryByText('Track 301')).toBeNull();
   });
 
   it('opens each playlist at its own top, with its own rows', async () => {

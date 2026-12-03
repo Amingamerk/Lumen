@@ -22,8 +22,7 @@ cannot be had leaves the placeholder cover showing.
 
 ### Playlist, Album and Collection
 A playlist is an ordered list of Tracks that someone put together; an album is a release by its artists.
-**Collection** is the word for either one: both are shown as cards. Albums and the sample playlists exist
-only as test fixtures. What the user sees are **local playlists**: made, renamed and deleted by the user,
+**Collection** is the word for either one: both are shown as cards. Sample playlists and albums exist as test and `--list` fixtures; live albums, artists and playlists also open from Search on the hit page (`HitPage`). What the user sees in their library are **local playlists**: made, renamed and deleted by the user,
 stored in the library, listed in the sidebar and in the Library view, and opened on the playlist route.
 An **imported playlist** is a local playlist copied from Spotify or SoundCloud, marked as such, with that
 service's name, cover and order. A re-import writes it again in place. It is read-only: it can be deleted, but not renamed, and its
@@ -39,28 +38,68 @@ Some consecutive rows of one list (`offset`, `limit`, at most 200) with the list
 stays in Rust; the playlist route asks for the slices it is about to show.
 
 ### Shelf
-One horizontal row of Collection cards on Home.
+One horizontal row of cards on Home: of songs or of Collections. **Recently played**, **Liked songs** and **Your
+playlists** show the library as it changes; the **Recommendation rows** follow them.
+
+### Recommendation rows
+Three shelves of songs on Home, each at most 8 long and hidden when it has nothing to show. Rust builds them from
+the library and the kept **Radio** answers once for each visit of Home, so they stay put while it is open, and
+sends no request to any service for them (their cards' **Artwork** loads as any card's does). Each follows the
+**Recommender**'s rules: one song once (copies count as one), only songs that can be played, at most 2 by one
+artist in a row. No song is in two rows; they are filled in the order below, except that **Rediscover** comes before
+the artists' songs. Pressing a card queues its row and plays from that card.
+
+- **Because you played X**: songs of the kept radio answers of X, the latest heard (not skipped or failed) of the
+  last 50 different songs that has one for a signed-in login (YouTube Music or SoundCloud) and less than 24 hours
+  old. Both services' answers are mixed and ordered as a **Radio** does it, without the user's own songs: songs
+  played lately are left out unless nothing else is left, often-skipped ones go further back. Never X itself. The
+  songs shown are kept in the library, so that they can be played.
+- **More from artists you like**: library songs by artists with a liked song or at least 3 finished plays, the
+  highest score first (skipped songs rank down). None of the last 50 different songs played, unless nothing else is
+  left (then the one heard longest ago first).
+- **Rediscover**: songs that are liked or have at least 3 heard plays and were not played in the last 30 days (one
+  never played in Lumen counts), the highest score first. The 30 days stand in for the last-50 rule here.
 
 ### Search
-A query plus a source chip (`All`, `YouTube` or `SoundCloud`) and a type chip (`All`, `Songs`, `Albums`, `Artists`
+A query plus a source chip (`All`, `YouTube`, `SoundCloud` or `Spotify`) and a type chip (`All`, `Songs`, `Albums`, `Artists`
 or `Playlists`). Rust does the searching and remembers the last query and chips.
 
-- `All` searches YouTube Music and SoundCloud, `YouTube` and `SoundCloud` one of them. Only Enter and a type
+- `All` searches YouTube Music, SoundCloud and, while the **Spotify playback account** is connected, Spotify;
+  each other source chip searches that one. Only Enter and a type
   chip send a search, and only for a query that is not blank; changing the source chip sends nothing. One search
   makes at most one YouTube Music request through its gate and one SoundCloud search through its gate (which
   first looks up the `client_id` if none is stored). What each found is kept in memory for an hour (50 searches at
   most each), for that one Session. A search that was already answered shows its answer without a request. A
   replaced search sends nothing more.
 - Each service answers on its own: what arrives shows at once, and one that fails or may not be asked never hides
-  the other's results. Their songs take turns in one list, each row with its source badge.
+  the others' results. Their songs take turns in one list, each row with its source badge.
 - The `All` type chip finds a **top result** (the best match, with up to 3 quick-play songs), songs, albums,
   artists and playlists. The other type chips ask for one type only. Albums, artists and playlists are listed with
-  their pictures; opening their pages comes later. Unknown shelves in a reply are skipped. All but songs come from
-  YouTube Music.
+  their pictures. Unknown shelves in a reply are skipped. All but songs come from YouTube Music.
+- A YouTube Music album, artist or playlist (a row, or the top result card) can be opened: a **hit page** lists its
+  songs, which play and queue like search results and stay playable while the page is open. A hit whose service has
+  no page to open is plain text, not pressable. The page is asked for only by that click, with one request through
+  YouTube Music's gate (its `browse` page, the first page of songs only; an artist shows the songs of its Songs
+  shelf), kept in memory for an hour, so opening it again sends nothing. A `429`, a cool-down, a paused gate or any
+  failure is not retried: the page says why and offers Try again, which asks again only when pressed.
 - SoundCloud finds songs only (the first 50), so it is asked under the `All` and `Songs` type chips, and under its
   own source chip, which hides the type chips. A song that is blocked, DRM-protected or only a preview is listed
   as one that cannot be played. The others play and queue like any song; a song both services know plays from
   YouTube Music.
+- Spotify finds songs only (the first 20, those the account can play), so it is asked like SoundCloud: under the
+  `All` and `Songs` type chips and its own source chip. It is asked on the playback account alone, never with the
+  import's Session: one search query per search, no retry, answers kept for an hour; a search under way sends
+  nothing more once the account changes. The **Spotify safety gate** covers it: while stopped nothing more is
+  searched, and a `429`, `401`, `403` or challenge met by a search stops playback too. A chip change or Enter then
+  shows no Spotify results; rows already under `All` when the web player met the stop stay until then. After 3
+  unexpected answers with no search that worked between them, search alone is paused until Lumen is restarted:
+  answers already kept still show, and playback goes on. Without the account, while stopped or while paused, the
+  Spotify chip says so. A hit is the same Track the import would make of it. Pressing one keeps it in the library
+  and plays it as a Queue of its own in the **Spotify web player**; it can be liked, queued and put in a playlist
+  like any kept Track. In a playlist it is matched like any other Spotify song, except that a song no import has
+  brought is matched by its title and artists, counted as not explicit: its ISRC is never asked for, so the
+  import's sign-in is neither used nor kept for it, also if an import brings the song later. Its result row has no
+  **Start radio** button.
 
 ### Queue
 The ordered list of what plays. Starting a Collection or a catalog search result replaces it with all of their
@@ -71,9 +110,21 @@ stops with the error instead). A song with nothing to play from (unmatched) is s
 that sends no request, does not count towards the five: at most one round of the Queue is passed over this way,
 and **Previous** passes such songs over backwards. A song matching has not reached yet is told as "not matched
 yet", and several songs passed over at once make one Notice. Play on a Queue that stopped on such a song reads
-it again. A live YouTube Music result empties it and plays by itself. When Next or the end of a track passes the last entry, the **Recommender** appends an **autoplay**
+it again. With the **Spotify playback account** connected, a song matching has not reached yet that does not go to
+the **Spotify web player** is not passed over at once: its **Match** is asked for with one search, and it plays, or
+is skipped with a Notice, which counts towards the five. A live YouTube Music result empties it and plays by itself. When Next or the end of a track passes the last entry, the **Recommender** appends an **autoplay**
 pick and keeps a few upcoming. The history is the entries before the current one. The whole Queue stays in
 Rust; the UI asks for the upcoming or history rows it shows, a window at a time.
+
+### Jump
+Pressing a row of the queue panel plays that entry now, by key. A **Next up** row passes over the entries before
+it: they join the history without having played, as pressing Next that often would, and Previous walks back
+through them. They were never heard, so they get no row in the **play** log and are no **skips**; only the song
+that was playing ends as `skipped`, as with Next. A **History** row plays again from the same place in the
+Queue: the entries after it, the song that was playing among them, wait as before, so nothing is added,
+removed or reordered. Shuffle, repeat and the list order are left alone (a jump moves only the current entry),
+and a picked entry keeps its autoplay mark and has more picks kept waiting behind it. The entry starts as any
+other: from its pre-resolved stream, its match, or Spotify's web player, and the next 1-2 are resolved ahead.
 
 ### Shuffle and repeat
 **Shuffle** changes only the play order: the upcoming entries play in a random order, each once, ahead of the
@@ -90,6 +141,63 @@ on. The Recommender adds picks only with repeat off. Both settings are kept betw
 ### Queue entry
 One place in the Queue: a Track plus a `key` that is unique and never reused, so the same Track twice is two
 entries. Reordering moves an upcoming entry before another, by key.
+
+### Recommender
+What picks the **autoplay** songs a **Refill** has not brought, from the library and nothing else: no request is sent
+for a pick. It reads each song's **signals** from the history and the likes: its plays, those that finished, its **skips** (a play moved on
+from, `skipped`, with less than 30 s listened; `replaced`, `failed`, `exit` and `interrupted` plays never are),
+whether it is liked (in Lumen, or among the imported Spotify or SoundCloud likes), when it was last played and at
+what time of day it is played. Liked, often-finished and rested songs and songs heard at about this time of day
+rank up; skipped songs rank down. Rules:
+
+- One **song** is all the library's Tracks that share a ref or an ISRC, or have the same title and an artist in
+  common with lengths within 3 s (compared without case, accents and punctuation; an unknown length matches
+  nothing). Their signals are added up and the song is picked once, from its YouTube Music copy if it has one.
+- Never the current or an upcoming song.
+- None of the last 50 different songs played, nor one among the latest Queue entries before the current one. When
+  nothing else is left, they come back, the one heard longest ago first.
+- At most 2 songs by one artist in a row, counted over the end of the Queue. This limit is never relaxed.
+- Only songs with something to play from: not a Spotify song without a Match, one SoundCloud will not stream or a
+  made-up sample of a `--list` run's library.
+
+The weights are data (`recs/taste.rs`). A thread of its own copies the library into memory through a separate
+read-only connection, at start and about a second after a change; a pick reads that copy only, so the player never
+waits for it. An empty library, or one that cannot be used, gives no picks.
+
+### Radio
+The songs **Start radio** puts behind a song, the **seed**: a button on every playable song row and in the player
+bar, except on a Search result only Spotify has. The seed plays, or goes on if it is current (a stand-alone song becomes the Queue's first entry, a paused one
+resumes); any other seed replaces the Queue. When the songs arrive they take the place of the upcoming entries,
+marked as picks, behind whatever the user queued since the press. Rust asks `Source::related` of each service the
+seed has a ref of (its own or its **Match**'s), YouTube Music and SoundCloud, side by side: the kept answer, or one
+request through that service's **Account-safety gate**, never a further page. No search is made to find the seed on
+another service. SoundCloud's blocked, preview and DRM-only songs are left out. An answer is kept in the library for
+24 hours for the login that asked; a new login and a disconnect drop that service's. Each service answers on its own:
+once one has brought songs the other has 5 seconds left (a request already sent is let finish, and its answer is still kept). A
+newer radio, or a new list (also **Clear queue**), ends one that still waits: it sends nothing more and never changes
+the Queue; moving on in the Queue does not. The services' songs are mixed with up to 25 of the user's own (liked or
+heard, not played lately). A song's place in each list counts, YouTube Music's twice as much, and the shares add up;
+a song found in several places is queued once, and the library's Track gains the ref of each service that offered it
+(a Spotify song gains none: its Match decides). Then the **Recommender**'s rules apply: each song once and not the
+seed or one queued behind it, none played lately unless nothing else is left (then the one heard longest ago first),
+the more often skipped the further back, and at most 2 by one artist in a row (one that would be a third waits for
+another artist, or is left out). Without a song from either service (no ref, a failure, nothing left) the radio is up
+to 25 picks from the library alone. A service that failed or took too long is named in a **Notice**. With no song at
+all the Queue is left as it is, and a Notice says so. The queued songs are kept in the library, and their streams are
+resolved only as for any queued song: the current one and the next 1-2.
+
+### Refill
+How autoplay goes on from **Radio** when the Queue is about to run out: with repeat off, a playing queued song with at
+most 5 songs to come asks for one, once. Its seed is the last song the user queued (the last of their own songs in
+play order). A running radio, one whose seed entry has played or plays, goes by its latest song that was not
+skipped (finished, or 30 s listened; the playing one once it has had that long), else by its seed; a new list and
+**Clear queue** end it. The songs are mixed and ruled as a radio's and appended as autoplay entries. A kept answer is
+used first. Requests are paced: one refill at a time, at most one refill that sends any per 10 minutes (kept across
+launches), and only while a song plays. It appends nothing unless a service offers a song neither queued nor played
+lately; the **Recommender** goes on picking meanwhile, so playback never waits for a refill. A failure of any kind
+gives no Notice and no retry. A refill whose Queue was replaced changes nothing; one answered while paused or with
+repeat on appends nothing, and the song that plays on may ask again. No refill runs while a Start radio waits for its
+songs, and the song a radio started from asks for none.
 
 ### Engine
 What makes sound, behind the `Engine` trait: load, play or pause, seek, volume, position. The app's engine is
@@ -115,11 +223,12 @@ a song is chosen or resolved), with its start time, the time it actually sounded
 `skipped`, `replaced`, `failed`, `exit`, or `interrupted` after a crash). A pause, a seek, a stream recovery or
 a failed load adds no row and no listened time. The Library view's **Recently played** lists each song once, the
 latest play first. A file made by a newer Lumen, or a damaged one, is reported and left as it is; likes and
-history stay off until it is dealt with. It also holds the **kept streams** of the Resolver, the **match** cache and a
-few **settings** (shuffle and repeat). Pressing a song of the library, or a row of a local playlist, queues
-that whole list and plays from the row. A run with `--list` opens a **throwaway library** in the system's
-temp folder, holding one sample playlist of 5,000 songs, and never reads or writes the user's `library.db`.
-The sample songs count as never to be matched, so such a run searches for none of them. With `--keep-list` it
+history stay off until it is dealt with. It also holds the **kept streams** of the Resolver, the **match** cache, the
+kept **Radio** answers and a few **settings** (shuffle, repeat and volume). Pressing a song of the library, or a row of a
+local playlist, queues that whole list and plays from the row. A run with `--list` opens a **throwaway library**
+in the system's temp folder, holding one sample playlist of 5,000 songs, and never reads or writes the user's
+`library.db`. The sample songs count as never to be matched, so such a run searches for none of them. With
+`--keep-list` it
 opens the throwaway library the last run left instead (`scripts/milestone-check.ps1` restarts the app that way).
 
 ### Notice
@@ -127,10 +236,11 @@ The small error message over the app, for a refused command or a failed load or 
 Stream URL, headers or the Engine's own words.
 
 ### Source
-The metadata role of a service, behind the `Source` trait: `search` and `related` (radio seeds), returning
-Tracks. YouTube Music is the first one. `related` answers "unsupported" without sending anything until
-Milestone 6. Library import also belongs to the source module. A Source never produces audio. Spotify has
-no `Source` implementation: it only imports.
+The metadata role of a service, behind the `Source` trait: `search` and `related` (a song's **Radio**; `kept_related`
+gives only a kept answer), returning Tracks. YouTube Music is the first one, SoundCloud the second; `related` for a ref of another service answers
+"unsupported" without sending anything. Library import also belongs to the source module. A Source never produces
+audio. Spotify has no `Source` implementation: it imports, and its live search is a module of its own with no
+`related`. Its songs play in the **Spotify web player**.
 
 ### Resolver
 The audio role: `SourceRef` -> `StreamInfo`. Only `YouTube` and `SoundCloud` refs can be resolved. The
@@ -160,8 +270,7 @@ is needed to play it:
 | `available_at` | Optional earliest time to use the URL; wait for it before loading |
 | headers | HTTP headers mpv must send, including the pinned `User-Agent` |
 
-The current and next 1-2 queue entries are resolved (only the current one until queued playback of real audio
-in Milestone 4). HTTP 403, an expired URL or a stall means resolve again; mpv does not do it.
+The current and next 1-2 queue entries are resolved ahead. HTTP 403, an expired URL or a stall means resolve again; mpv does not do it.
 
 ### SoundCloud import
 "Import from SoundCloud" in the Library reads the likes and then the playlists the account itself made, once, when
@@ -179,11 +288,12 @@ already read and the sign-in.
 ### Spotify import
 "Import from Spotify" in the Library reads the liked songs and then the playlists the user owns or follows, once,
 a page of 50 at a time from the web player's Pathfinder queries. The liked songs go into **Imported from Spotify**: a list of its own in Spotify's order, apart from the user's
-likes. A song that only Spotify has is **not matched yet**: its row is switched off and cannot be played. A new
+likes. A song that only Spotify has is **not matched yet**: its row is switched off and cannot be pressed, unless
+the **Spotify playback account** is connected; then it can be played and queued like any other. A new
 import adds nothing twice and lists its own songs first; songs unliked since stay at the end. Each playlist becomes
 an imported playlist once all its songs are read; one song is one Track however many lists hold it. Episodes and
 local files are left out. Pressing a matched row of the liked songs queues the list's songs that have had their
-turn at **Matching**, from that row.
+turn at **Matching**, from that row; with the playback account connected it queues them all.
 
 An import is `idle`, `importing`, `coolingDown` (it goes on by itself), `paused` (the Spotify gate), `stopped`
 (a failed request or sign-in; nothing is retried until the user asks), `expired` or `done`. Its progress is kept in
@@ -192,14 +302,84 @@ songs already read. After the import, **Forget Spotify sign-in** does the same w
 for lookups; if it expired during them, logging in again only saves the new one.
 
 The Spotify Session is read-only and kept only while import work is pending: a page still to read, or a song
-whose ISRC Matching has not looked up yet. After the last of either, or a cancel, it is removed from Credential
+whose ISRC Matching has not looked up yet (never one a Search hit brought into a playlist). After the last of either, or a cancel, it is removed from Credential
 Manager. A new import always asks for a new login. An expired one keeps no cookie. A `--list` run stores its
 Session under a name of its own (`lumen-spotify-list`).
 
+### Spotify playback account
+A separate free Spotify account on which Spotify Tracks play in Spotify's own web player and live **Search**
+asks Spotify ([ADR 0004](adr/0004-spotify-playback-web-player.md)). **Connect** in the sidebar's **Spotify playback** row opens
+a login window on that account's own WebView2 profile. Once the signed-in player shows an upgrade button, Lumen
+stores its `sp_dc` in Credential Manager (`lumen-spotify-playback`) and destroys the window; a player without one
+is taken to be Premium and refused. It is **connected** while both the credential and the profile folder exist.
+**Disconnect** deletes both. A login that is closed, refused or times out (10 minutes) saves nothing and deletes
+the profile. It shares nothing with the read-only Spotify Session of the import. A `--list` run has a credential
+and a profile of its own. Songs play on it in the **Spotify web player**. The first search keeps a device id
+beside the cookie (deleted with it) and sends the user agent and language of Lumen's own webview.
+
+### Spotify web player
+Spotify's own player in a hidden WebView2 window on the playback account's profile, in no Tauri capability. A queued
+Track plays there when the account is connected, the **Spotify safety gate** allows a start, and either nothing
+streams the Track (it has no **Match** or other stream) or the user asked to hear it from Spotify (**Source
+choice**). Every other Track plays from its stream, YouTube Music before SoundCloud, also on Next, Previous, a
+replay and a change with no gap. A song with no stream that may not start is passed over as paused; one without a
+Match gets the single search the Queue section describes if matching has not reached it, and is passed over if it
+still has none. After the web player fails 3 such songs in a row, playback stops on the third with "Spotify's
+player failed 3 songs in a row" instead of trying the next one, also in a repeating Queue; a song that opens, or
+any play, skip or other request of the user's, starts the count over. The player bar names the service whose audio is loaded, as Rust reports it. Lumen presses the
+player's own buttons (play at most once, and only if the page has not started the song itself within 4 s) and reads
+what it shows. Lumen locks the page's media element volume to its own cubic curve and holds the web player's volume
+slider at 100% so Spotify matches YouTube Music and SoundCloud loudness. The window is muted unless the page clearly
+plays the requested track id with no sign of an ad. Inside the page, Lumen's script also mutes every media element
+until Rust says the requested song may be heard, and again at once when a song ends, an element starts or changes,
+or the page shows an ad or anything else, without waiting for Rust's next read; a word that rests on a read made
+before such a change is refused. A song that does not play within 15 s, stands still for 10 s while it should play,
+plays on for 10 s though Lumen paused it, shows another song, or whose page errs falls back to its Match once, and a
+notice says so. Spotify's own next song is never heard: the page is left or loads Lumen's next entry. The window
+stays while the web player plays a song, or while the next in play order is one only it can play (the song itself
+while one it plays or can only play repeats): at a change to another kind of song it goes to an empty page and
+waits, and it is destroyed as soon as neither is true, also after a Queue edit, shuffle or repeat change. A matched
+song that comes next keeps no window. It is never opened ahead of a song. A failure or a stop destroys it whatever
+comes next. Both windows on the playback profile start with the browser's media key handling off, so media keys and
+the Windows overlay (its seek bar too) are Lumen's alone.
+
+### Source choice
+The user's pick of the service a song plays from. Pressing a source badge on a library row plays the list from that
+row and that one song from that source; anywhere else on the row plays it as usual. In the player bar, a song that
+can play from more than one source shows them as buttons, the one whose audio is loaded pressed; pressing another
+goes on with the song there from about the same place, and a paused song stays paused. Spotify is offered while the
+**Spotify playback account** is connected, another source unless its service will not stream the song. A song
+played by itself, outside the Queue (Play Spotify in Review Matches), shows no buttons: it plays from that one
+source. The choice is for that play of that song only and is not saved. A badge for a source the song has no stream
+from gives way to the usual one; a press in the player bar on a source that cannot be had is refused, and a switch
+to Spotify is refused while Spotify playback is paused. A chosen stream that does not resolve is treated as any
+other: it is retried, then the song is passed over or stops, and the user can pick another source. A chosen
+Spotify start the web player refuses or fails falls back to the song's Match.
+
+### Spotify ad
+Something the web player shows by an ad element in the player bar, or by an ad word in a title while it names no
+song. It is never heard: Lumen presses the player's own skip once and waits muted. If the requested song is back,
+the ad was **skipped**, and a song it left paused is resumed. If the ad is still up after 3 s, or is gone and the
+song that is to play is still not back by then, Lumen leaves the Spotify song for its Match (it **fell back**) and
+the player bar says "Spotify ad skipped" for a few seconds. A locked skip button alone mutes
+the window but is not counted as an ad. An ad that follows the end of a song only ends that song.
+
+### Spotify safety gate
+Stops the web player and Spotify search for the account's sake. Listening has no limit of Lumen's own on track starts or licence
+requests. It stops at the first `429` (for `Retry-After`, at least an hour), refused licence or certificate request,
+`401`, login or challenge page, log-in button or challenge frame; WebView2 reports each response's kind of endpoint
+and status, never its address. A refusal, a rejected session or a challenge holds until the playback account signs
+in again (**Disconnect**, then **Connect**); a cool-down cannot be shortened. Its history is one row in the library;
+if it cannot be read or written, Spotify playback is off. It never waits: a refused song plays its Match. The same
+row keeps the times of the track starts (a load left before it played counts as one) and licence requests of the
+last 30 minutes, which the check scripts cap themselves by, and counts **Spotify ads**, as seen, skipped and fell
+back, with nothing of the ad itself; neither stops anything. It is not the **Account-safety gate**, which paces the
+requests Lumen sends itself.
+
 ### Match
 A cached mapping from a Spotify Track to a playable `YouTube` (else `SoundCloud`) `SourceRef`, with its
-scores (artist, title, duration and overall), kept in the library. ISRC search first, then title/artist/duration scoring. With no match anywhere, the Track is greyed
-out, skipped, and a toast is shown. A matched Track carries the Match's ref after its own, read from the cache
+scores (artist, title, duration and overall), kept in the library. ISRC search first, then title/artist/duration scoring. With no match anywhere (and no connected Spotify playback account), the Track is greyed
+out, skipped, and a toast is shown; when the playback account is connected, unmatched Spotify tracks play in the web player. A matched Track carries the Match's ref after its own, read from the cache
 each time and never stored with the Track, so it plays through the Queue as that item. A duration score of 0
 means one of the two lengths was unknown.
 
@@ -216,6 +396,9 @@ paused, which it takes up again by itself once that service can be asked; or a f
 an expired Spotify sign-in, which wait for the user) or `done`. It starts when an import finishes and when Lumen
 starts. **Resume matching** ends a Spotify pause only if there is one. Without a stored Spotify Session it matches by title, artists and length alone.
 
+A song that has to play before the queue reaches it gets one search of its own, by title and artists, through the
+same gate. A Match it finds is kept; a miss or a failure keeps nothing, so the queue still gives the song its turn.
+
 When no song waits for YouTube Music, each song it had nothing for gets one SoundCloud search with the same
 scoring, if an account is connected and its gate is ready; it takes that up again by itself once the account can be
 asked. A SoundCloud search without a usable answer leaves matching `waiting` for the user and is dropped after
@@ -228,6 +411,9 @@ The imported songs to look at, shown under **Review matches** in the Library: fi
 played (by itself, which empties the Queue), accepted, or replaced by a song from a YouTube Music search. A
 candidate from SoundCloud says so. An accepted or replaced Match is a
 **correction**: it leaves the list, survives restarts and later imports, and matching never changes it.
+Any listed song can be **kept on Spotify**: its Match is dropped, nothing else plays it, and that is a correction
+too. While the Spotify playback account is connected, a listed song's Spotify version can also be played by itself
+in the web player, with no Match standing in if it will not play.
 
 ### Session
 The one logged-in state per service, captured from the in-app login window: cookies or tokens, the headers
@@ -290,14 +476,14 @@ YouTube, Spotify and SoundCloud each have a gate, with the same rules and a stat
 | `catalog` | Domain shapes, the static fixtures (tests and `--list` only), Home shelves, catalog search, Track slices | Call services, store data |
 | `resolver` | `SourceRef` -> `StreamInfo` | Decide queue order |
 | `queue` | Order, shuffle, repeat, pre-resolve timing | Talk to services directly |
-| `recs` | Autoplay picks (static until Milestone 6) | Play audio |
+| `recs` | Autoplay picks, the **Recommendation rows**, and a **Radio**'s mix and rules, from the library's likes and history | Play audio, send requests, make the player wait for the database |
 | `audio` | Engine (libmpv), playback state, transport rules | Resolve URLs |
-| `library` | SQLite: Tracks, likes, history, local playlists (caches and Matches later) | Store secrets |
+| `library` | SQLite: Tracks, likes, history, local/imported playlists, kept streams, Matches, Radio answers, Spotify gate, settings | Store secrets |
 | `art` | Artwork: fetch from allowlisted hosts, resize, cap and keep on disk, answer `lumen://art` | Send a remote address to the webview, send cookies, use the account gate |
 
 ## Invariants
 
-- Spotify is metadata only. It never resolves or plays audio.
+- Spotify is never resolved to a stream. Its audio plays only inside its own web player.
 - Player state lives in Rust. The UI mirrors it through events and does not poll.
 - Secrets stay in Rust and Windows Credential Manager. They are never sent to the UI, logged or committed.
   The only plain-file copy is the temporary cookie jar for `yt-dlp` (ADR 0001).

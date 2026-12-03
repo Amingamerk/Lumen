@@ -1,7 +1,8 @@
 <!--
   The Queue: what is playing, then what comes next, or what played before. Only the
   rows near the view are drawn, and Rust is asked for just those. Rows that come next
-  move by dragging their handle, or with the arrow keys on it.
+  move by dragging their handle, or with the arrow keys on it. Pressing a row's title
+  plays it: Rust passes over the rows before it, or plays a played row again.
 -->
 <script lang="ts">
   import DotsSixVerticalIcon from 'phosphor-svelte/lib/DotsSixVerticalIcon';
@@ -15,6 +16,8 @@
   import type { PlayerStore } from '../stores/player.svelte';
   import type { QueueStore } from '../stores/queue.svelte';
   import { rowRange } from '../virtual';
+  import RadioButton from './RadioButton.svelte';
+  import QueuePanelHeader from './QueuePanelHeader.svelte';
 
   interface Props {
     player: PlayerStore;
@@ -30,7 +33,6 @@
   const EDGE = 40;
   const STEP = 8;
 
-  const current = $derived(player.state?.current ?? null);
   const upcoming = $derived(player.state?.upcoming ?? 0);
   const playedCount = $derived(player.state?.history ?? 0);
   const queueRevision = $derived(player.state?.queueRevision);
@@ -196,59 +198,17 @@
 />
 
 <aside id="queue-panel" class="queue-panel surface" aria-label="Queue">
-  <div class="flex items-center justify-between gap-3">
-    <h2 class="shelf-title">Queue</h2>
-    <button
-      type="button"
-      class="step"
-      aria-label="Close queue"
-      onclick={(event) => {
-        releasePointerFocus(event);
-        onclose();
-      }}
-    >
-      <XIcon size={16} aria-hidden="true" />
-    </button>
-  </div>
+  <QueuePanelHeader
+    {player}
+    {onclose}
+    {view}
+    {upcoming}
+    {playedCount}
+    onToggleView={() => {
+      showing = view === 'history' ? 'next' : 'history';
+    }}
+  />
 
-  {#if current}
-    {@const artists = current.track.artists.join(', ')}
-    <section>
-      <h3 class="queue-label">Now playing</h3>
-      <p class="truncate text-[15px] font-semibold" title={current.track.title}>
-        {current.track.title}
-      </p>
-      <p class="text-ink-faint truncate text-[13px]" title={artists}>{artists}</p>
-    </section>
-  {/if}
-
-  <div class="flex items-center justify-between gap-3">
-    <h3 class="queue-label">{view === 'history' ? 'History' : 'Next up'}</h3>
-    {#if view === 'next' && upcoming > 0}
-      <button
-        type="button"
-        class="chip"
-        onclick={(event) => {
-          releasePointerFocus(event);
-          void player.clearQueue();
-        }}
-      >
-        Clear queue
-      </button>
-    {/if}
-    {#if playedCount > 0}
-      <button
-        type="button"
-        class="chip"
-        onclick={(event) => {
-          releasePointerFocus(event);
-          showing = view === 'history' ? 'next' : 'history';
-        }}
-      >
-        {view === 'history' ? 'Show next up' : 'Show history'}
-      </button>
-    {/if}
-  </div>
   {#if total === 0}
     <p class="text-ink-faint">Nothing up next</p>
   {:else}
@@ -279,14 +239,32 @@
                 {#if heading}
                   <p class="queue-heading">{heading}</p>
                 {/if}
-                <p class="truncate font-semibold" title={item.track.title}>{item.track.title}</p>
-                <p class="text-ink-faint truncate text-[12px]" title={artists}>
-                  {#if item.track.unplayable}<span class="font-semibold"
-                      >{UNPLAYABLE[item.track.unplayable]}</span
-                    > ·
-                  {/if}{artists}
-                </p>
+                <button
+                  type="button"
+                  class="queue-play"
+                  aria-label="Play {item.track.title}"
+                  onclick={(event) => {
+                    releasePointerFocus(event);
+                    void player.jumpToQueueEntry(item.key);
+                  }}
+                >
+                  <span class="block truncate font-semibold" title={item.track.title}
+                    >{item.track.title}</span
+                  >
+                  <span class="text-ink-faint block truncate text-[12px]" title={artists}>
+                    {#if item.track.unplayable}<span class="font-semibold"
+                        >{UNPLAYABLE[item.track.unplayable]}</span
+                      > ·
+                    {/if}{artists}
+                  </span>
+                </button>
               </div>
+              {#if !item.track.unplayable}
+                <RadioButton
+                  title={item.track.title}
+                  onstart={() => void player.startRadio(item.track.id)}
+                />
+              {/if}
               {#if view === 'next'}
               <button
                 type="button"

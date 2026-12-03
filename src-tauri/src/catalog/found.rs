@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::Track;
+use super::{SourceRef, Track};
 
 /// The type chip chosen on the Search view. Each one is a request of its own.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -54,6 +54,9 @@ pub struct Hit {
     /// What else the service said, such as an album's year or a playlist's size.
     pub detail: Option<String>,
     pub artwork_url: Option<String>,
+    /// The page on its service that lists the songs of an album, artist or
+    /// playlist. `None` for a hit whose service has no such page to open.
+    pub page: Option<SourceRef>,
 }
 
 /// The best match, with the songs that can be played from its card.
@@ -110,6 +113,18 @@ impl Results {
         self.songs.iter().chain(top).find(|track| track.id == id)
     }
 
+    /// The album, artist or playlist with this id, wherever the results show it.
+    pub fn hit(&self, id: Uuid) -> Option<&Hit> {
+        let top = self.top.iter().map(|top| &top.best);
+        let hits = self
+            .albums
+            .iter()
+            .chain(&self.artists)
+            .chain(&self.playlists);
+        top.chain(hits)
+            .find(|hit| hit.id == id && hit.kind != HitKind::Song)
+    }
+
     /// Where the picture of this song or hit lives.
     pub fn artwork(&self, id: Uuid) -> Option<&str> {
         if let Some(track) = self.track(id) {
@@ -136,6 +151,9 @@ pub struct HitRow {
     pub by: Vec<String>,
     pub detail: Option<String>,
     pub has_art: bool,
+    /// Whether a page of its songs can be opened. A row that cannot is not shown
+    /// as something to press.
+    pub openable: bool,
 }
 
 impl From<&Hit> for HitRow {
@@ -147,6 +165,7 @@ impl From<&Hit> for HitRow {
             by: hit.by.clone(),
             detail: hit.detail.clone(),
             has_art: hit.artwork_url.is_some(),
+            openable: hit.kind != HitKind::Song && hit.page.is_some(),
         }
     }
 }

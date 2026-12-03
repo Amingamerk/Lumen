@@ -67,13 +67,15 @@ pub(super) fn ensure(conn: &Connection, track: &Track) -> Result<Uuid, LibraryEr
     for reference in &track.sources {
         // A matched Spotify song gets no ref of the matched kind: the match
         // cache alone says what plays it. A ref a caller still holds may be of
-        // a match that has been replaced since.
+        // a match that has been replaced since. A song kept on Spotify, matched
+        // to itself, gets no ref at all: the one held may be of the match it
+        // had.
         conn.execute(
             "INSERT OR IGNORE INTO track_sources (kind, source_id, track_id)
              SELECT ?1, ?2, ?3 WHERE NOT EXISTS (
                 SELECT 1 FROM track_sources s
                 JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id
-                WHERE s.track_id = ?3 AND s.kind = 'spotify' AND m.to_kind = ?1
+                WHERE s.track_id = ?3 AND s.kind = 'spotify' AND m.to_kind IN (?1, 'spotify')
              )",
             params![kind_name(reference.kind), reference.id, id.to_string()],
         )?;

@@ -224,6 +224,37 @@ const STEPS: &[&str] = &[
         song_id TEXT PRIMARY KEY NOT NULL
     ) STRICT;
     ",
+    // 13: What the Spotify safety gate must not forget at a restart: when songs
+    // were started and why playback was stopped. One row.
+    "
+    CREATE TABLE spotify_gate (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        history TEXT NOT NULL
+    ) STRICT;
+    ",
+    // 14: The radios YouTube Music answered, kept for a day for the login that
+    // asked.
+    "
+    CREATE TABLE radios (
+        video TEXT PRIMARY KEY NOT NULL,
+        login TEXT NOT NULL,
+        songs TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+    ) STRICT;
+    ",
+    // 15: SoundCloud's radios are kept too, apart from YouTube Music's. The
+    // rows of a day's cache are dropped.
+    "
+    DROP TABLE radios;
+    CREATE TABLE radios (
+        kind TEXT NOT NULL,
+        seed TEXT NOT NULL,
+        login TEXT NOT NULL,
+        songs TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        PRIMARY KEY (kind, seed)
+    ) STRICT;
+    ",
 ];
 
 /// The version a fresh database ends at.

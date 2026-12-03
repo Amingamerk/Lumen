@@ -19,7 +19,7 @@ You review pull requests for Lumen. Read CLAUDE.md if it is not already in your 
    - Heavy work (network, stream resolving, audio, SQLite, recommendations, thumbnails) lives in Rust; the webview only renders.
    - All player state lives in Rust; the UI mirrors it through Tauri events, no polling.
    - The frontend never calls external services; no HTML `<audio>`; long lists are virtualized; art loads through `lumen://art/...`.
-   - No API keys; secrets only in Credential Manager via `keyring`; nothing secret is logged or committed.
+   - No API keys; secrets only in Credential Manager via `keyring-core` (only exceptions: temporary `yt-dlp` cookie jar per ADR 0001 and Spotify playback WebView2 profile cookies per ADR 0004); nothing secret is logged or committed.
    - Account safety rules from docs/PROJECT.md section 3c: rate limits with backoff and jitter, caching, resolve only the current and next 1-2 tracks.
    - Rust: clippy clean, `thiserror` in modules, `anyhow` at the top level. Backend changes come with a test that fails without the change.
 3. **Spec match.** Does the diff do what the linked issue's acceptance list asks, no more and no less? Is anything in docs/PROJECT.md contradicted?
@@ -45,5 +45,4 @@ You review pull requests for Lumen. Read CLAUDE.md if it is not already in your 
 
 These came up before and were overruled; do not raise them again:
 
-- "The repo layout in CLAUDE.md lists folders that don't exist." It is the target layout; folders appear when their first file does.
 - "A blocker issue is still open." Issues close when `dev` is promoted to `main`. A blocker whose PR is merged into `dev` counts as resolved.

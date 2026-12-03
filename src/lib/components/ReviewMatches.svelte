@@ -8,6 +8,7 @@
   import { releasePointerFocus } from '../focus';
   import { countLabel, formatDuration } from '../format';
   import type { ReviewRow } from '../ipc';
+  import { usePlayback } from '../playback';
   import type { SpotifyStore } from '../stores/spotify.svelte';
   import EmptyState from './EmptyState.svelte';
   import ReplaceDialog from './ReplaceDialog.svelte';
@@ -19,7 +20,10 @@
 
   let { spotify }: Props = $props();
 
-  const ROW_HEIGHT = 72;
+  // The song's two lines, with its actions under them.
+  const ROW_HEIGHT = 112;
+
+  const connected = usePlayback();
 
   const rows = $derived(spotify.reviews());
   const total = $derived(rows.total);
@@ -55,9 +59,13 @@
     });
   });
 
+  // Not after a refusal: a list that loads clears the reason being shown.
   async function accept(trackId: string, video: string) {
-    await spotify.acceptMatch(trackId, video);
-    reload();
+    if (await spotify.acceptMatch(trackId, video)) reload();
+  }
+
+  async function keepSpotify(trackId: string) {
+    if (await spotify.keepSpotifyMatch(trackId)) reload();
   }
 
   async function replace(trackId: string, video: string) {
@@ -69,6 +77,7 @@
   $effect(() => {
     const list = rows;
     untrack(() => list.show(0, 0));
+    return () => list.stop();
   });
 
   let replacing = $state.raw<ReviewRow | null>(null);
@@ -151,7 +160,7 @@
                 {/if}
               </p>
             </div>
-            <div class="flex flex-none gap-2">
+            <div class="flex gap-2">
               {#if candidate}
                 <button
                   type="button"
@@ -159,8 +168,20 @@
                   aria-label="Play the match for {track.title}"
                   onclick={(event) => act(event, () => void spotify.playMatch(track.id, candidate.video))}
                 >
-                  Play
+                  Play match
                 </button>
+              {/if}
+              {#if connected()}
+                <button
+                  type="button"
+                  class="chip"
+                  aria-label="Play {track.title} on Spotify"
+                  onclick={(event) => act(event, () => void spotify.playSpotifyMatch(track.id))}
+                >
+                  Play Spotify
+                </button>
+              {/if}
+              {#if candidate}
                 <button
                   type="button"
                   class="chip"
@@ -179,6 +200,14 @@
                 onclick={(event) => act(event, () => (replacing = item))}
               >
                 {candidate ? 'Replace' : 'Find a song'}
+              </button>
+              <button
+                type="button"
+                class="chip"
+                aria-label="Keep the Spotify version for {track.title}"
+                onclick={(event) => act(event, () => void keepSpotify(track.id))}
+              >
+                Keep Spotify
               </button>
             </div>
           {:else}

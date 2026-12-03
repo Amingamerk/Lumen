@@ -10,12 +10,15 @@
     Route,
     ServiceStatus,
     SoundcloudStatus,
+    SpotifyPlayback,
   } from '../ipc';
   import AccountControl from './AccountControl.svelte';
   import BrandMark from './BrandMark.svelte';
   import SoundcloudControl from './SoundcloudControl.svelte';
+  import SpotifyPlaybackControl from './SpotifyPlaybackControl.svelte';
   import { SOURCE_BADGES, SOURCE_NAMES } from '../sources';
   import SourceBadge from './SourceBadge.svelte';
+  import VirtualRows from './VirtualRows.svelte';
 
   interface Props {
     /** `null` until Rust has said. */
@@ -37,6 +40,10 @@
     onsoundclouddisconnect: () => void;
     onsoundcloudcheck: () => void;
     onsoundcloudresume: () => void;
+    /** `null` until Rust has said. */
+    spotifyPlayback: SpotifyPlayback | null;
+    onplaybackconnect: () => void;
+    onplaybackdisconnect: () => void;
   }
 
   let {
@@ -54,6 +61,9 @@
     onsoundclouddisconnect,
     onsoundcloudcheck,
     onsoundcloudresume,
+    spotifyPlayback,
+    onplaybackconnect,
+    onplaybackdisconnect,
   }: Props = $props();
 
   const destinations = [
@@ -62,12 +72,17 @@
     { view: 'library', label: 'Library', Icon: BooksIcon },
   ] as const;
 
-  /** Rows from this one on come in together, however long the list is. */
-  const LAST_DELAYED = 12;
+  const activePlaylistIndex = $derived.by(() => {
+    if (route?.view !== 'playlist' || !playlists) return undefined;
+    const index = playlists.findIndex((playlist) => playlist.id === route.id);
+    return index >= 0 ? index : undefined;
+  });
 
   let naming = $state(false);
   let name = $state('');
   let box = $state<HTMLInputElement>();
+  let playlistNav = $state<HTMLDivElement>();
+  let createButton = $state<HTMLButtonElement>();
 
   async function startNaming() {
     naming = true;
@@ -75,12 +90,15 @@
     box?.focus();
   }
 
-  function finishNaming(event: SubmitEvent) {
+  async function finishNaming(event: SubmitEvent) {
     event.preventDefault();
     if (!name.trim()) return;
     oncreate(name);
     name = '';
     naming = false;
+    await tick();
+    const currentPlaylistLink = playlistNav?.querySelector<HTMLAnchorElement>('a[aria-current="page"]');
+    (currentPlaylistLink ?? createButton)?.focus();
   }
 
   function cancelNaming() {
@@ -102,7 +120,7 @@
 
   <ul class="flex flex-col gap-1">
     {#each destinations as { view, label, Icon }, order (view)}
-      {@const current = route?.view === view}
+      {@const current = route?.view === view || (view === 'search' && route?.view === 'hit')}
       <li class="rise" style:--order={order}>
         <a
           class="nav-link h-11 gap-3 text-[15px] font-semibold"
@@ -119,57 +137,62 @@
   </ul>
 
   <h2 id="playlists-title" class="section-title">Playlists</h2>
-  <ul class="scroller playlist-nav" aria-labelledby="playlists-title">
-    <li>
-      {#if naming}
-        <form class="px-1 py-1" onsubmit={finishNaming}>
-          <input
-            bind:this={box}
-            bind:value={name}
-            class="picker-name w-full"
-            type="text"
-            name="new-playlist"
-            aria-label="Name of the new playlist"
-            placeholder="Name, then Enter"
-            autocomplete="off"
-            spellcheck="false"
-            onkeydown={(event) => event.key === 'Escape' && cancelNaming()}
-            onblur={() => !name.trim() && cancelNaming()}
-          />
-        </form>
-      {:else}
-        <button type="button" class="nav-link h-10 w-full gap-3" onclick={startNaming}>
-          <PlusIcon size={18} aria-hidden="true" />
-          New playlist
-        </button>
-      {/if}
-    </li>
-    {#each playlists ?? [] as playlist, order (playlist.id)}
-      <li class="rise" style:--order={Math.min(destinations.length + order, LAST_DELAYED)}>
-        <a
-          class="nav-link h-10 justify-between gap-3"
-          href="#playlist/{playlist.id}"
-          draggable="false"
-          title={playlist.name}
-          aria-label="{playlist.name}, playlist{playlist.importedFrom
-            ? ` from ${SOURCE_NAMES[playlist.importedFrom]}`
-            : ''}"
-          aria-current={route?.view === 'playlist' && route.id === playlist.id ? 'page' : undefined}
-          onclick={(event) => open(event, { view: 'playlist', id: playlist.id })}
-        >
-          <span class="min-w-0 truncate">{playlist.name}</span>
-          {#if playlist.importedFrom}
-            <SourceBadge source={playlist.importedFrom} badge={SOURCE_BADGES[playlist.importedFrom]} />
-          {/if}
-        </a>
-      </li>
+  <div bind:this={playlistNav} class="scroller playlist-nav" data-scroller>
+    {#if naming}
+      <form class="px-1 py-1" onsubmit={finishNaming}>
+        <input
+          bind:this={box}
+          bind:value={name}
+          class="picker-name w-full"
+          type="text"
+          name="new-playlist"
+          aria-label="Name of the new playlist"
+          placeholder="Name, then Enter"
+          autocomplete="off"
+          spellcheck="false"
+          onkeydown={(event) => event.key === 'Escape' && cancelNaming()}
+          onblur={() => !name.trim() && cancelNaming()}
+        />
+      </form>
     {:else}
-      <!-- Before Rust has answered the list is unknown, not empty. -->
-      {#if playlists}
-        <li class="text-ink-faint px-3 py-2">No playlists yet</li>
-      {/if}
-    {/each}
-  </ul>
+      <button bind:this={createButton} type="button" class="nav-link h-10 w-full gap-3" onclick={startNaming}>
+        <PlusIcon size={18} aria-hidden="true" />
+        New playlist
+      </button>
+    {/if}
+    {#if playlists?.length}
+      <VirtualRows
+        items={playlists}
+        rowHeight={40}
+        scrollToIndex={activePlaylistIndex}
+        labelledby="playlists-title"
+        key={(playlist) => playlist.id}
+        class="playlist-nav-rows"
+        rowClass="playlist-nav-row"
+      >
+        {#snippet row(playlist)}
+          <a
+            class="nav-link h-10 justify-between gap-3"
+            href="#playlist/{playlist.id}"
+            draggable="false"
+            title={playlist.name}
+            aria-label="{playlist.name}, playlist{playlist.importedFrom
+              ? ` from ${SOURCE_NAMES[playlist.importedFrom]}`
+              : ''}"
+            aria-current={route?.view === 'playlist' && route.id === playlist.id ? 'page' : undefined}
+            onclick={(event) => open(event, { view: 'playlist', id: playlist.id })}
+          >
+            <span class="min-w-0 truncate">{playlist.name}</span>
+            {#if playlist.importedFrom}
+              <SourceBadge source={playlist.importedFrom} badge={SOURCE_BADGES[playlist.importedFrom]} />
+            {/if}
+          </a>
+        {/snippet}
+      </VirtualRows>
+    {:else if playlists}
+      <p class="text-ink-faint px-3 py-2">No playlists yet</p>
+    {/if}
+  </div>
 
   {#if account}
     <AccountControl status={account} {youtube} {onsignin} {ondisconnect} {onresume} />
@@ -181,6 +204,13 @@
       ondisconnect={onsoundclouddisconnect}
       oncheck={onsoundcloudcheck}
       onresume={onsoundcloudresume}
+    />
+  {/if}
+  {#if spotifyPlayback}
+    <SpotifyPlaybackControl
+      status={spotifyPlayback}
+      onconnect={onplaybackconnect}
+      ondisconnect={onplaybackdisconnect}
     />
   {/if}
 </nav>

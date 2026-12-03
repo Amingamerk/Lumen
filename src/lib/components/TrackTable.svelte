@@ -8,31 +8,41 @@
   import XIcon from 'phosphor-svelte/lib/XIcon';
   import { releasePointerFocus } from '../focus';
   import { formatDuration, formatNumber, UNPLAYABLE } from '../format';
-  import type { QueuePlacement, TrackRow } from '../ipc';
+  import type { QueuePlacement, SourceKind, TrackRow } from '../ipc';
+  import { usePlayback } from '../playback';
+  import { useRadio } from '../radio';
+  import { playableSources, SOURCE_NAMES } from '../sources';
   import type { TrackWindow } from '../stores/trackWindow.svelte';
   import { rowRange } from '../virtual';
   import LikeButton from './LikeButton.svelte';
   import QueueButtons from './QueueButtons.svelte';
+  import RadioButton from './RadioButton.svelte';
   import SourceBadge from './SourceBadge.svelte';
 
   interface Props {
     tracks: TrackWindow;
     /** The id of the heading that names the list. */
     labelledby: string;
-    /** Called with a row's position in the whole list, counted from 0. */
-    onplay: (position: number) => void;
+    /**
+     * Called with a row's position in the whole list, counted from 0, and the
+     * source whose badge was pressed, if one was.
+     */
+    onplay: (position: number, source?: SourceKind) => void;
     /** Whether a song is liked. Without it, rows have no heart. */
     liked?: (trackId: string) => boolean;
     onlike?: (trackId: string) => void;
     /** Without it, rows have no button for adding to a playlist. */
     onadd?: (track: TrackRow) => void;
     /** Without it, rows have no buttons for the queue. */
-    onqueue?: (trackId: string, placement: QueuePlacement) => void;
+    onqueue?: (trackId: string, placement: QueuePlacement, title: string) => void;
     /** Called with a row's position and song. Without it, rows have no remove button. */
     onremove?: (position: number, track: TrackRow) => void;
   }
 
   let { tracks, labelledby, onplay, liked, onlike, onadd, onqueue, onremove }: Props = $props();
+
+  const connected = usePlayback();
+  const radio = useRadio();
 
   const ROW_HEIGHT = 56;
   const OVERSCAN = 8;
@@ -51,6 +61,11 @@
     Array.from({ length: range.end - range.start }, (_, at) => range.start + at),
   );
 
+  // A window that is no longer shown stops asking for pages that failed.
+  $effect(() => {
+    const shown = tracks;
+    return () => shown.stop();
+  });
   $effect(() => tracks.show(range.start, range.end));
 
   /** Follows how much of the list is in view. */
@@ -96,25 +111,28 @@
   <div class="track-body" role="rowgroup" style:height="{total * ROW_HEIGHT}px" {@attach follow}>
     {#each positions as position (position)}
       {@const track = tracks.row(position)}
+      <!-- A song waiting for its match plays only on the Spotify playback account. -->
+      {@const waiting = track?.unmatched === true && !connected()}
       <div
         class="track-line track-row"
         role="row"
         aria-rowindex={position + 2}
         style:height="{ROW_HEIGHT}px"
         style:transform="translateY({position * ROW_HEIGHT}px)"
-        data-unmatched={track?.unmatched || undefined}
+        data-unmatched={waiting || undefined}
         data-unplayable={track?.unplayable}
       >
         <span class="track-number" role="cell">{formatNumber(position + 1)}</span>
         {#if track}
           {@const artists = track.artists.join(', ')}
-          {@const playable = !track.unmatched && !track.unplayable}
+          {@const playable = !waiting && !track.unplayable}
+          {@const choosable = playable ? playableSources(track, connected()) : []}
           <span class="min-w-0" role="cell">
             <span class="block truncate text-[15px] font-semibold" title={track.title}>
               {track.title}
             </span>
             <span class="text-ink-faint block truncate text-[13px]" title={artists}>
-              {#if track.unmatched}<span class="font-semibold">Not matched yet</span> ·
+              {#if waiting}<span class="font-semibold">Not matched yet</span> ·
               {:else if track.unplayable}<span class="font-semibold"
                   >{UNPLAYABLE[track.unplayable]}</span
                 > ·
@@ -138,7 +156,22 @@
           </span>
           <span class="flex justify-end gap-1" role="cell">
             {#each track.sources as tag (tag.source)}
-              <SourceBadge source={tag.source} badge={tag.badge} />
+              {#if choosable.length > 1 && choosable.includes(tag)}
+                <button
+                  type="button"
+                  class="source-choice"
+                  aria-label="Play {track.title} on {SOURCE_NAMES[tag.source]}"
+                  onclick={(event) => {
+                    event.stopPropagation();
+                    releasePointerFocus(event);
+                    onplay(position, tag.source);
+                  }}
+                >
+                  <SourceBadge source={tag.source} badge={tag.badge} />
+                </button>
+              {:else}
+                <SourceBadge source={tag.source} badge={tag.badge} />
+              {/if}
             {/each}
           </span>
           <span class="track-end" role="cell">
@@ -152,8 +185,11 @@
             {#if onqueue && playable}
               <QueueButtons
                 title={track.title}
-                onqueue={(placement) => onqueue(track.id, placement)}
+                onqueue={(placement) => onqueue(track.id, placement, track.title)}
               />
+            {/if}
+            {#if radio && playable}
+              <RadioButton title={track.title} onstart={() => radio(track.id)} />
             {/if}
             {#if onadd}
               <button

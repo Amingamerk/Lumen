@@ -17,6 +17,46 @@ pub trait TrackLookup: Send + Sync {
     fn unplayable(&self, _: &Track) -> Option<Unplayable> {
         None
     }
+
+    /// What plays `track` inside its own service's web player, if that service
+    /// has one.
+    fn web_media(&self, _: &Track) -> Option<Media> {
+        None
+    }
+
+    /// Whether the web player may start a song now. Asks nothing of any service.
+    fn web_ready(&self) -> bool {
+        false
+    }
+
+    /// Whether the web player's account is connected. A song matching has yet
+    /// to reach is then asked about at its turn to play.
+    fn web_connected(&self) -> bool {
+        false
+    }
+
+    /// What `track` is streamed from as usual, if a service will stream it.
+    /// Spotify's own song never is.
+    fn stream_source(&self, track: &Track) -> Option<SourceRef> {
+        let source = track.playable_source()?;
+        self.unplayable(track).is_none().then(|| source.clone())
+    }
+
+    /// The source of the service `kind` that `track` can be streamed from.
+    fn stream_of(&self, track: &Track, kind: SourceKind) -> Option<SourceRef> {
+        let source = track.sources.iter().find(|source| source.kind == kind)?;
+        // Asked of that source alone, whatever the song plays from as usual.
+        let alone = Track {
+            sources: vec![source.clone()],
+            ..track.clone()
+        };
+        self.stream_source(&alone)
+    }
+
+    /// Whether only the web player can play `track`: nothing streams it.
+    fn web_only(&self, track: &Track) -> bool {
+        self.stream_source(track).is_none() && self.web_media(track).is_some()
+    }
 }
 
 /// Knows no Track.
@@ -40,7 +80,7 @@ pub enum Placement {
 
 /// Songs passed over one after the other before playback stops, so a list of
 /// songs that all fail does not send a request for each.
-const MAX_SKIPS: usize = 5;
+pub(super) const MAX_SKIPS: usize = 5;
 
 impl<E: Engine> Player<E> {
     pub fn set_tracks(&mut self, tracks: Box<dyn TrackLookup>) {
@@ -54,11 +94,34 @@ impl<E: Engine> Player<E> {
         tracks: Vec<Uuid>,
         start: usize,
     ) -> Result<PlayerState, PlayerError> {
+        self.play_list_from(tracks, start, None)
+    }
+
+    /// As [`Self::play_list`], with the entry at `start` played from `source` if
+    /// the user picked one and it can be, and as usual otherwise.
+    pub fn play_list_from(
+        &mut self,
+        tracks: Vec<Uuid>,
+        start: usize,
+        source: Option<SourceKind>,
+    ) -> Result<PlayerState, PlayerError> {
+        self.start_list(tracks, start, source)?;
+        self.drop_radio();
+        Ok(self.commit())
+    }
+
+    /// Replaces the Queue and starts the entry at `start`.
+    pub(super) fn start_list(
+        &mut self,
+        tracks: Vec<Uuid>,
+        start: usize,
+        source: Option<SourceKind>,
+    ) -> Result<(), QueueError> {
         self.queue.replace(tracks, start)?;
         self.skipped = None;
-        self.skips = 0;
-        self.start_entry();
-        Ok(self.commit())
+        self.end_skips();
+        self.start(false, None, source);
+        Ok(())
     }
 
     /// Adds a song the library knows to the Queue. The current song is left
@@ -99,9 +162,42 @@ impl<E: Engine> Player<E> {
         Ok(self.commit())
     }
 
+    /// Plays the entry `key` now, whether it is upcoming or played. Those
+    /// before an upcoming one are passed over: they become history without a
+    /// play, so they count as neither a play nor a skip. A played one plays
+    /// again, and everything after it waits as before. The song that was
+    /// playing ends as skipped, as with Next. `None` when `key` is the current
+    /// entry. The entry starts as any other does, so it takes the stream
+    /// resolved ahead, the web player or its match, and the entries after it
+    /// are resolved ahead as usual.
+    pub fn jump_to_entry(&mut self, key: u32) -> Result<Option<PlayerState>, PlayerError> {
+        let played = self.queue.history().iter().any(|entry| entry.key == key);
+        if !self.queue.jump_to(key)? {
+            return Ok(None);
+        }
+        self.end_listen(EndReason::Skipped);
+        self.end_skips();
+        // A replayed song changes nothing after it: only a jump forward tops up.
+        if !played {
+            self.keep_picks_waiting();
+        }
+        if played {
+            self.start_entry_going_back();
+        } else {
+            self.start_entry();
+        }
+        Ok(Some(self.commit()))
+    }
+
     /// Drops every upcoming entry, if there are any.
     pub fn clear_queue(&mut self) -> Option<PlayerState> {
-        self.queue.clear_upcoming().then(|| self.commit())
+        self.drop_radio();
+        // The user asked for an empty Queue: no radio runs on, and this song
+        // asks for nothing.
+        self.refills.seed = None;
+        let cleared = self.queue.clear_upcoming();
+        self.settle_radio();
+        cleared.then(|| self.commit())
     }
 
     /// Up to `limit` entries before the current one, the latest first.
@@ -137,40 +233,65 @@ impl<E: Engine> Player<E> {
     }
 
     /// Starts the current entry. A sample plays at once. A library Track shows
-    /// as loading and waits for its stream, which the watcher resolves; one that
-    /// has no source to play from is passed over.
+    /// as loading and waits for its stream, which the watcher resolves; one with
+    /// no stream plays in the web player, and one that has neither is passed
+    /// over.
     pub(super) fn start_entry(&mut self) {
-        self.start(false);
+        self.start(false, None, None);
     }
 
     /// As [`Self::start_entry`], after a step back: songs with nothing to play
     /// from are passed over backwards, and forwards again once there is nothing
     /// further back.
     pub(super) fn start_entry_going_back(&mut self) {
-        self.start(true);
+        self.start(true, None, None);
     }
 
-    fn start(&mut self, mut back: bool) {
+    /// As [`Self::start_entry`], but the entry `key` plays from its match, not
+    /// in the web player.
+    pub(super) fn start_without_web(&mut self, key: u32) {
+        self.start(false, Some(key), None);
+    }
+
+    /// `picked` is the source the user chose for the entry that starts; the ones
+    /// it is passed over for play as usual.
+    fn start(&mut self, mut back: bool, no_web: Option<u32>, mut picked: Option<SourceKind>) {
         // Passing over such a song sends no request, so it does not count
         // towards `MAX_SKIPS`. One round of the Queue is the most it takes, also
         // when the Recommender keeps adding songs.
         let limit = self.queue.history().len() + 1 + self.queue.upcoming().len() + MAX_SKIPS;
         let mut passed = 0;
+        // A search asked for an earlier start says nothing of this one.
+        self.wanted = None;
         // Songs passed over in this call, told in one notice.
         let mut skips = 0;
         loop {
             let Some(entry) = self.queue.current().copied() else {
                 return;
             };
+            let picked = picked.take();
             if self.catalog.track(entry.track).is_some() {
                 self.direct = None;
                 self.play_current();
                 return;
             }
             let track = self.tracks.track(entry.track);
+            let chosen = track.as_ref().zip(picked);
+            let chosen = chosen.and_then(|(track, kind)| self.tracks.stream_of(track, kind));
+            let source = chosen.or_else(|| {
+                let track = track.as_ref()?;
+                self.tracks.stream_source(track)
+            });
+            // The match comes first: the web player is for a song with no
+            // stream, or one the user asked to hear from Spotify.
+            let web_first = picked == Some(SourceKind::Spotify) || source.is_none();
+            let web = track
+                .as_ref()
+                .filter(|_| web_first && no_web != Some(entry.key));
+            if web.is_some_and(|track| self.try_web(entry.key, track)) {
+                return;
+            }
             let barred = track.as_ref().and_then(|t| self.tracks.unplayable(t));
-            let source = track.as_ref().and_then(Track::playable_source);
-            let source = source.filter(|_| barred.is_none()).cloned();
             let row = track.as_ref().map_or_else(
                 || TrackRow::untagged("A missing song".to_owned()),
                 |track| TrackRow {
@@ -179,11 +300,16 @@ impl<E: Engine> Player<E> {
                 },
             );
             self.stop_engine();
+            // The entry holds whether the song is the web player's own, so the
+            // window check reads no library.
             self.direct = Some(Direct {
                 key: entry.key,
                 queued: true,
                 media: None,
                 source: source.clone(),
+                web: track
+                    .as_ref()
+                    .is_some_and(|track| self.tracks.web_only(track)),
                 row,
                 recovery: Recovery::default(),
             });
@@ -194,14 +320,27 @@ impl<E: Engine> Player<E> {
                 return;
             }
             let waiting = track.is_some() && self.tracks.waiting(entry.track);
+            let askable = waiting && barred.is_none() && !self.unfound.contains(&entry.track);
+            if askable && self.tracks.web_connected() {
+                self.want_match(entry.key, entry.track, back);
+                return;
+            }
             let message = match &track {
                 Some(track) if barred.is_some() => barred_message(&track.title, barred),
                 Some(track) if waiting => format!("“{}” is not matched yet.", track.title),
+                Some(track) if self.web_paused(track) => {
+                    format!("Spotify playback is paused for “{}”.", track.title)
+                }
                 Some(track) => format!("No match for “{}”.", track.title),
                 None => {
                     "Lumen skipped “A missing song”: it is not in the library any more.".to_owned()
                 }
             };
+            // A failed autoplay song is remembered for this player session, so
+            // a dead pick is not asked for again after the Queue changes.
+            if entry.autoplay && !self.is_listening_to(entry.key) {
+                self.recommender.failed_pick(entry.track);
+            }
             // A barred song shows that on its row, so passing over it needs no
             // notice.
             skips += usize::from(barred.is_none());
@@ -243,6 +382,14 @@ impl<E: Engine> Player<E> {
     /// The current queued song cannot be played. Says so and goes on with the
     /// next entry; with none to go on to, or too many passed over, it stops.
     pub(super) fn skip_entry(&mut self, reason: &str) {
+        let failed_pick = self
+            .queue
+            .current()
+            .filter(|entry| entry.autoplay && !self.is_listening_to(entry.key))
+            .map(|entry| entry.track);
+        if let Some(id) = failed_pick {
+            self.recommender.failed_pick(id);
+        }
         let Some(direct) = &self.direct else {
             return;
         };

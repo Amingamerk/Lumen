@@ -13,6 +13,7 @@
   import type { LibraryStore } from '../lib/stores/library.svelte';
   import type { QueuePlacement } from '../lib/ipc';
   import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
+  import { successiveWindows } from '../lib/stores/trackWindow.svelte';
 
   interface Props {
     playlists: PlaylistsStore;
@@ -20,16 +21,18 @@
     id: string;
     /** How many imported songs have a match. */
     matched: number;
-    onqueue: (trackId: string, placement: QueuePlacement) => void;
+    onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
   }
 
   let { playlists, library, id, matched, onqueue }: Props = $props();
 
   const playlist = $derived(playlists.find(id));
+  const nextTracks = successiveWindows();
   /** A new window whenever the playlist's name or entries change. */
   const tracks = $derived.by(() => {
     void playlists.version(id);
-    return playlists.windowOf(id);
+    // Another playlist keeps nothing of this one's rows.
+    return nextTracks((total) => playlists.windowOf(id, total), id);
   });
 
   // A song that has been matched can be played, so the rows in view are asked
@@ -143,9 +146,9 @@
         <TrackTable
           {tracks}
           labelledby="playlist-tracks"
-          onplay={(position) => {
+          onplay={(position, source) => {
             const row = tracks.row(position);
-            if (row) void library.play({ kind: 'playlist', id }, position, row.id);
+            if (row) void library.play({ kind: 'playlist', id }, position, row.id, source);
           }}
           {onqueue}
           onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}

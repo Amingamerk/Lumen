@@ -7,6 +7,7 @@ mod client;
 mod cookies;
 mod gate;
 mod http;
+mod radio;
 mod search;
 mod service;
 mod session;

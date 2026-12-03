@@ -4,9 +4,12 @@
   import { releasePointerFocus } from '../focus';
   import { formatDuration, UNPLAYABLE } from '../format';
   import type { QueuePlacement, TrackRow } from '../ipc';
+  import { useRadio } from '../radio';
+  import { spotifyOnly } from '../sources';
   import CoverArt from './CoverArt.svelte';
   import LikeButton from './LikeButton.svelte';
   import QueueButtons from './QueueButtons.svelte';
+  import RadioButton from './RadioButton.svelte';
   import SourceBadge from './SourceBadge.svelte';
   import VirtualRows from './VirtualRows.svelte';
 
@@ -21,12 +24,14 @@
     /** Without it, rows have no button for adding to a playlist. */
     onadd?: (track: TrackRow) => void;
     /** Without it, rows have no buttons for the queue. */
-    onqueue?: (trackId: string, placement: QueuePlacement) => void;
+    onqueue?: (trackId: string, placement: QueuePlacement, title: string) => void;
     /** Cover and title line only, for a small space such as the Top Result card. */
     compact?: boolean;
   }
 
   let { tracks, labelledby, onplay, liked, onlike, onadd, onqueue, compact = false }: Props = $props();
+
+  const radio = useRadio();
 </script>
 
 <VirtualRows
@@ -60,7 +65,10 @@
         <LikeButton liked={liked(track.id)} title={track.title} ontoggle={() => onlike(track.id)} />
       {/if}
       {#if onqueue && !track.unplayable}
-        <QueueButtons title={track.title} onqueue={(placement) => onqueue(track.id, placement)} />
+        <QueueButtons title={track.title} onqueue={(placement) => onqueue(track.id, placement, track.title)} />
+      {/if}
+      {#if radio && !track.unplayable && !spotifyOnly(track)}
+        <RadioButton title={track.title} onstart={() => radio(track.id)} />
       {/if}
       {#if onadd && !track.unplayable}
         <button

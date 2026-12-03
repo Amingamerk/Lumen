@@ -25,6 +25,13 @@ SoundCloud sign-in of its own: connect it once by hand in a lumen.exe --list run
 SoundCloud search, one YouTube Music search and one search by matching, and streams for at most 3 songs. It reopens
 the library with --keep-list after adding rows (milestone-check-db.mjs, needs Node 24). Playback is muted.
 
+Milestone 9 (-Milestone 9, the checks are in milestone-check-m9.ps1): Spotify songs in Spotify's web player on a
+--list library, which keeps a playback account of its own: connect it once by hand in a lumen.exe --list run, else
+the checks that need it are skipped. One YouTube Music search, at most 3 Spotify starts, each within the checks' own
+cap (the app limits none; the script may wait a few minutes for its turn) and while the app's safety gate has not
+stopped playback, and two YouTube Music streams. No import or library is read. The check without the account renames the --list playback profile folder and renames it back. Needs Node 24.
+Playback is muted.
+
 Exit code 0 when no check failed, else 1.
 
 .PARAMETER ExePath
@@ -37,11 +44,12 @@ Where log.txt and summary.md go. Default: src-tauri/target/milestone-check/<time
 Search text. Default 'lofi hip hop'.
 
 .PARAMETER Only
-Run just this check (1 to 9, 1 to 7 for Milestone 5, 1 to 5 for Milestone 7), after the same setup.
+Run just this check (1 to 9, 1 to 7 for Milestone 5, 1 to 5 for Milestone 7, 1 to 8 for Milestone 9), after the
+same setup.
 Default 0: all of them.
 
 .PARAMETER Milestone
-4 (default), 5 or 7.
+4 (default), 5, 7 or 9.
 
 .EXAMPLE
 pwsh -File scripts/milestone-check.ps1
@@ -54,6 +62,9 @@ pwsh -File scripts/milestone-check.ps1 -Milestone 5
 
 .EXAMPLE
 pwsh -File scripts/milestone-check.ps1 -Milestone 7
+
+.EXAMPLE
+pwsh -File scripts/milestone-check.ps1 -Milestone 9
 #>
 [CmdletBinding()]
 param(
@@ -61,7 +72,7 @@ param(
     [string]$OutDir,
     [string]$Query = 'lofi hip hop',
     [ValidateRange(0, 9)][int]$Only = 0,
-    [ValidateSet(4, 5, 7)][int]$Milestone = 4
+    [ValidateSet(4, 5, 7, 9)][int]$Milestone = 4
 )
 
 function Resolve-CheckOptions([string]$RepoRoot, [string]$ExePath, [string]$OutDir) {
@@ -126,6 +137,7 @@ function Test-Selected([int]$Number, [int]$Only) { -not $Only -or $Number -eq $O
 function Test-Only([int]$Milestone, [int]$Only) {
     if ($Milestone -eq 5 -and $Only -gt 7) { throw 'Milestone 5 has checks 1 to 7' }
     if ($Milestone -eq 7 -and $Only -gt 5) { throw 'Milestone 7 has checks 1 to 5' }
+    if ($Milestone -eq 9 -and $Only -gt 8) { throw 'Milestone 9 has checks 1 to 8' }
 }
 
 # Runs -Send, which presses a key that should turn the list -Before into -After, and watches -Read for it. A posted
@@ -425,14 +437,17 @@ function Add-ToPlaylist([int]$Row) {
     $null = Wait-Until { -not (Find-Named 'Name of a new playlist' 'Edit') } 10 'the playlist picker stayed open'
 }
 
-# One search, then the first songs of the result go into a new playlist.
-function Initialize-Playlist([int]$Count = $SongCount) {
+# One search, then the first songs of the result go into a new playlist. -Source is the search's source chip; without
+# one, every connected service adds songs.
+function Initialize-Playlist([int]$Count = $SongCount, [string]$Source) {
     Press-Named 'Home' 'Hyperlink'
     (Get-Range (Get-Slider $app '^Volume$')).SetValue(0)
     $queue = Get-Named 'Queue' 'Button' (Get-Named 'Player' 'Group')
     (Get-Pattern $queue 'ExpandCollapse').Expand()
     $null = Get-Named 'Queue' 'Group'
     Press-Named 'Search' 'Hyperlink'
+    # Chosen while there is no query, so nothing is asked.
+    if ($Source) { (Get-Pattern (Get-Named $Source 'RadioButton') 'SelectionItem').Select() }
     (Get-Pattern (Get-Named 'Songs' 'RadioButton') 'SelectionItem').Select()
     Start-Sleep 1
     if (-not (Submit-Search $app $Query '^Add .+ to a playlist$')) { throw 'the search showed no songs' }
@@ -462,9 +477,13 @@ function Complete-Run {
 }
 
 if ($Milestone -ne 4) {
-    # Milestone 7 uses the library helpers of Milestone 5.
+    # Milestones 7 and 9 use the library helpers of Milestone 5, Milestone 9 also some of Milestone 7.
     . (Join-Path $PSScriptRoot 'milestone-check-m5.ps1')
-    if ($Milestone -eq 7) { . (Join-Path $PSScriptRoot 'milestone-check-m7.ps1') }
+    if ($Milestone -ge 7) { . (Join-Path $PSScriptRoot 'milestone-check-m7.ps1') }
+    if ($Milestone -eq 9) {
+        . (Join-Path $PSScriptRoot 'spotify-check.ps1')
+        . (Join-Path $PSScriptRoot 'milestone-check-m9.ps1')
+    }
     try { & "Invoke-Milestone$Milestone" }
     catch { Add-Row (New-CheckRow 0 'Setup' 'FAIL' $_.Exception.Message) }
     finally { Complete-Run }

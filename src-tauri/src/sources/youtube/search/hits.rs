@@ -4,7 +4,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::parse::{SEPARATOR, artwork, linked, runs, song, text, track};
-use crate::catalog::{Hit, HitKind, QUICK_SONGS, Top, Track};
+use crate::catalog::{Hit, HitKind, QUICK_SONGS, SourceKind, SourceRef, Top, Track};
 
 /// The video type of a song, as against a music video or an upload.
 const SONG_TYPE: &str = "MUSIC_VIDEO_TYPE_ATV";
@@ -133,6 +133,11 @@ fn build(
         by,
         detail,
         artwork_url,
+        // The page of an album, artist or playlist is its browse page.
+        page: Some(SourceRef {
+            kind: SourceKind::YouTube,
+            id: browse_id.to_owned(),
+        }),
     })
 }
 
@@ -166,6 +171,7 @@ pub(super) fn top(card: &Value) -> Option<Top> {
             by: track.artists.clone(),
             detail: track.album.clone(),
             artwork_url: track.artwork_url.clone(),
+            page: None,
         };
         songs.push(track);
         best

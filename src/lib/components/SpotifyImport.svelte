@@ -3,14 +3,15 @@
   import { untrack } from 'svelte';
   import DownloadSimpleIcon from 'phosphor-svelte/lib/DownloadSimpleIcon';
   import { countLabel, formatNumber } from '../format';
+  import type { SourceKind } from '../ipc';
   import type { SpotifyStore } from '../stores/spotify.svelte';
   import EmptyState from './EmptyState.svelte';
   import TrackTable from './TrackTable.svelte';
 
   interface Props {
     spotify: SpotifyStore;
-    /** Called with a matched row's position in the list and its song. */
-    onplay: (position: number, trackId: string) => void;
+    /** Called with a playable row's position in the list and its song. */
+    onplay: (position: number, trackId: string, source?: SourceKind) => void;
   }
 
   let { spotify, onplay }: Props = $props();
@@ -136,9 +137,9 @@
       <TrackTable
         tracks={songs}
         labelledby="library-spotify"
-        onplay={(position) => {
+        onplay={(position, source) => {
           const row = songs.row(position);
-          if (row) onplay(position, row.id);
+          if (row) onplay(position, row.id, source);
         }}
       />
     </section>

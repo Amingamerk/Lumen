@@ -28,6 +28,7 @@ const hits = (kind: HitRow['kind'], count: number): HitRow[] =>
     by: [],
     detail: null,
     hasArt: false,
+    openable: false,
   }));
 
 async function openSearch(count = 500) {

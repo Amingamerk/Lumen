@@ -47,6 +47,22 @@ describe('player bar', () => {
     expect(bar().getByText('3:21')).toBeTruthy();
   });
 
+  it('names the service the song plays from, as Rust says', async () => {
+    const { bridge } = await playing({ service: 'spotify' });
+    const named = () => bar().queryByText(/^From /)?.textContent?.replace(/\s+/g, ' ').trim();
+
+    expect(named()).toBe('From Spotify');
+
+    bridge.emitPlayer(playerState({ revision: 2, service: 'youtube' }));
+    await waitFor(() => expect(named()).toBe('From YouTube Music'));
+
+    bridge.emitPlayer(playerState({ revision: 3, service: 'soundcloud' }));
+    await waitFor(() => expect(named()).toBe('From SoundCloud'));
+
+    bridge.emitPlayer(playerState({ revision: 4, status: 'loading' }));
+    await waitFor(() => expect(named()).toBeUndefined());
+  });
+
   it('labels Play by the status and sends the transport to Rust', async () => {
     const { bridge } = await playing();
 

@@ -27,10 +27,10 @@ const GATE_FILE: &str = "spotify-gate.json";
 /// shows cannot call into Rust.
 const LOGIN_WINDOW: &str = "spotify-login";
 /// Spotify's own login page, returning to the web player.
-const LOGIN_URL: &str =
+pub(super) const LOGIN_URL: &str =
     "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F";
 /// Cookies are read for this address.
-const COOKIE_URL: &str = "https://open.spotify.com/";
+pub(super) const COOKIE_URL: &str = "https://open.spotify.com/";
 /// Evaluated in the login page. The origin comes back with the values, so they
 /// are known to belong to it.
 const IDENTITY_SCRIPT: &str = "[location.origin, navigator.userAgent, navigator.languages]";

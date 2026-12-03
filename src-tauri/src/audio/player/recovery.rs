@@ -87,11 +87,28 @@ pub(super) struct Recovery {
     moved_at: Duration,
 }
 
+impl Recovery {
+    /// A new playback that goes on from `resume_at` of a song `duration` long,
+    /// zero if that is not known.
+    pub(super) fn going_on(resume_at: Duration, duration: Duration) -> Self {
+        Self {
+            resume_at,
+            duration,
+            ..Self::default()
+        }
+    }
+}
+
 impl<E: Engine> Player<E> {
     #[cfg(test)]
     pub fn with_clock(mut self, clock: impl PlayerClock + 'static) -> Self {
-        self.clock = Box::new(clock);
+        self.set_clock(clock);
         self
+    }
+
+    #[cfg(test)]
+    pub fn set_clock(&mut self, clock: impl PlayerClock + 'static) {
+        self.clock = Box::new(clock);
     }
 
     /// Calls `wake` after every change, which may move the next deadline.
@@ -248,6 +265,10 @@ impl<E: Engine> Player<E> {
         if self.direct.as_ref().is_some_and(|d| d.source.is_none()) {
             self.skipped = None;
             self.start_entry();
+            return;
+        }
+        // A new play: the web player's, if it may start it now.
+        if self.restart_on_web() {
             return;
         }
         if let Some(direct) = &mut self.direct {

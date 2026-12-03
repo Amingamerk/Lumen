@@ -32,7 +32,7 @@ yt-dlp -J -f bestaudio --no-playlist --ignore-config --playlist-items 1 [--user-
 
 ## RAM and concurrency invariants
 
-- **Serialize all resolves.** Never spawn parallel `yt-dlp`/Deno processes. A Deno JS challenge spikes transient private working set to ~217 MB standalone (~298 MB on top of the playing app) for 1-2 s (`docs/PROJECT.md` section 2, `docs/ram-baseline.md`).
+- **Serialize all resolves.** Never spawn parallel `yt-dlp`/Deno processes. A Deno JS challenge spikes transient private working set to ~355-380 MB on top of the playing app for 2-3 s (accepted transient exception #78, `docs/PROJECT.md` section 2, `docs/ram-baseline.md`).
 - **Pre-resolve only the current and next 1-2 tracks.** Never resolve whole playlists up front.
 - **Re-resolve on HTTP 403 or playback stall** with exponential backoff + jitter; mpv does not re-resolve expired URLs.
 

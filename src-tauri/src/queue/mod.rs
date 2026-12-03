@@ -150,6 +150,33 @@ impl Queue {
         self.revision += 1;
     }
 
+    /// The key the next entry added gets: every entry added from now on has it
+    /// or a higher one.
+    pub fn next_key(&self) -> u32 {
+        self.next_key
+    }
+
+    /// Makes `tracks` the upcoming entries, as picks. The upcoming entries the
+    /// user added since `keep_from`, a [`Self::next_key`], stay ahead of them.
+    pub fn replace_upcoming(&mut self, tracks: Vec<Uuid>, keep_from: u32) {
+        let from = (self.current + 1).min(self.entries.len());
+        let mut dropped = HashSet::new();
+        for entry in self.entries.split_off(from) {
+            if entry.key >= keep_from && !entry.autoplay {
+                self.entries.push(entry);
+            } else {
+                dropped.insert(entry.key);
+            }
+        }
+        self.list.retain(|entry| !dropped.contains(&entry.key));
+        for track in tracks {
+            let entry = self.entry(track, true);
+            self.entries.push(entry);
+            self.list.push(entry);
+        }
+        self.revision += 1;
+    }
+
     /// Takes one upcoming entry out.
     pub fn remove(&mut self, key: u32) -> Result<(), QueueError> {
         let at = self.index_of(key)?;
@@ -212,6 +239,22 @@ impl Queue {
         }
         self.revision += 1;
         true
+    }
+
+    /// Makes the entry `key`, upcoming or played, current. An upcoming one
+    /// leaves those before it in the history, as pressing Next that often
+    /// would; a played one puts everything after it back to waiting, as
+    /// pressing Previous would. No entry is added, removed or moved, so the
+    /// order of what waits is the one it had. Returns whether the current
+    /// entry changed.
+    pub fn jump_to(&mut self, key: u32) -> Result<bool, QueueError> {
+        let at = self.index_of(key)?;
+        if at == self.current {
+            return Ok(false);
+        }
+        self.current = at;
+        self.revision += 1;
+        Ok(true)
     }
 
     /// Moves the upcoming entry `key` in front of `before`, or to the end when
@@ -421,6 +464,69 @@ mod tests {
         assert!(!queue.retreat());
 
         assert_eq!(current(&queue), 1);
+    }
+
+    #[test]
+    fn jumping_to_an_upcoming_entry_leaves_the_ones_before_it_in_the_history() {
+        let mut queue = five(0);
+        let revision = queue.revision();
+
+        assert_eq!(queue.jump_to(key(&queue, 4)), Ok(true));
+
+        assert_eq!(current(&queue), 4);
+        assert_eq!(numbers(queue.history()), [1, 2, 3]);
+        assert_eq!(numbers(queue.upcoming()), [5]);
+        assert_eq!(queue.revision(), revision + 1);
+    }
+
+    #[test]
+    fn jumping_to_a_played_entry_moves_back_and_keeps_every_entry_after_it() {
+        let mut queue = five(3);
+
+        assert_eq!(queue.jump_to(key(&queue, 2)), Ok(true));
+
+        assert_eq!(current(&queue), 2);
+        assert_eq!(numbers(queue.history()), [1]);
+        assert_eq!(numbers(queue.upcoming()), [3, 4, 5]);
+    }
+
+    #[test]
+    fn jumping_to_the_current_entry_changes_nothing() {
+        let mut queue = five(2);
+        let revision = queue.revision();
+
+        assert_eq!(queue.jump_to(key(&queue, 3)), Ok(false));
+
+        assert_eq!(current(&queue), 3);
+        assert_eq!(queue.revision(), revision);
+    }
+
+    #[test]
+    fn jumping_to_an_unknown_entry_is_refused_and_changes_nothing() {
+        let mut queue = five(1);
+        let revision = queue.revision();
+
+        assert_eq!(
+            queue.jump_to(999),
+            Err(QueueError::UnknownEntry { key: 999 })
+        );
+
+        assert_eq!(current(&queue), 2);
+        assert_eq!(queue.revision(), revision);
+    }
+
+    #[test]
+    fn a_jump_keeps_the_autoplay_marks_and_the_keys() {
+        let mut queue = five(0);
+        queue.append_autoplay(id(9));
+        let pick = queue.upcoming().last().unwrap().key;
+
+        assert_eq!(queue.jump_to(pick), Ok(true));
+
+        let now = queue.current().unwrap();
+        assert_eq!((now.key, now.track, now.autoplay), (pick, id(9), true));
+        assert_eq!(numbers(queue.history()), [1, 2, 3, 4, 5]);
+        assert!(queue.upcoming().is_empty());
     }
 
     #[test]
@@ -664,6 +770,69 @@ mod tests {
         assert_eq!((queue.current().unwrap().key, current(&queue)), (key, 4));
         assert_ne!(next, key);
         assert_eq!(numbers(queue.upcoming()), [5]);
+    }
+
+    #[test]
+    fn replacing_the_upcoming_keeps_the_current_entry_and_the_history() {
+        let mut queue = five(2);
+        queue.append_autoplay(id(6));
+        let (current_key, mark) = (queue.current().unwrap().key, queue.next_key());
+        let revision = queue.revision();
+
+        queue.replace_upcoming(vec![id(8), id(9)], mark);
+
+        assert_eq!(numbers(queue.history()), [1, 2]);
+        assert_eq!(queue.current().unwrap().key, current_key);
+        assert_eq!(numbers(queue.upcoming()), [8, 9]);
+        assert!(queue.upcoming().iter().all(|e| e.autoplay && e.key >= mark));
+        assert_eq!(queue.revision(), revision + 1);
+    }
+
+    #[test]
+    fn songs_queued_since_the_mark_stay_ahead_of_the_new_ones() {
+        let mut queue = five(0);
+        let before = queue.insert_next(id(6));
+        let mark = queue.next_key();
+        let next = queue.insert_next(id(7));
+        let last = queue.insert_last(id(8));
+        queue.append_autoplay(id(9));
+
+        queue.replace_upcoming(vec![id(10)], mark);
+
+        let upcoming = queue.upcoming();
+        assert_eq!(numbers(upcoming), [7, 8, 10]);
+        assert_eq!([upcoming[0].key, upcoming[1].key], [next, last]);
+        assert!(upcoming.iter().all(|e| e.key != before));
+        // A song added now still goes ahead of the new picks.
+        queue.insert_last(id(11));
+        assert_eq!(numbers(queue.upcoming()), [7, 8, 11, 10]);
+    }
+
+    #[test]
+    fn replaced_entries_are_gone_from_the_next_pass_too() {
+        let mut queue = five(1);
+        queue.set_repeat(Repeat::All);
+        let mark = queue.next_key();
+        queue.replace_upcoming(vec![id(8)], mark);
+
+        assert!(queue.advance());
+        assert!(queue.advance());
+
+        assert_eq!(current(&queue), 1);
+        assert_eq!(numbers(queue.upcoming()), [2, 8]);
+    }
+
+    #[test]
+    fn turning_shuffle_off_after_replacing_the_upcoming_brings_nothing_back() {
+        let mut queue = five(1);
+        queue.set_shuffle(true);
+        let mark = queue.next_key();
+        queue.replace_upcoming(vec![id(8), id(9)], mark);
+
+        queue.set_shuffle(false);
+
+        assert_eq!(numbers(queue.upcoming()), [8, 9]);
+        assert_eq!(current(&queue), 2);
     }
 
     #[test]

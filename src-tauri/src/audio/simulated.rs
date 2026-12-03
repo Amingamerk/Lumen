@@ -81,7 +81,7 @@ impl<C: Clock> Engine for SimulatedEngine<C> {
     fn load(&mut self, media: &Media, start: Duration) -> Result<(), EngineError> {
         let sample = match media {
             Media::Sample { duration } => Some(*duration),
-            Media::File(_) | Media::Stream { .. } => None,
+            Media::File(_) | Media::Stream { .. } | Media::Spotify { .. } => None,
         };
         self.duration = sample.unwrap_or_default();
         self.base = start.min(self.duration);

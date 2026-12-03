@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
 import type { Candidate, ReviewRow } from './lib/ipc';
-import { appStores, fakeBridge, matching, tracks } from './lib/testing';
+import { appStores, fakeBridge, matching, spotifyPlayback, tracks } from './lib/testing';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
@@ -36,9 +36,10 @@ const song = (id: string, title: string, found: Candidate | null): ReviewRow => 
   candidate: found,
 });
 
-async function openReview(rows: ReviewRow[]) {
+async function openReview(rows: ReviewRow[], { connected = false } = {}) {
   const bridge = fakeBridge();
   bridge.review = rows;
+  bridge.spotifyPlayback = spotifyPlayback({ connected });
   render(App, { props: appStores(bridge) });
   await waitFor(() => expect(bridge.calls).toContain('getSpotifyImport'));
   await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
@@ -85,6 +86,62 @@ describe('the review list', () => {
     ]);
   });
 
+  it('keeps a doubtful match on Spotify and reads the list again', async () => {
+    const bridge = await openReview([doubtful()]);
+    await main().findByText('Harbor Lights');
+    await fireEvent.pointerEnter(main().getByRole('group', { name: /Review matches/ }));
+    bridge.review = [missing()];
+
+    await fireEvent.click(button('Keep the Spotify version for Harbor Lights'));
+
+    expect(bridge.commands).toEqual([['keepSpotifyMatch', 's1']]);
+    expect(await main().findByText('Lamplighter')).toBeTruthy();
+    await waitFor(() => expect(main().queryByText('Harbor Lights')).toBeNull());
+  });
+
+  it('keeps a song without a match on Spotify', async () => {
+    const bridge = await openReview([missing()]);
+    await main().findByText('Lamplighter');
+    bridge.review = [];
+
+    await fireEvent.click(button('Keep the Spotify version for Lamplighter'));
+
+    expect(bridge.commands).toEqual([['keepSpotifyMatch', 's2']]);
+    expect(await main().findByText('Nothing to review')).toBeTruthy();
+  });
+
+  it('offers no Spotify play while the playback account is not connected', async () => {
+    await openReview([doubtful(), missing()]);
+    await main().findByText('Lamplighter');
+
+    expect(main().queryByRole('button', { name: /on Spotify$/ })).toBeNull();
+  });
+
+  it('plays the Spotify version of any row while the playback account is connected', async () => {
+    const bridge = await openReview([doubtful(), missing()], { connected: true });
+
+    await fireEvent.click(await main().findByRole('button', { name: 'Play Harbor Lights on Spotify' }));
+    await fireEvent.click(button('Play Lamplighter on Spotify'));
+
+    expect(bridge.commands).toEqual([
+      ['playSpotifyMatch', 's1'],
+      ['playSpotifyMatch', 's2'],
+    ]);
+    // The two ways to play a doubtful row are told apart.
+    expect(button('Play the match for Harbor Lights').textContent?.trim()).toBe('Play match');
+    expect(button('Play Harbor Lights on Spotify').textContent?.trim()).toBe('Play Spotify');
+    expect(main().queryByRole('button', { name: 'Play the match for Lamplighter' })).toBeNull();
+  });
+
+  it('says why when the Spotify version cannot be played', async () => {
+    const bridge = await openReview([missing()], { connected: true });
+    bridge.failCommands = 'Spotify’s player cannot start a song now';
+
+    await fireEvent.click(await main().findByRole('button', { name: 'Play Lamplighter on Spotify' }));
+
+    expect((await main().findByRole('alert')).textContent).toContain('cannot start a song now');
+  });
+
   it('reads the list again when matching says something changed', async () => {
     const bridge = await openReview([doubtful()]);
     await main().findByText('Harbor Lights');
@@ -123,6 +180,34 @@ describe('the review list', () => {
     await fireEvent.click(button('Accept the match for Harbor Lights'));
 
     expect(await main().findByText('Lamplighter')).toBeTruthy();
+  });
+
+  it('keeps a refused Keep Spotify reason through a matching revision reload', async () => {
+    const bridge = await openReview([doubtful()]);
+    bridge.failCommands = 'the Spotify version could not be kept';
+
+    await fireEvent.click(button('Keep the Spotify version for Harbor Lights'));
+    expect((await main().findByRole('alert')).textContent).toContain('could not be kept');
+
+    bridge.failCommands = null;
+    const reloads = bridge.calls.filter((call) => call === 'getReviewSlice').length;
+    bridge.emitMatching(matching({ revision: 1, state: 'matching' }));
+
+    await waitFor(() =>
+      expect(bridge.calls.filter((call) => call === 'getReviewSlice').length).toBeGreaterThan(reloads),
+    );
+    expect(main().getByRole('alert').textContent).toContain('could not be kept');
+  });
+
+  it('still says why after an accept Rust refused', async () => {
+    const bridge = await openReview([doubtful()]);
+    await main().findByText('Harbor Lights');
+    bridge.failCommands = 'the match could not be saved';
+
+    await fireEvent.click(button('Accept the match for Harbor Lights'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(main().getByRole('alert').textContent).toContain('could not be saved');
   });
 
   it('replaces a match with a song from a search', async () => {

@@ -81,12 +81,13 @@ fn waiting() -> String {
     )
 }
 
-/// How many of the imported songs have a match, and how many there are.
+/// How many of the imported songs have a match, and how many there are. One the
+/// user keeps on Spotify has none.
 fn progress_sql() -> String {
     format!(
         "SELECT COUNT(*) FILTER (WHERE EXISTS (
             SELECT 1 FROM track_sources s {MATCH_OF_SOURCE}
-            WHERE s.track_id = i.track_id AND s.kind = 'spotify'
+            WHERE s.track_id = i.track_id AND s.kind = 'spotify' AND m.to_kind <> 'spotify'
          )), COUNT(*)
          FROM {IMPORTED} i"
     )
@@ -108,7 +109,10 @@ fn waiting_song(
     }))
 }
 
-/// Writes a match by the matching queue: one the user settled stays.
+/// Writes a match by the matching queue, all in one atomic insert-if-absent:
+/// the first one saved for a song stays. A later save of another kind is
+/// dropped by the same rule, so an on-demand save cannot replace one the
+/// queue saved a moment earlier, and one the user settled by hand stays.
 pub(super) fn keep(
     conn: &Connection,
     found: &Match,
@@ -121,17 +125,7 @@ pub(super) fn keep(
              artist_score, title_score, duration_score, overall_score,
              to_title, to_artists, to_duration_ms)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-         ON CONFLICT(from_kind, from_id) DO UPDATE SET
-            to_kind = excluded.to_kind,
-            to_id = excluded.to_id,
-            artist_score = excluded.artist_score,
-            title_score = excluded.title_score,
-            duration_score = excluded.duration_score,
-            overall_score = excluded.overall_score,
-            to_title = excluded.to_title,
-            to_artists = excluded.to_artists,
-            to_duration_ms = excluded.to_duration_ms
-         WHERE manual = 0",
+         ON CONFLICT(from_kind, from_id) DO NOTHING",
         params![
             tracks::kind_name(found.from.kind),
             found.from.id,
@@ -149,6 +143,27 @@ pub(super) fn keep(
     Ok(())
 }
 
+/// For a song about to enter a playlist that no import has brought, such as a
+/// search hit: keeps an empty lookup for its Spotify ref, so the import's
+/// sign-in is neither asked about it nor kept for it. Matching goes by its title
+/// and artists.
+pub(super) fn skip_lookup_unless_imported(
+    conn: &Connection,
+    track: Uuid,
+) -> Result<(), LibraryError> {
+    let none = SpotifyMeta::default();
+    conn.execute(
+        "INSERT OR IGNORE INTO spotify_isrc (source_id, isrc, explicit)
+         SELECT source_id, ?2, ?3 FROM track_sources
+         WHERE track_id = ?1 AND kind = 'spotify'
+         AND NOT EXISTS (SELECT 1 FROM spotify_likes WHERE track_id = ?1)
+         AND NOT EXISTS (SELECT 1 FROM playlist_entries WHERE track_id = ?1)
+         AND NOT EXISTS (SELECT 1 FROM spotify_staging WHERE track_id = ?1)",
+        params![track.to_string(), none.isrc, none.explicit],
+    )?;
+    Ok(())
+}
+
 /// Lets the songs passed over for their failures have their tries again.
 pub(super) fn retry_passed_over(conn: &Connection) -> Result<(), LibraryError> {
     conn.execute("DELETE FROM spotify_unmatched WHERE passed_over", [])?;
@@ -157,8 +172,8 @@ pub(super) fn retry_passed_over(conn: &Connection) -> Result<(), LibraryError> {
 }
 
 impl Library {
-    /// Keeps `found`, replacing what was kept for the same song, unless the user
-    /// has settled that one.
+    /// Keeps `found`, unless the song already has a match: the first one
+    /// saved stays, whatever its kind.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn keep_match(&self, found: &Match) -> Result<(), LibraryError> {
         keep(&self.conn(), found, None)
@@ -170,8 +185,6 @@ impl Library {
     }
 
     /// What is kept for `from`.
-    // Only tests ask for one match: playing reads it with the Track.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn match_for(&self, from: &SourceRef) -> Result<Option<Match>, LibraryError> {
         let row = self
             .conn()
@@ -227,6 +240,32 @@ impl Library {
             return Ok(None);
         };
         waiting_song(&conn, spotify_id, &id, isrc_missed)
+    }
+
+    /// The song `track`, if matching has yet to have its turn with it.
+    pub fn song_to_match(&self, track: Uuid) -> Result<Option<Waiting>, LibraryError> {
+        let conn = self.conn();
+        let next: Option<(String, bool)> = conn
+            .query_row(
+                "SELECT s.source_id, COALESCE(
+                    (SELECT isrc_missed FROM spotify_tries t WHERE t.source_id = s.source_id), 0)
+                 FROM track_sources s
+                 WHERE s.track_id = ?1 AND s.kind = 'spotify'
+                 AND s.source_id NOT IN (SELECT source_id FROM spotify_unmatched)
+                 AND NOT EXISTS (
+                    SELECT 1 FROM track_sources o
+                    JOIN matches m ON m.from_kind = o.kind AND m.from_id = o.source_id
+                    WHERE o.track_id = ?1
+                 )
+                 LIMIT 1",
+                [track.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((spotify_id, isrc_missed)) = next else {
+            return Ok(None);
+        };
+        waiting_song(&conn, spotify_id, &track.to_string(), isrc_missed)
     }
 
     /// Remembers that the song's ISRC search gave no single hit, so it is not
@@ -358,23 +397,36 @@ impl Library {
         Ok((count(matched), count(total)))
     }
 
-    /// The liked songs that have had their turn, in their list's order: the
-    /// matched ones, and those given up on, which the player passes over.
-    pub fn spotify_queue(&self) -> Result<Vec<Uuid>, LibraryError> {
+    /// The liked songs to queue, in their list's order: the ones that have had
+    /// their turn, matched or given up on (which the player passes over), and
+    /// with `every` also those still waiting.
+    pub fn spotify_queue(&self, every: bool) -> Result<Vec<Uuid>, LibraryError> {
         let conn = self.conn();
         let mut ask = conn.prepare(&format!(
             "SELECT track_id FROM spotify_likes
-             WHERE track_id NOT IN (SELECT l.track_id {})
+             WHERE ?1 OR track_id NOT IN (SELECT l.track_id {})
              ORDER BY run DESC, position, rowid",
             waiting()
         ))?;
         let ids: Vec<String> = ask
-            .query_map([], |row| row.get(0))?
+            .query_map([every], |row| row.get(0))?
             .collect::<Result<_, _>>()?;
         Ok(ids
             .iter()
             .filter_map(|id| Uuid::parse_str(id).ok())
             .collect())
+    }
+
+    /// Whether matching has given up on the song.
+    #[cfg(test)]
+    pub fn spotify_given_up(&self, spotify_id: &str) -> bool {
+        self.conn()
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM spotify_unmatched WHERE source_id = ?1)",
+                [spotify_id],
+                |row| row.get(0),
+            )
+            .unwrap()
     }
 
     pub fn spotify_meta(&self, spotify_id: &str) -> Result<Option<SpotifyMeta>, LibraryError> {
@@ -476,21 +528,93 @@ mod tests {
         assert_eq!(again, Some(found()));
     }
 
+    /// The second of two automatic saves for the same song is dropped,
+    /// whatever the kind it points at.
     #[test]
-    fn a_later_match_replaces_the_one_kept_before() {
-        let (library, _) = memory();
-        library.keep_match(&found()).unwrap();
-        let better = Match {
-            to: SourceRef {
+    fn a_later_automatic_save_is_dropped_whatever_its_kind() {
+        let from = found().from;
+        let saves = [
+            (
+                SourceRef {
+                    kind: SourceKind::YouTube,
+                    id: "dQw4w9WgXcQ".to_owned(),
+                },
+                SourceRef {
+                    kind: SourceKind::SoundCloud,
+                    id: "42".to_owned(),
+                },
+            ),
+            (
+                SourceRef {
+                    kind: SourceKind::SoundCloud,
+                    id: "42".to_owned(),
+                },
+                SourceRef {
+                    kind: SourceKind::YouTube,
+                    id: "dQw4w9WgXcQ".to_owned(),
+                },
+            ),
+        ];
+        for (first_to, later_to) in saves {
+            let (library, _) = memory();
+            let first = Match {
+                from: from.clone(),
+                to: first_to,
+                ..found()
+            };
+            library.keep_match(&first).unwrap();
+            let later = Match {
+                from: from.clone(),
+                to: later_to,
+                ..found()
+            };
+
+            library.keep_match(&later).unwrap();
+
+            assert_eq!(library.match_for(&from).unwrap(), Some(first));
+        }
+    }
+
+    /// A YouTube Music song the user may settle on for a song.
+    fn chosen() -> Track {
+        Track {
+            id: Uuid::from_u128(1_000),
+            title: "Candidate".to_owned(),
+            sources: vec![SourceRef {
+                kind: SourceKind::YouTube,
+                id: "chosen00001".to_owned(),
+            }],
+            ..song(1_000)
+        }
+    }
+
+    /// A match the user settled by hand is never replaced, whatever kind an
+    /// automatic save arrived with.
+    #[test]
+    fn an_automatic_save_never_replaces_a_manual_match() {
+        for to in [
+            SourceRef {
+                kind: SourceKind::YouTube,
+                id: "video000009".to_owned(),
+            },
+            SourceRef {
                 kind: SourceKind::SoundCloud,
                 id: "42".to_owned(),
             },
-            ..found()
-        };
+        ] {
+            let library = with_imported(1);
+            library
+                .correct_match(Uuid::from_u128(1), &chosen())
+                .unwrap();
+            let found = Match {
+                from: imported(1).sources.remove(0),
+                to,
+                ..found()
+            };
+            library.keep_match(&found).unwrap();
 
-        library.keep_match(&better).unwrap();
-
-        assert_eq!(library.match_for(&found().from).unwrap(), Some(better));
+            assert_eq!(refs(&library, 1), ["spotify000000000000001", "chosen00001"]);
+        }
     }
 
     /// Song `n` as the import stores it: a Track only Spotify knows.
@@ -573,9 +697,43 @@ mod tests {
         let played = library.track(Uuid::from_u128(1)).unwrap().unwrap();
 
         assert_eq!(library.keep(&played).unwrap(), played.id);
+        // A later automatic save for the song is dropped: the first saved
+        // match stays.
         matched(&library, 1, "video000002");
 
-        assert_eq!(refs(&library, 1), ["spotify000000000000001", "video000002"]);
+        assert_eq!(refs(&library, 1), ["spotify000000000000001", "video000001"]);
+    }
+
+    #[test]
+    fn a_spotify_song_from_search_in_a_playlist_waits_for_matching_without_a_lookup() {
+        let (library, _) = memory();
+        let list = library.create_playlist("Mix").unwrap();
+        let hit = imported(1);
+
+        // Played first, as a search hit may be.
+        library.keep(&hit).unwrap();
+        library.add_to_playlist(&list.id, &hit).unwrap();
+        library.add_to_playlist(&list.id, &hit).unwrap();
+
+        // The import's sign-in is neither asked about it nor kept for it.
+        assert!(!library.spotify_lookups_pending().unwrap());
+        assert_eq!(
+            library.spotify_meta(&hit.sources[0].id).unwrap(),
+            Some(SpotifyMeta::default())
+        );
+        assert!(library.next_to_match().unwrap().is_some());
+    }
+
+    #[test]
+    fn an_imported_song_put_in_a_playlist_is_still_looked_up() {
+        let library = with_imported(1);
+        let list = library.create_playlist("Mix").unwrap();
+
+        library.add_to_playlist(&list.id, &imported(1)).unwrap();
+
+        assert!(library.spotify_lookups_pending().unwrap());
+        let id = &imported(1).sources[0].id;
+        assert_eq!(library.spotify_meta(id).unwrap(), None);
     }
 
     #[test]
@@ -598,8 +756,10 @@ mod tests {
         assert_eq!(library.match_progress().unwrap(), (1, 3));
         // The queue holds what can play, and what will be skipped with a word
         // about it, but nothing still waiting.
-        let queued = library.spotify_queue().unwrap();
+        let queued = library.spotify_queue(false).unwrap();
         assert_eq!(queued, [Uuid::from_u128(1), Uuid::from_u128(2)]);
+        let every = library.spotify_queue(true).unwrap();
+        assert_eq!(every, [1, 2, 3].map(Uuid::from_u128));
         matched(&library, 3, "video000003");
         assert_eq!(next(&library), None);
     }
@@ -693,7 +853,7 @@ mod tests {
         assert_eq!(library.match_progress().unwrap(), (3, 3));
         assert!(!library.spotify_lookups_pending().unwrap());
         // The liked songs' queue holds the liked songs only.
-        assert_eq!(library.spotify_queue().unwrap(), [Uuid::from_u128(1)]);
+        assert_eq!(library.spotify_queue(false).unwrap(), [Uuid::from_u128(1)]);
     }
 
     #[test]

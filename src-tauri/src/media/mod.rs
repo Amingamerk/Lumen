@@ -5,6 +5,7 @@ mod identity;
 mod smtc;
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use uuid::Uuid;
 
@@ -21,6 +22,8 @@ pub enum Key {
     Toggle,
     Next,
     Previous,
+    /// The overlay's seek bar: to this place in the song.
+    Seek(Duration),
 }
 
 /// The player command a key stands for.
@@ -29,6 +32,7 @@ pub enum Command {
     TogglePlay,
     Next,
     Previous,
+    SeekTo(Duration),
 }
 
 /// The song as the overlay shows it.
@@ -67,6 +71,7 @@ pub fn command_for(key: Key, status: PlaybackStatus) -> Option<Command> {
         Key::Pause => playing.then_some(Command::TogglePlay),
         Key::Next => Some(Command::Next),
         Key::Previous => Some(Command::Previous),
+        Key::Seek(to) => Some(Command::SeekTo(to)),
     }
 }
 
@@ -238,7 +243,9 @@ mod tests {
                     sources: Vec::new(),
                 },
                 autoplay: false,
+                alone: false,
             }),
+            service: None,
             position_ms: 0,
             duration_ms: 200_000,
             volume: 80,

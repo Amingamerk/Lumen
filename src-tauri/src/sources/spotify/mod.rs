@@ -1,16 +1,27 @@
-//! Spotify, for metadata only: the liked songs and playlists are imported into
-//! the library with a read-only session that is forgotten when neither import
-//! work nor a lookup for matching is pending.
-//! Nothing here, or anywhere, gets audio from Spotify.
+//! Spotify. The liked songs and playlists are imported into the library with a
+//! read-only session that is forgotten when neither import work nor a lookup for
+//! matching is pending. Apart from it, a separate account can be connected for
+//! playback in Spotify's own web player (`playback.rs`, ADR 0004) and for live
+//! search (`search.rs`).
+//! Nothing here, or anywhere, downloads or records Spotify's audio.
 
 mod isrc;
 mod page;
+mod playback;
 mod playlists;
+mod search;
 mod service;
 mod session;
 mod totp;
 mod web;
+pub mod web_player;
 
+pub use playback::{
+    AccountCheck, FreeCheck, PLAYBACK_CREDENTIAL_SERVICE, PLAYBACK_LIST_CREDENTIAL_SERVICE,
+    PLAYBACK_LIST_PROFILE, PLAYBACK_PROFILE, PlaybackAccount, PlaybackAttempt, PlaybackError,
+    PlaybackStatus, PlayerPage,
+};
+pub use search::{Login, SpotifySearch};
 pub use service::{ImportError, ImportState, ImportStatus, LoginAttempt, LookupError, Spotify};
 pub use session::{PageIdentity, Session, session_cookie};
 

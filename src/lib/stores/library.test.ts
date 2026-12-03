@@ -110,6 +110,14 @@ describe('LibraryStore', () => {
     expect(bridge.commands).toEqual([['playList', { kind: 'recent' }, 4, 't1']]);
   });
 
+  it('passes a chosen source on to Rust', async () => {
+    const { bridge, library } = setUp();
+
+    await library.play({ kind: 'liked' }, 0, tracks()[0].id, 'spotify');
+
+    expect(bridge.commands).toEqual([['playList', { kind: 'liked' }, 0, 't1', 'spotify']]);
+  });
+
   it('says why a command was refused', async () => {
     const { bridge, library } = setUp();
     bridge.failCommands = 'the library was made by a newer Lumen';

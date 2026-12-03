@@ -2,18 +2,18 @@
   import MagnifyingGlassIcon from 'phosphor-svelte/lib/MagnifyingGlassIcon';
   import { onMount } from 'svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';
-  import CoverArt from '../lib/components/CoverArt.svelte';
   import GateNotice from '../lib/components/GateNotice.svelte';
-  import HitList from '../lib/components/HitList.svelte';
-  import TrackList from '../lib/components/TrackList.svelte';
-  import { countLabel, hitLabel } from '../lib/format';
+  import SearchResults from '../lib/components/SearchResults.svelte';
+  import { countLabel } from '../lib/format';
   import type {
     AccountStatus,
+    HitRow,
     SearchKind,
     SearchStatus,
     ServiceStatus,
     SoundcloudStatus,
     SourceFilter,
+    SpotifyPlayback,
   } from '../lib/ipc';
   import type { CatalogStore } from '../lib/stores/catalog.svelte';
   import type { LibraryStore } from '../lib/stores/library.svelte';
@@ -30,13 +30,18 @@
     youtube: ServiceStatus | null;
     /** `null` until Rust has said. */
     soundcloud: SoundcloudStatus | null;
+    /** The playback account Spotify is searched on; `null` until Rust has said. */
+    spotifyPlayback: SpotifyPlayback | null;
+    onspotifyconnect: () => void;
     onsignin: () => void;
     onresume: () => void;
     onsoundcloudlogin: () => void;
     onsoundcloudresume: () => void;
     /** Plays the chosen result. */
     onplay: (trackId: string) => void;
-    onqueue: (trackId: string, placement: QueuePlacement) => void;
+    onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
+    /** Opens the page of an album, artist or playlist. */
+    onopen: (hit: HitRow) => void;
     /** Ctrl+F asked for the search box. */
     focusWanted: boolean;
     onfocused: () => void;
@@ -49,12 +54,15 @@
     account,
     youtube,
     soundcloud,
+    spotifyPlayback,
+    onspotifyconnect,
     onsignin,
     onresume,
     onsoundcloudlogin,
     onsoundcloudresume,
     onplay,
     onqueue,
+    onopen,
     focusWanted,
     onfocused,
   }: Props = $props();
@@ -65,6 +73,7 @@
     { value: 'all', label: 'All' },
     { value: 'youtube', label: 'YouTube' },
     { value: 'soundcloud', label: 'SoundCloud' },
+    { value: 'spotify', label: 'Spotify' },
   ];
 
   const kinds: { value: SearchKind; label: string }[] = [
@@ -83,12 +92,14 @@
   const query = $derived(typed ?? results?.query ?? '');
   const filter = $derived(chosen ?? results?.filter ?? 'all');
   const kind = $derived(chosenKind ?? results?.kind ?? 'all');
-  /** Whose type chips show: SoundCloud finds songs only. */
-  const typedSearch = $derived(results !== null && results.filter !== 'soundcloud');
+  /** Whether this search would ask YouTube Music. */
+  const asksYoutube = $derived(results?.filter === 'all' || results?.filter === 'youtube');
+  /** Whose type chips show: SoundCloud and Spotify find songs only. */
+  const typedSearch = $derived(asksYoutube);
 
   /** Why YouTube Music cannot be asked, if this search would ask it. */
   const youtubeBlock = $derived.by(() => {
-    if (!results || results.filter === 'soundcloud') return null;
+    if (!asksYoutube) return null;
     if (account === 'disconnected' || account === 'expired') return account;
     return youtube && youtube.gate.state !== 'ready' ? 'gate' : null;
   });
@@ -100,29 +111,62 @@
     return soundcloud.gate.state !== 'ready' ? 'gate' : null;
   });
 
-  /** SoundCloud's songs keep the page while YouTube Music cannot be asked. */
-  const youtubeAlone = $derived(youtubeBlock !== null && results?.soundcloud !== 'results');
+  /** The same for Spotify, which is searched on the playback account. */
+  const spotifyBlock = $derived.by(() => {
+    if (results?.filter !== 'spotify' || !spotifyPlayback) return null;
+    if (!spotifyPlayback.connected) return 'disconnected';
+    return spotifyPlayback.paused ? 'paused' : null;
+  });
+
+  const clock = (ms: number) =>
+    new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+  /** Why Spotify search stands still. The pause is playback's too. */
+  const spotifyPause = $derived.by(() => {
+    const paused = spotifyPlayback?.paused;
+    switch (paused?.kind) {
+      case 'until':
+        return `It starts again at ${clock(paused.untilMs)}.`;
+      case 'login':
+        return 'Disconnect and connect again under Spotify playback in the sidebar.';
+      case 'history':
+        return 'Lumen cannot keep its pacing history.';
+      default:
+        return '';
+    }
+  });
+
+  /** Where the services besides YouTube Music stand. */
+  const others = $derived(results ? [results.soundcloud, results.spotify] : []);
+  /** Their songs keep the page while YouTube Music cannot be asked. */
+  const youtubeAlone = $derived(youtubeBlock !== null && !others.includes('results'));
   const found = $derived(
-    results?.status === 'results' && !soundcloudBlock && !youtubeAlone ? results : null,
+    results?.status === 'results' && !soundcloudBlock && !spotifyBlock && !youtubeAlone
+      ? results
+      : null,
   );
-  /** A block fills the page unless the other service still has something to say. */
+  /** A block fills the page unless another service still has something to say. */
   const youtubeFills = $derived(
     youtubeBlock !== null &&
       !found &&
-      results?.soundcloud !== 'loading' &&
-      results?.soundcloud !== 'noResults',
+      !others.includes('loading') &&
+      !others.includes('noResults'),
   );
 
   /** The service whose answer the one status is. */
-  const speaker = $derived(
-    results && results.youtube === results.status ? 'YouTube Music' : 'SoundCloud',
-  );
+  const speaker = $derived.by(() => {
+    if (results?.youtube === results?.status) return 'YouTube Music';
+    return results?.soundcloud === results?.status ? 'SoundCloud' : 'Spotify';
+  });
 
   /** What one service's trouble adds to a page that shows the other's answer. */
   function trouble(service: string, status: SearchStatus, silent: boolean): string | null {
     if (status === 'loading') return `Searching ${service}…`;
     if (status === 'offline') return `Could not reach ${service}.`;
     if (status === 'unexpected') return `${service} gave an unexpected answer.`;
+    if (status === 'paused') {
+      return `${service} search is paused after repeated errors. Restart Lumen to search again.`;
+    }
     return status === 'blocked' && !silent
       ? `${service} is not searched right now. The sidebar says why.`
       : null;
@@ -132,8 +176,9 @@
     if (results?.filter !== 'all' || !(found || results.status === 'noResults')) return [];
     return [
       trouble('YouTube Music', youtubeBlock ? 'blocked' : results.youtube, false),
-      // A SoundCloud that was never connected is not missed.
+      // An account that was never connected is not missed.
       trouble('SoundCloud', results.soundcloud, soundcloud?.account === 'disconnected'),
+      trouble('Spotify', results.spotify, spotifyPlayback?.connected === false),
     ].filter((note) => note !== null);
   });
 
@@ -149,9 +194,6 @@
           .filter((part) => !part.startsWith('0 '))
           .join(', ')
       : '',
-  );
-  const topLine = $derived(
-    found?.top ? [...found.top.best.by, found.top.best.detail].filter(Boolean).join(' · ') : '',
   );
 
   onMount(() => void catalog.openSearch());
@@ -272,6 +314,16 @@
           onresume={onsoundcloudresume}
         />
       </div>
+    {:else if spotifyBlock === 'disconnected'}
+      <EmptyState Icon={MagnifyingGlassIcon} title="Connect Spotify playback to search it">
+        Use a separate free Spotify account, never your main one.
+        <br />
+        {@render action('Connect', onspotifyconnect)}
+      </EmptyState>
+    {:else if spotifyBlock === 'paused'}
+      <EmptyState Icon={MagnifyingGlassIcon} title="Spotify search is paused">
+        {spotifyPause}
+      </EmptyState>
     {:else if youtubeFills && youtubeBlock === 'disconnected'}
       <EmptyState Icon={MagnifyingGlassIcon} title="Sign in to search YouTube Music">
         Lumen searches with your own account.
@@ -308,9 +360,14 @@
       </EmptyState>
     {:else if results?.status === 'unexpected'}
       <EmptyState Icon={MagnifyingGlassIcon} title="{speaker} gave an unexpected answer">
-        Three in a row pause {speaker}.
+        {speaker === 'Spotify' ? 'Three of these pause Spotify search.' : `Three in a row pause ${speaker}.`}
         <br />
         {@render action('Try again', () => void catalog.submitSearch(results.query, results.filter))}
+      </EmptyState>
+    {:else if results?.status === 'paused'}
+      <!-- Only Spotify search stands still like this. -->
+      <EmptyState Icon={MagnifyingGlassIcon} title="Spotify search is paused">
+        It gave an unexpected answer three times. Songs still play. Restart Lumen to search again.
       </EmptyState>
     {/if}
     {#each notes as note (note)}
@@ -319,56 +376,6 @@
   </div>
 
   {#if found}
-    <div class="mt-8 flex flex-col gap-9">
-      {#if found.top}
-        {@const top = found.top}
-        <section aria-labelledby="search-top">
-          <h2 id="search-top" class="shelf-title mb-3">Top result</h2>
-          <div class="@container">
-            <div class="grid gap-6 @3xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-              <div class="bg-deck flex items-center gap-5 rounded-[18px] p-5">
-                <div class="size-24 shrink-0 {top.best.kind === 'artist' ? '[&_.art]:rounded-full' : ''}">
-                  <CoverArt title={top.best.title} trackId={top.best.hasArt ? top.best.id : null} />
-                </div>
-                <div class="min-w-0">
-                  <h3 class="font-display truncate text-2xl font-semibold" title={top.best.title}>
-                    {top.best.title}
-                  </h3>
-                  <p class="text-ink-faint mt-1 truncate text-[13px]">
-                    <span class="text-ink-soft font-semibold">{hitLabel(top.best.kind)}</span>
-                    {#if topLine}<span aria-hidden="true"> · </span>{topLine}{/if}
-                  </p>
-                </div>
-              </div>
-              {#if top.songs.length}
-                <TrackList tracks={top.songs} labelledby="search-top" {onplay} compact />
-              {/if}
-            </div>
-          </div>
-        </section>
-      {/if}
-      {#if found.tracks.length}
-        <section aria-labelledby="search-tracks">
-          <h2 id="search-tracks" class="shelf-title mb-3">Songs</h2>
-          <TrackList
-            tracks={found.tracks}
-            labelledby="search-tracks"
-            {onplay}
-            {onqueue}
-            liked={(id) => library.isLiked(id)}
-            onlike={(id) => void library.toggle(id)}
-            onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
-          />
-        </section>
-      {/if}
-      {#each [{ id: 'search-albums', title: 'Albums', hits: found.albums }, { id: 'search-artists', title: 'Artists', hits: found.artists }, { id: 'search-playlists', title: 'Playlists', hits: found.playlists }] as shelf (shelf.id)}
-        {#if shelf.hits.length}
-          <section aria-labelledby={shelf.id}>
-            <h2 id={shelf.id} class="shelf-title mb-3">{shelf.title}</h2>
-            <HitList hits={shelf.hits} labelledby={shelf.id} />
-          </section>
-        {/if}
-      {/each}
-    </div>
+    <SearchResults found={found} {library} {playlists} {onplay} {onqueue} {onopen} />
   {/if}
 </div>

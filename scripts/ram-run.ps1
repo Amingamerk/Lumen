@@ -13,6 +13,16 @@ Needs an interactive desktop: keep the window visible and untouched, at 100% dis
 and resolves are paced: one resolve and at most two Enter presses for the one search per launch, 20 s between launches, no retry loops.
 Close lumen.exe first; the script refuses to start while one is running.
 
+After those launches comes the Spotify phase, one more launch per run, with a table of its own
+(summary-spotify.md): a Spotify song playing in the web player (cap 550 MB while its window is open) and the app
+after that window closed (cap 200 MB). It needs a playback account connected in a lumen.exe --list run and Node 24,
+else it is skipped. Each of its launches starts one Spotify song (at most 3 per run), only within the checks' own cap
+(spotify-check.ps1) and while the app's safety gate has not stopped playback, and sends no search, import or library
+request.
+
+.PARAMETER NoSpotify
+Leave the Spotify phase out.
+
 .PARAMETER Runs
 Number of fresh launches, 1 to 3. Default 3.
 
@@ -37,6 +47,7 @@ param(
     [string]$ExePath,
     [string]$OutDir,
     [switch]$Login,
+    [switch]$NoSpotify,
     [string]$Query = 'lofi hip hop'
 )
 
@@ -104,6 +115,15 @@ function Select-Track([string[]]$Names, [int]$Run) {
     if ($short.Count) { $short[0] } else { $names[0] }
 }
 
+# The Spotify phase's budgets: the higher cap holds only while the player window is open (ADR 0004).
+function Get-SpotifyBudget([string]$Scenario) {
+    if ($Scenario -like 'Spotify: after*') { 200 } else { 550 }
+}
+
+function New-SpotifyRows($Collected) {
+    foreach ($k in $Collected.Keys) { New-SummaryRow $k $Collected[$k] (Get-SpotifyBudget $k) }
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 # ---- Driver (needs a desktop, UI Automation and the release build) ----
@@ -111,6 +131,9 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $opts = Resolve-RamRunOptions -RepoRoot $repoRoot -Runs $Runs -ExePath $ExePath -OutDir $OutDir
 . (Join-Path $PSScriptRoot 'ram-run-ui.ps1')
+# Format-Sql and Invoke-Sql, then what the Spotify phase shares with the Milestone 9 checks.
+. (Join-Path $PSScriptRoot 'milestone-check-m5.ps1')
+. (Join-Path $PSScriptRoot 'spotify-check.ps1')
 New-Item -ItemType Directory -Force $opts.OutDir | Out-Null
 
 function Write-Log([string]$Dir, [string]$Message) {
@@ -245,6 +268,89 @@ function Invoke-LoginLaunch([int]$Run, [string]$Dir) {
     }
 }
 
+# One Spotify launch: a seeded song plays in the web player, then ends with nothing after it, so the window goes.
+# -Gate is the safety gate's history so far; the one this launch leaves is returned with the figures.
+function Invoke-SpotifyLaunch([int]$Run, [string]$Dir, [string]$Gate) {
+    function Log($m) { Write-Log $Dir $m }
+    function Nav($pattern) { Invoke-Element (Find-Element $app $pattern 'Hyperlink') }
+    function Position { (Get-Range (Get-Slider $app '^Seek$')).Current.Value }
+    function Assert-FromSpotify {
+        if ((Select-Service @(Find-All $app 'Text' | ForEach-Object { $_.Current.Name })) -cne 'Spotify') { throw 'the song does not play from Spotify' }
+        if (@(Get-SpotifyWindow $app).Count -ne 1) { throw 'there is no Spotify player window' }
+    }
+    $m = [ordered]@{}
+    # The playlist's last song, so nothing follows it: one start, and its end closes the window.
+    $song = @(Get-SpotifySongs)[-1]
+    # Once for the fresh throwaway library, which is then filled.
+    $app = Start-App $opts.ExePath @('--list')
+    Start-Sleep 5
+    Stop-App $app
+    $sql = @(New-SpotifySeedSql $null '') + @(New-GateRestoreSql $Gate)
+    Invoke-Sql ($sql -join "`n") exec
+    Wait-GateTurn $Gate
+    $app = Start-App $opts.ExePath @('--list', '--keep-list')
+    try {
+        Log "launched Spotify run $Run"
+        Start-Sleep 10
+        (Get-Range (Get-Slider $app '^Volume$')).SetValue(0)
+        Nav "^$([regex]::Escape($script:SpotifyPlaylist)), playlist$"
+        $button = Find-Element $app "^$([regex]::Escape("Play $($song.Title) by $($song.Artists)"))$" 'Button'
+        $sample = Join-Path $Dir 'start.sample.json'
+        $sampler = Start-Sampler $app 30 $sample
+        Start-Sleep 4
+        Invoke-Element $button
+        $deadline = (Get-Date).AddSeconds(30)
+        while ((Position) -le 0) {
+            if ((Get-Date) -gt $deadline) { throw 'the Spotify song did not start playing' }
+            Start-Sleep -Milliseconds 300
+        }
+        Assert-FromSpotify
+        $sampler.WaitForExit()
+        $m['Spotify: start, sampled peak'] = (Get-Content $sample -Raw | ConvertFrom-Json).PeakMB
+        Nav '^The long haul'
+        $p0 = Position
+        $m['Spotify: playing, 5,000-row playlist open'] = (Measure-Once $app 30).TotalMB
+        $sample = Join-Path $Dir 'steady.sample.json'
+        $sampler = Start-Sampler $app 30 $sample; $sampler.WaitForExit()
+        $m['Spotify: playing, sampled peak over 30 s'] = (Get-Content $sample -Raw | ConvertFrom-Json).PeakMB
+        Assert-FromSpotify
+        if ((Position) -le $p0) { throw 'playback was not advancing' }
+
+        $seek = Get-Range (Get-Slider $app '^Seek$')
+        $seek.SetValue($seek.Current.Maximum - 6000)
+        # Long enough for the whole song, should the seek do nothing.
+        $deadline = (Get-Date).AddSeconds(240)
+        while (@(Get-SpotifyWindow $app).Count) {
+            if ((Get-Date) -gt $deadline) { throw 'the Spotify player window did not close' }
+            Start-Sleep 2
+        }
+        $m['Spotify: after the window closed'] = (Measure-Once $app 30).TotalMB
+        $after = Read-GateHistory
+    } finally {
+        Stop-App $app
+        Log "closed; leftover processes: $(@(Get-Process lumen, yt-dlp*, deno* -ErrorAction SilentlyContinue).Count)"
+    }
+    [pscustomobject]@{ Metrics = $m; Gate = $after }
+}
+
+# Why the Spotify phase cannot run, or nothing.
+function Get-SpotifyPhaseSkip([string]$Gate) {
+    if (-not (Get-PlaybackConnected)) { return $script:NotConnected }
+    if ((Get-GateWait $Gate (Get-UnixNow)) -lt 0) { return "the app's safety gate has stopped Spotify playback" }
+    ''
+}
+
+# Read now: the launches below each replace the throwaway library that holds it.
+$gate = ''
+$spotifySkip = if ($NoSpotify) { 'left out with -NoSpotify' } else { '' }
+if (-not $spotifySkip) {
+    try {
+        Restore-PlaybackProfile
+        $gate = Read-GateHistory
+        $spotifySkip = Get-SpotifyPhaseSkip $gate
+    } catch { $spotifySkip = $_.Exception.Message }
+}
+
 $budgets = @{
     'Idle, home screen' = 200; '5,000-row playlist open' = 200; 'Search + resolve, sampled peak' = 0
     'Playing, 5,000-row playlist open' = 200; 'Playing, sampled peak over 30 s' = 200
@@ -277,5 +383,32 @@ $table = Format-SummaryTable @($rows) -Runs $opts.Runs
 $table | Set-Content (Join-Path $opts.OutDir 'summary.md')
 $rows | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $opts.OutDir 'summary.json')
 $table
+if ($failedRun) { Write-Warning "run $failedRun failed; the table has the earlier runs only" }
+
+# The Spotify phase, reported apart from the figures above.
+$spotify = [ordered]@{}
+$spotifyFailed = $false
+if (-not $spotifySkip) {
+    foreach ($run in 1..$opts.Runs) {
+        $dir = Join-Path $opts.OutDir "spotify$run"
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        try {
+            $result = Invoke-SpotifyLaunch $run $dir $gate
+            $gate = $result.Gate
+            foreach ($k in $result.Metrics.Keys) { if (-not $spotify.Contains($k)) { $spotify[$k] = @() }; $spotify[$k] += [double]$result.Metrics[$k] }
+        } catch {
+            # No second try: what stopped this one may be the account.
+            if ($_.Exception.Message -like 'SKIP: *') { $spotifySkip = $_.Exception.Message.Substring(6) }
+            else { Write-Warning "Spotify run $run failed: $($_.Exception.Message)"; $spotifyFailed = $true }
+            break
+        }
+    }
+}
+$report = @(if ($spotify.Count) { Format-SummaryTable @(New-SpotifyRows $spotify) -Runs $opts.Runs })
+if ($spotifySkip) { $report += "Spotify phase skipped: $spotifySkip" }
+if ($spotifyFailed) { $report += 'Spotify phase failed; any table above has the earlier runs only' }
+$report | Set-Content (Join-Path $opts.OutDir 'summary-spotify.md')
+''
+$report
 Write-Host "Results in $($opts.OutDir)"
-if ($failedRun) { Write-Warning "run $failedRun failed; the table has the earlier runs only"; exit 1 }
+if ($failedRun -or $spotifyFailed) { exit 1 }

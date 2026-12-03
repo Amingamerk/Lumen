@@ -121,6 +121,102 @@ describe('Home', () => {
     expect(scrollBy).toHaveBeenLastCalledWith({ left: -400 });
   });
 
+  describe('recommendation rows', () => {
+    const [first, second] = tracks();
+
+    function recommended() {
+      const bridge = listener();
+      bridge.homeRecs = {
+        because: { seed: 'Harbor Lights', tracks: [second, first] },
+        more: [first],
+        rediscover: [second],
+      };
+      return bridge;
+    }
+
+    const cards = (name: string) =>
+      section(name)
+        .getAllByRole('button', { name: /^Play/ })
+        .map((card) => card.getAttribute('aria-label'));
+
+    it('show each row under its title', async () => {
+      await openApp(recommended());
+
+      await shelf('Because you played Harbor Lights');
+      expect(cards('Because you played Harbor Lights')).toEqual([
+        'Play Lamplighter, Juno Park',
+        'Play Harbor Lights, Mira Sol, Juno Park',
+      ]);
+      expect(cards('More from artists you like')).toHaveLength(1);
+      expect(cards('Rediscover')).toHaveLength(1);
+      // A row is all there is of it, so there is nothing to show all of.
+      expect(section('Rediscover').queryByRole('button', { name: /show all/i })).toBeNull();
+    });
+
+    it('are hidden when they have nothing to show', async () => {
+      const bridge = recommended();
+      bridge.homeRecs = { because: null, more: [], rediscover: [second] };
+      await openApp(bridge);
+
+      await shelf('Rediscover');
+
+      expect(main().queryByRole('region', { name: /^Because you played/ })).toBeNull();
+      expect(main().queryByRole('region', { name: 'More from artists you like' })).toBeNull();
+    });
+
+    it('play their row from the card pressed', async () => {
+      const bridge = recommended();
+      await openApp(bridge);
+
+      await fireEvent.click(
+        within(await shelf('Because you played Harbor Lights')).getByRole('button', {
+          name: /harbor/i,
+        }),
+      );
+
+      expect(bridge.commands).toContainEqual([
+        'playList',
+        { kind: 'row', ids: ['t2', 't1'] },
+        1,
+        't1',
+      ]);
+    });
+
+    it('stay as they are while Home is open and are asked for again on the next visit', async () => {
+      const bridge = recommended();
+      await openApp(bridge);
+      await shelf('Rediscover');
+
+      bridge.homeRecs = { because: null, more: [first], rediscover: [] };
+      bridge.emitHistory({ revision: 1, playedCount: 3 });
+      await bridge.likeTrack('t2');
+      await waitFor(() =>
+        expect(bridge.calls.filter((call) => call === 'getHome').length).toBeGreaterThan(1),
+      );
+
+      expect(section('Rediscover').getAllByRole('button', { name: /^Play/ })).toHaveLength(1);
+      expect(bridge.calls.filter((call) => call === 'getHomeRecs')).toHaveLength(1);
+
+      await go('Library');
+      await go('Home');
+
+      await shelf('More from artists you like');
+      expect(main().queryByRole('region', { name: 'Rediscover' })).toBeNull();
+      expect(bridge.calls.filter((call) => call === 'getHomeRecs')).toHaveLength(2);
+    });
+
+    it('are shown to a library that has nothing else for Home', async () => {
+      const bridge = fakeBridge();
+      bridge.lists = [];
+      bridge.homeRecs = { because: null, more: [], rediscover: [second] };
+
+      render(App, { props: appStores(bridge) });
+
+      await shelf('Rediscover');
+      expect(screen.queryByText('Nothing to play yet')).toBeNull();
+    });
+  });
+
   it('says so when there is nothing to show', async () => {
     const bridge = fakeBridge();
     bridge.lists = [];
@@ -186,7 +282,7 @@ describe('Search', () => {
     expect(chip('YouTube').checked).toBe(true);
   });
 
-  it('offers the All, YouTube and SoundCloud chips, with All chosen first', async () => {
+  it('offers a chip for All and each source, with All chosen first', async () => {
     await openResults();
 
     expect(
@@ -197,6 +293,7 @@ describe('Search', () => {
       ['All', true],
       ['YouTube', false],
       ['SoundCloud', false],
+      ['Spotify', false],
     ]);
   });
 

@@ -18,6 +18,10 @@ pub enum Media {
         /// Unix seconds after which the URL stops working, if it says.
         expires_at: Option<u64>,
     },
+    /// A Spotify song, played inside Spotify's own web player (ADR 0004). The
+    /// id is its public base62 track id; the title is the one Spotify gave it,
+    /// which the page must show too.
+    Spotify { track_id: String, title: String },
 }
 
 /// Never shows a Stream URL or its headers, so neither can end up in a log.
@@ -27,6 +31,7 @@ impl fmt::Debug for Media {
             Self::Sample { duration } => f.debug_tuple("Sample").field(duration).finish(),
             Self::File(path) => f.debug_tuple("File").field(path).finish(),
             Self::Stream { .. } => f.write_str("Stream(..)"),
+            Self::Spotify { track_id, .. } => f.debug_tuple("Spotify").field(track_id).finish(),
         }
     }
 }
@@ -64,6 +69,10 @@ pub trait Engine: Send {
     fn follow_next(&mut self) -> bool {
         false
     }
+    /// Whether the web player's window is to stay once nothing is loaded in it,
+    /// as the song that plays next is one of its own. It says nothing of what is
+    /// loaded.
+    fn keep_web(&mut self, _keep: bool) {}
     /// The caller clamps to the duration.
     fn seek(&mut self, position: Duration);
     /// From 0 to 100.
@@ -96,6 +105,10 @@ impl<E: Engine + ?Sized> Engine for Box<E> {
 
     fn follow_next(&mut self) -> bool {
         (**self).follow_next()
+    }
+
+    fn keep_web(&mut self, keep: bool) {
+        (**self).keep_web(keep);
     }
 
     fn seek(&mut self, position: Duration) {

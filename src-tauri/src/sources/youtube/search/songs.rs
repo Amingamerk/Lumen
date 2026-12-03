@@ -76,17 +76,23 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
     /// It reads and fills no cache, so thousands of these push none of the
     /// user's own searches out.
     pub async fn song_hits(&self, query: &str) -> Result<Vec<SongHit>, ServiceError> {
+        self.song_hits_if(query, || true).await
+    }
+
+    /// As [`Self::song_hits`], sending only if `wanted` still says so once the
+    /// gate lets it through.
+    pub async fn song_hits_if(
+        &self,
+        query: &str,
+        wanted: impl Fn() -> bool,
+    ) -> Result<Vec<SongHit>, ServiceError> {
         let outcome = self
-            .through_gate(
-                Kind::Api,
-                || true,
-                |lease| {
-                    let build = |session: &Session, now_ms| {
-                        client::search(session, query, SearchKind::Songs, now_ms)
-                    };
-                    self.send("match search", lease.session, build, hits)
-                },
-            )
+            .through_gate(Kind::Api, wanted, |lease| {
+                let build = |session: &Session, now_ms| {
+                    client::search(session, query, SearchKind::Songs, now_ms)
+                };
+                self.send("match search", lease.session, build, hits)
+            })
             .await?;
         if outcome == Err(Fault::Rejected) {
             self.searches().clear();

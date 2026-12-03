@@ -4,7 +4,7 @@
   import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircleIcon';
   import ClockCounterClockwiseIcon from 'phosphor-svelte/lib/ClockCounterClockwiseIcon';
   import ReviewMatches from '../lib/components/ReviewMatches.svelte';
-  import PlaylistCard from '../lib/components/PlaylistCard.svelte';
+  import VirtualPlaylistGrid from '../lib/components/VirtualPlaylistGrid.svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';
   import SoundcloudImport from '../lib/components/SoundcloudImport.svelte';
   import SpotifyImport from '../lib/components/SpotifyImport.svelte';
@@ -15,6 +15,7 @@
   import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
   import type { SoundcloudImportStore } from '../lib/stores/soundcloudImport.svelte';
   import type { SpotifyStore } from '../lib/stores/spotify.svelte';
+  import { successiveWindows } from '../lib/stores/trackWindow.svelte';
 
   interface Props {
     playlists: PlaylistsStore;
@@ -22,7 +23,7 @@
     spotify: SpotifyStore;
     soundcloudImport: SoundcloudImportStore;
     onopen: (id: string) => void;
-    onqueue: (trackId: string, placement: QueuePlacement) => void;
+    onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
   }
 
   let { playlists, library, spotify, soundcloudImport, onopen, onqueue }: Props = $props();
@@ -39,13 +40,15 @@
   const summary = $derived(library.summary);
 
   // A new window whenever a like or a play changes what the list holds.
+  const nextLiked = successiveWindows();
   const liked = $derived.by(() => {
     void library.revision;
-    return library.likedWindow();
+    return nextLiked((total) => library.likedWindow(total));
   });
+  const nextRecent = successiveWindows();
   const recent = $derived.by(() => {
     void library.revision;
-    return library.recentWindow();
+    return nextRecent((total) => library.recentWindow(total));
   });
 </script>
 
@@ -82,7 +85,8 @@
   {#if library.part === 'spotify'}
     <SpotifyImport
       {spotify}
-      onplay={(position, id) => void library.play({ kind: 'spotify' }, position, id)}
+      onplay={(position, id, source) =>
+        void library.play({ kind: 'spotify' }, position, id, source)}
     />
   {:else if library.part === 'soundcloud'}
     <SoundcloudImport imports={soundcloudImport} {library} {playlists} {onqueue} />
@@ -99,9 +103,9 @@
         <TrackTable
           tracks={liked}
           labelledby="library-liked"
-          onplay={(position) => {
+          onplay={(position, source) => {
             const row = liked.row(position);
-            if (row) void library.play({ kind: 'liked' }, position, row.id);
+            if (row) void library.play({ kind: 'liked' }, position, row.id, source);
           }}
           liked={(id) => library.isLiked(id)}
           onlike={(id) => void library.toggle(id)}
@@ -125,9 +129,9 @@
         <TrackTable
           tracks={recent}
           labelledby="library-recent"
-          onplay={(position) => {
+          onplay={(position, source) => {
             const row = recent.row(position);
-            if (row) void library.play({ kind: 'recent' }, position, row.id);
+            if (row) void library.play({ kind: 'recent' }, position, row.id, source);
           }}
           liked={(id) => library.isLiked(id)}
           onlike={(id) => void library.toggle(id)}
@@ -147,13 +151,11 @@
   {:else if playlists.playlists}
     <section class="mt-9" aria-labelledby="library-playlists">
       <h2 id="library-playlists" class="shelf-title mb-2">Playlists</h2>
-      <ul class="card-grid">
-        {#each playlists.playlists as playlist (playlist.id)}
-          <li class="min-w-0">
-            <PlaylistCard {playlist} {onopen} />
-          </li>
-        {/each}
-      </ul>
+      <VirtualPlaylistGrid
+        playlists={playlists.playlists}
+        labelledby="library-playlists"
+        {onopen}
+      />
     </section>
   {/if}
 </div>

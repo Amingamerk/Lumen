@@ -1,0 +1,116 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import type {
+  Bridge,
+  AccountStatus,
+  Candidate,
+  HistoryChanged,
+  LibrarySummary,
+  LikesChanged,
+  Matching,
+  PlaylistSummary,
+  PlaylistsChanged,
+  ReviewSlice,
+  ServiceStatus,
+  SoundcloudImport,
+  SoundcloudStatus,
+  SpotifyImport,
+  SpotifyPlayback,
+  TrackSlice,
+} from './core';
+
+/** Must match the names in src-tauri/src/ipc/library.rs. */
+const LIKES_CHANGED = 'likes-changed';
+const HISTORY_CHANGED = 'history-changed';
+/** Must match the name in src-tauri/src/ipc/playlists.rs. */
+const PLAYLISTS_CHANGED = 'playlists-changed';
+/** Must match the names in src-tauri/src/ipc/account.rs. */
+const ACCOUNT_CHANGED = 'account-changed';
+const SIGN_IN_FAILED = 'sign-in-failed';
+/** Must match the name in src-tauri/src/ipc/youtube.rs. */
+const YOUTUBE_STATUS_CHANGED = 'youtube-status-changed';
+/** Must match the name in src-tauri/src/ipc/soundcloud.rs. */
+const SOUNDCLOUD_CHANGED = 'soundcloud-changed';
+/** Must match the name in src-tauri/src/ipc/soundcloud.rs. */
+const SOUNDCLOUD_IMPORT_CHANGED = 'soundcloud-import-changed';
+/** Must match the name in src-tauri/src/ipc/spotify.rs. */
+const SPOTIFY_IMPORT_CHANGED = 'spotify-import-changed';
+/** Must match the name in src-tauri/src/ipc/spotify_playback.rs. */
+const SPOTIFY_PLAYBACK_CHANGED = 'spotify-playback-changed';
+/** Must match the name in src-tauri/src/ipc/matching.rs. */
+const MATCHING_CHANGED = 'matching-changed';
+
+export const libraryBridge: Pick<Bridge, 'getLibrarySummary' | 'likeTrack' | 'unlikeTrack' | 'getLikedIds' | 'getLikedSlice' | 'getRecentSlice' | 'playList' | 'onLikesChanged' | 'onHistoryChanged' | 'getPlaylists' | 'getPlaylistSlice' | 'createPlaylist' | 'renamePlaylist' | 'deletePlaylist' | 'addToPlaylist' | 'removeFromPlaylist' | 'onPlaylistsChanged' | 'getAccountStatus' | 'signIn' | 'disconnect' | 'onAccountChanged' | 'onSignInFailed' | 'getYoutubeStatus' | 'resumeYoutube' | 'onYoutubeStatusChanged' | 'getSoundcloudStatus' | 'connectSoundcloud' | 'disconnectSoundcloud' | 'checkSoundcloud' | 'resumeSoundcloud' | 'onSoundcloudChanged' | 'getSoundcloudImport' | 'getSoundcloudSlice' | 'importFromSoundcloud' | 'cancelSoundcloudImport' | 'onSoundcloudImportChanged' | 'getSpotifyPlayback' | 'connectSpotifyPlayback' | 'disconnectSpotifyPlayback' | 'onSpotifyPlaybackChanged' | 'getSpotifyImport' | 'getSpotifySlice' | 'importFromSpotify' | 'cancelSpotifyImport' | 'onSpotifyImportChanged' | 'getMatching' | 'resumeMatching' | 'onMatchingChanged' | 'getReviewSlice' | 'playMatch' | 'acceptMatch' | 'searchReplacements' | 'replaceMatch' | 'keepSpotifyMatch' | 'playSpotifyMatch'> = {
+  getLibrarySummary: () => invoke<LibrarySummary>('get_library_summary'),
+  likeTrack: (trackId) => invoke('like_track', { trackId }),
+  unlikeTrack: (trackId) => invoke('unlike_track', { trackId }),
+  getLikedIds: (trackIds) => invoke<string[]>('get_liked_ids', { trackIds }),
+  getLikedSlice: (offset, limit) => invoke<TrackSlice>('get_liked_slice', { offset, limit }),
+  getRecentSlice: (offset, limit) => invoke<TrackSlice>('get_recent_slice', { offset, limit }),
+  playList: (list, position, trackId, source) =>
+    invoke('play_list', { list, position, trackId, source }),
+  onLikesChanged: (handler) =>
+    listen<LikesChanged>(LIKES_CHANGED, (event) => handler(event.payload)),
+  onHistoryChanged: (handler) =>
+    listen<HistoryChanged>(HISTORY_CHANGED, (event) => handler(event.payload)),
+  getPlaylists: () => invoke<PlaylistsChanged>('get_playlists'),
+  getPlaylistSlice: (id, offset, limit) =>
+    invoke<TrackSlice>('get_playlist_slice', { id, offset, limit }),
+  createPlaylist: (name) => invoke<PlaylistSummary>('create_playlist', { name }),
+  renamePlaylist: (id, name) => invoke('rename_playlist', { id, name }),
+  deletePlaylist: (id) => invoke('delete_playlist', { id }),
+  addToPlaylist: (id, trackId) => invoke('add_to_playlist', { id, trackId }),
+  removeFromPlaylist: (id, position, trackId) =>
+    invoke('remove_from_playlist', { id, position, trackId }),
+  onPlaylistsChanged: (handler) =>
+    listen<PlaylistsChanged>(PLAYLISTS_CHANGED, (event) => handler(event.payload)),
+  getAccountStatus: () => invoke<AccountStatus>('get_account_status'),
+  signIn: () => invoke('sign_in'),
+  disconnect: () => invoke('disconnect'),
+  onAccountChanged: (handler) =>
+    listen<AccountStatus>(ACCOUNT_CHANGED, (event) => handler(event.payload)),
+  onSignInFailed: (handler) =>
+    listen<string>(SIGN_IN_FAILED, (event) => handler(event.payload)),
+  getYoutubeStatus: () => invoke<ServiceStatus>('get_youtube_status'),
+  resumeYoutube: () => invoke('resume_youtube'),
+  onYoutubeStatusChanged: (handler) =>
+    listen<ServiceStatus>(YOUTUBE_STATUS_CHANGED, (event) => handler(event.payload)),
+  getSoundcloudStatus: () => invoke<SoundcloudStatus>('get_soundcloud_status'),
+  connectSoundcloud: () => invoke('connect_soundcloud'),
+  disconnectSoundcloud: () => invoke('disconnect_soundcloud'),
+  checkSoundcloud: () => invoke('check_soundcloud'),
+  resumeSoundcloud: () => invoke('resume_soundcloud'),
+  onSoundcloudChanged: (handler) =>
+    listen<SoundcloudStatus>(SOUNDCLOUD_CHANGED, (event) => handler(event.payload)),
+  getSoundcloudImport: () => invoke<SoundcloudImport>('get_soundcloud_import'),
+  getSoundcloudSlice: (offset, limit) =>
+    invoke<TrackSlice>('get_soundcloud_slice', { offset, limit }),
+  importFromSoundcloud: () => invoke('import_from_soundcloud'),
+  cancelSoundcloudImport: () => invoke('cancel_soundcloud_import'),
+  onSoundcloudImportChanged: (handler) =>
+    listen<SoundcloudImport>(SOUNDCLOUD_IMPORT_CHANGED, (event) => handler(event.payload)),
+  getSpotifyPlayback: () => invoke<SpotifyPlayback>('get_spotify_playback'),
+  connectSpotifyPlayback: () => invoke('connect_spotify_playback'),
+  disconnectSpotifyPlayback: () => invoke('disconnect_spotify_playback'),
+  onSpotifyPlaybackChanged: (handler) =>
+    listen<SpotifyPlayback>(SPOTIFY_PLAYBACK_CHANGED, (event) => handler(event.payload)),
+  getSpotifyImport: () => invoke<SpotifyImport>('get_spotify_import'),
+  getSpotifySlice: (offset, limit) =>
+    invoke<TrackSlice>('get_spotify_slice', { offset, limit }),
+  importFromSpotify: () => invoke('import_from_spotify'),
+  cancelSpotifyImport: () => invoke('cancel_spotify_import'),
+  onSpotifyImportChanged: (handler) =>
+    listen<SpotifyImport>(SPOTIFY_IMPORT_CHANGED, (event) => handler(event.payload)),
+  getMatching: () => invoke<Matching>('get_matching'),
+  resumeMatching: () => invoke('resume_matching'),
+  onMatchingChanged: (handler) =>
+    listen<Matching>(MATCHING_CHANGED, (event) => handler(event.payload)),
+  getReviewSlice: (offset, limit) =>
+    invoke<ReviewSlice>('get_review_slice', { offset, limit }),
+  playMatch: (trackId, video) => invoke('play_match', { trackId, video }),
+  acceptMatch: (trackId, video) => invoke('accept_match', { trackId, video }),
+  searchReplacements: (query) => invoke<Candidate[]>('search_replacements', { query }),
+  replaceMatch: (trackId, video) => invoke('replace_match', { trackId, video }),
+  keepSpotifyMatch: (trackId) => invoke('keep_spotify_match', { trackId }),
+  playSpotifyMatch: (trackId) => invoke('play_spotify_match', { trackId }),
+};

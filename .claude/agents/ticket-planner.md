@@ -11,9 +11,9 @@ You plan work for Lumen. Read CLAUDE.md if it is not already in your context, th
 
 - Slice vertically (tracer bullets): each ticket cuts through Rust core, Tauri command or event, and UI far enough to work end to end, instead of one layer at a time.
 - Keep each ticket small enough for one PR and one reviewer. If it needs more than a day, split it.
-- Follow the milestone order. Never plan a milestone before the previous one is done.
+- Follow the milestone order in `docs/PROJECT.md` section 7 (Milestone 8 polish tickets may run when unblocked while M6/M9 sign-off checks finish).
 - Include the budget work: a measurement step per milestone, and tests-first wording for backend tickets.
-- Respect the hard rules: heavy work in Rust, player state in Rust, no external calls from the frontend, account safety limits, Spotify metadata only.
+- Respect the hard rules: heavy work in Rust, player state in Rust, no external calls from the frontend, account safety limits, and Spotify rules (ADR 0004).
 
 ## Ticket format
 

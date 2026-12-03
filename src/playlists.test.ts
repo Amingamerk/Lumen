@@ -35,7 +35,9 @@ describe('making a playlist', () => {
     await waitFor(() => expect(pageTitle()).toBe('Tunnel mixes'));
     expect(bridge.commands).toContainEqual(['createPlaylist', 'Tunnel mixes']);
     expect(bridge.requested.at(-1)).toEqual({ view: 'playlist', id: 'p2' });
-    expect(sidebar().getByRole('link', { name: 'Tunnel mixes, playlist' })).toBeTruthy();
+    const newPlaylistLink = sidebar().getByRole('link', { name: 'Tunnel mixes, playlist' });
+    const newPlaylistButton = sidebar().getByRole('button', { name: 'New playlist' });
+    expect([newPlaylistLink, newPlaylistButton]).toContain(document.activeElement);
     expect(main().getByRole('heading', { name: 'No songs here yet' })).toBeTruthy();
   });
 

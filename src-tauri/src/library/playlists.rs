@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::{Library, LibraryError, SoundcloudPlaylist, SpotifyPlaylist, tracks};
+use super::{Library, LibraryError, SoundcloudPlaylist, SpotifyPlaylist, matches, tracks};
 use crate::catalog::{MAX_SLICE, SourceKind, Track, TrackSlice};
 
 /// A playlist as the sidebar and its page show it.
@@ -279,6 +279,7 @@ impl Library {
         let mut conn = self.conn();
         editable(&conn, id)?;
         let tx = conn.transaction()?;
+        matches::skip_lookup_unless_imported(&tx, tracks::ensure(&tx, track)?)?;
         let position = append(&tx, id, track)?;
         tx.commit()?;
         Ok(position)

@@ -1,5 +1,13 @@
-import { describeError } from '../errors';
-import type { Bridge, HomeView, SearchKind, SearchView, SourceFilter } from '../ipc';
+import { setFailure } from '../errors';
+import type {
+  Bridge,
+  HitPage,
+  HomeRecs,
+  HomeView,
+  SearchKind,
+  SearchView,
+  SourceFilter,
+} from '../ipc';
 
 /**
  * A mirror of the Home shelves (kept fresh by the library events) and the search Rust builds. Each view asks when it
@@ -7,12 +15,19 @@ import type { Bridge, HomeView, SearchKind, SearchView, SourceFilter } from '../
  */
 export class CatalogStore {
   home = $state.raw<HomeView | null>(null);
+  /** Home's recommendation rows, as they were when this visit began. */
+  recs = $state.raw<HomeRecs | null>(null);
   search = $state.raw<SearchView | null>(null);
+  /** The page the last opened search hit has, as Rust answered. */
+  hitPage = $state.raw<HitPage | null>(null);
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
+  failedAt = $state.raw(0);
 
   readonly #bridge: Bridge;
   #homeAsks = 0;
+  #recAsks = 0;
+  #pageAsks = 0;
 
   constructor(bridge: Bridge) {
     this.#bridge = bridge;
@@ -31,7 +46,7 @@ export class CatalogStore {
       stops.push(await this.#bridge.onHistoryChanged(refresh));
       stops.push(await this.#bridge.onPlaylistsChanged(refresh));
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
     return () => stops.forEach((stop) => stop());
   }
@@ -43,6 +58,37 @@ export class CatalogStore {
       // An answer to an older question does not replace a newer one.
       (home) => {
         if (ask === this.#homeAsks) this.home = home;
+      },
+    );
+  }
+
+  /**
+   * Asks for the recommendation rows, once for each visit of Home. No event asks again, so the
+   * cards stay where they are while Home is open.
+   */
+  async loadRecs(): Promise<void> {
+    const ask = ++this.#recAsks;
+    this.recs = null;
+    let found: HomeRecs = { because: null, more: [], rediscover: [] };
+    await this.#ask(
+      () => this.#bridge.getHomeRecs(),
+      (answer) => (found = answer),
+    );
+    if (ask === this.#recAsks) this.recs = found;
+  }
+
+  /**
+   * Asks Rust for the page of the hit `id`. Rust sends one request to the service at most, and
+   * none for a page it holds, nor for a page that failed before unless `retry` says the user
+   * asked again. Another page's answer, arriving late, is dropped.
+   */
+  async loadHitPage(id: string, retry = false): Promise<void> {
+    const ask = ++this.#pageAsks;
+    if (this.hitPage?.hit.id !== id) this.hitPage = null;
+    await this.#ask(
+      () => this.#bridge.getHitPage(id, retry),
+      (page) => {
+        if (ask === this.#pageAsks) this.hitPage = page;
       },
     );
   }
@@ -87,7 +133,7 @@ export class CatalogStore {
       keep(await request());
       this.error = null;
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
   }
 }

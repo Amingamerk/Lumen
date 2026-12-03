@@ -41,6 +41,8 @@ pub fn run() -> Result<(), tauri::Error> {
                 // If this fails, the user can still close it by hand.
                 let _ = ipc::account::close_login(window.app_handle());
                 let _ = ipc::spotify::close_login(window.app_handle());
+                let _ = ipc::spotify_playback::close_login(window.app_handle());
+                let _ = ipc::spotify_player::close_window(window.app_handle());
                 let _ = ipc::soundcloud::close_login(window.app_handle());
             }
         })
@@ -60,11 +62,14 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::youtube::start(app.handle())?;
             ipc::library::start(app.handle(), list, keep)?;
             ipc::spotify::start(app.handle(), list)?;
+            ipc::spotify_playback::start(app.handle(), list)?;
+            ipc::spotify_player::start(app.handle());
             ipc::soundcloud::start(app.handle(), list)?;
             ipc::matching::start(app.handle());
             app.manage(ipc::review::ReviewHandle::default());
             ipc::playback::start(app.handle())?;
             ipc::player::start(app.handle(), play_file)?;
+            ipc::radio::start(app.handle());
             // Last: it follows the player, and needs the window.
             ipc::media::start(app.handle());
             Ok(())
@@ -73,11 +78,13 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::get_app_state,
             ipc::navigate,
             ipc::get_home,
+            ipc::home::get_home_recs,
             ipc::get_library,
             ipc::get_collection,
             ipc::get_track_slice,
             ipc::get_search,
             ipc::search::submit_search,
+            ipc::search::get_hit_page,
             ipc::search::set_search_filter,
             ipc::search::set_search_kind,
             ipc::toggle_queue,
@@ -85,6 +92,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::player::play_collection,
             ipc::player::play_search_result,
             ipc::player::toggle_play,
+            ipc::player::switch_source,
             ipc::player::next_track,
             ipc::player::previous_track,
             ipc::player::seek,
@@ -97,8 +105,10 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::player::get_queue_history,
             ipc::player::move_queue_entry,
             ipc::player::queue_track,
+            ipc::player::jump_to_queue_entry,
             ipc::player::remove_queue_entry,
             ipc::player::clear_queue,
+            ipc::radio::start_radio,
             ipc::library::get_library_summary,
             ipc::library::like_track,
             ipc::library::unlike_track,
@@ -123,6 +133,9 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::spotify::import_from_spotify,
             ipc::spotify::cancel_spotify_import,
             ipc::spotify::get_spotify_slice,
+            ipc::spotify_playback::get_spotify_playback,
+            ipc::spotify_playback::connect_spotify_playback,
+            ipc::spotify_playback::disconnect_spotify_playback,
             ipc::soundcloud::get_soundcloud_status,
             ipc::soundcloud::connect_soundcloud,
             ipc::soundcloud::disconnect_soundcloud,
@@ -139,12 +152,15 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::review::accept_match,
             ipc::review::search_replacements,
             ipc::review::replace_match,
+            ipc::review::keep_spotify_match,
+            ipc::review::play_spotify_match,
         ])
         .build(context)?
         .run(|app, event| {
             if matches!(event, RunEvent::Exit) {
                 ipc::media::stop(app);
                 ipc::playback::stop(app);
+                ipc::spotify_player::stop(app);
                 ipc::player::stop(app);
                 ipc::library::stop(app);
             }

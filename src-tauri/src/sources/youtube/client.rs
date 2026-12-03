@@ -53,6 +53,12 @@ pub fn browse(session: &Session, now_ms: u64) -> Option<Request> {
     request(session, "browse", json!({ "browseId": BROWSE_ID }), now_ms)
 }
 
+/// The browse page of an album, artist or playlist, as the web client asks
+/// when its page opens. `None` as for [`browse`].
+pub fn browse_page(session: &Session, browse_id: &str, now_ms: u64) -> Option<Request> {
+    request(session, "browse", json!({ "browseId": browse_id }), now_ms)
+}
+
 /// A search for `query`, narrowed to one type by the chip. `None` as for
 /// [`browse`].
 pub fn search(session: &Session, query: &str, kind: SearchKind, now_ms: u64) -> Option<Request> {
@@ -61,6 +67,22 @@ pub fn search(session: &Session, query: &str, kind: SearchKind, now_ms: u64) -> 
         body["params"] = json!(params);
     }
     request(session, "search", body, now_ms)
+}
+
+/// The radio of the song `video`, as ytmusicapi asks for it:
+/// `get_watch_playlist(videoId, radio=True)` in `ytmusicapi/mixins/watch.py` of
+/// sigma67/ytmusicapi at commit 28e00ddc0fffb69d65656d18af35845d656b3096. `None`
+/// as for [`browse`].
+pub fn radio(session: &Session, video: &str, now_ms: u64) -> Option<Request> {
+    let body = json!({
+        "enablePersistentPlaylistPanel": true,
+        "isAudioOnly": true,
+        "tunerSettingValue": "AUTOMIX_SETTING_NORMAL",
+        "videoId": video,
+        "playlistId": format!("RDAMVM{video}"),
+        "params": "wAEB",
+    });
+    request(session, "next", body, now_ms)
 }
 
 /// One `youtubei` call with the web client's headers and `context`. `body` holds

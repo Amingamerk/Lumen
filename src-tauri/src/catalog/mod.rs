@@ -3,21 +3,23 @@
 
 use std::collections::HashMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 mod fixtures;
 mod found;
+mod page;
 mod search;
 mod slice;
 
 pub use fixtures::LONG_PLAYLIST_ID;
 pub use found::{Hit, HitKind, HitRow, QUICK_SONGS, Results, SearchKind, Top, TopView};
+pub use page::{HitPageView, PageStatus};
 pub use search::{SearchStatus, SearchView, SourceFilter};
 pub use slice::{CollectionDetail, MAX_SLICE, TrackSlice};
 
 /// The service a Track or Collection comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SourceKind {
     YouTube,
@@ -26,6 +28,15 @@ pub enum SourceKind {
 }
 
 impl SourceKind {
+    /// The service's name, as the user is told it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::YouTube => "YouTube Music",
+            Self::SoundCloud => "SoundCloud",
+            Self::Spotify => "Spotify",
+        }
+    }
+
     /// The short label shown next to a Track or Collection.
     pub fn badge(self) -> &'static str {
         match self {
@@ -289,8 +300,9 @@ pub struct ReviewSlice {
 #[derive(Debug)]
 pub struct Catalog {
     tracks: Vec<Track>,
-    /// How many of `tracks`, from the front, may be recommended. The generated
-    /// Tracks after them are only listed in their playlist.
+    /// How many of `tracks`, from the front, the tests' stand-in Recommender may
+    /// pick. The generated Tracks after them are only listed in their playlist.
+    #[cfg(test)]
     recommendable: usize,
     /// Where each Track sits in `tracks`, so a slice does not scan for its rows.
     positions: HashMap<Uuid, usize>,
@@ -313,6 +325,7 @@ impl Catalog {
             .map(|(at, t)| (t.id, at))
             .collect();
         Self {
+            #[cfg(test)]
             recommendable: tracks.len(),
             tracks,
             positions,
@@ -342,7 +355,8 @@ impl Catalog {
         Self::new(tracks, Vec::new(), Vec::new())
     }
 
-    /// The Tracks a Recommender may pick from.
+    /// The Tracks the stand-in Recommender may pick from.
+    #[cfg(test)]
     pub fn recommendable(&self) -> &[Track] {
         &self.tracks[..self.recommendable]
     }

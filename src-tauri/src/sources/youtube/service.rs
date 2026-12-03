@@ -3,7 +3,7 @@
 
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -12,9 +12,10 @@ use tokio::sync::watch;
 use super::account::{Account, AccountStatus, Generation, LoginAttempt, Unusable};
 use super::client::{self, Fault};
 use super::gate::{Gate, GateClock, GateError, GateView, Kind, PauseReason, Verdict};
-use super::search::Cache;
+use super::search::{Cache, Pages};
 use super::session::Session;
 use super::transport::{Request, Transport};
+use crate::library::Library;
 use crate::secrets::{SecretError, SecretStore};
 
 /// Why a call gave nothing. Fixed texts only.
@@ -42,6 +43,10 @@ pub enum ServiceError {
     NoClientId,
     #[error("Lumen could not save the SoundCloud sign-in")]
     Unsaved,
+    /// Spotify's search only: too many unexpected answers in a row, so nothing
+    /// more is searched for in this run.
+    #[error("Spotify search is paused after repeated errors")]
+    SearchPaused,
 }
 
 impl From<Fault> for ServiceError {
@@ -102,6 +107,12 @@ pub struct YouTube<S, T, C> {
     gate: Gate<C>,
     /// What recent searches found.
     searches: Mutex<Cache>,
+    /// What recent page opens listed.
+    pages: Mutex<Pages>,
+    /// Where radio answers are kept, once the library is open.
+    pub(super) radios: OnceLock<Arc<Library>>,
+    /// Held while a radio is written or all are dropped.
+    pub(super) radio_writes: Arc<Mutex<()>>,
     /// The check, and the session it is about.
     check: Mutex<(Generation, Check)>,
     status: watch::Sender<ServiceStatus>,
@@ -129,6 +140,9 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
             transport,
             gate,
             searches: Mutex::default(),
+            pages: Mutex::default(),
+            radios: OnceLock::new(),
+            radio_writes: Arc::default(),
             check: Mutex::default(),
             status,
             announce: Box::new(announce),
@@ -148,6 +162,10 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
         self.searches.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub(super) fn pages(&self) -> MutexGuard<'_, Pages> {
+        self.pages.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Stores the session a login captured, as [`Account::complete_login`]
     /// does, and publishes the status. Sends nothing.
     pub fn complete_login(
@@ -157,6 +175,9 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
         announce: impl FnOnce(AccountStatus),
     ) -> Result<bool, SecretError> {
         let stored = self.account.complete_login(attempt, session, announce);
+        if matches!(stored, Ok(true)) {
+            self.forget_radios();
+        }
         self.refresh();
         stored
     }
@@ -164,6 +185,7 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
     /// Removes the session and publishes the status. Sends nothing.
     pub fn disconnect(&self, announce: impl FnOnce(AccountStatus)) -> Result<(), SecretError> {
         let cleared = self.account.disconnect(announce);
+        self.forget_radios();
         self.refresh();
         cleared
     }

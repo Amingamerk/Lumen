@@ -1,6 +1,6 @@
 import { SvelteSet } from 'svelte/reactivity';
-import { describeError } from '../errors';
-import type { Bridge, LibrarySummary, PlayList, TrackRow, TrackSlice } from '../ipc';
+import { setFailure } from '../errors';
+import type { Bridge, LibrarySummary, PlayList, SourceKind, TrackRow, TrackSlice } from '../ipc';
 import { TrackWindow } from './trackWindow.svelte';
 
 /** The tabs of the Library page. */
@@ -19,6 +19,7 @@ export class LibraryStore {
   revision = $state.raw(0);
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
+  failedAt = $state.raw(0);
 
   readonly #bridge: Bridge;
   readonly #liked = new SvelteSet<string>();
@@ -51,7 +52,7 @@ export class LibraryStore {
         this.#seen = summary.revision;
       }
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
     return () => stops.forEach((stop) => stop());
   }
@@ -69,7 +70,7 @@ export class LibraryStore {
       for (const id of unknown) this.#known.add(id);
       for (const id of liked) this.#liked.add(id);
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
   }
 
@@ -82,14 +83,15 @@ export class LibraryStore {
     );
   }
 
-  /** Queues the whole list and plays from one of its rows. */
-  play(list: PlayList, position: number, trackId: string): Promise<void> {
-    return this.#send(() => this.#bridge.playList(list, position, trackId));
+  /** Queues the whole list and plays from one of its rows, from `source` if one was picked. */
+  play(list: PlayList, position: number, trackId: string, source?: SourceKind): Promise<void> {
+    return this.#send(() => this.#bridge.playList(list, position, trackId, source));
   }
 
-  /** A new window onto the liked songs. */
-  likedWindow(): TrackWindow {
+  /** A new window onto the liked songs. `total` is the length already known. */
+  likedWindow(total: number | null = null): TrackWindow {
     return this.#window(
+      total,
       (offset, limit) => this.#bridge.getLikedSlice(offset, limit),
       (held) => {
         // Every row of this list is liked.
@@ -102,14 +104,16 @@ export class LibraryStore {
   }
 
   /** A new window onto the songs played, the latest first. */
-  recentWindow(): TrackWindow {
+  recentWindow(total: number | null = null): TrackWindow {
     return this.#window(
+      total,
       (offset, limit) => this.#bridge.getRecentSlice(offset, limit),
       (held) => void this.watch(held.map((row) => row.id)),
     );
   }
 
   #window(
+    total: number | null,
     load: (offset: number, limit: number) => Promise<TrackSlice>,
     learn: (held: TrackRow[]) => void,
   ): TrackWindow {
@@ -120,10 +124,10 @@ export class LibraryStore {
         learn(slice.tracks);
         return slice;
       } catch (error) {
-        this.error = describeError(error);
+        setFailure(this, error);
         throw error;
       }
-    });
+    }, total);
   }
 
   #likes(change: { revision: number; trackId: string; liked: boolean; likedCount: number }) {
@@ -147,7 +151,7 @@ export class LibraryStore {
       await command();
       this.error = null;
     } catch (error) {
-      this.error = describeError(error);
+      setFailure(this, error);
     }
   }
 }
