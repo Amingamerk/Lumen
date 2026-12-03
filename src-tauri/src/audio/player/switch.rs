@@ -87,6 +87,7 @@ impl<E: Engine> Player<E> {
             queued: true,
             media: None,
             source: Some(source),
+            web: self.tracks.web_only(track),
             row: TrackRow::from(track),
             recovery: Recovery::going_on(at, duration),
         });

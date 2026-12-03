@@ -300,11 +300,16 @@ impl<E: Engine> Player<E> {
                 },
             );
             self.stop_engine();
+            // The entry holds whether the song is the web player's own, so the
+            // window check reads no library.
             self.direct = Some(Direct {
                 key: entry.key,
                 queued: true,
                 media: None,
                 source: source.clone(),
+                web: track
+                    .as_ref()
+                    .is_some_and(|track| self.tracks.web_only(track)),
                 row,
                 recovery: Recovery::default(),
             });
