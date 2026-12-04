@@ -9,6 +9,18 @@ import { appStores, deferred, fakeBridge, searchView, tracks } from './lib/testi
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
 
+function pageHeader(): HTMLElement {
+  const found = main().getByRole('heading', { level: 1 }).closest('header');
+  if (!found) throw new Error('the page has no header');
+  return found;
+}
+
+function pictureIn(header: HTMLElement): HTMLImageElement {
+  const found = header.querySelector('img');
+  if (!found) throw new Error('the header shows no picture');
+  return found;
+}
+
 const hit = (overrides: Partial<HitRow> & Pick<HitRow, 'id' | 'kind' | 'title'>): HitRow => ({
   by: [],
   detail: null,
@@ -83,6 +95,38 @@ describe('Opening a search hit', () => {
     expect(sidebar().getByRole('link', { name: 'Search' }).getAttribute('aria-current')).toBe(
       'page',
     );
+  });
+
+  it("tints an album page with its cover's colour once the picture has loaded", async () => {
+    const bridge = await openSearch();
+    bridge.artworkColors = { a1: '#ffeb3b' };
+    await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));
+    await main().findByRole('heading', { level: 1, name: 'Night Market' });
+    const header = pageHeader();
+    expect(header.getAttribute('data-tone')).toMatch(/^[0-5]$/);
+    expect(bridge.artworkColorAsks).toEqual([]);
+
+    await fireEvent.load(pictureIn(header));
+
+    await waitFor(() => expect(header.style.getPropertyValue('--glow')).toMatch(/^#[0-9a-f]{6}$/));
+    // Yellow is too bright for light text, so it is darkened.
+    expect(header.style.getPropertyValue('--glow')).not.toBe('#ffeb3b');
+    expect(bridge.artworkColorAsks).toEqual(['a1']);
+  });
+
+  it('leaves an artist page untinted', async () => {
+    const bridge = await openSearch();
+    bridge.artworkColors = { r1: '#2b4a6e' };
+    await fireEvent.click(
+      within(screen.getByRole('region', { name: 'Top result' })).getByRole('button', { name: 'Open Ada Brook' }),
+    );
+    await main().findByRole('heading', { level: 1, name: 'Ada Brook' });
+    const header = pageHeader();
+
+    await fireEvent.load(pictureIn(header));
+
+    expect(header.hasAttribute('data-tone')).toBe(false);
+    expect(bridge.artworkColorAsks).toEqual([]);
   });
 
   it('opens the page of the Top result card too', async () => {

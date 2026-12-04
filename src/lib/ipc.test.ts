@@ -110,6 +110,7 @@ const invokeCases: InvokeCase[] = [
     [{ list: { kind: 'liked' }, position: 0, trackId: 'track-1', source: undefined }],
   ],
   ['getPlaylists', 'getPlaylists', [], 'get_playlists', undefined, { revision: 0, playlists: [], changed: null }],
+  ['getArtworkColor', 'getArtworkColor', ['track-1'], 'get_artwork_color', [{ trackId: 'track-1' }], '#3a5f8c'],
   [
     'getPlaylistSlice',
     'getPlaylistSlice',

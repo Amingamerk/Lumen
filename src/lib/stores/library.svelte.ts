@@ -57,6 +57,18 @@ export class LibraryStore {
     return () => stops.forEach((stop) => stop());
   }
 
+  /**
+   * The dominant colour of a track's cover, once its picture has loaded. A
+   * failed ask counts as no colour: the placeholder tone stays.
+   */
+  async artworkColor(trackId: string): Promise<string | null> {
+    try {
+      return await this.#bridge.getArtworkColor(trackId);
+    } catch {
+      return null;
+    }
+  }
+
   isLiked(trackId: string): boolean {
     return this.#liked.has(trackId);
   }

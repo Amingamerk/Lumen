@@ -606,6 +606,13 @@ export function fakeBridge({ announce = true } = {}) {
         spotifyHandlers.delete(handler);
       };
     },
+    /** The colours Rust has taken from covers, by track id. Others have none yet. */
+    artworkColors: {} as Record<string, string>,
+    artworkColorAsks: [] as string[],
+    async getArtworkColor(trackId: string): Promise<string | null> {
+      bridge.artworkColorAsks.push(trackId);
+      return bridge.artworkColors[trackId] ?? null;
+    },
     /** The pages Rust would list, by hit id. A hit not here has no page. */
     pages: {} as Record<string, HitPage>,
     hitPageAsks: [] as string[],

@@ -13,6 +13,7 @@
   import type { LibraryStore } from '../lib/stores/library.svelte';
   import type { QueuePlacement } from '../lib/ipc';
   import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
+  import { HeaderTint } from '../lib/stores/headerTint.svelte';
   import { successiveWindows } from '../lib/stores/trackWindow.svelte';
 
   interface Props {
@@ -27,6 +28,8 @@
   let { playlists, library, id, matched, onqueue }: Props = $props();
 
   const playlist = $derived(playlists.find(id));
+  const headerTint = new HeaderTint((trackId) => library.artworkColor(trackId));
+  const tint = $derived(headerTint.of(playlist?.coverTrack ?? null));
   const nextTracks = successiveWindows();
   /** A new window whenever the playlist's name or entries change. */
   const tracks = $derived.by(() => {
@@ -68,9 +71,19 @@
 {#if playlist}
   <div class="page">
     <!-- The backdrop takes the dominant colour of the cover. -->
-    <header class="hero" data-tone={placeholderArt(playlist.name).tone}>
+    <header
+      class="hero"
+      data-tone={placeholderArt(playlist.name).tone}
+      style:--glow={tint?.glow}
+      style:--ground={tint?.ground}
+    >
       <div class="cover">
-        <CoverArt title={playlist.name} trackId={playlist.coverTrack} size={300} />
+        <CoverArt
+          title={playlist.name}
+          trackId={playlist.coverTrack}
+          size={300}
+          onpicture={(trackId) => void headerTint.pictureLoaded(trackId)}
+        />
       </div>
       <div class="min-w-0">
         {#if renaming}

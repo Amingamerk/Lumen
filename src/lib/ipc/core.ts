@@ -558,6 +558,12 @@ export interface Bridge {
   resumeYoutube(): Promise<void>;
   onYoutubeStatusChanged(handler: (status: ServiceStatus) => void): Promise<() => void>;
 
+  /**
+   * The dominant colour of a track's cover as `#rrggbb`, by the id its picture
+   * is shown by. `null` until that picture has been loaded once.
+   */
+  getArtworkColor(trackId: string): Promise<string | null>;
+
   getSoundcloudStatus(): Promise<SoundcloudStatus>;
   /** Opens the SoundCloud login window, or focuses it. The outcome arrives as events. */
   connectSoundcloud(): Promise<void>;
