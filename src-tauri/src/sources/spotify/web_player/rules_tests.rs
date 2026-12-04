@@ -196,6 +196,26 @@ fn nothing_is_heard_before_the_requested_song_plays() {
 }
 
 #[test]
+fn a_song_spotify_has_since_given_a_version_still_starts() {
+    let remaster = |id: &str| {
+        let mut page = bar(id, true, 1);
+        page.title = Some("Song - 2022 Remaster".to_owned());
+        page
+    };
+    let mut rig = rig();
+    let mut ad = remaster(ID);
+    ad.ad.testids = vec!["ad-link".to_owned()];
+
+    for unclear in [remaster(OTHER), ad] {
+        let look = rig.look(unclear);
+        assert!(!look.audible && !look.started);
+    }
+    let look = rig.look(remaster(ID));
+
+    assert!(look.started && look.audible);
+}
+
+#[test]
 fn a_song_the_page_starts_by_itself_is_never_pressed() {
     let mut rig = rig();
     rig.hold(2, &track_page());
