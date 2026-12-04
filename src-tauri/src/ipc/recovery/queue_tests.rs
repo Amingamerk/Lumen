@@ -7,7 +7,8 @@ use std::time::Duration;
 use super::super::tests::RecordingSink;
 use super::*;
 use crate::audio::{EngineEvent, FakeEngine, FakeTracks, PlaybackStatus, Player};
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, Track};
+use crate::library::{EndReason, PlayId, PlayLog};
 use crate::recs::StaticRecommender;
 use crate::resolver::testing::FakeResolver;
 use crate::resolver::{ResolveError, StreamInfo};
@@ -16,7 +17,7 @@ use crate::sources::soundcloud::testing::{Service as Cloud, connected};
 use crate::sources::youtube::testing::{
     FakeClock, FakeTransport, TempDir, music_page, signed_in_cookies,
 };
-use crate::sources::youtube::{Account, Session};
+use crate::sources::youtube::{Account, GateView, Session};
 
 const NOW_MS: u64 = 1_700_000_000_000;
 
@@ -24,6 +25,7 @@ type Service = YouTube<MemoryStore, FakeTransport, FakeClock>;
 
 struct Rig {
     _gate: TempDir,
+    clock: FakeClock,
     youtube: Arc<Service>,
     soundcloud: Arc<Cloud>,
     resolver: FakeResolver,
@@ -55,6 +57,7 @@ fn rig(tracks: u128) -> Rig {
     Rig {
         soundcloud,
         _gate: gate,
+        clock: clock.clone(),
         youtube,
         resolver: FakeResolver::default(),
         engine,
@@ -195,4 +198,56 @@ fn a_song_waiting_for_its_match_is_asked_about_once() {
     assert_eq!(request.track, uuid::Uuid::from_u128(1));
     assert!(!matches!(look(), Next::Match(_)));
     assert!(rig.asked().is_empty());
+}
+
+/// Remembers the plays the player is told of.
+#[derive(Clone, Default)]
+struct Journal(Arc<Mutex<Vec<String>>>);
+
+impl PlayLog for Journal {
+    fn started(&self, track: &Track, _: u64) -> PlayId {
+        self.0.lock().unwrap().push(track.title.clone());
+        self.0.lock().unwrap().len() as PlayId
+    }
+
+    fn ended(&self, _: PlayId, _: Duration, _: EndReason) {}
+}
+
+#[tokio::test]
+async fn an_offline_outage_gives_up_without_counting_anything() {
+    let rig = rig(3);
+    let journal = Journal::default();
+    lock(&rig.player).set_log(Box::new(journal.clone()));
+    // The network stays down all through: every ask, and the two automatic
+    // retries of each song, comes back Offline.
+    for _ in 0..9 {
+        rig.resolver.answer(Err(ResolveError::Offline));
+    }
+    rig.play(0);
+
+    for song in 1..=3u32 {
+        rig.watch().await;
+        rig.clock.advance(Duration::from_secs(2));
+        rig.watch().await;
+        rig.clock.advance(Duration::from_secs(10));
+        rig.watch().await;
+        rig.watch().await;
+        assert_eq!(rig.state().status, PlaybackStatus::Error);
+        // The song is neither passed over nor counted at the gate.
+        assert_eq!(rig.state().current.unwrap().track.title, format!("Track {song}"));
+        assert_eq!(rig.state().skipped, None);
+        if song < 3 {
+            lock(&rig.player).next_track().unwrap();
+        }
+    }
+
+    assert_eq!(
+        rig.asked(),
+        ["v1", "v1", "v1", "v2", "v2", "v2", "v3", "v3", "v3"]
+    );
+    // Nine tries gave up three times, and not one counted against YouTube.
+    assert!(rig.youtube.ready().is_ok());
+    assert_eq!(rig.youtube.status().gate, GateView::Ready);
+    // Nor did any play start, or end as a skip.
+    assert!(journal.0.lock().unwrap().is_empty());
 }

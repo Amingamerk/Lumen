@@ -576,6 +576,17 @@ async fn a_network_failure_is_neutral_and_keeps_its_song() {
 }
 
 #[tokio::test]
+async fn a_network_error_mixed_into_a_song_error_is_the_song_error() {
+    let mixed = fixture(failing(
+        "ERROR: [youtube] x: timed out\nERROR: [youtube] x: Video unavailable",
+    ));
+
+    let error = mixed.resolve().await.err().unwrap();
+
+    assert_eq!(error, ResolveError::Unavailable);
+}
+
+#[tokio::test]
 async fn each_serious_answer_gets_the_gates_reaction() {
     let limited = fixture(failing("ERROR: x: HTTP Error 429: Too Many Requests"));
     let rejected = fixture(failing(
