@@ -32,6 +32,14 @@ cap (the app limits none; the script may wait a few minutes for its turn) and wh
 stopped playback, and two YouTube Music streams. No import or library is read. The check without the account renames the --list playback profile folder and renames it back. Needs Node 24.
 Playback is muted.
 
+Milestone 6 (-Milestone 6, the checks are in milestone-check-m6.ps1): Recommendations on a --list library with the
+user's YouTube Music sign-in; without it every check is skipped, and SoundCloud and Spotify are not used. One YouTube
+Music search and at most one radio request (Start radio from a search result); everything after reads the library: it
+is filled through milestone-check-db.mjs (needs Node 24) with likes, plays and a short playlist, and reopened with
+--keep-list. Refills that send requests are paced out for the run, and the radio's stored answer lets a second start
+and autoplay send none. Streams are resolved only for the songs that play and the next one or two the app resolves
+ahead (about a dozen). Playback is muted.
+
 Exit code 0 when no check failed, else 1.
 
 .PARAMETER ExePath
@@ -44,12 +52,12 @@ Where log.txt and summary.md go. Default: src-tauri/target/milestone-check/<time
 Search text. Default 'lofi hip hop'.
 
 .PARAMETER Only
-Run just this check (1 to 9, 1 to 7 for Milestone 5, 1 to 5 for Milestone 7, 1 to 8 for Milestone 9), after the
-same setup.
+Run just this check (1 to 9, 1 to 7 for Milestone 5, 1 to 6 for Milestone 6, 1 to 5 for Milestone 7, 1 to 8 for
+Milestone 9), after the same setup.
 Default 0: all of them.
 
 .PARAMETER Milestone
-4 (default), 5, 7 or 9.
+4 (default), 5, 6, 7 or 9.
 
 .EXAMPLE
 pwsh -File scripts/milestone-check.ps1
@@ -59,6 +67,9 @@ pwsh -File scripts/milestone-check.ps1 -Only 3
 
 .EXAMPLE
 pwsh -File scripts/milestone-check.ps1 -Milestone 5
+
+.EXAMPLE
+pwsh -File scripts/milestone-check.ps1 -Milestone 6
 
 .EXAMPLE
 pwsh -File scripts/milestone-check.ps1 -Milestone 7
@@ -72,7 +83,7 @@ param(
     [string]$OutDir,
     [string]$Query = 'lofi hip hop',
     [ValidateRange(0, 9)][int]$Only = 0,
-    [ValidateSet(4, 5, 7, 9)][int]$Milestone = 4
+    [ValidateSet(4, 5, 6, 7, 9)][int]$Milestone = 4
 )
 
 function Resolve-CheckOptions([string]$RepoRoot, [string]$ExePath, [string]$OutDir) {
@@ -136,6 +147,7 @@ function Test-Selected([int]$Number, [int]$Only) { -not $Only -or $Number -eq $O
 
 function Test-Only([int]$Milestone, [int]$Only) {
     if ($Milestone -eq 5 -and $Only -gt 7) { throw 'Milestone 5 has checks 1 to 7' }
+    if ($Milestone -eq 6 -and $Only -gt 6) { throw 'Milestone 6 has checks 1 to 6' }
     if ($Milestone -eq 7 -and $Only -gt 5) { throw 'Milestone 7 has checks 1 to 5' }
     if ($Milestone -eq 9 -and $Only -gt 8) { throw 'Milestone 9 has checks 1 to 8' }
 }
@@ -480,9 +492,10 @@ function Complete-Run {
 }
 
 if ($Milestone -ne 4) {
-    # Milestones 7 and 9 use the library helpers of Milestone 5, Milestone 9 also some of Milestone 7.
+    # Milestones 6, 7 and 9 use the library helpers of Milestone 5, Milestones 6 and 9 also some of Milestone 7.
     . (Join-Path $PSScriptRoot 'milestone-check-m5.ps1')
-    if ($Milestone -ge 7) { . (Join-Path $PSScriptRoot 'milestone-check-m7.ps1') }
+    if ($Milestone -ge 6) { . (Join-Path $PSScriptRoot 'milestone-check-m7.ps1') }
+    if ($Milestone -eq 6) { . (Join-Path $PSScriptRoot 'milestone-check-m6.ps1') }
     if ($Milestone -eq 9) {
         . (Join-Path $PSScriptRoot 'spotify-check.ps1')
         . (Join-Path $PSScriptRoot 'milestone-check-m9.ps1')
