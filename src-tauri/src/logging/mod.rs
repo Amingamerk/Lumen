@@ -4,7 +4,9 @@
 //! and [`scrub`] is the last line of defence for text that might.
 //!
 //! Lines are written by a thread of their own, so a log call never waits for
-//! the disk. Nothing logs per frame or per poll.
+//! the disk. Nothing logs per frame or per poll. A panic also leaves its
+//! message and place in a small `crash-<UTC time>.txt`; only the newest few
+//! are kept.
 
 mod rotate;
 mod scrub;
@@ -14,6 +16,7 @@ use std::fmt::Display;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Manager, Runtime, State};
 use tracing::Subscriber;
@@ -33,6 +36,8 @@ pub use scrub::scrub;
 const MAX_BYTES: u64 = 512 * 1024;
 /// The newest file and the older ones kept beside it, 2 MiB in all.
 const FILES: usize = 4;
+/// The crash reports of a run: a panic is rare, so five say enough.
+const CRASH_FILES: usize = 5;
 
 /// Where the log is, and the thread that writes it until the app exits.
 #[derive(Clone)]
@@ -93,7 +98,7 @@ pub fn start(identifier: &str, list: bool) -> Logs {
             tracing::subscriber::set_global_default(subscriber(writer, LevelFilter::INFO))
         };
         installed.ok()?;
-        log_panics();
+        log_panics(&dir);
         Some((guard, release))
     });
     let (guard, release) = opened.unzip();
@@ -151,13 +156,82 @@ where
     )
 }
 
-/// A panic is the failure that most needs a trace.
-fn log_panics() {
+/// A panic is the failure that most needs a trace: its message and where it
+/// rose are logged, and it is kept in a `crash-<UTC time>.txt` beside the log,
+/// scrubbed the same way, so it can be read weeks after the fact.
+fn log_panics(dir: &Path) {
+    let dir = dir.to_owned();
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        tracing::error!("panic: {info}");
+        let text = info.to_string();
+        tracing::error!("panic: {text}");
+        // Best effort: the crash file is a second opinion, never a reason for
+        // a second failure in here.
+        let _ = write_crash_file(&dir, &text);
         previous(info);
     }));
+}
+
+/// Writes `text` — a panic's message and where it rose — as
+/// `crash-<UTC time>.txt` in `dir`, scrubbed like the log, and removes the
+/// oldest of the folder's crash reports past [`CRASH_FILES`]. Returns the file
+/// written.
+fn write_crash_file(dir: &Path, text: &str) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let now = SystemTime::now();
+    let path = dir.join(format!("crash-{}.txt", utc_stamp(now)));
+    std::fs::write(&path, scrub(text).as_bytes())?;
+    remove_excess_crash_files(dir)?;
+    Ok(path)
+}
+
+/// Drops the oldest of the crash reports past [`CRASH_FILES`]. The stamp in a
+/// name sorts as time order, so no parsing is needed to find them.
+fn remove_excess_crash_files(dir: &Path) -> std::io::Result<()> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)?
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("crash-"))
+        .collect();
+    names.sort();
+    let keep = names.len().saturating_sub(CRASH_FILES);
+    for name in &names[..keep] {
+        std::fs::remove_file(dir.join(name))?;
+    }
+    Ok(())
+}
+
+/// The UTC stamp in a crash file's name, `2026-12-04T14-34-05`: it sorts as
+/// time order, and an RFC 3339 colon would not survive a Windows file name.
+fn utc_stamp(now: SystemTime) -> String {
+    let secs = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    // Days as the i64 this era holds, and seconds since midnight.
+    let days = i64::try_from(secs.div_euclid(86_400)).unwrap_or(0);
+    let secs_of_day = secs.rem_euclid(86_400);
+    // Civil-from-days (Howard Hinnant), the first day of the year being March 1.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097); // [0, 146096]
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
+    let (hour, min, sec) = (
+        secs_of_day / 3_600,
+        secs_of_day % 3_600 / 60,
+        secs_of_day % 60,
+    );
+    format!(
+        "{:04}-{:02}-{:02}T{:02}-{:02}-{:02}",
+        y + i64::from(m <= 2),
+        m,
+        d,
+        hour,
+        min,
+        sec
+    )
 }
 
 /// Passes each line through [`scrub`] on its way to `M`. The formatter writes
@@ -371,5 +445,104 @@ mod tests {
         );
 
         assert_eq!(dir, Some(Path::new("T").join("lumen-list-logs")));
+    }
+
+    /// The only crash file in `dir`, as a path.
+    fn only_crash(dir: &Path) -> PathBuf {
+        let names: Vec<PathBuf> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("crash-"))
+            })
+            .collect();
+        assert_eq!(names.len(), 1, "expected one crash file: {names:?}");
+        names.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn a_crash_file_has_the_message_and_where_the_panic_rose() {
+        let dir = tempfile::tempdir().unwrap();
+        let message = "an index was out of bounds";
+        let text = format!("panicked at lumen/src/audio/mpv.rs:42:12:\n{message}");
+
+        let path = write_crash_file(dir.path(), &text).unwrap();
+        let name = path.file_name().unwrap().to_string_lossy();
+
+        assert!(
+            name.starts_with("crash-") && name.ends_with(".txt"),
+            "{name}"
+        );
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert!(written.contains(message), "{written}");
+        assert!(
+            written.contains("lumen/src/audio/mpv.rs:42:12"),
+            "{written}"
+        );
+    }
+
+    #[test]
+    fn a_crash_report_keeps_the_folder_within_its_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        // Oldest first in the folder's order.
+        for second in 0..9u32 {
+            std::fs::write(
+                dir.path()
+                    .join(format!("crash-2000-01-01T00-00-{second:02}.txt")),
+                b"x",
+            )
+            .unwrap();
+        }
+
+        write_crash_file(dir.path(), "the recent one").unwrap();
+
+        let names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("crash-"))
+            .collect();
+        assert_eq!(names.len(), CRASH_FILES, "{names:?}");
+        // The five oldest went; the four newest of the old ones stayed, with
+        // the new file the fifth.
+        for gone in 0..5 {
+            assert!(
+                !dir.path()
+                    .join(format!("crash-2000-01-01T00-00-{gone:02}.txt"))
+                    .exists()
+            );
+        }
+        for kept in 5..9 {
+            assert!(
+                dir.path()
+                    .join(format!("crash-2000-01-01T00-00-{kept:02}.txt"))
+                    .exists()
+            );
+        }
+    }
+
+    #[test]
+    fn no_secret_is_kept_in_a_crash_file() {
+        let dir = tempfile::tempdir().unwrap();
+
+        write_crash_file(
+            dir.path(),
+            "panicked at lumen/src/lib.rs:1:1:\nCookie: SAPISID=SECRETSIG sig=ABCDE token=tok123",
+        )
+        .unwrap();
+
+        let written = std::fs::read_to_string(only_crash(dir.path())).unwrap();
+        for secret in ["SECRETSIG", "ABCDE", "tok123"] {
+            assert!(!written.contains(secret), "{secret} survived: {written}");
+        }
+        assert!(written.contains("lumen/src/lib.rs:1:1"), "{written}");
+    }
+
+    #[test]
+    fn the_stamp_is_pinned_to_utc() {
+        let stamp = utc_stamp(UNIX_EPOCH + std::time::Duration::from_secs(1_767_225_600));
+
+        assert_eq!(stamp, "2026-01-01T00-00-00");
     }
 }

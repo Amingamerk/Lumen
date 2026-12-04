@@ -514,4 +514,15 @@ impl<E: Engine> Player<E> {
             }
         }
     }
+
+    /// A panic in the event loop leaves playback in an unknown state: it is
+    /// shown as failed, so the next play starts it again.
+    pub fn record_playback_failure(&mut self, message: &str) -> PlayerState {
+        self.stop_engine();
+        self.end_skips();
+        self.skipped = None;
+        self.set_playing(false);
+        self.phase = Phase::Failed(message.to_owned());
+        self.commit()
+    }
 }
