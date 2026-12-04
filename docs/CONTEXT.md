@@ -422,6 +422,10 @@ Credential Manager. Rejected credentials (401, 403, logged-out or anonymous repl
 require a new login. A SoundCloud 401/403 first gets one `client_id` re-scrape and one retry. A 403 on a
 Stream URL does not expire the Session.
 
+The SoundCloud login window lets the page open one provider popup (Google, Apple or Facebook sign-in). The popup
+shares the login window's InPrivate session, may load only HTTPS pages, opens no window of its own and is destroyed
+with the login window, so nothing outlives the login; its address is never logged.
+
 For SoundCloud, the Session is the web login's `oauth_token`, the User-Agent and language of the login page, the web
 player's public `client_id` and who is signed in. A new login, or **Check again**, finds the `client_id` if none is
 kept (the home page, then its script bundles from last to first, at most 20) and asks who is signed in; starting
