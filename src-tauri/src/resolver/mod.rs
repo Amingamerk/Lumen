@@ -132,7 +132,7 @@ impl ResolveError {
     }
 
     /// What a run that ended this way means to the gate.
-    fn verdict(self) -> Verdict {
+    pub fn verdict(self) -> Verdict {
         match self {
             Self::AuthRejected => Verdict::Rejected,
             Self::RateLimited => Verdict::RateLimited { retry_after: None },

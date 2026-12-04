@@ -234,7 +234,10 @@ async fn an_offline_outage_gives_up_without_counting_anything() {
         rig.watch().await;
         assert_eq!(rig.state().status, PlaybackStatus::Error);
         // The song is neither passed over nor counted at the gate.
-        assert_eq!(rig.state().current.unwrap().track.title, format!("Track {song}"));
+        assert_eq!(
+            rig.state().current.unwrap().track.title,
+            format!("Track {song}")
+        );
         assert_eq!(rig.state().skipped, None);
         if song < 3 {
             lock(&rig.player).next_track().unwrap();

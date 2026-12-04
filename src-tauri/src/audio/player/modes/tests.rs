@@ -274,6 +274,7 @@ fn a_song_that_cannot_be_played_is_not_tried_again_and_again() {
                 reason: "this song is unavailable".to_owned(),
                 retry: false,
                 skip: true,
+                counts: true,
             }),
         )
         .unwrap();

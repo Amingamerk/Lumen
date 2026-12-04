@@ -155,7 +155,8 @@ pub struct Player<E: Engine> {
     /// `MAX_WEB_FAILURES` playback stops, so that a web player that fails
     /// every song does not go through the whole Queue, or round it for ever.
     web_failures: usize,
-    /// Whose stream has just used up both recovery attempts.
+    /// Whose stream has just used up both recovery attempts, when the failure
+    /// counts against the service. Said once.
     gave_up: Option<SourceKind>,
     /// The song whose stream was just let go of.
     dropped: Option<SourceRef>,

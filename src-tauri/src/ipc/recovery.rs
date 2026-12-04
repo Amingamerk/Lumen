@@ -21,7 +21,7 @@ use crate::catalog::SourceKind;
 use crate::resolver::{ResolveError, Resolver};
 use crate::secrets::SecretStore;
 use crate::sources::soundcloud::SoundCloud;
-use crate::sources::youtube::{GateClock, GateView, Transport, YouTube};
+use crate::sources::youtube::{GateClock, GateView, Transport, Verdict, YouTube};
 
 /// What the watcher does next.
 #[derive(Debug)]
@@ -311,6 +311,7 @@ fn no_stream(error: ResolveError) -> NoStream {
         reason: error.to_string(),
         retry: error.worth_retrying(),
         skip: error.is_about_the_song(),
+        counts: error.verdict() == Verdict::Failure,
     }
 }
 

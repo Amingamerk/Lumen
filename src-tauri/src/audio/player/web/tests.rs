@@ -642,6 +642,7 @@ fn retrying_a_match_that_did_not_resolve_asks_for_it_again() {
         reason: "there is no stream".to_owned(),
         retry: false,
         skip: false,
+        counts: true,
     };
     let state = rig.player.finish_fetch(ticket, Err(no)).unwrap();
     assert_eq!(state.status, PlaybackStatus::Error);
@@ -828,6 +829,7 @@ fn a_matched_failure_between_unmatched_ones_is_not_counted_in_a_row() {
         reason: "this song is unavailable".to_owned(),
         retry: false,
         skip: true,
+        counts: true,
     };
     let state = rig.player.finish_fetch(ticket, Err(no)).unwrap();
     assert_eq!(title(&state), "Track 3");
