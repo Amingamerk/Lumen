@@ -332,6 +332,10 @@ async fn a_song_known_on_both_services_asks_each_once_and_mixes_their_songs() {
     assert_eq!(rig.sent(), (1, 1));
 }
 
+/// The failing answer decides first: the serving transport is held until the
+/// failure is asked, so the first `hear` hears fails and the keeper is awaited
+/// with no grace deadline at all. A grace in real time let the slower answer
+/// flake between "took too long" and the failure it actually gave.
 #[tokio::test]
 async fn one_service_failing_leaves_the_others_songs_and_says_which() {
     let rig_of = || {
@@ -341,9 +345,15 @@ async fn one_service_failing_leaves_the_others_songs_and_says_which() {
     };
     let youtube_fails = rig_of();
     youtube_fails.transport.answer(status(429));
-    youtube_fails.cloud_transport.answer(cloud_answer(RELATED));
+    let held_cloud = youtube_fails.cloud_transport.hold();
+    let release = async {
+        while youtube_fails.transport.sent() == 0 {
+            yield_now().await;
+        }
+        held_cloud.send(cloud_answer(RELATED)).unwrap();
+    };
 
-    let notice = youtube_fails.press(10).await;
+    let notice = tokio::join!(youtube_fails.press(10), release).0;
 
     assert_eq!(
         notice.as_deref(),
@@ -355,10 +365,16 @@ async fn one_service_failing_leaves_the_others_songs_and_says_which() {
     assert_eq!(youtube_fails.upcoming(), CLOUD_SONGS);
 
     let cloud_fails = rig_of();
-    cloud_fails.transport.answer(ok(RADIO));
     cloud_fails.cloud_transport.answer(Ok(cloud_status(429)));
+    let held_radio = cloud_fails.transport.hold();
+    let release = async {
+        while cloud_fails.cloud_transport.sent() == 0 {
+            yield_now().await;
+        }
+        held_radio.send(ok(RADIO)).unwrap();
+    };
 
-    let notice = cloud_fails.press(10).await;
+    let notice = tokio::join!(cloud_fails.press(10), release).0;
 
     assert_eq!(
         notice.as_deref(),
