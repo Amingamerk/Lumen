@@ -5,6 +5,7 @@ import { AccountStore } from '../lib/stores/account.svelte';
 import { SoundcloudStore } from '../lib/stores/soundcloud.svelte';
 import { SpotifyStore } from '../lib/stores/spotify.svelte';
 import { SpotifyPlaybackStore } from '../lib/stores/spotifyPlayback.svelte';
+import { BackupsStore } from '../lib/stores/backups.svelte';
 import { UpdatesStore } from '../lib/stores/updates.svelte';
 import { YoutubeStore } from '../lib/stores/youtube.svelte';
 import Settings from './Settings.svelte';
@@ -23,9 +24,12 @@ function open() {
   spotifyAccount.status = spotifyPlayback({ connected: true });
   const updates = new UpdatesStore(bridge);
   updates.ytdlpAutoUpdate = true;
-  render(Settings, { account, youtube, soundcloud, spotify, spotifyAccount, updates });
+  const backups = new BackupsStore(bridge);
+  const said: string[] = [];
+  void backups.connect({ say: (m) => said.push(m), warn: (m) => said.push(`warn: ${m}`) });
+  render(Settings, { account, youtube, soundcloud, spotify, spotifyAccount, updates, backups });
   const accounts = screen.getByRole('region', { name: 'Accounts' });
-  return { bridge, accounts, account, soundcloud, spotifyAccount, updates };
+  return { bridge, accounts, account, soundcloud, spotifyAccount, updates, said };
 }
 
 describe('Settings', () => {
@@ -119,5 +123,19 @@ describe('Settings', () => {
     await waitFor(() => expect(updates.error).toBe('the library is not open'));
     expect(updates.ytdlpAutoUpdate).toBe(true);
     expect((toggle as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('backs the library up and opens the backups folder through Rust', async () => {
+    const { bridge, said } = open();
+    const region = screen.getByRole('region', { name: 'Library backups' });
+    expect(region.textContent).toContain('library.db');
+
+    await fireEvent.click(within(region).getByRole('button', { name: 'Back up now' }));
+    await fireEvent.click(within(region).getByRole('button', { name: 'Open backups folder' }));
+
+    await waitFor(() =>
+      expect(bridge.commands).toEqual([['backUpLibrary'], ['openBackupsFolder']]),
+    );
+    expect(said).toEqual([expect.stringContaining('Backed up the library')]);
   });
 });

@@ -17,6 +17,7 @@
   import type { AppProps } from './lib/appActions';
   import { createAppActions } from './lib/appActions';
   import { AppStore } from './lib/stores/app.svelte';
+  import { BackupsStore } from './lib/stores/backups.svelte';
   import { CatalogStore } from './lib/stores/catalog.svelte';
   import { LibraryStore } from './lib/stores/library.svelte';
   import { PlayerStore } from './lib/stores/player.svelte';
@@ -47,6 +48,7 @@
     spotifyAccount = new SpotifyPlaybackStore(tauriBridge),
     soundcloudImport = new SoundcloudImportStore(tauriBridge),
     updates = new UpdatesStore(tauriBridge),
+    backups = new BackupsStore(tauriBridge),
   }: AppProps = $props();
 
   // With it, songs still waiting for a match can be played.
@@ -143,6 +145,7 @@
       spotify.connect(),
       spotifyAccount.connect(),
       soundcloudImport.connect(),
+      backups.connect({ say: (message) => player.say(message), warn: (message) => player.warn(message) }),
     ];
     return () => {
       for (const connection of connections) void connection.then((disconnect) => disconnect());
@@ -207,7 +210,7 @@
           onsettings={openSettings}
         />
     {:else if route?.view === 'settings'}
-      <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} {updates} />
+      <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} {updates} {backups} />
     {:else if route?.view === 'playlist'}
       {@const id = route.id}
       <Playlist

@@ -563,6 +563,15 @@ export interface Bridge {
   /** Turns that on or off. Answers with the switch as Rust kept it. */
   setYtdlpAutoUpdate(enabled: boolean): Promise<boolean>;
 
+  /** Copies the library now. Answers with the file name of the copy. */
+  backUpLibrary(): Promise<string>;
+  /** Shows the folder of library backups in Explorer. */
+  openBackupsFolder(): Promise<void>;
+  /** The reason a backup failed while nobody was listening, once; else `null`. */
+  takeBackupProblem(): Promise<string | null>;
+  /** A backup made in the background failed; the reason is in words. */
+  onBackupFailed(handler: (reason: string) => void): Promise<() => void>;
+
   /**
    * The dominant colour of a track's cover as `#rrggbb`, by the id its picture
    * is shown by. `null` until that picture has been loaded once.

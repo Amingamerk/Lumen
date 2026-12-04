@@ -11,9 +11,10 @@ export interface Notice {
   message: string;
   /**
    * A refused command is over with the next one; a failure with the failed
-   * state; a confirmation (`info`) after a few seconds.
+   * state; a confirmation (`info`) after a few seconds; a `standing` one,
+   * said once by Rust or another store, stays until it is dismissed.
    */
-  from: 'command' | 'playback' | 'info';
+  from: 'command' | 'playback' | 'info' | 'standing';
 }
 
 /**
@@ -152,13 +153,19 @@ export class PlayerStore {
    * A playback failure notice stays: Rust says it once, so it is not ours to overwrite.
    */
   say(message: string) {
-    if (this.notice?.from === 'playback') return;
+    if (this.notice?.from === 'playback' || this.notice?.from === 'standing') return;
     clearTimeout(this.#infoTimer);
     const notice: Notice = { message, from: 'info' };
     this.notice = notice;
     this.#infoTimer = setTimeout(() => {
       if (this.notice === notice) this.notice = null;
     }, INFO_NOTICE_MS);
+  }
+
+  /** A failure to tell the user of. It stays until dismissed. */
+  warn(message: string) {
+    clearTimeout(this.#infoTimer);
+    this.notice = { message, from: 'standing' };
   }
 
   dismissNotice() {

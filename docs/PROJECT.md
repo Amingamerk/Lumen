@@ -316,6 +316,25 @@ trait Resolver {
 Both traits use native `async fn` and are used through generics, so tests swap in `FakeSource` and
 `FakeResolver`. `YouTube` is the first `Source`; `YtDlpResolver` is the first `Resolver`.
 
+### Library backups
+
+The one SQLite file (`%LOCALAPPDATA%\dev.lumen.player\library.db`) holds every like, playlist, import, match and
+play. Rust copies it with SQLite's online backup API (`rusqlite` `backup`, through a read-only connection of its
+own, so playback and writes go on) into `%LOCALAPPDATA%\dev.lumen.player\backups\` as `library-<UTC time>.db`:
+
+- before a migration changes a file that already has data (`library-<time>-before-v<N>.db`, the version it had),
+  the only copy start-up waits for;
+- once a day, on a background thread about 20 s after start, unless a copy was already made that UTC day;
+- on request: Settings -> Library backups -> Back up now. Open backups folder shows the folder in Explorer.
+
+The newest 7 copies stay; older ones, and leftovers of a cut-short copy, are removed. A copy is written under a
+`.part` name, checked (`quick_check`) and only then renamed, so a copy in the folder is a whole database. A failed
+copy is printed and shown once as a notice, and never stops start-up or a migration. A `--list` run (a throwaway
+library in the temp folder) is never backed up and never touches the user's backups folder.
+
+Restoring is manual for now: close Lumen, then copy a backup over `library.db` in the folder above `backups`
+(and delete `library.db-wal` and `library.db-shm` if they are there).
+
 ### Resolving playback
 - YouTube / SoundCloud track -> resolver returns a direct stream URL with its **expiry time** -> hand to mpv.
 - Wait until the stream's `available_at` time, when yt-dlp reports one, before handing the URL to mpv.
@@ -483,7 +502,7 @@ The layout is summarized in [CLAUDE.md](../CLAUDE.md) under "Repo layout". Rust 
 shapes, the views built from them, search and Track slices; its static fixtures (sample playlists and albums,
 and a generated 5,000-Track playlist) are used by tests and, through `--list`, to fill a throwaway library. The
 app itself starts with an empty catalog. `library/` keeps Tracks, likes, history (`listening.rs`), Home data (`home.rs`), local playlists
-(`playlists.rs`), kept stream URLs (`streams.rs`), match cache (`matches.rs`, `review.rs`), kept radio answers (`radio.rs`), Spotify playback gate (`spotify_gate.rs`), and the serialized write handle (`writer.rs`); a playlist page gets only the rows it shows, as slices from SQLite. `ipc/library.rs` and
+(`playlists.rs`), kept stream URLs (`streams.rs`), match cache (`matches.rs`, `review.rs`), kept radio answers (`radio.rs`), Spotify playback gate (`spotify_gate.rs`), library backups (`backup.rs`, run by `ipc/backups.rs`), and the serialized write handle (`writer.rs`); a playlist page gets only the rows it shows, as slices from SQLite. `ipc/library.rs` and
 `ipc/playlists.rs` run every database command on a blocking thread, and `--list` opens its library in the temp
 folder, never the user's own. It marks the sample songs as having no match, so the matching queue asks no
 service about them; `--list --keep-list` reopens that library as the last run left it.

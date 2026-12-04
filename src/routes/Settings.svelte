@@ -5,6 +5,7 @@
   import SpotifyImportControl from '../lib/components/SpotifyImportControl.svelte';
   import SpotifyPlaybackControl from '../lib/components/SpotifyPlaybackControl.svelte';
   import type { AccountStore } from '../lib/stores/account.svelte';
+  import type { BackupsStore } from '../lib/stores/backups.svelte';
   import type { SoundcloudStore } from '../lib/stores/soundcloud.svelte';
   import type { SpotifyStore } from '../lib/stores/spotify.svelte';
   import type { SpotifyPlaybackStore } from '../lib/stores/spotifyPlayback.svelte';
@@ -18,9 +19,10 @@
     spotify: SpotifyStore;
     spotifyAccount: SpotifyPlaybackStore;
     updates: UpdatesStore;
+    backups: BackupsStore;
   }
 
-  let { account, youtube, soundcloud, spotify, spotifyAccount, updates }: Props = $props();
+  let { account, youtube, soundcloud, spotify, spotifyAccount, updates, backups }: Props = $props();
 
   const uid = $props.id();
   const spotifyImportId = `${uid}-spotify-import`;
@@ -98,6 +100,30 @@
     </div>
   </section>
 
+  <section class="mt-9" aria-labelledby="settings-backups">
+    <h2 id="settings-backups" class="shelf-title mb-2">Library backups</h2>
+    <div class="settings-accounts">
+      <p class="text-ink-faint text-sm">
+        Lumen copies your library (likes, playlists, imports and history) once a day and before it
+        updates the library format, and keeps the newest seven. To restore one, close Lumen and copy
+        a backup over <code>library.db</code> in <code>%LOCALAPPDATA%\dev.lumen.player</code>.
+      </p>
+      <div class="setting-actions">
+        <button
+          type="button"
+          class="chip"
+          disabled={backups.busy}
+          onclick={() => void backups.backUpNow()}
+        >
+          Back up now
+        </button>
+        <button type="button" class="chip" onclick={() => void backups.openFolder()}>
+          Open backups folder
+        </button>
+      </div>
+    </div>
+  </section>
+
   <section class="mt-9" aria-labelledby="settings-about">
     <h2 id="settings-about" class="shelf-title mb-2">About</h2>
   </section>
@@ -116,6 +142,12 @@
     justify-content: space-between;
     gap: 1.5rem;
     max-width: 32rem;
+  }
+
+  .setting-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
   }
 
   .setting-switch {

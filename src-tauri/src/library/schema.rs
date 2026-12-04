@@ -284,6 +284,16 @@ pub fn migrate(conn: &mut Connection) -> Result<(), LibraryError> {
     Ok(())
 }
 
+/// A database as an older Lumen left it, at `version`.
+#[cfg(test)]
+pub fn make_at(conn: &Connection, version: usize) {
+    for step in &STEPS[..version] {
+        conn.execute_batch(step).unwrap();
+    }
+    conn.execute_batch(&format!("PRAGMA user_version = {version}"))
+        .unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

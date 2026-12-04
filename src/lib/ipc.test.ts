@@ -144,6 +144,9 @@ const invokeCases: InvokeCase[] = [
     [{ enabled: false }],
     false,
   ],
+  ['backUpLibrary', 'backUpLibrary', [], 'back_up_library', undefined, 'library-1.db'],
+  ['openBackupsFolder', 'openBackupsFolder', [], 'open_backups_folder', undefined],
+  ['takeBackupProblem', 'takeBackupProblem', [], 'take_backup_problem', undefined, null],
   ['getSoundcloudStatus', 'getSoundcloudStatus', [], 'get_soundcloud_status', undefined, { revision: 1 }],
   ['connectSoundcloud', 'connectSoundcloud', [], 'connect_soundcloud', undefined],
   ['disconnectSoundcloud', 'disconnectSoundcloud', [], 'disconnect_soundcloud', undefined],
@@ -243,6 +246,7 @@ const eventCases: EventCase[] = [
   ['onSpotifyImportChanged', 'spotify-import-changed', { revision: 1 }],
   ['onSpotifyPlaybackChanged', 'spotify-playback-changed', { revision: 1 }],
   ['onMatchingChanged', 'matching-changed', { revision: 1 }],
+  ['onBackupFailed', 'library-backup-failed', 'the disk is full'],
 ];
 
 describe('tauriBridge event wrappers', () => {

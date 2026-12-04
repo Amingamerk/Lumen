@@ -68,6 +68,7 @@ export function fakeBridge({ announce = true } = {}) {
   const playerHandlers = new Set<(state: PlayerState) => void>();
   const positionHandlers = new Set<(position: PlayerPosition) => void>();
   const adSkippedHandlers = new Set<() => void>();
+  const backupFailedHandlers = new Set<(reason: string) => void>();
   let revision = 0;
   let current: Route = { view: 'home' };
   let searchRevision = 0;
@@ -349,6 +350,31 @@ export function fakeBridge({ announce = true } = {}) {
       return status;
     },
     resumeYoutube: () => command('resumeYoutube'),
+    /** The file name `backUpLibrary` answers with. */
+    backupFile: 'library-20261204T101500Z.db',
+    /** What `takeBackupProblem` answers, once. */
+    backupProblem: null as string | null,
+    async backUpLibrary(): Promise<string> {
+      await command('backUpLibrary');
+      return bridge.backupFile;
+    },
+    openBackupsFolder: () => command('openBackupsFolder'),
+    async takeBackupProblem(): Promise<string | null> {
+      bridge.calls.push('takeBackupProblem');
+      const problem = bridge.backupProblem;
+      bridge.backupProblem = null;
+      return problem;
+    },
+    async onBackupFailed(handler: (reason: string) => void) {
+      bridge.calls.push('onBackupFailed');
+      backupFailedHandlers.add(handler);
+      return () => {
+        backupFailedHandlers.delete(handler);
+      };
+    },
+    emitBackupFailed(reason: string) {
+      for (const handler of backupFailedHandlers) handler(reason);
+    },
     /** What `getYtdlpAutoUpdate` answers. */
     ytdlpAutoUpdate: true,
     async getYtdlpAutoUpdate(): Promise<boolean> {

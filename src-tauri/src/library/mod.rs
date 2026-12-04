@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::catalog::Track;
 use crate::sources::youtube::GateClock;
 
+mod backup;
 mod history;
 mod home;
 mod likes;
@@ -27,6 +28,7 @@ mod streams;
 mod tracks;
 mod writer;
 
+pub use backup::{BackupError, Backups};
 pub use history::{EndReason, HistoryChange, NoLog, PlayId, PlayLog};
 pub use home::{HOME_CARDS, HomeView};
 pub use likes::LikeChange;
@@ -92,6 +94,13 @@ fn damaged(error: rusqlite::Error) -> LibraryError {
     }
 }
 
+/// A library just opened, and what went wrong with its copy before a migration.
+pub struct Opened {
+    pub library: Library,
+    /// Why the copy made before a schema step failed, if it did.
+    pub backup_problem: Option<String>,
+}
+
 /// The library over one SQLite file.
 pub struct Library {
     /// The file, for reads that must not keep the connection busy.
@@ -104,6 +113,25 @@ impl Library {
     /// Opens the file, making it if there is none, and brings it to the current
     /// schema. A newer or damaged file is reported and never changed.
     pub fn open(path: &Path, clock: impl WallClock + 'static) -> Result<Self, LibraryError> {
+        Self::open_inner(path, clock, None).map(|opened| opened.library)
+    }
+
+    /// Like [`Library::open`], but a file that needs a schema step is copied to
+    /// `backups` first. A copy that fails is reported in the result and never
+    /// stops the open.
+    pub fn open_backed_up(
+        path: &Path,
+        clock: impl WallClock + 'static,
+        backups: &Backups,
+    ) -> Result<Opened, LibraryError> {
+        Self::open_inner(path, clock, Some(backups))
+    }
+
+    fn open_inner(
+        path: &Path,
+        clock: impl WallClock + 'static,
+        backups: Option<&Backups>,
+    ) -> Result<Opened, LibraryError> {
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;
         }
@@ -128,6 +156,15 @@ impl Library {
         conn.execute_batch(
             "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
         )?;
+        // A file with no schema yet has nothing to lose.
+        let backup_problem = backups
+            .filter(|_| found > 0 && found < schema::CURRENT)
+            .and_then(|backups| {
+                backups
+                    .before_migration(&conn, found, clock.wall_ms())
+                    .err()
+                    .map(|error| error.to_string())
+            });
         schema::migrate(&mut conn)?;
         let library = Self {
             path: path.to_owned(),
@@ -135,7 +172,10 @@ impl Library {
             clock: Box::new(clock),
         };
         library.close_interrupted()?;
-        Ok(library)
+        Ok(Opened {
+            library,
+            backup_problem,
+        })
     }
 
     #[cfg(test)]
