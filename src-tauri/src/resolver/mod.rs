@@ -327,10 +327,11 @@ impl<Y: YtDlp, C: GateClock, S: SecretStore, T: Transport, G: GateClock>
             self.ytdlp.run(args).await?
         };
         let stream = stream::read(&output, self.clock.wall_ms());
+        let ran = output.ran.as_deref();
         match &stream {
-            Ok(_) => self.ytdlp.report(Health::Worked),
+            Ok(_) => self.ytdlp.report(ran, Health::Worked),
             Err(error) if stream::blames_ytdlp(&output, *error) => {
-                self.ytdlp.report(Health::Broke);
+                self.ytdlp.report(ran, Health::Broke);
             }
             Err(_) => {}
         }

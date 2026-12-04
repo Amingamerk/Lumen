@@ -36,16 +36,19 @@ const SWAP_TRIES: u32 = 120;
 /// which the bundled copy takes over.
 pub const FALLBACK_AFTER: u32 = 3;
 
-/// Gives up the updated copy in `dir` for good: it is removed and its release
-/// is kept as rejected, so the next start runs the bundled copy and only a
-/// newer release is installed. Best effort; what cannot be saved is tried
-/// again at the next failure.
+/// Gives up the updated copy in `dir` for good: its release is kept as
+/// rejected, so the next start runs the bundled copy and only a newer release
+/// is installed. The file goes first, so that even if the record cannot be
+/// saved, the next start finds a copy that does not match it and cleans up in
+/// [`Updater::take_up`]. Nothing is retried within the session; a failure is
+/// shown in a development build, as a fixed text.
 pub fn retire(dir: &Path) {
     let path = dir.join(RECORD);
     let mut record = Record::load(&path);
     let Some(installed) = record.installed.take() else {
         return;
     };
+    let removed = std::fs::remove_file(dir.join(PROGRAM));
     if record
         .rejected
         .as_deref()
@@ -53,8 +56,10 @@ pub fn retire(dir: &Path) {
     {
         record.rejected = Some(installed.version);
     }
-    let _ = record.save(&path);
-    let _ = std::fs::remove_file(dir.join(PROGRAM));
+    let saved = record.save(&path);
+    if cfg!(debug_assertions) && (removed.is_err() || saved.is_err()) {
+        eprintln!("yt-dlp update: the updated copy could not be fully retired");
+    }
 }
 
 /// A release of yt-dlp, as GitHub lists it.
@@ -200,6 +205,7 @@ impl<S: ReleaseSource, B: Binaries, C: GateClock> Updater<S, B, C> {
         }
         let path = self.record_path();
         let mut record = Record::load(&path);
+        let loaded_rejection = record.rejected.clone();
         let now = self.clock.wall_ms();
         if !record.due(now) {
             return Outcome::NotDue;
@@ -228,6 +234,9 @@ impl<S: ReleaseSource, B: Binaries, C: GateClock> Updater<S, B, C> {
             Outcome::Failed(_) => {}
             _ => record.succeeded(),
         }
+        // A copy may have been retired while this check ran.
+        let saved = Record::load(&path);
+        record.adopt_rejection(loaded_rejection.as_deref(), saved.rejected);
         let _ = record.save(&path);
         outcome
     }

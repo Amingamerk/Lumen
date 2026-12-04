@@ -25,6 +25,8 @@ pub struct ProcessOutput {
     pub success: bool,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+    /// The program that ran, if it is known.
+    pub ran: Option<PathBuf>,
 }
 
 /// How a resolve went, as far as the yt-dlp copy that ran it is concerned.
@@ -46,9 +48,10 @@ pub trait YtDlp: Send + Sync {
         &self,
         args: Vec<OsString>,
     ) -> impl Future<Output = Result<ProcessOutput, ResolveError>> + Send;
-    /// Tells how a resolve of a run ended, so a copy that keeps breaking can
-    /// be given up.
-    fn report(&self, _health: Health) {}
+    /// Tells how a resolve ended, so an updated copy that keeps breaking can
+    /// be given up. `ran` is the program that ran it: a report of any other
+    /// program than the updated copy is not about it.
+    fn report(&self, _ran: Option<&Path>, _health: Health) {}
     /// Ends every run, and refuses new ones.
     fn shut_down(&self);
 }
@@ -160,6 +163,7 @@ impl Sidecars {
             success: status.map_err(|_| ResolveError::Failed)?.success(),
             stdout,
             stderr,
+            ran: Some(program.to_owned()),
         };
         tree.finished();
         Ok(output)
@@ -199,32 +203,28 @@ impl YtDlp for Sidecars {
         }
     }
 
-    fn report(&self, health: Health) {
-        let retired = {
-            let mut running = self.running();
-            let updated = running.preferred.clone().filter(|path| path.is_file());
-            let Some(updated) = updated else {
-                // The bundled copy has nothing to fall back from.
-                running.broken = 0;
-                return;
-            };
-            match health {
-                Health::Worked => {
-                    running.broken = 0;
-                    return;
-                }
-                Health::Broke => running.broken += 1,
-            }
-            if running.broken < FALLBACK_AFTER {
-                return;
-            }
-            running.preferred = None;
-            running.broken = 0;
-            updated
+    fn report(&self, ran: Option<&Path>, health: Health) {
+        let mut running = self.running();
+        // Only the updated copy, as it is now, can be charged. The bundled
+        // copy has nothing to fall back from, and a run that was started
+        // before a swap says nothing about the copy swapped in.
+        let updated = running.preferred.clone();
+        let Some(updated) = updated.filter(|path| ran == Some(path.as_path())) else {
+            return;
         };
+        match health {
+            Health::Worked => running.broken = 0,
+            Health::Broke => running.broken += 1,
+        }
+        if running.broken < FALLBACK_AFTER {
+            return;
+        }
         // The bundled copy runs from the next resolve. The record is changed
-        // outside the lock, so the next start runs it too.
-        if let Some(dir) = retired.parent() {
+        // while the lock is held, so a swap cannot land in between and lose
+        // its new file; the next start runs the bundled copy too.
+        running.preferred = None;
+        running.broken = 0;
+        if let Some(dir) = updated.parent() {
             retire(dir);
         }
     }
@@ -490,10 +490,10 @@ mod tests {
         let updated = updated_in(dir.path(), &sidecars);
 
         for _ in 1..super::super::update::FALLBACK_AFTER {
-            sidecars.report(Health::Broke);
+            sidecars.report(Some(&updated), Health::Broke);
             assert_eq!(sidecars.program(), Some(updated.clone()));
         }
-        sidecars.report(Health::Broke);
+        sidecars.report(Some(&updated), Health::Broke);
 
         assert_eq!(sidecars.program(), Some(dir.path().join("yt-dlp.exe")));
         assert!(!updated.exists());
@@ -503,17 +503,51 @@ mod tests {
     }
 
     #[test]
+    fn a_report_of_another_program_is_not_charged_to_the_updated_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecars = sidecars_in(dir.path());
+        let updated = updated_in(dir.path(), &sidecars);
+        let bundled = dir.path().join("yt-dlp.exe");
+
+        for _ in 0..10 {
+            sidecars.report(Some(&bundled), Health::Broke);
+            sidecars.report(None, Health::Broke);
+        }
+
+        assert_eq!(sidecars.program(), Some(updated));
+        assert!(bundled.exists());
+    }
+
+    #[test]
+    fn a_report_never_removes_or_prefers_the_bundled_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecars = sidecars_in(dir.path());
+        let updated = updated_in(dir.path(), &sidecars);
+        let bundled = dir.path().join("yt-dlp.exe");
+
+        for _ in 0..10 {
+            sidecars.report(Some(&updated), Health::Broke);
+            sidecars.report(Some(&bundled), Health::Broke);
+            sidecars.report(Some(&bundled), Health::Worked);
+        }
+
+        assert_eq!(sidecars.running().preferred, None);
+        assert_eq!(std::fs::read(&bundled).unwrap(), b"bundled");
+        assert_eq!(sidecars.program(), Some(bundled));
+    }
+
+    #[test]
     fn a_success_starts_the_count_again() {
         let dir = tempfile::tempdir().unwrap();
         let sidecars = sidecars_in(dir.path());
         let updated = updated_in(dir.path(), &sidecars);
 
         for _ in 0..super::super::update::FALLBACK_AFTER - 1 {
-            sidecars.report(Health::Broke);
+            sidecars.report(Some(&updated), Health::Broke);
         }
-        sidecars.report(Health::Worked);
+        sidecars.report(Some(&updated), Health::Worked);
         for _ in 0..super::super::update::FALLBACK_AFTER - 1 {
-            sidecars.report(Health::Broke);
+            sidecars.report(Some(&updated), Health::Broke);
         }
 
         assert_eq!(sidecars.program(), Some(updated));
@@ -524,14 +558,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sidecars = sidecars_in(dir.path());
         let updated = updated_in(dir.path(), &sidecars);
+        let bundled = dir.path().join("yt-dlp.exe");
         sidecars.prefer(None);
 
         for _ in 0..10 {
-            sidecars.report(Health::Broke);
+            sidecars.report(Some(&bundled), Health::Broke);
+            sidecars.report(Some(&updated), Health::Broke);
         }
+        assert_eq!(sidecars.running().preferred, None);
+        assert!(bundled.exists());
         // An update that arrives later starts from nothing.
         sidecars.prefer(Some(updated.clone()));
-        sidecars.report(Health::Broke);
+        sidecars.report(Some(&updated), Health::Broke);
 
         assert_eq!(sidecars.program(), Some(updated));
     }

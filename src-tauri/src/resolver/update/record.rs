@@ -80,6 +80,27 @@ impl Record {
     }
 }
 
+impl Record {
+    /// Takes up a rejection saved by another writer since this record was
+    /// loaded, where `loaded` is the rejection it was loaded with. An
+    /// installed copy that is not newer than the rejection is dropped.
+    pub fn adopt_rejection(&mut self, loaded: Option<&str>, saved: Option<String>) {
+        if let Some(saved) = saved.filter(|saved| Some(saved.as_str()) != loaded)
+            && self
+                .rejected
+                .as_deref()
+                .is_none_or(|ours| is_newer(&saved, ours))
+        {
+            self.rejected = Some(saved);
+        }
+        if let (Some(installed), Some(rejected)) = (&self.installed, &self.rejected)
+            && !is_newer(&installed.version, rejected)
+        {
+            self.installed = None;
+        }
+    }
+}
+
 /// A yt-dlp version: `2026.11.23`, maybe with a fourth part. Only digits and
 /// dots, so it is safe in a path or an address.
 pub fn parse_version(text: &str) -> Option<Vec<u32>> {

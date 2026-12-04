@@ -40,6 +40,8 @@ struct Served {
     /// The download writes part of the file, then fails.
     breaks: bool,
     calls: Vec<String>,
+    /// Runs while a download is in progress.
+    during_download: Option<Box<dyn Fn() + Send>>,
 }
 
 impl FakeSource {
@@ -50,6 +52,7 @@ impl FakeSource {
             exe: exe.to_vec(),
             breaks: false,
             calls: Vec::new(),
+            during_download: None,
         })))
     }
 
@@ -78,6 +81,9 @@ impl ReleaseSource for FakeSource {
     async fn download(&self, url: &str, to: &Path) -> Result<(), UpdateError> {
         let mut served = self.0.lock().unwrap();
         served.calls.push(url.into());
+        if let Some(during) = &served.during_download {
+            during();
+        }
         if served.breaks {
             std::fs::write(to, &served.exe[..served.exe.len() / 2]).unwrap();
             return Err(UpdateError::Network);
@@ -469,6 +475,28 @@ fn retiring_with_no_update_changes_nothing() {
     retire(&setup.folder);
 
     assert_eq!(setup.record(), Record::default());
+}
+
+#[tokio::test]
+async fn a_retire_during_a_check_is_not_lost_when_the_check_saves() {
+    let setup = Setup::new(
+        FakeSource::serving("2026.12.05", b"newest"),
+        FakeBinaries::default(),
+    );
+    setup.installed(NEWER, b"broken");
+    let folder = setup.folder.clone();
+    setup.source.set(|served| {
+        served.breaks = true;
+        served.during_download = Some(Box::new(move || retire(&folder)));
+    });
+
+    let outcome = setup.updater().check(on).await;
+
+    assert_eq!(outcome, Outcome::Failed(UpdateError::Network));
+    let record = setup.record();
+    assert_eq!(record.installed, None);
+    assert_eq!(record.rejected.as_deref(), Some(NEWER));
+    assert!(!setup.program().exists());
 }
 
 #[tokio::test]
