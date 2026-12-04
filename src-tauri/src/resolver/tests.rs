@@ -460,6 +460,48 @@ async fn failures_become_fixed_categories_that_quote_nothing() {
             "ERROR: MARKER https://rr1.googlevideo.com/?ip=MARKER-IP",
             Failed,
         ),
+        // The network is down or the route to it is: nothing reached YouTube,
+        // so the song told nothing.
+        (
+            "ERROR: [youtube] x: Unable to download webpage: <urlopen error [Errno -2] Name or service not known>",
+            Offline,
+        ),
+        (
+            "ERROR: [youtube] x: Failed to establish a new connection: [Errno 8] nodename nor servname provided, or not known",
+            Offline,
+        ),
+        (
+            "ERROR: [youtube] x: Unable to download API page: getaddrinfo failed",
+            Offline,
+        ),
+        (
+            "ERROR: [youtube] x: Unable to download webpage: <urlopen error [WinError 11001] No such host is known>",
+            Offline,
+        ),
+        (
+            "ERROR: [youtube] x: New connection failed: [Errno -3] Temporary failure in name resolution",
+            Offline,
+        ),
+        (
+            "ERROR: [youtube] x: Failed to establish a new connection: [Errno 111] Connection refused",
+            Offline,
+        ),
+        (
+            "ERROR: [youtube] x: Failed to parse header 'Date': [WinError 10054] An existing connection was forcibly closed by the remote host",
+            Offline,
+        ),
+        (
+            "ERROR: [youtube] x: Failed to download mhtml: Read timed out. (read timeout=20)",
+            Offline,
+        ),
+        (
+            "ERROR: [youtube] x: Failed to establish a new connection: [Errno 101] Network is unreachable",
+            Offline,
+        ),
+        (
+            "ERROR: [youtube] x: New connection failed: [Errno 113] No route to host",
+            Offline,
+        ),
         // Warning signs end a run even though yt-dlp carried on.
         (
             "WARNING: The provided YouTube account cookies are no longer valid.",
@@ -518,6 +560,33 @@ async fn unavailable_songs_never_pause_but_three_failures_do() {
 }
 
 #[tokio::test]
+async fn a_network_failure_is_neutral_and_keeps_its_song() {
+    let offline = fixture(failing(
+        "ERROR: [youtube] x: Unable to download webpage: <urlopen error [Errno -2] Name or service not known>",
+    ));
+
+    for _ in 0..4 {
+        let error = offline.resolve().await.err().unwrap();
+        assert_eq!(error, ResolveError::Offline);
+        assert!(!error.is_about_the_song());
+        assert!(error.worth_retrying());
+    }
+
+    assert_eq!(offline.youtube.status().gate, GateView::Ready);
+}
+
+#[tokio::test]
+async fn a_network_error_mixed_into_a_song_error_is_the_song_error() {
+    let mixed = fixture(failing(
+        "ERROR: [youtube] x: timed out\nERROR: [youtube] x: Video unavailable",
+    ));
+
+    let error = mixed.resolve().await.err().unwrap();
+
+    assert_eq!(error, ResolveError::Unavailable);
+}
+
+#[tokio::test]
 async fn each_serious_answer_gets_the_gates_reaction() {
     let limited = fixture(failing("ERROR: x: HTTP Error 429: Too Many Requests"));
     let rejected = fixture(failing(
@@ -555,7 +624,7 @@ fn a_new_resolver_and_a_shutdown_sweep_leftover_jars() {
 #[test]
 fn only_answers_that_could_change_are_worth_asking_again() {
     use ResolveError::*;
-    for error in [TimedOut, Failed, NoFormat, UnexpectedOutput, Spawn] {
+    for error in [TimedOut, Failed, NoFormat, UnexpectedOutput, Spawn, Offline] {
         assert!(error.worth_retrying(), "{error}");
     }
     for error in [

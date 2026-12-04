@@ -66,6 +66,7 @@ fn no_stream(skip: bool) -> NoStream {
         reason: "this song is unavailable".to_owned(),
         retry: false,
         skip,
+        counts: true,
     }
 }
 

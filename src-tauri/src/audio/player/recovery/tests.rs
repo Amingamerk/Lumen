@@ -126,6 +126,7 @@ fn no_stream(retry: bool) -> NoStream {
         reason: "no answer".to_owned(),
         retry,
         skip: false,
+        counts: true,
     }
 }
 
@@ -325,6 +326,45 @@ fn resolves_that_fail_use_up_the_attempts() {
         Some("Lumen could not play “Paper”: no answer.")
     );
     assert!(rig.player.take_gave_up().is_some());
+}
+
+#[test]
+fn a_neutral_failure_uses_up_the_attempts_but_counts_nothing() {
+    let mut rig = playing();
+    rig.fail();
+    let first = rig.due_after(secs(2));
+    let state = rig
+        .player
+        .finish_fetch(
+            first.ticket,
+            Err(NoStream {
+                reason: "the network is down".to_owned(),
+                retry: true,
+                skip: false,
+                counts: false,
+            }),
+        )
+        .unwrap();
+    assert_eq!(state.status, PlaybackStatus::Reconnecting);
+    let second = rig.due_after(secs(10));
+
+    let state = rig
+        .player
+        .finish_fetch(
+            second.ticket,
+            Err(NoStream {
+                reason: "the network is down".to_owned(),
+                retry: true,
+                skip: false,
+                counts: false,
+            }),
+        )
+        .unwrap();
+
+    assert_eq!(state.status, PlaybackStatus::Error);
+    // The attempts are used up, but the recovery does not say the service
+    // gave, and a stalled stream after it still may.
+    assert_eq!(rig.player.take_gave_up(), None);
 }
 
 #[test]

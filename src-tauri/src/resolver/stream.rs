@@ -281,6 +281,24 @@ fn classify_failure(stderr: &str) -> ResolveError {
         "video has been removed",
     ]) {
         ResolveError::Unavailable
+    // Nothing reached YouTube, so the song told nothing. Below the song's own
+    // markers, so one of them, even mixed in with a DNS or connect error,
+    // still stands.
+    } else if has(&[
+        "name or service not known",
+        "getaddrinfo",
+        "no such host is known",
+        "nodename nor servname",
+        "temporary failure in name resolution",
+        "connection refused",
+        "connection reset",
+        "forcibly closed by the remote host",
+        "timed out",
+        "network is unreachable",
+        "network unreachable",
+        "no route to host",
+    ]) {
+        ResolveError::Offline
     } else {
         ResolveError::Failed
     }
