@@ -428,7 +428,7 @@ impl PlayerHandle {
             let _turn = lock(&self.saving);
             let volume = lock(&self.player).state().volume;
             if let Err(error) = library.set_setting(VOLUME_SETTING, &volume.to_string()) {
-                eprintln!("lumen: could not keep the volume: {error}");
+                tracing::warn!("could not keep the volume: {error}");
             }
         }
         announced
@@ -465,7 +465,7 @@ impl PlayerHandle {
             .and_then(|()| library.set_setting(REPEAT_SETTING, repeat));
         // The modes hold for this run either way.
         if let Err(error) = saved {
-            eprintln!("lumen: could not keep shuffle and repeat: {error}");
+            tracing::warn!("could not keep shuffle and repeat: {error}");
         }
     }
 }

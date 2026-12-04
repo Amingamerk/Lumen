@@ -358,9 +358,7 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
             return (Verdict::Rejected, Err(Fault::Rejected));
         };
         // Lets a development run count its requests. A fixed name, nothing else.
-        if cfg!(debug_assertions) {
-            eprintln!("youtube request: {name}");
-        }
+        tracing::debug!("youtube request: {name}");
         client::classify(self.transport.post(request).await, parse)
     }
 

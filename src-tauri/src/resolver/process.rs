@@ -140,8 +140,8 @@ impl Sidecars {
                 return Err(ResolveError::Closed);
             }
             // Lets a development run count its runs. A fixed text, nothing else.
-            if cfg!(debug_assertions) && announce {
-                eprintln!("youtube request: resolve");
+            if announce {
+                tracing::debug!("youtube request: resolve");
             }
             child = command.spawn().map_err(|_| ResolveError::Spawn)?;
             let pid = child.id();

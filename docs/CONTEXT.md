@@ -235,6 +235,13 @@ opens the throwaway library the last run left instead (`scripts/milestone-check.
 The small error message over the app, for a refused command or a failed load or playback. It never holds a
 Stream URL, headers or the Engine's own words.
 
+### Log
+`lumen.log` in `%LOCALAPPDATA%\dev.lumen.player\logs`, with up to three older files (`lumen.1.log` to `lumen.3.log`, 512 KiB
+each; the oldest is removed when the newest is full). Release builds have no console, so what fails is written
+here instead: warnings from Lumen's own code, and from a library only when it warns. A line never holds a
+cookie, a token, a signature or a **Stream URL**: a web address is cut to its host, and header and `name=value`
+secrets are hidden before the line is written. Settings > About has "Open logs folder", which asks Rust to show the folder.
+
 ### Source
 The metadata role of a service, behind the `Source` trait: `search` and `related` (a song's **Radio**; `kept_related`
 gives only a kept answer), returning Tracks. YouTube Music is the first one, SoundCloud the second; `related` for a ref of another service answers
@@ -489,7 +496,7 @@ YouTube, Spotify and SoundCloud each have a gate, with the same rules and a stat
 
 - Spotify is never resolved to a stream. Its audio plays only inside its own web player.
 - Player state lives in Rust. The UI mirrors it through events and does not poll.
-- Secrets stay in Rust and Windows Credential Manager. They are never sent to the UI, logged or committed.
+- Secrets stay in Rust and Windows Credential Manager. They are never sent to the UI, logged (the **Log** scrubs every line) or committed.
   The only plain-file copy is the temporary cookie jar for `yt-dlp` (ADR 0001).
 - Only one resolve runs at a time.
 - A Spotify import failure never affects playback of what is already cached.

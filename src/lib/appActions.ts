@@ -3,6 +3,7 @@ import type { AccountStore } from './stores/account.svelte';
 import type { AppStore } from './stores/app.svelte';
 import type { CatalogStore } from './stores/catalog.svelte';
 import type { LibraryStore } from './stores/library.svelte';
+import type { LogsStore } from './stores/logs.svelte';
 import type { PlayerStore } from './stores/player.svelte';
 import type { PlaylistsStore } from './stores/playlists.svelte';
 import type { QueueStore } from './stores/queue.svelte';
@@ -27,6 +28,7 @@ export interface AppProps {
   spotifyAccount?: SpotifyPlaybackStore;
   soundcloudImport?: SoundcloudImportStore;
   updates?: UpdatesStore;
+  logs?: LogsStore;
 }
 
 export function createAppActions(

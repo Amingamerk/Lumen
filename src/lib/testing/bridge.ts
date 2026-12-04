@@ -360,6 +360,7 @@ export function fakeBridge({ announce = true } = {}) {
       bridge.ytdlpAutoUpdate = enabled;
       return enabled;
     },
+    openLogsFolder: () => command('openLogsFolder'),
     async onYoutubeStatusChanged(handler: (status: ServiceStatus) => void) {
       bridge.calls.push('onYoutubeStatusChanged');
       youtubeHandlers.add(handler);

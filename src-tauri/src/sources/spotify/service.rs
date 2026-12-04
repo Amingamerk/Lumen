@@ -573,7 +573,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                 finished
             }
             Err(error) => {
-                eprintln!("lumen: could not store imported songs: {error}");
+                tracing::warn!("could not store imported songs: {error}");
                 let message = "Lumen could not save the songs in its library".to_owned();
                 self.change(&mut inner, ImportState::Stopped { message });
                 return false;
@@ -926,7 +926,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     /// Removes the session. The next start tries again if this fails.
     fn forget(&self) {
         if let Err(error) = self.secrets.clear() {
-            eprintln!("lumen: could not forget the Spotify session: {error}");
+            tracing::warn!("could not forget the Spotify session: {error}");
         }
     }
 
@@ -987,7 +987,7 @@ fn last_page(returned: usize, next_offset: usize, total: Option<usize>) -> bool 
 
 /// The state to show when the library cannot say how far the import has come.
 fn unreadable(error: &LibraryError) -> ImportState {
-    eprintln!("lumen: could not read the Spotify import: {error}");
+    tracing::warn!("could not read the Spotify import: {error}");
     let message = "Lumen could not read its library".to_owned();
     ImportState::Stopped { message }
 }

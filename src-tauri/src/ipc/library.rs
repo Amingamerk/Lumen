@@ -190,7 +190,7 @@ pub fn stop<R: Runtime>(app: &AppHandle<R>) {
         && let Some(writer) = &handle.writer
         && !writer.finish()
     {
-        eprintln!("lumen: the history writer did not finish in time; a play may be missing");
+        tracing::warn!("the history writer did not finish in time; a play may be missing");
     }
 }
 

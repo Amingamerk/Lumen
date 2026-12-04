@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it } from 'vitest';
 import { fakeBridge, serviceStatus, soundcloudStatus, spotifyImport, spotifyPlayback } from '../lib/testing';
 import { AccountStore } from '../lib/stores/account.svelte';
+import { LogsStore } from '../lib/stores/logs.svelte';
 import { SoundcloudStore } from '../lib/stores/soundcloud.svelte';
 import { SpotifyStore } from '../lib/stores/spotify.svelte';
 import { SpotifyPlaybackStore } from '../lib/stores/spotifyPlayback.svelte';
@@ -23,9 +24,10 @@ function open() {
   spotifyAccount.status = spotifyPlayback({ connected: true });
   const updates = new UpdatesStore(bridge);
   updates.ytdlpAutoUpdate = true;
-  render(Settings, { account, youtube, soundcloud, spotify, spotifyAccount, updates });
+  const logs = new LogsStore(bridge);
+  render(Settings, { account, youtube, soundcloud, spotify, spotifyAccount, updates, logs });
   const accounts = screen.getByRole('region', { name: 'Accounts' });
-  return { bridge, accounts, account, soundcloud, spotifyAccount, updates };
+  return { bridge, accounts, account, soundcloud, spotifyAccount, updates, logs };
 }
 
 describe('Settings', () => {
@@ -119,5 +121,24 @@ describe('Settings', () => {
     await waitFor(() => expect(updates.error).toBe('the library is not open'));
     expect(updates.ytdlpAutoUpdate).toBe(true);
     expect((toggle as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('opens the logs folder through Rust, under About', async () => {
+    const { bridge } = open();
+    const about = screen.getByRole('region', { name: 'About' });
+
+    await fireEvent.click(within(about).getByRole('button', { name: 'Open logs folder' }));
+
+    expect(bridge.commands).toEqual([['openLogsFolder']]);
+  });
+
+  it('shows why the logs folder did not open', async () => {
+    const { bridge, logs } = open();
+    bridge.failCommands = 'the logs folder could not be opened: access denied';
+    const about = screen.getByRole('region', { name: 'About' });
+
+    await fireEvent.click(within(about).getByRole('button', { name: 'Open logs folder' }));
+
+    await waitFor(() => expect(logs.error).toBe('the logs folder could not be opened: access denied'));
   });
 });

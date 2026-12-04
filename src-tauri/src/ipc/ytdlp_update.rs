@@ -81,8 +81,10 @@ fn run<R: Runtime>(app: &AppHandle<R>, handle: UpdateHandle, at_start: bool) {
                 .check(|| handle.enabled.load(Ordering::SeqCst))
                 .await;
             // A fixed text, nothing else.
-            if cfg!(debug_assertions) && !matches!(outcome, Outcome::Off | Outcome::NotDue) {
-                eprintln!("yt-dlp update: {}", describe(&outcome));
+            match &outcome {
+                Outcome::Off | Outcome::NotDue => {}
+                Outcome::Failed(_) => tracing::warn!("yt-dlp update: {}", describe(&outcome)),
+                _ => tracing::info!("yt-dlp update: {}", describe(&outcome)),
             }
         }
         handle.checking.store(false, Ordering::SeqCst);

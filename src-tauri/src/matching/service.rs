@@ -120,7 +120,7 @@ struct Leftover {
 
 impl From<LibraryError> for Halt {
     fn from(error: LibraryError) -> Self {
-        eprintln!("lumen: matching could not use the library: {error}");
+        tracing::warn!("matching could not use the library: {error}");
         Self::Stop(Block::User, LIBRARY_FAILED.to_owned())
     }
 }
@@ -243,7 +243,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         match self.search_once(track, wanted).await {
             Ok(matched) => matched,
             Err(error) => {
-                eprintln!("lumen: matching could not use the library: {error}");
+                tracing::warn!("matching could not use the library: {error}");
                 false
             }
         }
