@@ -594,7 +594,7 @@ recovery, the fall back from the web player to a song's match (`player/web.rs`) 
 6. **Recommendations** *(Implemented on `dev`; sign-off by `scripts/milestone-check.ps1 -Milestone 6`, #290)* - radio from any track, paced autoplay refills, Home screen rows, skip/like signals. The script runs six real-app checks on a `--list` library: Start radio, the kept answer after a restart, autoplay past a short list, the three Home rows, an empty library, and skips in the history. Budget: one YouTube Music search and at most one radio request, muted.
 8. **Polish** *(In progress)* -
    - Done on `dev`: dark theme/palette polish, dialog focus trap + shortcut pausing (#214), persistent volume (#213), queue jump (#216), scroll preservation (#210), page load retries (#211), closable error banner (#212), disconnect confirm + queue toast (#217), search hit pages for YTM albums/artists/playlists (#215), history-jump autoplay fix (#226), daily yt-dlp auto-update with a Settings switch (#270).
-   - Remaining: follow-ups (#221, #230, #196, #194, #186, #136, #122, #123), artwork-color gradients, settings page, mini-player, Discord status, installer.
+   - Remaining: follow-ups (#221, #230, #196, #194, #186, #136, #122, #123), artwork-color gradients, settings page, mini-player, Discord status.
 
 Each milestone ends with: it builds, it works in the real app, and RAM is within budget (3-launch `scripts/ram-run.ps1`).
 
@@ -604,6 +604,15 @@ Each milestone ends with: it builds, it works in the real app, and RAM is within
   (WebView2 is built into Windows 11).
 - `libmpv` DLL (`libmpv-2.dll`) bundled next to the exe.
 - `yt-dlp.exe` and `deno.exe` as Tauri sidecars (`scripts/fetch-pinned-binaries.ps1`). Once a day Lumen fetches a newer yt-dlp from GitHub, checks its SHA-256 and that it runs, and uses it in place of the bundled copy, which stays as the fallback (switch in Settings, #270).
+- Windows installer (#294): `pnpm tauri build` runs the release build and makes the NSIS setup exe,
+  `src-tauri/target/release/bundle/nsis/Lumen_<version>_x64-setup.exe` (about 86 MB, no code signing, so SmartScreen warns).
+  `pnpm tauri build --no-bundle` still builds just `lumen.exe`, which `scripts/milestone-check.ps1` and `scripts/ram-run.ps1` use.
+  The first bundle downloads NSIS and its helper DLL into the Tauri cache; it needs the sidecars from `scripts/fetch-pinned-binaries.ps1`.
+  - Installs for the current user only (no admin prompt) into `%LOCALAPPDATA%\Lumen`: `lumen.exe`, `libmpv-2.dll`, `yt-dlp.exe`, `deno.exe` side by side, which is where the app looks for them, plus `licenses\` (libmpv LGPL texts and source pointer, yt-dlp, Deno; the files in `src-tauri/licenses/`) and `uninstall.exe`.
+  - WebView2 is fetched with Microsoft's bootstrapper when it is missing.
+  - The Start menu shortcut carries the AppUserModelID `dev.lumen.player`, the bundle `identifier`, which is the same string the app sets at startup (`ipc::media::identify`). That is what names the app "Lumen" in the Windows media overlay and on the lock screen (#123). Keep the two the same: the app reads the `identifier` from `tauri.conf.json`.
+  - The daily yt-dlp update writes only under `%LOCALAPPDATA%\dev.lumen.player\yt-dlp-update`, never into the install folder.
+  - Uninstall removes the program folder and shortcut and keeps the library and settings in `%LOCALAPPDATA%\dev.lumen.player`; ticking "Delete the application data" removes that folder too. Credential Manager entries are not removed by either choice (Disconnect in Settings clears them).
 - Accounts for the services I want to use (YouTube Music, SoundCloud, Spotify). No API keys, no developer apps:
   each service is connected by logging in inside Lumen (see section 3b).
 - Session data is stored with `keyring-core` (Windows Credential Manager), never committed.
