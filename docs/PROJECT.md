@@ -529,9 +529,10 @@ and the safety gate it shares with the web player; `ipc/spotify_search.rs` hands
 on the page's structure (`page.rs` and `player.js`), the rules for one load (`rules.rs`: mute, presses, end and
 failure), the `Engine` the player calls (`engine.rs`) and the task that carries a load out on a window behind the
 `Page` trait (`driver.rs`). `ipc/spotify_player.rs` is that window: hidden WebView2, muted and watched before it
-loads anything. To stay under its memory cap its webview loads unseen with a low memory target, is made seen at
-the normal level before the press that starts a song (an unseen page starts none), and is set to low again once the
-song plays.
+loads anything. To stay under its memory cap its webview loads unseen with a low memory target and never leaves
+that level: before the press that starts a song it is made seen (an unseen page starts none) and set to low anew,
+which gives up what the page took while it loaded, and again once the song plays. A window kept for the next song is
+trimmed the same way before that song's page loads.
 
 `sources/soundcloud/` holds the SoundCloud account: the captured session (`session.rs`), finding the public
 `client_id` in the web player's bundles (`scrape.rs`), the web client's requests and what their replies mean
