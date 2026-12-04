@@ -462,7 +462,7 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
     shelves of songs, albums, artists and playlists, each row led by its thumbnail. No Shuffle or Mix button on
     the page; each song has **Start radio** on its row. An album, artist or playlist row (and the Top Result card)
     opens its hit page, a list of its songs that play and queue; a hit that cannot open is not pressable.
-  - Playlist / album page: header with large artwork and a background gradient (currently a deterministic placeholder tone; **dominant-color extraction from artwork** is planned for Milestone 8), then a virtualized track list.
+  - Playlist / album page: header with large artwork and a background gradient tinted with the artwork's dominant color, which Rust takes from the cached thumbnail (a deterministic placeholder tone until the cover has loaded once or when the cover has no clear color), then a virtualized track list.
 - **Player bar (bottom)**: artwork + title, like and **Start radio**, controls, seek bar, volume, queue button.
 - **Start radio** is a button on every playable song row (search, library, playlists, import lists and the Queue)
   and in the player bar, except on a Search result only Spotify has.
