@@ -96,6 +96,12 @@ pub(super) struct Recovery {
 }
 
 impl Recovery {
+    /// Lets go of whatever fetch was planned, so none starts.
+    pub(super) fn let_go(&mut self) {
+        self.planned = None;
+        self.reconnecting = false;
+    }
+
     /// A new playback that goes on from `resume_at` of a song `duration` long,
     /// zero if that is not known.
     pub(super) fn going_on(resume_at: Duration, duration: Duration) -> Self {
