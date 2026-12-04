@@ -33,6 +33,8 @@ struct Window {
     /// Each time the page was told it may be heard: the song, its title and
     /// the epoch of the read.
     heard: Vec<(String, String, u64)>,
+    /// Runs while the window is being woken, as if the UI thread stalled there.
+    on_wake: Option<Box<dyn FnOnce() + Send>>,
 }
 
 /// A page the test shows what it likes on.
@@ -94,7 +96,14 @@ impl Page for FakePage {
     }
 
     async fn wake(&mut self) {
-        self.0.lock().unwrap().calls.push("wake".to_owned());
+        let on_wake = {
+            let mut window = self.0.lock().unwrap();
+            window.calls.push("wake".to_owned());
+            window.on_wake.take()
+        };
+        if let Some(on_wake) = on_wake {
+            on_wake();
+        }
     }
 
     async fn save_memory(&mut self) {
@@ -350,6 +359,46 @@ async fn a_press_that_starts_a_song_wakes_the_window_and_names_the_song() {
         rig.calls(),
         ["wake".to_owned(), format!("press Resume {ID}")]
     );
+}
+
+#[tokio::test]
+async fn a_song_replaced_while_the_window_wakes_is_not_started() {
+    let Rig {
+        engine,
+        mut driver,
+        page,
+        clock,
+        ..
+    } = rig();
+    let engine = Arc::new(Mutex::new(engine));
+    {
+        let mut engine = engine.lock().unwrap();
+        engine.load(&spotify(ID), Duration::ZERO).unwrap();
+        engine.set_playing(true);
+    }
+    driver.take_commands().await;
+    let stopper = Arc::clone(&engine);
+    {
+        let mut window = page.0.lock().unwrap();
+        window.calls.clear();
+        window.reading = Some(shown(ID, false, 0));
+        // The engine moves on while the window is woken.
+        window.on_wake = Some(Box::new(move || stopper.lock().unwrap().stop()));
+    }
+
+    for _ in 0..12 {
+        clock.advance(Duration::from_millis(500));
+        driver.tick().await;
+    }
+
+    let window = page.0.lock().unwrap();
+    assert_eq!(window.calls.first().map(String::as_str), Some("wake"));
+    assert!(
+        !window.calls.iter().any(|c| c.starts_with("press")),
+        "{:?}",
+        window.calls
+    );
+    assert!(window.muted);
 }
 
 #[tokio::test]
