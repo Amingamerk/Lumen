@@ -58,6 +58,8 @@ pub enum ResolveError {
     Spawn,
     #[error("YouTube Music took too long to answer")]
     TimedOut,
+    #[error("the network is down")]
+    Offline,
     #[error("Lumen is closing")]
     Closed,
     #[error("YouTube Music refused the session. Log in again")]
@@ -99,6 +101,7 @@ impl ResolveError {
                 Self::CookieFile
                     | Self::Spawn
                     | Self::TimedOut
+                    | Self::Offline
                     | Self::NoFormat
                     | Self::Failed
                     | Self::UnexpectedOutput
@@ -108,7 +111,8 @@ impl ResolveError {
     }
 
     /// Whether the song is the problem, so that the next one may do better. A
-    /// refusal, a block or a missing tool is not about the song.
+    /// refusal, a block, a missing tool or a down network is not about the
+    /// song.
     pub fn is_about_the_song(self) -> bool {
         match self {
             Self::SoundCloud(fault) => fault.is_about_the_song(),
@@ -121,6 +125,7 @@ impl ResolveError {
                     | Self::RateLimited
                     | Self::BotCheck
                     | Self::AccountChanged
+                    | Self::Offline
                     | Self::Service(_)
             ),
         }
@@ -137,6 +142,7 @@ impl ResolveError {
             | Self::CookieFile
             | Self::Spawn
             | Self::Closed
+            | Self::Offline
             | Self::Unsupported => Verdict::Neutral,
             _ => Verdict::Failure,
         }

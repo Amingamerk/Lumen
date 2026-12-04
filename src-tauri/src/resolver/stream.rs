@@ -265,6 +265,21 @@ fn classify_failure(stderr: &str) -> ResolveError {
         ResolveError::BotCheck
     } else if has(&["too many requests", "rate-limited"]) {
         ResolveError::RateLimited
+    // Nothing reached YouTube, so the song told nothing.
+    } else if has(&[
+        "name or service not known",
+        "getaddrinfo",
+        "nodename nor servname",
+        "temporary failure in name resolution",
+        "connection refused",
+        "connection reset",
+        "forcibly closed by the remote host",
+        "timed out",
+        "network is unreachable",
+        "network unreachable",
+        "no route to host",
+    ]) {
+        ResolveError::Offline
     } else if has(&["sign in to confirm your age"]) {
         ResolveError::Unavailable
     } else if error_lines
