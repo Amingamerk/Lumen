@@ -7,7 +7,7 @@ use rusqlite::hooks::Action;
 use rusqlite::{Connection, OpenFlags};
 use uuid::Uuid;
 
-use super::{EndReason, Library, LibraryError, damaged, tracks};
+use super::{EndReason, Library, LibraryError, configure, damaged, tracks};
 use crate::catalog::{SourceKind, SourceRef, Track};
 
 /// The tables [`Library::listening`] reads.
@@ -62,6 +62,7 @@ impl Library {
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
         .map_err(damaged)?;
+        configure(&reader)?;
         // One transaction: the tables agree with each other.
         let tx = reader.transaction()?;
         Ok(Listening {

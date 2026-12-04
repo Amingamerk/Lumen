@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use rusqlite::Connection;
 use uuid::Uuid;
@@ -94,6 +95,16 @@ fn damaged(error: rusqlite::Error) -> LibraryError {
     }
 }
 
+/// How long a connection waits for another connection's write before failing
+/// at all; the default is to fail at once with `SQLITE_BUSY`.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The one setting every connection the library opens shares: wait out a
+/// write in progress, rather than fail against it.
+fn configure(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.busy_timeout(BUSY_TIMEOUT)
+}
+
 /// A library just opened, and what went wrong with its copy before a migration.
 pub struct Opened {
     pub library: Library,
@@ -136,6 +147,7 @@ impl Library {
             std::fs::create_dir_all(folder)?;
         }
         let mut conn = Connection::open(path).map_err(damaged)?;
+        configure(&conn)?;
         // Reading first: a file that is not a database says so here, before
         // any setting below would write to it.
         let found: i64 = conn
@@ -292,6 +304,10 @@ mod tests {
     use super::*;
     use crate::sources::youtube::testing::FakeClock;
     use std::fs;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
 
     fn clock() -> FakeClock {
         FakeClock::at(1_700_000_000_000)
@@ -304,6 +320,40 @@ mod tests {
         let library = Library::open(&dir.path().join("lumen.db"), clock()).unwrap();
 
         assert_eq!(library.schema_version(), schema::CURRENT);
+    }
+
+    #[test]
+    fn a_write_waits_the_busy_timeout_and_does_not_fail_with_sqlite_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lumen.db");
+        // One connection holds a write...
+        let mut holding = Connection::open(&path).unwrap();
+        holding
+            .execute_batch("CREATE TABLE t (n INTEGER NOT NULL) BEGIN IMMEDIATE")
+            .unwrap();
+        let writing = Arc::new(AtomicBool::new(false));
+        let seen = writing.clone();
+        let holder = std::thread::spawn(move || {
+            // ...and commits only after a wait that squares up the timeout that
+            // the default (at once) only makes irrelevant, since nothing waits.
+            seen.store(true, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(200));
+            holding
+                .execute_batch("INSERT INTO t VALUES (1); COMMIT")
+                .unwrap();
+        });
+        // The other connection starts only once the write is in fact held.
+        while !writing.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let for_waiter = path.clone();
+        let waiter = std::thread::spawn(move || {
+            let mut waiting = Connection::open(&for_waiter).unwrap();
+            configure(&waiting).unwrap();
+            waiting.execute_batch("INSERT INTO t VALUES (2)").unwrap();
+        });
+        waiter.join().unwrap();
+        holder.join().unwrap();
     }
 
     #[test]

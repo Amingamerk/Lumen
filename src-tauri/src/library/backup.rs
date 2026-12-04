@@ -208,7 +208,7 @@ impl Library {
 
     fn reader(&self) -> Result<Connection, BackupError> {
         let reader = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        reader.busy_timeout(Duration::from_secs(5))?;
+        super::configure(&reader)?;
         Ok(reader)
     }
 }
@@ -216,6 +216,7 @@ impl Library {
 /// Copies the open database into a new file at `to` and checks the copy.
 fn copy(source: &Connection, to: &Path) -> Result<(), BackupError> {
     let mut target = Connection::open(to)?;
+    super::configure(&target)?;
     {
         let backup = Backup::new(source, &mut target)?;
         backup.run_to_completion(256, Duration::from_millis(5), None)?;
