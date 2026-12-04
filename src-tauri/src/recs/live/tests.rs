@@ -60,24 +60,27 @@ fn it_reads_the_library_when_it_starts_and_again_after_a_change() {
     picks(&recommender, Some(id(2)));
 }
 
+/// Two reads may come closer than the minimum interval only after the changes
+/// paused for the gather time, which a loaded machine can cause by starving
+/// the sending thread. Such pairs are left out; every other pair must keep the
+/// interval.
 #[test]
 fn continuous_changes_do_not_read_the_library_more_often_than_the_minimum_interval() {
+    let gather = Duration::from_millis(10);
+    let interval = Duration::from_millis(80);
     let (changed, changes) = mpsc::sync_channel(1);
     let (read, reads) = mpsc::channel();
     let worker = thread::spawn(move || {
-        keep_up_with(
-            &changes,
-            Duration::from_millis(10),
-            Duration::from_millis(80),
-            || {
-                let _ = read.send(Instant::now());
-                true
-            },
-        );
+        keep_up_with(&changes, gather, interval, || {
+            let _ = read.send(Instant::now());
+            true
+        });
     });
     let first = reads.recv_timeout(Duration::from_secs(1)).unwrap();
     let started = Instant::now();
+    let mut sent = Vec::new();
     while started.elapsed() < Duration::from_millis(250) {
+        sent.push(Instant::now());
         let _ = changed.try_send(());
         thread::sleep(Duration::from_millis(2));
     }
@@ -86,15 +89,23 @@ fn continuous_changes_do_not_read_the_library_more_often_than_the_minimum_interv
     let times = std::iter::once(first)
         .chain(reads.try_iter())
         .collect::<Vec<_>>();
+    let paused_between = |from: Instant, to: Instant| {
+        sent.windows(2).any(|pair| {
+            pair[1] > from && pair[0] < to && pair[1] - pair[0] >= gather - Duration::from_millis(2)
+        })
+    };
 
     assert!(times.len() >= 3, "only read at {times:?}");
     let sustained = times.len().saturating_sub(2);
+    let too_soon = times
+        .windows(2)
+        .take(sustained)
+        .filter(|pair| pair[1].duration_since(pair[0]) < interval - Duration::from_millis(10))
+        .filter(|pair| !paused_between(pair[0], pair[1]))
+        .collect::<Vec<_>>();
     assert!(
-        times
-            .windows(2)
-            .take(sustained)
-            .all(|pair| pair[1].duration_since(pair[0]) >= Duration::from_millis(70)),
-        "read too often while changes continued at {times:?}"
+        too_soon.is_empty(),
+        "read too often while changes continued: {too_soon:?} of {times:?}"
     );
 }
 
