@@ -13,8 +13,11 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 
 use super::ResolveError;
 use super::args::ENVIRONMENT;
+use super::update::Binaries;
 
 const TIMEOUT: Duration = Duration::from_secs(90);
+/// `--version` answers at once; a copy that does not is not used.
+const VERSION_TIMEOUT: Duration = Duration::from_secs(60);
 /// No console window for a child process.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -49,6 +52,8 @@ pub struct Sidecars {
 struct Running {
     closed: bool,
     pids: Vec<u32>,
+    /// An updated yt-dlp, run in place of the bundled one while it is there.
+    preferred: Option<PathBuf>,
 }
 
 impl Sidecars {
@@ -73,6 +78,14 @@ impl Sidecars {
         }
     }
 
+    /// The yt-dlp to run: the updated copy if there is one, else the bundled.
+    fn program(&self) -> Option<PathBuf> {
+        let preferred = self.running().preferred.clone();
+        preferred
+            .filter(|path| path.is_file())
+            .or_else(|| self.find("yt-dlp"))
+    }
+
     fn find(&self, name: &str) -> Option<PathBuf> {
         self.places
             .iter()
@@ -87,6 +100,7 @@ impl Sidecars {
         program: &Path,
         args: Vec<OsString>,
         timeout: Duration,
+        announce: bool,
     ) -> Result<ProcessOutput, ResolveError> {
         let mut command = tokio::process::Command::new(program);
         command
@@ -108,7 +122,7 @@ impl Sidecars {
                 return Err(ResolveError::Closed);
             }
             // Lets a development run count its runs. A fixed text, nothing else.
-            if cfg!(debug_assertions) {
+            if cfg!(debug_assertions) && announce {
                 eprintln!("youtube request: resolve");
             }
             child = command.spawn().map_err(|_| ResolveError::Spawn)?;
@@ -151,13 +165,23 @@ impl Sidecars {
 
 impl YtDlp for Sidecars {
     fn deno(&self) -> Result<PathBuf, ResolveError> {
-        self.find("yt-dlp").ok_or(ResolveError::MissingYtDlp)?;
+        self.program().ok_or(ResolveError::MissingYtDlp)?;
         self.find("deno").ok_or(ResolveError::MissingDeno)
     }
 
     async fn run(&self, args: Vec<OsString>) -> Result<ProcessOutput, ResolveError> {
-        let program = self.find("yt-dlp").ok_or(ResolveError::MissingYtDlp)?;
-        self.execute(&program, args, TIMEOUT).await
+        let program = self.program().ok_or(ResolveError::MissingYtDlp)?;
+        let preferred = self.running().preferred.as_ref() == Some(&program);
+        match self.execute(&program, args.clone(), TIMEOUT, true).await {
+            // Nothing was sent: the updated copy did not start. The bundled one
+            // takes over from now on.
+            Err(ResolveError::Spawn) if preferred => {
+                self.prefer(None);
+                let bundled = self.find("yt-dlp").ok_or(ResolveError::MissingYtDlp)?;
+                self.execute(&bundled, args, TIMEOUT, true).await
+            }
+            outcome => outcome,
+        }
     }
 
     fn shut_down(&self) {
@@ -166,6 +190,32 @@ impl YtDlp for Sidecars {
         for pid in std::mem::take(&mut running.pids) {
             kill_tree(pid);
         }
+    }
+}
+
+impl Binaries for Sidecars {
+    async fn version_of(&self, program: &Path) -> Option<String> {
+        let output = self
+            .execute(program, vec!["--version".into()], VERSION_TIMEOUT, false)
+            .await
+            .ok()?;
+        let version = String::from_utf8(output.stdout).ok()?;
+        output.success.then(|| version.trim().to_owned())
+    }
+
+    fn swap_in(&self, staged: &Path, target: &Path) -> std::io::Result<bool> {
+        // Held across the move, so no run can start before it is done.
+        let mut running = self.running();
+        if running.closed || !running.pids.is_empty() {
+            return Ok(false);
+        }
+        std::fs::rename(staged, target)?;
+        running.preferred = Some(target.to_owned());
+        Ok(true)
+    }
+
+    fn prefer(&self, program: Option<PathBuf>) {
+        self.running().preferred = program;
     }
 }
 
@@ -246,6 +296,121 @@ mod tests {
         args(&["/d", "/c", "cmd", "/d", "/c", &script])
     }
 
+    /// Sidecars in `dir`, under the names a build gives them.
+    fn sidecars_in(dir: &Path) -> Sidecars {
+        Sidecars {
+            places: vec![(dir.to_owned(), ".exe")],
+            running: Mutex::default(),
+        }
+    }
+
+    async fn wait_for(ready: &Path) {
+        for _ in 0..200 {
+            if ready.exists() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the run did not start in time");
+    }
+
+    #[tokio::test]
+    async fn an_update_is_not_swapped_in_while_a_run_is_in_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ready, marker) = (dir.path().join("ready"), dir.path().join("marker"));
+        let (staged, target) = (dir.path().join("new.part"), dir.path().join("updated.exe"));
+        std::fs::write(&staged, "new").unwrap();
+        std::fs::write(&target, "old").unwrap();
+        let sidecars = Arc::new(sidecars_in(dir.path()));
+        let running = Arc::clone(&sidecars);
+        let script = grandchild_ready_then_writing(&ready, &marker);
+        let run =
+            tokio::spawn(async move { running.execute(&cmd(), script, TIMEOUT, false).await });
+        wait_for(&ready).await;
+
+        assert!(!sidecars.swap_in(&staged, &target).unwrap());
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        assert_eq!(sidecars.program(), None);
+
+        run.await.unwrap().unwrap();
+        assert!(sidecars.swap_in(&staged, &target).unwrap());
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert!(!staged.exists());
+        assert_eq!(sidecars.program(), Some(target));
+    }
+
+    #[test]
+    fn the_preferred_copy_is_run_while_it_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundled = dir.path().join("yt-dlp.exe");
+        let updated = dir.path().join("update").join("yt-dlp.exe");
+        std::fs::create_dir_all(updated.parent().unwrap()).unwrap();
+        std::fs::write(&bundled, "").unwrap();
+        std::fs::write(dir.path().join("deno.exe"), "").unwrap();
+        let sidecars = sidecars_in(dir.path());
+        assert_eq!(sidecars.program(), Some(bundled.clone()));
+
+        sidecars.prefer(Some(updated.clone()));
+        // Not there yet.
+        assert_eq!(sidecars.program(), Some(bundled.clone()));
+        std::fs::write(&updated, "").unwrap();
+        assert_eq!(sidecars.program(), Some(updated.clone()));
+        assert!(sidecars.deno().is_ok());
+
+        sidecars.prefer(None);
+        assert_eq!(sidecars.program(), Some(bundled));
+    }
+
+    #[tokio::test]
+    async fn a_preferred_copy_that_does_not_start_falls_back_to_the_bundled_one() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(cmd(), dir.path().join("yt-dlp.exe")).unwrap();
+        let updated = dir.path().join("updated.exe");
+        std::fs::write(&updated, "not a program").unwrap();
+        let sidecars = sidecars_in(dir.path());
+        sidecars.prefer(Some(updated));
+
+        let output = sidecars.run(args(&["/d", "/c", "echo ran"])).await.unwrap();
+
+        assert!(output.success);
+        assert!(output.stdout.starts_with(b"ran"));
+        assert_eq!(sidecars.program(), Some(dir.path().join("yt-dlp.exe")));
+    }
+
+    #[tokio::test]
+    async fn reads_the_version_a_program_prints() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("version.bat");
+        std::fs::write(
+            &script,
+            "@echo 2026.12.01
+
+",
+        )
+        .unwrap();
+        let failing = dir.path().join("failing.bat");
+        std::fs::write(
+            &failing,
+            "@echo 2026.12.01
+
+@exit /b 1
+
+",
+        )
+        .unwrap();
+        let sidecars = Sidecars::default();
+
+        assert_eq!(
+            sidecars.version_of(&script).await.as_deref(),
+            Some("2026.12.01")
+        );
+        assert_eq!(sidecars.version_of(&failing).await, None);
+        assert_eq!(
+            sidecars.version_of(&dir.path().join("missing.exe")).await,
+            None
+        );
+    }
+
     async fn survived(marker: &Path) -> bool {
         tokio::time::sleep(Duration::from_secs(4)).await;
         marker.exists()
@@ -278,6 +443,7 @@ mod tests {
                 &cmd(),
                 args(&["/d", "/c", "echo out& echo err>&2& exit 3"]),
                 TIMEOUT,
+                false,
             )
             .await
             .unwrap();
@@ -296,6 +462,7 @@ mod tests {
                 &cmd(),
                 args(&["/d", "/c", "cmd", "/d", "/c", "echo %DENO_V8_FLAGS%"]),
                 TIMEOUT,
+                false,
             )
             .await
             .unwrap();
@@ -314,7 +481,7 @@ mod tests {
         let deno = sidecars.deno().expect("the pinned sidecars are fetched");
 
         let output = sidecars
-            .execute(&deno, args(&["eval", "--no-config", "0"]), TIMEOUT)
+            .execute(&deno, args(&["eval", "--no-config", "0"]), TIMEOUT, false)
             .await
             .unwrap();
 
@@ -333,6 +500,7 @@ mod tests {
                 &cmd(),
                 grandchild_writing(&marker),
                 Duration::from_millis(700),
+                false,
             )
             .await;
 
@@ -347,7 +515,7 @@ mod tests {
         let sidecars = Sidecars::default();
 
         let program = cmd();
-        let run = sidecars.execute(&program, grandchild_writing(&marker), TIMEOUT);
+        let run = sidecars.execute(&program, grandchild_writing(&marker), TIMEOUT, false);
         let dropped = tokio::time::timeout(Duration::from_millis(700), run).await;
 
         assert!(dropped.is_err());
@@ -362,7 +530,8 @@ mod tests {
         let sidecars = Arc::new(Sidecars::default());
         let running = sidecars.clone();
         let script = grandchild_ready_then_writing(&ready, &marker);
-        let run = tokio::spawn(async move { running.execute(&cmd(), script, TIMEOUT).await });
+        let run =
+            tokio::spawn(async move { running.execute(&cmd(), script, TIMEOUT, false).await });
         for _ in 0..200 {
             if ready.exists() {
                 break;
@@ -374,7 +543,7 @@ mod tests {
         sidecars.shut_down();
 
         assert_eq!(run.await.unwrap().err(), Some(ResolveError::Closed));
-        let refused = sidecars.execute(&cmd(), Vec::new(), TIMEOUT).await;
+        let refused = sidecars.execute(&cmd(), Vec::new(), TIMEOUT, false).await;
         assert_eq!(refused.err(), Some(ResolveError::Closed));
         assert!(!survived(&marker).await);
     }

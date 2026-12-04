@@ -558,6 +558,11 @@ export interface Bridge {
   resumeYoutube(): Promise<void>;
   onYoutubeStatusChanged(handler: (status: ServiceStatus) => void): Promise<() => void>;
 
+  /** Whether Rust keeps the bundled yt-dlp current from its GitHub releases. */
+  getYtdlpAutoUpdate(): Promise<boolean>;
+  /** Turns that on or off. Answers with the switch as Rust kept it. */
+  setYtdlpAutoUpdate(enabled: boolean): Promise<boolean>;
+
   /**
    * The dominant colour of a track's cover as `#rrggbb`, by the id its picture
    * is shown by. `null` until that picture has been loaded once.

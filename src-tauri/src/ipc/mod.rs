@@ -24,6 +24,7 @@ pub mod spotify_playback;
 pub mod spotify_player;
 pub mod spotify_search;
 pub mod youtube;
+pub mod ytdlp_update;
 
 use serde::{Serialize, Serializer};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};

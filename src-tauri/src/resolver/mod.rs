@@ -9,6 +9,7 @@ mod kept;
 mod process;
 mod soundcloud;
 mod stream;
+pub mod update;
 
 #[cfg(test)]
 mod tests;
@@ -287,6 +288,11 @@ impl<Y: YtDlp, C: GateClock, S: SecretStore, T: Transport, G: GateClock>
     pub fn keeping_in(mut self, library: Arc<Library>) -> Self {
         self.kept = Some(Kept::new(library));
         self
+    }
+
+    /// The yt-dlp it runs.
+    pub fn ytdlp(&self) -> &Y {
+        &self.ytdlp
     }
 
     /// Ends a run in progress and removes the cookie files.

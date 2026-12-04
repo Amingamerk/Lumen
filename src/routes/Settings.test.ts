@@ -5,6 +5,7 @@ import { AccountStore } from '../lib/stores/account.svelte';
 import { SoundcloudStore } from '../lib/stores/soundcloud.svelte';
 import { SpotifyStore } from '../lib/stores/spotify.svelte';
 import { SpotifyPlaybackStore } from '../lib/stores/spotifyPlayback.svelte';
+import { UpdatesStore } from '../lib/stores/updates.svelte';
 import { YoutubeStore } from '../lib/stores/youtube.svelte';
 import Settings from './Settings.svelte';
 
@@ -20,9 +21,11 @@ function open() {
   soundcloud.status = soundcloudStatus({ account: 'connected', name: 'night owl' });
   spotify.status = spotifyImport({ state: 'idle' });
   spotifyAccount.status = spotifyPlayback({ connected: true });
-  render(Settings, { account, youtube, soundcloud, spotify, spotifyAccount });
+  const updates = new UpdatesStore(bridge);
+  updates.ytdlpAutoUpdate = true;
+  render(Settings, { account, youtube, soundcloud, spotify, spotifyAccount, updates });
   const accounts = screen.getByRole('region', { name: 'Accounts' });
-  return { bridge, accounts, account, soundcloud, spotifyAccount };
+  return { bridge, accounts, account, soundcloud, spotifyAccount, updates };
 }
 
 describe('Settings', () => {
@@ -85,5 +88,23 @@ describe('Settings', () => {
     const { accounts } = open();
 
     expect(within(accounts).queryByText('Nothing imported yet')).toBeNull();
+  });
+
+  it('turns the yt-dlp update off and on under Playback', async () => {
+    const { bridge, updates } = open();
+    const playback = screen.getByRole('region', { name: 'Playback' });
+    const toggle = within(playback).getByRole('switch', { name: 'Update yt-dlp automatically' });
+    expect((toggle as HTMLInputElement).checked).toBe(true);
+
+    await fireEvent.click(toggle);
+    expect(bridge.commands).toEqual([['setYtdlpAutoUpdate', false]]);
+    expect(updates.ytdlpAutoUpdate).toBe(false);
+    expect((toggle as HTMLInputElement).checked).toBe(false);
+
+    await fireEvent.click(toggle);
+    expect(bridge.commands).toEqual([
+      ['setYtdlpAutoUpdate', false],
+      ['setYtdlpAutoUpdate', true],
+    ]);
   });
 });

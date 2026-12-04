@@ -349,6 +349,17 @@ export function fakeBridge({ announce = true } = {}) {
       return status;
     },
     resumeYoutube: () => command('resumeYoutube'),
+    /** What `getYtdlpAutoUpdate` answers. */
+    ytdlpAutoUpdate: true,
+    async getYtdlpAutoUpdate(): Promise<boolean> {
+      bridge.calls.push('getYtdlpAutoUpdate');
+      return bridge.ytdlpAutoUpdate;
+    },
+    async setYtdlpAutoUpdate(enabled: boolean): Promise<boolean> {
+      await command('setYtdlpAutoUpdate', enabled);
+      bridge.ytdlpAutoUpdate = enabled;
+      return enabled;
+    },
     async onYoutubeStatusChanged(handler: (status: ServiceStatus) => void) {
       bridge.calls.push('onYoutubeStatusChanged');
       youtubeHandlers.add(handler);
