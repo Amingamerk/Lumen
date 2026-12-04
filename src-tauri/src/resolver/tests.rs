@@ -475,6 +475,10 @@ async fn failures_become_fixed_categories_that_quote_nothing() {
             Offline,
         ),
         (
+            "ERROR: [youtube] x: Unable to download webpage: <urlopen error [WinError 11001] No such host is known>",
+            Offline,
+        ),
+        (
             "ERROR: [youtube] x: New connection failed: [Errno -3] Temporary failure in name resolution",
             Offline,
         ),

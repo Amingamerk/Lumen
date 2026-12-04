@@ -269,6 +269,7 @@ fn classify_failure(stderr: &str) -> ResolveError {
     } else if has(&[
         "name or service not known",
         "getaddrinfo",
+        "no such host is known",
         "nodename nor servname",
         "temporary failure in name resolution",
         "connection refused",
