@@ -65,6 +65,7 @@ lumen/
 │  │  ├─ ipc/            Tauri commands and event emitters
 │  │  ├─ state/          navigation, search and catalog state
 │  │  ├─ secrets.rs      Credential Manager storage (keyring-core), split into chunks
+│  │  ├─ startup.rs      message box text for a start failure (libmpv missing, player, folders, window)
 │  │  ├─ catalog/        domain shapes, static fixtures, views, search, track slices
 │  │  ├─ audio/          libmpv wrapper, engine routing, playback state, player recovery/source switching
 │  │  ├─ queue/          queue, shuffle, repeat, pre-resolve

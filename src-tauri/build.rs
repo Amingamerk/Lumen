@@ -17,6 +17,10 @@ fn libmpv() {
     println!("cargo:rustc-link-search=native={}", dir.display());
     println!("cargo:rerun-if-changed={}", dll.display());
     println!("cargo:rerun-if-changed={}", dir.join("mpv.lib").display());
+    // Loaded on first use, not at launch: `run` checks for the DLL first, so a
+    // missing one is a message box, not a system error before `main`.
+    println!("cargo:rustc-link-arg-bins=delayimp.lib");
+    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:libmpv-2.dll");
 
     // OUT_DIR is somewhere below target/<profile>/build; the depth varies.
     let out = required_var("OUT_DIR");

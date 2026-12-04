@@ -61,7 +61,7 @@ windows-core = "0.62"
 windows-native-keyring-store = "1"
 # Empties the media overlay, which `souvlaki` cannot, and names the app there;
 # the version `souvlaki` uses.
-windows = { version = "0.62", features = ["Media", "Win32_Foundation", "Win32_System_WinRT", "Win32_UI_Shell"] }
+windows = { version = "0.62", features = ["Media", "Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # The lean settings the Milestone 0 RAM baseline was measured with, minus
 # `panic = "abort"`: unwinding must stay on so RAII cleanup guards run.
