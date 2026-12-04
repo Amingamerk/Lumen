@@ -94,6 +94,9 @@
     addTo,
   } = createAppActions(() => player, () => playlists, () => store);
 
+  /** Where every service is connected; prompts elsewhere send the user here. */
+  const openSettings = () => void store.navigate({ view: 'settings' });
+
   /** Set by Ctrl+F until the search box has taken the focus. */
   let searchFocusWanted = $state(false);
 
@@ -154,19 +157,6 @@
     {route}
     onnavigate={(next) => store.navigate(next)}
     oncreate={(name) => void createAndOpen(name)}
-    account={account.status}
-    youtube={youtube.status}
-    onsignin={() => void account.signIn()}
-    ondisconnect={() => void account.disconnect()}
-    onresume={() => void youtube.resume()}
-    soundcloud={soundcloud.status}
-    onsoundcloudlogin={() => void soundcloud.logIn()}
-    onsoundclouddisconnect={() => void soundcloud.disconnect()}
-    onsoundcloudcheck={() => void soundcloud.check()}
-    onsoundcloudresume={() => void soundcloud.resume()}
-    spotifyPlayback={spotifyAccount.status}
-    onplaybackconnect={() => void spotifyAccount.logIn()}
-    onplaybackdisconnect={() => void spotifyAccount.disconnect()}
   />
 
   <MainFrame view={route?.view} {pageKey}>
@@ -196,6 +186,7 @@
         onresume={() => void youtube.resume()}
         onsoundcloudlogin={() => void soundcloud.logIn()}
         onsoundcloudresume={() => void soundcloud.resume()}
+        onsettings={openSettings}
         onplay={(trackId) => void player.playSearchResult(trackId)}
         onqueue={queueTrack}
         onopen={(hit) => void store.navigate({ view: 'hit', id: hit.id })}
@@ -210,6 +201,7 @@
           {soundcloudImport}
           onopen={openPlaylist}
           onqueue={queueTrack}
+          onsettings={openSettings}
         />
     {:else if route?.view === 'settings'}
       <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} />
@@ -232,6 +224,7 @@
         onplay={(trackId) => void player.playSearchResult(trackId)}
         onqueue={queueTrack}
         onback={() => void store.navigate({ view: 'search' })}
+        onsettings={openSettings}
       />
     {/if}
   </MainFrame>

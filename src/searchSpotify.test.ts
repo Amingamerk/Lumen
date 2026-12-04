@@ -138,6 +138,18 @@ describe('Spotify search', () => {
     expect(text()).toContain(why);
   });
 
+  it('sends a paused login to Settings, not the sidebar', async () => {
+    const bridge = await openSearch('spotify', nothing('blocked'), (bridge) => {
+      bridge.spotifyPlayback = spotifyPlayback({ connected: true, paused: { kind: 'login' } });
+    });
+
+    expect(await heading('Spotify search is paused')).toBeTruthy();
+    expect(text()).toContain('under Spotify playback in Settings.');
+    expect(text()).not.toContain('sidebar');
+    await fireEvent.click(main().getByRole('button', { name: 'Open Settings' }));
+    expect(bridge.requested.at(-1)).toEqual({ view: 'settings' });
+  });
+
   it.each([
     ['loading', 'Searching Spotify…'],
     ['offline', 'Could not reach Spotify'],

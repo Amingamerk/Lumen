@@ -308,7 +308,7 @@ Session under a name of its own (`lumen-spotify-list`).
 
 ### Spotify playback account
 A separate free Spotify account on which Spotify Tracks play in Spotify's own web player and live **Search**
-asks Spotify ([ADR 0004](adr/0004-spotify-playback-web-player.md)). **Connect** in the sidebar's **Spotify playback** row opens
+asks Spotify ([ADR 0004](adr/0004-spotify-playback-web-player.md)). **Connect** in the **Spotify playback** row under **Accounts** on the settings page opens
 a login window on that account's own WebView2 profile. Once the signed-in player shows an upgrade button, Lumen
 stores its `sp_dc` in Credential Manager (`lumen-spotify-playback`) and destroys the window; a player without one
 is taken to be Premium and refused. It is **connected** while both the credential and the profile folder exist.

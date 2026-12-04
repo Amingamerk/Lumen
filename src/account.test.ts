@@ -4,6 +4,12 @@ import App from './App.svelte';
 import type { AccountStatus, PauseReason, ServiceStatus } from './lib/ipc';
 import { appStores, fakeBridge, serviceStatus } from './lib/testing';
 
+/** The account controls live only on the settings page. */
+async function openSettings() {
+  const nav = within(screen.getByRole('navigation', { name: 'Main' }));
+  await fireEvent.click(await nav.findByRole('link', { name: 'Settings' }));
+}
+
 const control = () => screen.findByRole('region', { name: 'YouTube Music' });
 const buttons = (region: HTMLElement) =>
   within(region)
@@ -19,14 +25,16 @@ async function openApp(status: AccountStatus, youtube?: Partial<ServiceStatus>) 
   bridge.accountStatus = status;
   if (youtube) bridge.youtubeStatus = serviceStatus(youtube);
   const view = render(App, { props: appStores(bridge) });
+  await openSettings();
   return { ...view, bridge, region: await control() };
 }
 
 describe('account control', () => {
-  it('sits in the sidebar', async () => {
+  it('sits on the settings page, not in the sidebar', async () => {
     const { region } = await openApp('disconnected');
 
-    expect(screen.getByRole('navigation', { name: 'Main' }).contains(region)).toBe(true);
+    expect(screen.getByRole('main').contains(region)).toBe(true);
+    expect(screen.getByRole('navigation', { name: 'Main' }).contains(region)).toBe(false);
   });
 
   it.each([

@@ -207,7 +207,7 @@
     min-height: 88px;
   }
 
-  /* The accounts sit under the playlists. */
+  /* One service connection, as the settings page lists them. */
   .account {
     flex-shrink: 0;
     margin-top: 8px;

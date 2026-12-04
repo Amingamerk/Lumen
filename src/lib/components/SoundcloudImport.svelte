@@ -14,9 +14,11 @@
     library: LibraryStore;
     playlists: PlaylistsStore;
     onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
+    /** Opens Settings, where SoundCloud is connected. */
+    onsettings: () => void;
   }
 
-  let { imports, library, playlists, onqueue }: Props = $props();
+  let { imports, library, playlists, onqueue, onsettings }: Props = $props();
 
   const status = $derived(imports.status);
 
@@ -100,8 +102,10 @@
     </section>
   {:else if status.state === 'idle'}
     <EmptyState Icon={DownloadSimpleIcon} title="Nothing imported yet">
-      Log in to SoundCloud in the sidebar, then import your likes and playlists. Lumen reads them
+      Log in to SoundCloud in Settings, then import your likes and playlists. Lumen reads them
       once, when you ask.
+      <br />
+      <button type="button" class="chip mt-4" onclick={onsettings}>Open Settings</button>
     </EmptyState>
   {/if}
 {/if}

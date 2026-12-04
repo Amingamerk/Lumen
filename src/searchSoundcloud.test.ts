@@ -141,6 +141,17 @@ describe('SoundCloud search', () => {
     expect(text()).toContain(note);
   });
 
+  it('points at Settings when a blocked SoundCloud is left out of All', async () => {
+    const bridge = await openSearch('all', { soundcloud: 'blocked' });
+
+    await main().findByRole('region', { name: 'Songs' });
+
+    expect(text()).toContain('SoundCloud is not searched right now. Settings says why.');
+    expect(text()).not.toContain('sidebar');
+    await fireEvent.click(main().getByRole('button', { name: 'Open Settings' }));
+    expect(bridge.requested.at(-1)).toEqual({ view: 'settings' });
+  });
+
   it('says nothing about a SoundCloud that was never connected', async () => {
     await openSearch('all', { soundcloud: 'blocked' }, (bridge) => {
       bridge.soundcloud = soundcloudStatus();

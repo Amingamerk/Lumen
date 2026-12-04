@@ -24,9 +24,11 @@
     soundcloudImport: SoundcloudImportStore;
     onopen: (id: string) => void;
     onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
+    /** Opens Settings, where the accounts are. */
+    onsettings: () => void;
   }
 
-  let { playlists, library, spotify, soundcloudImport, onopen, onqueue }: Props = $props();
+  let { playlists, library, spotify, soundcloudImport, onopen, onqueue, onsettings }: Props = $props();
 
   const parts: { value: LibraryPart; label: string }[] = [
     { value: 'collections', label: 'Playlists' },
@@ -89,7 +91,7 @@
         void library.play({ kind: 'spotify' }, position, id, source)}
     />
   {:else if library.part === 'soundcloud'}
-    <SoundcloudImport imports={soundcloudImport} {library} {playlists} {onqueue} />
+    <SoundcloudImport imports={soundcloudImport} {library} {playlists} {onqueue} {onsettings} />
   {:else if library.part === 'review'}
     <ReviewMatches {spotify} />
   {:else if library.part === 'liked'}
