@@ -563,6 +563,9 @@ export interface Bridge {
   /** Turns that on or off. Answers with the switch as Rust kept it. */
   setYtdlpAutoUpdate(enabled: boolean): Promise<boolean>;
 
+  /** Shows the folder with Lumen's log files in the file explorer. */
+  openLogsFolder(): Promise<void>;
+
   /**
    * The dominant colour of a track's cover as `#rrggbb`, by the id its picture
    * is shown by. `null` until that picture has been loaded once.

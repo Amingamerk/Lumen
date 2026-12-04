@@ -133,7 +133,7 @@ impl Backend for Smtc {
 fn report(outcome: Result<(), SmtcError>) {
     // The overlay is best effort: playback goes on without it.
     if let Err(error) = outcome {
-        eprintln!("lumen: {error}");
+        tracing::warn!("media overlay: {error}");
     }
 }
 

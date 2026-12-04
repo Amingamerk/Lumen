@@ -105,6 +105,6 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
 }
 
 fn broken(error: LibraryError) -> LookupError {
-    eprintln!("lumen: could not use the library for a Spotify lookup: {error}");
+    tracing::warn!("could not use the library for a Spotify lookup: {error}");
     LookupError::Failed("Lumen could not use its library".to_owned())
 }

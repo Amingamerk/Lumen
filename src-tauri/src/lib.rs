@@ -5,6 +5,7 @@ mod audio;
 mod catalog;
 mod ipc;
 mod library;
+mod logging;
 mod matching;
 mod media;
 mod queue;
@@ -29,6 +30,9 @@ pub fn run() -> Result<(), tauri::Error> {
     let keep = state::wants_kept_list(&args);
     let play_file = audio::play_file_arg(std::env::args_os().skip(1));
     let context = tauri::generate_context!();
+    // First, so that what fails while starting is written down.
+    let logs = logging::start(&context.config().identifier);
+    tracing::info!("Lumen {} started", env!("CARGO_PKG_VERSION"));
     ipc::media::identify(&context.config().identifier);
     tauri::Builder::default()
         // First, so a second launch exits before it sets anything up.
@@ -54,6 +58,7 @@ pub fn run() -> Result<(), tauri::Error> {
                 responder.respond(ipc::art::serve(&app, &webview, &path).await);
             });
         })
+        .manage(logs)
         .manage(ipc::SharedState::new(state::AppState::without_samples(
             args,
         )))
@@ -159,6 +164,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::review::replace_match,
             ipc::review::keep_spotify_match,
             ipc::review::play_spotify_match,
+            logging::open_logs_folder,
         ])
         .build(context)?
         .run(|app, event| {
@@ -168,6 +174,8 @@ pub fn run() -> Result<(), tauri::Error> {
                 ipc::spotify_player::stop(app);
                 ipc::player::stop(app);
                 ipc::library::stop(app);
+                // Last, so what the others report on the way out is written.
+                logging::stop(app);
             }
         });
     Ok(())

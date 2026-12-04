@@ -417,7 +417,7 @@ fn why(fault: StreamFault) -> String {
 }
 
 fn unsaved(error: &LibraryError) -> String {
-    eprintln!("lumen: could not store the SoundCloud import: {error}");
+    tracing::warn!("could not store the SoundCloud import: {error}");
     UNSAVED.to_owned()
 }
 

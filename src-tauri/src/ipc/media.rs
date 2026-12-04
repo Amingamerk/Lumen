@@ -55,7 +55,7 @@ pub fn position<R: Runtime>(app: &AppHandle<R>, position: PlayerPosition) {
 /// Called before there is a window.
 pub fn identify(id: &str) {
     if let Err(error) = name_process(id) {
-        eprintln!("lumen: no app identity: {error}");
+        tracing::warn!("no app identity: {error}");
     }
 }
 
@@ -63,7 +63,7 @@ pub fn identify(id: &str) {
 fn icon_file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     let dir = app.path().app_cache_dir().ok()?;
     keep_icon(&dir)
-        .inspect_err(|error| eprintln!("lumen: no icon for the overlay: {error}"))
+        .inspect_err(|error| tracing::warn!("no icon for the overlay: {error}"))
         .ok()
 }
 
@@ -71,7 +71,7 @@ fn icon_file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
 /// Lumen still plays, so a failure is only reported.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
     if let Err(error) = try_start(app) {
-        eprintln!("lumen: no media keys: {error:#}");
+        tracing::warn!("no media keys: {error:#}");
     }
 }
 
@@ -94,7 +94,7 @@ fn try_start<R: Runtime>(app: &AppHandle<R>) -> anyhow::Result<()> {
             };
             match Smtc::new(hwnd, pressed) {
                 Ok(smtc) => follow(&thread_app, Overlay::new(smtc, icon), receiver),
-                Err(error) => eprintln!("lumen: no media keys: {error}"),
+                Err(error) => tracing::warn!("no media keys: {error}"),
             }
         })?;
     app.manage(MediaHandle(sender));
@@ -151,7 +151,7 @@ fn pressed<R: Runtime>(app: &AppHandle<R>, key: Key) {
     match press(&player, app, key) {
         Ok(Some((source, pending))) => resolve_in_background(app, pending, source),
         Ok(None) => {}
-        Err(error) => eprintln!("lumen: a media key failed: {error}"),
+        Err(error) => tracing::warn!("a media key failed: {error}"),
     }
 }
 
