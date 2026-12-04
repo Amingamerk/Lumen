@@ -526,8 +526,7 @@ impl<E: Engine> Player<E> {
         self.set_playing(false);
         self.phase = Phase::Failed(message.to_owned());
         if let Some(direct) = &mut self.direct {
-            direct.recovery.planned = None;
-            direct.recovery.reconnecting = false;
+            direct.recovery.let_go();
         }
         self.commit()
     }

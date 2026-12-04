@@ -83,7 +83,7 @@ pub(super) struct Recovery {
     failed_at: Duration,
     /// The URL was let go of because it had expired, not because it failed.
     expired: bool,
-    pub(super) planned: Option<Planned>,
+    planned: Option<Planned>,
     /// From a failure until the new stream opens.
     pub(super) reconnecting: bool,
     /// Whether a give-up counts against the service's gate. A stall, or a
@@ -96,6 +96,12 @@ pub(super) struct Recovery {
 }
 
 impl Recovery {
+    /// Lets go of whatever fetch was planned, so none starts.
+    pub(super) fn let_go(&mut self) {
+        self.planned = None;
+        self.reconnecting = false;
+    }
+
     /// A new playback that goes on from `resume_at` of a song `duration` long,
     /// zero if that is not known.
     pub(super) fn going_on(resume_at: Duration, duration: Duration) -> Self {
