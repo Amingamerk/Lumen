@@ -338,6 +338,13 @@ Test-Case 'the seeded Spotify songs have track ids the web player takes' {
     foreach ($s in $songs) { if ($s.SpotifyId -cnotmatch '^[0-9A-Za-z]{22}$') { throw "id $($s.SpotifyId)" } }
 }
 
+Test-Case 'the seeded Spotify songs carry the titles the web player shows for them' {
+    # The app counts a song as started only under the title the library holds.
+    $titles = @(Get-SpotifySongs | ForEach-Object Title)
+    Assert-Equal 'Never Gonna Give You Up - 2022 Remaster' $titles[0] 'first'
+    Assert-Equal 'Mr. Brightside' $titles[1] 'second'
+}
+
 Test-Case 'the Spotify seed matches only the first song and leaves nothing to match' {
     $match = [pscustomobject]@{ Id = 'video1'; Title = "It's"; DurationMs = 1000 }
     $sql = (New-SpotifySeedSql $match 'track-y') -join "`n"
