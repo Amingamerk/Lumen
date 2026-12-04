@@ -60,10 +60,12 @@ fn it_reads_the_library_when_it_starts_and_again_after_a_change() {
     picks(&recommender, Some(id(2)));
 }
 
-/// Two reads may come closer than the minimum interval only after the changes
-/// paused for the gather time, which a loaded machine can cause by starving
-/// the sending thread. Such pairs are left out; every other pair must keep the
-/// interval.
+/// Two reads may come closer than the minimum interval only after no change
+/// came for a whole gather time: then `keep_up_with` either times out waiting
+/// for quiet, or starts a fresh gather that the interval does not apply to. A
+/// loaded machine can cause such a pause by starving the sending thread, so
+/// pairs with a send gap of at least the gather time between them are left
+/// out; every other pair must keep the interval.
 #[test]
 fn continuous_changes_do_not_read_the_library_more_often_than_the_minimum_interval() {
     let gather = Duration::from_millis(10);
@@ -90,9 +92,8 @@ fn continuous_changes_do_not_read_the_library_more_often_than_the_minimum_interv
         .chain(reads.try_iter())
         .collect::<Vec<_>>();
     let paused_between = |from: Instant, to: Instant| {
-        sent.windows(2).any(|pair| {
-            pair[1] > from && pair[0] < to && pair[1] - pair[0] >= gather - Duration::from_millis(2)
-        })
+        sent.windows(2)
+            .any(|pair| pair[1] > from && pair[0] < to && pair[1] - pair[0] >= gather)
     };
 
     assert!(times.len() >= 3, "only read at {times:?}");
