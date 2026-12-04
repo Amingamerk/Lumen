@@ -813,6 +813,34 @@ fn a_failure_that_falls_back_to_a_match_is_not_counted_in_a_row() {
 }
 
 #[test]
+fn a_matched_failure_between_unmatched_ones_is_not_counted_in_a_row() {
+    let unmatched: Vec<u128> = (1..=5).collect();
+    let mut rig = rig(5, &[], &unmatched);
+    rig.play(5, 0);
+    rig.event(EngineEvent::Failed);
+    // Matching finds song 2 while the web player has it.
+    rig.library.spotify(2, true);
+    rig.event(EngineEvent::Failed);
+    // Its match never starts: song 3 is next.
+    let (ticket, video) = rig.due().expect("a fetch for the match");
+    assert_eq!(video, "v2");
+    let no = NoStream {
+        reason: "this song is unavailable".to_owned(),
+        retry: false,
+        skip: true,
+    };
+    let state = rig.player.finish_fetch(ticket, Err(no)).unwrap();
+    assert_eq!(title(&state), "Track 3");
+    assert_eq!(rig.last_load(), (web(3), 0));
+
+    let state = rig.event(EngineEvent::Failed);
+
+    assert_eq!(title(&state), "Track 4");
+    assert_ne!(state.status, PlaybackStatus::Error);
+    assert_eq!(rig.last_load(), (web(4), 0));
+}
+
+#[test]
 fn a_matched_song_the_web_player_keeps_failing_keeps_going_back_to_its_match() {
     let mut rig = rig(1, &[1], &[]);
     rig.play_spotify(1, 0);
