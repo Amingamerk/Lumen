@@ -27,11 +27,29 @@ pub fn run() -> Result<(), tauri::Error> {
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
     let list = state::wants_list(&args);
+    let context = tauri::generate_context!();
+    // First, so that a failure while starting is written down: release builds
+    // have no console.
+    let logs = logging::start(&context.config().identifier, list);
+    if let Err(error) = ipc::media::identify(&context.config().identifier) {
+        tracing::warn!("no app identity: {error}");
+    }
+    let result = build_and_run(context, args, &logs);
+    if let Err(error) = &result {
+        logging::start_failed(error);
+    }
+    logs.flush();
+    result
+}
+
+fn build_and_run(
+    context: tauri::Context<tauri::Wry>,
+    args: Vec<String>,
+    logs: &logging::Logs,
+) -> Result<(), tauri::Error> {
+    let list = state::wants_list(&args);
     let keep = state::wants_kept_list(&args);
     let play_file = audio::play_file_arg(std::env::args_os().skip(1));
-    let context = tauri::generate_context!();
-    let identifier = context.config().identifier.clone();
-    let identity = ipc::media::identify(&identifier);
     tauri::Builder::default()
         // First, so a second launch exits before it sets anything up.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -56,18 +74,15 @@ pub fn run() -> Result<(), tauri::Error> {
                 responder.respond(ipc::art::serve(&app, &webview, &path).await);
             });
         })
+        .manage(logs.clone())
         .manage(ipc::SharedState::new(state::AppState::without_samples(
             args,
         )))
         .setup(move |app| {
-            // First, so that what fails while starting is written down. The
-            // single-instance plugin has run by now: a second launch has
-            // already exited and never touches the log.
-            app.manage(logging::start(&identifier, list));
+            // The single-instance plugin has run by now: a second launch has
+            // already exited, so the log's files may rotate.
+            logging::rotate_from_now(app.handle());
             tracing::info!("Lumen {} started", env!("CARGO_PKG_VERSION"));
-            if let Err(error) = identity {
-                tracing::warn!("no app identity: {error}");
-            }
             ipc::art::start(app.handle())?;
             ipc::youtube::start(app.handle())?;
             ipc::library::start(app.handle(), list, keep)?;

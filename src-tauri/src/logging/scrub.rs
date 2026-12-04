@@ -14,7 +14,9 @@ static ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
 
 /// A header that is secret as a whole, to the end of its line.
 static HEADER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(set-cookie|cookie|proxy-authorization|authorization|x-api-key|client-token)\b\s*[:=][^\r\n]*")
+    Regex::new(
+        r#"(?i)["']?\b(?P<name>set-cookies?|cookies?|proxy-authorization|authorization|x-api-key|client-token)\b["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\r\n]*)"#,
+    )
         .expect("the header pattern is valid")
 });
 
@@ -36,7 +38,7 @@ static PAIR: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Words that end a secret's name wherever they stand, as in `accesstoken`.
-const SECRET_ENDINGS: [&str; 12] = [
+const SECRET_ENDINGS: [&str; 14] = [
     "token",
     "secret",
     "password",
@@ -49,10 +51,12 @@ const SECRET_ENDINGS: [&str; 12] = [
     "apisid",
     "psid",
     "hsid",
+    "psidts",
+    "psidcc",
 ];
 /// Short words that count only as a whole word of the name, so `inside` and
 /// `keyring` do not.
-const SECRET_WORDS: [&str; 7] = ["sig", "sid", "ssid", "auth", "key", "psidts", "psidcc"];
+const SECRET_WORDS: [&str; 5] = ["sig", "sid", "ssid", "auth", "key"];
 /// Two words that make a secret's name together.
 const SECRET_PAIRS: [(&str, &str); 5] = [
     ("client", "id"),
@@ -95,10 +99,16 @@ fn is_secret_name(name: &str) -> bool {
     let Some(last) = words.last() else {
         return false;
     };
-    let last = last.strip_suffix('s').unwrap_or(last);
-    if SECRET_ENDINGS.iter().any(|ending| last.ends_with(ending)) || SECRET_WORDS.contains(&last) {
+    // The plural too: `tokens`, `cookies`.
+    let singular = last.strip_suffix('s').unwrap_or(last);
+    if SECRET_ENDINGS
+        .iter()
+        .any(|ending| last.ends_with(ending) || singular.ends_with(ending))
+        || SECRET_WORDS.contains(&singular)
+    {
         return true;
     }
+    let last = singular;
     words.len() > 1
         && SECRET_PAIRS
             .iter()
@@ -114,7 +124,7 @@ pub fn scrub(text: &str) -> Cow<'_, str> {
     let mut scrubbed = Cow::Borrowed(text);
     let steps: [(&Regex, &str); 4] = [
         (&ADDRESS, "${scheme}${host}/..."),
-        (&HEADER, "$1: [hidden]"),
+        (&HEADER, "${name}: [hidden]"),
         (&BEARER, "Bearer [hidden]"),
         (&OAUTH, "OAuth [hidden]"),
     ];
@@ -243,6 +253,33 @@ mod tests {
 
         assert!(!scrubbed.contains("12345"));
         assert!(scrubbed.contains("and went on"));
+    }
+
+    #[test]
+    fn a_quoted_cookie_header_is_hidden_to_its_closing_quote() {
+        let line = r#"headers {"cookie": "NID=aaa; CONSENT=bbb", "accept": "text/html"}"#;
+
+        let scrubbed = scrub(line);
+
+        assert!(!scrubbed.contains("aaa"), "{scrubbed}");
+        assert!(!scrubbed.contains("bbb"), "{scrubbed}");
+        assert!(scrubbed.contains("text/html"), "{scrubbed}");
+    }
+
+    #[test]
+    fn a_plural_cookies_header_is_hidden() {
+        let scrubbed = scrub("sent cookies: NID=aaa; CONSENT=bbb");
+
+        assert!(!scrubbed.contains("aaa"));
+        assert!(!scrubbed.contains("bbb"));
+    }
+
+    #[test]
+    fn the_timestamp_and_context_cookies_of_a_google_session_are_hidden() {
+        let scrubbed = scrub("__Secure-1PSIDTS=tsval __Secure-1PSIDCC: ccval");
+
+        assert!(!scrubbed.contains("tsval"));
+        assert!(!scrubbed.contains("ccval"));
     }
 
     #[test]

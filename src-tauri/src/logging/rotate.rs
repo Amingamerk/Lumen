@@ -4,11 +4,15 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Writes `lumen.log`, and keeps the files it has rotated out as `lumen.1.log`
 /// (the newest of them) up to `lumen.<keep - 1>.log`. Together they never hold
 /// more than `keep * max_bytes`.
 pub struct RotatingFile {
+    /// While set, a full file is appended to instead of rotated.
+    held: Arc<AtomicBool>,
     dir: PathBuf,
     max_bytes: u64,
     keep: usize,
@@ -23,12 +27,23 @@ impl RotatingFile {
         std::fs::create_dir_all(dir)?;
         let (file, size) = open_newest(dir)?;
         Ok(Self {
+            held: Arc::new(AtomicBool::new(false)),
             dir: dir.to_owned(),
             max_bytes,
             keep: keep.max(1),
             file,
             size,
         })
+    }
+
+    /// As `open`, but the files are not rotated until the returned handle
+    /// releases them. The app opens the log before it knows it is the only
+    /// instance, and a second launch must not push the live log aside.
+    pub fn open_held(dir: &Path, max_bytes: u64, keep: usize) -> io::Result<(Self, Release)> {
+        let file = Self::open(dir, max_bytes, keep)?;
+        file.held.store(true, Ordering::SeqCst);
+        let release = Release(Arc::clone(&file.held));
+        Ok((file, release))
     }
 
     fn path(&self, age: usize) -> PathBuf {
@@ -54,6 +69,16 @@ impl RotatingFile {
         self.file = file;
         self.size = size;
         Ok(())
+    }
+}
+
+/// Lets a held file rotate.
+#[derive(Clone)]
+pub struct Release(Arc<AtomicBool>);
+
+impl Release {
+    pub fn release(&self) {
+        self.0.store(false, Ordering::SeqCst);
     }
 }
 
@@ -99,7 +124,8 @@ impl Write for RotatingFile {
         let room = usize::try_from(self.max_bytes).unwrap_or(usize::MAX);
         let data = &buf[..buf.len().min(room)];
         let length = data.len() as u64;
-        if self.size > 0 && self.size + length > self.max_bytes && self.rotate().is_err() {
+        let full = self.size > 0 && self.size + length > self.max_bytes;
+        if full && !self.held.load(Ordering::SeqCst) && self.rotate().is_err() {
             // A file the explorer, a virus scanner or an indexer holds cannot
             // be moved. The newest file starts over instead, so the log goes on.
             let (file, size) = fresh(&self.dir)?;
@@ -233,6 +259,35 @@ mod tests {
         let newest = std::fs::read_to_string(dir.path().join("lumen.log")).unwrap();
         assert!(newest.contains("line 19"), "{newest}");
         assert!(size(dir.path(), "lumen.log") <= 40);
+    }
+
+    #[test]
+    fn a_held_file_is_not_rotated_until_it_is_released() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("lumen.log"), [b'o'; 30]).unwrap();
+        let (mut log, release) = RotatingFile::open_held(dir.path(), 40, 3).unwrap();
+
+        // As a second launch does: it writes, and exits before it is released.
+        log.write_all(
+            b"second launch ....
+",
+        )
+        .unwrap();
+        log.flush().unwrap();
+
+        assert_eq!(names(dir.path()), ["lumen.log"]);
+        assert!(size(dir.path(), "lumen.log") > 40);
+
+        release.release();
+        log.write_all(
+            b"first launch .....
+",
+        )
+        .unwrap();
+        log.flush().unwrap();
+
+        assert_eq!(names(dir.path()), ["lumen.1.log", "lumen.log"]);
+        assert_eq!(size(dir.path(), "lumen.log"), 19);
     }
 
     #[test]
