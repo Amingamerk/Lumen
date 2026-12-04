@@ -591,7 +591,7 @@ recovery, the fall back from the web player to a song's match (`player/web.rs`) 
    Runs before Milestone 6 (decided 2026-11-29) so recommendations draw on every source.
 9. **Spotify playback** *(Implemented on `dev`; sign-off pending in #197)* - Spotify tracks play in Spotify's web player in a hidden WebView2 window on a separate
    account, watched by the safety gate, plus live Spotify search (#207) and per-song source switcher (#205). Runs after 7 and before 6 ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
-6. **Recommendations** *(Implemented on `dev`; scripted sign-off pending)* - radio from any track, paced autoplay refills, Home screen rows, skip/like signals.
+6. **Recommendations** *(Implemented on `dev`; sign-off by `scripts/milestone-check.ps1 -Milestone 6`, #290)* - radio from any track, paced autoplay refills, Home screen rows, skip/like signals. The script runs six real-app checks on a `--list` library: Start radio, the kept answer after a restart, autoplay past a short list, the three Home rows, an empty library, and skips in the history. Budget: one YouTube Music search and at most one radio request, muted.
 8. **Polish** *(In progress)* -
    - Done on `dev`: dark theme/palette polish, dialog focus trap + shortcut pausing (#214), persistent volume (#213), queue jump (#216), scroll preservation (#210), page load retries (#211), closable error banner (#212), disconnect confirm + queue toast (#217), search hit pages for YTM albums/artists/playlists (#215), history-jump autoplay fix (#226), daily yt-dlp auto-update with a Settings switch (#270).
    - Remaining: follow-ups (#221, #230, #196, #194, #186, #136, #122, #123), artwork-color gradients, settings page, mini-player, Discord status, installer.

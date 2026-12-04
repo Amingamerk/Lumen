@@ -529,6 +529,151 @@ $seen
     Assert-Equal @('runs 4', '1 PASS ran', '2 FAIL broke', '3 SKIP this build lacks #176: broke', '4 FAIL broke', '5 SKIP no account') $out 'rows'
 }
 
+# ---- Milestone 6 ----
+. (Join-Path $PSScriptRoot 'milestone-check-m6.ps1')
+
+function New-RecsSongs { foreach ($i in 1..8) { [pscustomobject]@{ Id = "00000000-0000-4000-8000-00000000010$i"; Title = "Song $i"; Video = "video$i"; DurationMs = 100000 * $i } } }
+
+Test-Case 'Milestone 6 has six checks' {
+    Assert-Throws { Test-Only -Milestone 6 -Only 7 } 'checks 1 to 6'
+    Test-Only -Milestone 6 -Only 6
+    Test-Only -Milestone 6 -Only 0
+}
+
+Test-Case 'roles keep clear of the seed, the song played first and the songs the radio holds' {
+    $titles = 1..8 | ForEach-Object { "Song $_" }
+    $roles = Select-RecsRoles $titles @('Song 1', 'Song 5')
+    Assert-Equal 8 $roles.Seed 'seed'
+    Assert-Equal 3 $roles.Played 'played'
+    Assert-Equal @(2, 4, 6) @($roles.Liked, $roles.Artist, $roles.Skippy) 'the three that carry signals'
+    Assert-Equal 1 $roles.ShortA 'short list'
+    Assert-Equal 3 $roles.SkipTest 'skip test'
+}
+
+Test-Case 'without enough songs outside the radio the checks are skipped' {
+    $titles = 1..8 | ForEach-Object { "Song $_" }
+    Assert-Throws { Select-RecsRoles $titles @('song 1', 'Song 2', 'Song 4', 'Song 5') } 'SKIP: .*radio'
+    Assert-Throws { Select-RecsRoles @('a', 'b') @() } 'needs 8'
+}
+
+Test-Case 'the seed gives a liked song and a song by the same artist, a skipped song and a short list ending with the seed' {
+    $songs = @(New-RecsSongs)
+    $roles = Select-RecsRoles @($songs.Title) @()
+    $sql = (New-RecsSeedSql $songs $roles 10000000000000) -join "`n"
+    Assert-Equal 1 ([regex]::Matches($sql, 'UPDATE tracks SET artists')).Count 'artists'
+    if ($sql -notmatch "WHERE id IN \('$($songs[0].Id)', '$($songs[1].Id)'\)") { throw 'the liked song and the one by its artist are not the ones set' }
+    Assert-Equal 1 ([regex]::Matches($sql, 'INSERT INTO likes')).Count 'likes'
+    Assert-Equal 6 ([regex]::Matches($sql, 'INSERT INTO history')).Count 'plays: one of the seed, three finished and two skipped'
+    Assert-Equal 2 ([regex]::Matches($sql, "'skipped'\)")).Count 'skips'
+    Assert-Equal 2 ([regex]::Matches($sql, 'INSERT INTO playlist_entries')).Count 'entries'
+    if ($sql -notmatch "'Short list'") { throw 'no short list' }
+    if ($sql -notmatch "VALUES \('00000000-0000-4000-8000-0000000000fd', 1, '$($songs[7].Id)'\)") { throw 'the short list does not end with the seed' }
+}
+
+Test-Case 'every play of the rediscover songs is older than the 30 days a song rests' {
+    $songs = @(New-RecsSongs)
+    $roles = Select-RecsRoles @($songs.Title) @()
+    $now = 10000000000000
+    $sql = (New-RecsSeedSql $songs $roles $now) -join "`n"
+    $skippy = $songs[$roles.Skippy - 1].Id
+    $starts = @([regex]::Matches($sql, "INSERT INTO history \(track_id, started_at, listened_ms, end_reason\) VALUES \('$skippy', (\d+),") | ForEach-Object { [long]$_.Groups[1].Value })
+    Assert-Equal 5 $starts.Count 'plays of the skipped song'
+    foreach ($at in $starts) { if ($now - $at -lt 31 * 86400000) { throw "a play is only $([int](($now - $at) / 3600000)) h old" } }
+    $seed = $songs[$roles.Seed - 1].Id
+    if ($sql -notmatch "VALUES \('$seed', $($now - 7200000), 800000, 'finished'\)") { throw 'the seed has no finished play two hours ago' }
+}
+
+Test-Case 'a refill that sends requests is paced out for the whole run' {
+    $songs = @(New-RecsSongs)
+    $sql = (New-RecsSeedSql $songs (Select-RecsRoles @($songs.Title) @()) 10000000000000) -join "`n"
+    if ($sql -notmatch "INSERT OR REPLACE INTO settings \(key, value\) VALUES \('radio_refill_at', '10000000540000'\)") { throw 'the pace is not taken' }
+}
+
+Test-Case 'text in the seed is quoted' {
+    $songs = @(New-RecsSongs)
+    $songs[7].Id = "x'y"
+    $sql = (New-RecsSeedSql $songs (Select-RecsRoles @($songs.Title) @()) 10000000000000) -join "`n"
+    if ($sql -notmatch "'x''y'") { throw 'the id is not quoted' }
+}
+
+Test-Case 'the rows of Home are told from the group names' {
+    $names = @('Recently played', 'Because you played Night Drive', 'More from artists you like', 'Your playlists')
+    Assert-Equal @('because:Night Drive', 'more') @(Select-RecsRows $names) 'two rows'
+    Assert-Equal @() @(Select-RecsRows @('Recently played', 'Liked songs')) 'none'
+    Assert-Equal @('rediscover') @(Select-RecsRows @('Rediscover')) 'one'
+}
+
+Test-Case 'the longest title that starts a card is its title' {
+    $titles = @('One', 'One, Two', 'Other')
+    Assert-Equal 'One, Two' (Find-CardTitle 'Play One, Two, Ada' $titles) 'longest'
+    Assert-Equal 'One' (Find-CardTitle 'Play One, Ada' $titles) 'plain'
+    Assert-Equal $null (Find-CardTitle 'Play Three, Ada' $titles) 'none'
+}
+
+Test-Case 'a card is found by its title, whatever the artists' {
+    $cards = @('Play One, Ada', 'Play One More, Ada, Bo', 'Play Two, Bo')
+    Assert-Equal 1 (Find-Card $cards 'One More') 'longer title'
+    Assert-Equal 0 (Find-Card $cards 'One') 'shorter title'
+    Assert-Equal -1 (Find-Card $cards 'Three') 'absent'
+}
+
+Test-Case 'a liked song ranks above a song that was skipped' {
+    $cards = @('Play Liked, Ada', 'Play Often, Bo', 'Play Skipped, Cy')
+    Assert-Equal '' (Get-RankProblem $cards 'Liked' 'Skipped') 'right'
+    if (-not (Get-RankProblem @($cards[2], $cards[0]) 'Liked' 'Skipped')) { throw 'wrong order passes' }
+    if (-not (Get-RankProblem @($cards[0]) 'Liked' 'Skipped')) { throw 'the skipped one is missing' }
+    if (-not (Get-RankProblem @($cards[2]) 'Liked' 'Skipped')) { throw 'the liked one is missing' }
+}
+
+Test-Case 'the queue after a card holds the cards that follow it' {
+    $cards = @('Play A, x', 'Play B, x', 'Play C, x', 'Play D, x')
+    Assert-Equal '' (Get-FollowProblem $cards 1 @('C', 'D')) 'exact'
+    Assert-Equal '' (Get-FollowProblem $cards 1 @('C', 'D', 'Pick')) 'picks after the cards'
+    Assert-Equal '' (Get-FollowProblem $cards 3 @('Pick')) 'last card'
+    if (-not (Get-FollowProblem $cards 1 @('D', 'C'))) { throw 'order' }
+    if (-not (Get-FollowProblem $cards 0 @('B'))) { throw 'short' }
+}
+
+$script:radioRow = { param($Seed, $Expires, $Songs = 12) [pscustomobject]@{ seed = $Seed; expires_at = $Expires; songs = $Songs } }
+
+Test-Case 'a kept radio is unchanged when its row is the same' {
+    $before = @(& $radioRow 'video8' 1000)
+    Assert-Equal '' (Get-RadioKeptProblem $before @(& $radioRow 'video8' 1000) 'video8') 'same'
+    if (-not (Get-RadioKeptProblem $before @(& $radioRow 'video8' 2000) 'video8')) { throw 'asked again' }
+    if (-not (Get-RadioKeptProblem $before @($before[0], (& $radioRow 'video9' 1000)) 'video8')) { throw 'another radio' }
+    if (-not (Get-RadioKeptProblem @() @() 'video8')) { throw 'nothing kept' }
+    if (-not (Get-RadioKeptProblem $before @() 'video8')) { throw 'dropped' }
+}
+
+Test-Case 'a radio queue holds songs of the kept answer' {
+    Assert-Equal '' (Get-RadioQueueProblem @('Other', 'Kept 1') @('Kept 1', 'Kept 2')) 'one of them'
+    if (-not (Get-RadioQueueProblem @() @('Kept 1'))) { throw 'empty queue' }
+    if (-not (Get-RadioQueueProblem @('Other') @('Kept 1'))) { throw 'none of the answer' }
+    if (-not (Get-RadioQueueProblem @('Kept 1') @())) { throw 'an empty answer proves nothing' }
+}
+
+Test-Case 'a skip is a skipped play under 30 s' {
+    $play = { param($End, $Ms) [pscustomobject]@{ end_reason = $End; listened_ms = $Ms } }
+    Assert-Equal '' (Get-SkipProblem (& $play 'skipped' 4200)) 'skip'
+    if (-not (Get-SkipProblem $null)) { throw 'no play' }
+    if (-not (Get-SkipProblem (& $play 'replaced' 4200))) { throw 'replaced' }
+    if (-not (Get-SkipProblem (& $play 'skipped' 30000))) { throw 'too long' }
+    if (-not (Get-SkipProblem (& $play 'skipped' 0))) { throw 'nothing listened' }
+    if (-not (Get-SkipProblem (& $play $null 4200))) { throw 'still open' }
+}
+
+Test-Case 'the picks are marked by their heading' {
+    Assert-Equal True (Test-PicksMarked @('Queue', 'Up next from recommendations')) 'marked'
+    Assert-Equal False (Test-PicksMarked @('Queue', 'Back to your queue')) 'not marked'
+}
+
+Test-Case 'a play row is read from the history rows after an id' {
+    $rows = @([pscustomobject]@{ id = 5; title = 'Song 5'; end_reason = 'replaced'; listened_ms = 90000 }, [pscustomobject]@{ id = 9; title = 'Song 5'; end_reason = 'skipped'; listened_ms = 3000 })
+    Assert-Equal 9 (Select-NewPlay $rows 'Song 5' 5).id 'newer'
+    Assert-Equal $null (Select-NewPlay $rows 'Song 5' 9) 'none newer'
+    Assert-Equal $null (Select-NewPlay $rows 'Song 6' 0) 'other title'
+}
+
 Write-Host "$script:passed passed, $script:failed failed"
 if ($script:failed -gt 0) { exit 1 }
 exit 0
