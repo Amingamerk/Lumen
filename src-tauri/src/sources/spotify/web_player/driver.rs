@@ -32,11 +32,9 @@ pub trait Page: Send {
     fn mute(&mut self, muted: bool) -> impl Future<Output = Result<(), PageError>> + Send;
     /// Goes to an empty page, which plays nothing and asks nothing of anyone.
     fn leave(&mut self) -> impl Future<Output = Result<(), PageError>> + Send;
-    /// Has the window seen and its browser hold what it likes, as a song can
-    /// start in neither an unseen page nor, perhaps, a trimmed one.
-    fn wake(&mut self) -> impl Future<Output = ()> + Send;
-    /// For a song that has started: the window stays seen, and its browser is
-    /// asked to give up the memory it can do without (ADR 0004's cap).
+    /// Has the window seen, as a song starts in no unseen page, and its browser
+    /// give up the memory it can do without (ADR 0004's cap). It stays at that
+    /// low level: a trimmed page plays all the same.
     fn save_memory(&mut self) -> impl Future<Output = ()> + Send;
     /// Destroys the window, if there is one.
     fn close(&mut self) -> impl Future<Output = ()> + Send;
@@ -185,10 +183,11 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         }
         self.handle.report(generation, position, duration);
         for action in &look.actions {
-            // A press that is to start the song.
+            // A press that is to start the song. What the page took while it
+            // loaded is given up first, so that the start does not come on top.
             if !started && matches!(action, Action::Start | Action::Resume) {
-                self.page.wake().await;
-                // The engine may have moved on while the window woke: a stale
+                self.page.save_memory().await;
+                // The engine may have moved on meanwhile: a stale
                 // press would start a song nobody asked for.
                 if !self.handle.is_current(generation) {
                     self.silence().await;
@@ -214,7 +213,8 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         for event in look.events {
             (self.emit)(generation, event);
         }
-        // After the sound is on, so that nothing waits for this.
+        // After the sound is on, so that nothing waits for this. The start
+        // took memory of its own.
         if look.started {
             self.page.save_memory().await;
         }
@@ -284,10 +284,10 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         });
         let new = !self.open;
         self.open = true;
-        // One that is open has been told to save memory, and its next page may
-        // start the song by itself.
+        // One that is open is seen for its next page, which may start the song
+        // by itself, and gives up what the last one left.
         if !new {
-            self.page.wake().await;
+            self.page.save_memory().await;
         }
         if self.page.open(track).await.is_err() {
             self.fail().await;

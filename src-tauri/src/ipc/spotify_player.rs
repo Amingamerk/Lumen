@@ -314,20 +314,10 @@ impl<R: Runtime> Page for PlayerWindow<R> {
         window.navigate(blank).map_err(|_| PageError)
     }
 
-    async fn wake(&mut self) {
-        if let Some(window) = self.window() {
-            // One that stays asleep starts nothing: the load fails in time.
-            let _ = on_webview(&window, |platform| {
-                set_seen(&platform, true)?;
-                set_memory_target(&platform, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL)
-            })
-            .await;
-        }
-    }
-
     async fn save_memory(&mut self) {
         if let Some(window) = self.window() {
-            // A song plays on in a window that will not give anything up.
+            // One that stays unseen starts nothing: the load fails in time. A
+            // song plays on in a window that will not give anything up.
             let _ = on_webview(&window, |platform| {
                 set_seen(&platform, true)?;
                 // Low anew, so that it gives up again what it holds by now.
@@ -404,8 +394,9 @@ fn prepare(
     seen: mpsc::UnboundedSender<Seen>,
 ) -> windows_core::Result<()> {
     set_muted(platform, true)?;
-    // The page loads unseen and trimmed, until `wake`. Only memory rests on
-    // these two: a window that refuses one plays all the same.
+    // The page loads unseen and trimmed, until `save_memory` before the press
+    // that starts its song. Only memory rests on these two: a window that
+    // refuses one plays all the same.
     let _ = set_seen(platform, false);
     let _ = set_memory_target(platform, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
     let handler = WebResourceResponseReceivedEventHandler::create(Box::new(move |_, args| {
