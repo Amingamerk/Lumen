@@ -130,6 +130,7 @@ describe('VirtualPlaylistGrid behavior tests', () => {
         name: `Playlist ${i + 1}`,
         trackCount: 5,
         durationMs: 120000,
+        withoutLength: 0,
         coverTrack: null,
         importedFrom: null,
       }));
@@ -180,6 +181,7 @@ describe('VirtualPlaylistGrid behavior tests', () => {
         name: `Playlist ${i + 1}`,
         trackCount: 5,
         durationMs: 120000,
+        withoutLength: 0,
         coverTrack: null,
         importedFrom: null,
       }));

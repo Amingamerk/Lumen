@@ -93,6 +93,7 @@ export function fakeBridge({ announce = true } = {}) {
       name: list.name,
       trackCount: list.entries.length,
       durationMs,
+      withoutLength: list.entries.filter((row) => row.durationMs === 0).length,
       coverTrack,
       importedFrom: list.importedFrom ?? null,
     };

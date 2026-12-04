@@ -72,6 +72,20 @@ describe('playlist page', () => {
     expect(text).toBe('Playlist 2 tracks');
   });
 
+  it('marks the total as partial when some song lengths are unknown', async () => {
+    const bridge = fakeBridge();
+    bridge.lists[0].entries = trackSlice(0, 3, 3).tracks.map((track, at) => ({
+      ...track,
+      durationMs: at === 1 ? 0 : 201_000,
+    }));
+    render(App, { props: appStores(bridge) });
+    await fireEvent.click(await screen.findByRole('link', { name: /^night shift, playlist$/i }));
+    await main().findByRole('heading', { level: 1, name: 'Night shift' });
+
+    const text = inMain('header p').textContent?.replace(/\s+/g, ' ').trim();
+    expect(text).toBe('Playlist 3 tracks at least 7 min');
+  });
+
   it('lights the backdrop with the colour of the cover', async () => {
     await openPlaylist(2);
 
@@ -208,6 +222,7 @@ describe('playlist page', () => {
         name: list.name,
         trackCount: list.entries.length,
         durationMs: 0,
+        withoutLength: 0,
         coverTrack: null,
         importedFrom: null,
       })),
