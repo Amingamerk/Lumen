@@ -26,6 +26,10 @@ pub struct Record {
     /// The updated copy in place, if any.
     #[serde(default)]
     pub installed: Option<Installed>,
+    /// The newest release that was installed and then failed to resolve. It is
+    /// not installed again; only a newer one is.
+    #[serde(default)]
+    pub rejected: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

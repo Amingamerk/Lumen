@@ -133,6 +133,43 @@ pub fn read(output: &ProcessOutput, now_ms: u64) -> Result<StreamInfo, ResolveEr
     })
 }
 
+/// Whether a failed run points at yt-dlp itself, as a release that does not
+/// work with the bundled Deno or no longer understands YouTube would. A song
+/// that is missing, a refused session, a bot check, an HTTP error and a network
+/// that is down point elsewhere, and a run that was cut short says nothing.
+pub fn blames_ytdlp(output: &ProcessOutput, error: ResolveError) -> bool {
+    match error {
+        ResolveError::NoFormat | ResolveError::UnexpectedOutput => true,
+        ResolveError::Failed => {
+            // Only `error:` lines count: warnings mention HTTP errors on
+            // healthy runs.
+            let stderr = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+            let errors = stderr
+                .lines()
+                .filter(|line| line.starts_with("error:"))
+                .collect::<Vec<_>>()
+                .join(
+                    "
+",
+                );
+            ![
+                "http error",
+                "urlopen error",
+                "unable to download",
+                "timed out",
+                "connection",
+                "getaddrinfo",
+                "ssl",
+                "certificate",
+                "network",
+            ]
+            .iter()
+            .any(|marker| errors.contains(marker))
+        }
+        _ => false,
+    }
+}
+
 /// Headers that carry a login, and the one yt-dlp's own `Range` that mpv sets.
 fn is_secret_header(name: &str) -> bool {
     ["cookie", "authorization", "range"]

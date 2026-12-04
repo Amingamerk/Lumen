@@ -48,6 +48,8 @@ struct Fake {
     /// Runs in progress now, and the most there were at once.
     alive: AtomicUsize,
     most_alive: AtomicUsize,
+    /// What the resolver told about each run.
+    reports: Mutex<Vec<Health>>,
 }
 
 /// Counts one run for as long as its future lives.
@@ -80,6 +82,10 @@ impl YtDlp for Arc<Fake> {
             stdout: self.stdout.clone().into_bytes(),
             stderr: self.stderr.clone().into_bytes(),
         })
+    }
+
+    fn report(&self, health: Health) {
+        self.reports.lock().unwrap().push(health);
     }
 
     fn shut_down(&self) {}
@@ -750,4 +756,64 @@ async fn a_kept_url_on_another_host_is_not_loaded() {
 
     assert_eq!(f.runs(), 1);
     assert!(matches!(media, Media::Stream { url, .. } if url == STREAM));
+}
+
+/// What the resolver reported about a run whose output was `ytdlp`'s.
+async fn reported(ytdlp: Fake) -> Vec<Health> {
+    let f = fixture(ytdlp);
+    let _ = f.resolve().await;
+    f.ytdlp.reports.lock().unwrap().to_vec()
+}
+
+#[tokio::test]
+async fn a_run_that_gave_a_stream_is_reported_as_working() {
+    assert_eq!(
+        reported(printing(answer(STREAM, None))).await,
+        [Health::Worked]
+    );
+}
+
+#[tokio::test]
+async fn failures_that_point_at_yt_dlp_are_reported_as_broken() {
+    for ytdlp in [
+        failing("ERROR: something new"),
+        failing(
+            "Traceback (most recent call last):
+  boom",
+        ),
+        failing(
+            "WARNING: HTTP Error 403: Forbidden. Retrying
+ERROR: something new",
+        ),
+        failing("ERROR: x: Requested format is not available."),
+        printing("not json".into()),
+    ] {
+        assert_eq!(reported(ytdlp).await, [Health::Broke]);
+    }
+}
+
+#[tokio::test]
+async fn failures_that_do_not_point_at_yt_dlp_are_not_reported() {
+    for line in [
+        "ERROR: x: HTTP Error 403: Forbidden",
+        "ERROR: [youtube] x: Unable to download webpage: <urlopen error [Errno 11001] getaddrinfo failed>",
+        "ERROR: [youtube] x: Unable to download API page: The read operation timed out",
+        "ERROR: [youtube] x: Unable to download API page: HTTP Error 401: Unauthorized",
+        "ERROR: [youtube] x: Sign in to view this video",
+        "ERROR: x: Sign in to confirm you're not a bot.",
+        "ERROR: x: HTTP Error 429: Too Many Requests",
+        "ERROR: x: Video unavailable",
+    ] {
+        assert_eq!(reported(failing(line)).await, [], "{line}");
+    }
+}
+
+#[tokio::test]
+async fn a_stream_from_the_cache_runs_nothing_and_reports_nothing() {
+    let f = fixture(printing(answer(STREAM, None)));
+    f.resolve().await.unwrap();
+    f.resolve().await.unwrap();
+
+    assert_eq!(f.runs(), 1);
+    assert_eq!(f.ytdlp.reports.lock().unwrap().len(), 1);
 }

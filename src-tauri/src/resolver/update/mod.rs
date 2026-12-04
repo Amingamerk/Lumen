@@ -32,6 +32,30 @@ pub const SUMS_ASSET: &str = "SHA2-256SUMS";
 /// times before it gives up until the next check.
 const SWAP_EVERY: Duration = Duration::from_secs(30);
 const SWAP_TRIES: u32 = 120;
+/// Resolves in a row that fail because of the updated yt-dlp itself, after
+/// which the bundled copy takes over.
+pub const FALLBACK_AFTER: u32 = 3;
+
+/// Gives up the updated copy in `dir` for good: it is removed and its release
+/// is kept as rejected, so the next start runs the bundled copy and only a
+/// newer release is installed. Best effort; what cannot be saved is tried
+/// again at the next failure.
+pub fn retire(dir: &Path) {
+    let path = dir.join(RECORD);
+    let mut record = Record::load(&path);
+    let Some(installed) = record.installed.take() else {
+        return;
+    };
+    if record
+        .rejected
+        .as_deref()
+        .is_none_or(|rejected| is_newer(&installed.version, rejected))
+    {
+        record.rejected = Some(installed.version);
+    }
+    let _ = record.save(&path);
+    let _ = std::fs::remove_file(dir.join(PROGRAM));
+}
 
 /// A release of yt-dlp, as GitHub lists it.
 #[derive(Debug, Clone, PartialEq)]
@@ -214,12 +238,18 @@ impl<S: ReleaseSource, B: Binaries, C: GateClock> Updater<S, B, C> {
             Err(error) => return Outcome::Failed(error),
         };
         let program = self.program();
-        let current = match &record.installed {
+        let mut current = match &record.installed {
             Some(installed) if program.is_file() && is_newer(&installed.version, &self.bundled) => {
                 installed.version.clone()
             }
             _ => self.bundled.clone(),
         };
+        // A release that was installed and failed is not tried again.
+        if let Some(rejected) = record.rejected.as_deref()
+            && is_newer(rejected, &current)
+        {
+            current = rejected.to_owned();
+        }
         if !is_newer(&release.version, &current) {
             return Outcome::UpToDate;
         }
@@ -239,6 +269,7 @@ impl<S: ReleaseSource, B: Binaries, C: GateClock> Updater<S, B, C> {
             Ok(()) => {
                 let version = installed.version.clone();
                 record.installed = Some(installed);
+                record.rejected = None;
                 Outcome::Updated(version)
             }
             // A checked copy kept for the next check, which reuses it.
