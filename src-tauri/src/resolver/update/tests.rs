@@ -40,6 +40,8 @@ struct Served {
     /// The download writes part of the file, then fails.
     breaks: bool,
     calls: Vec<String>,
+    /// Runs while a download is in progress.
+    during_download: Option<Box<dyn Fn() + Send>>,
 }
 
 impl FakeSource {
@@ -50,6 +52,7 @@ impl FakeSource {
             exe: exe.to_vec(),
             breaks: false,
             calls: Vec::new(),
+            during_download: None,
         })))
     }
 
@@ -78,6 +81,9 @@ impl ReleaseSource for FakeSource {
     async fn download(&self, url: &str, to: &Path) -> Result<(), UpdateError> {
         let mut served = self.0.lock().unwrap();
         served.calls.push(url.into());
+        if let Some(during) = &served.during_download {
+            during();
+        }
         if served.breaks {
             std::fs::write(to, &served.exe[..served.exe.len() / 2]).unwrap();
             return Err(UpdateError::Network);
@@ -447,6 +453,78 @@ fn at_start_an_update_older_than_the_bundled_copy_is_removed() {
     assert_eq!(setup.updater().take_up(), None);
     assert_eq!(setup.binaries.preferred(), Some(None));
     assert!(!setup.program().exists());
+}
+
+#[test]
+fn a_retired_update_is_gone_and_the_next_start_uses_the_bundled_copy() {
+    let setup = Setup::new(FakeSource::serving(NEWER, b""), FakeBinaries::default());
+    setup.installed(NEWER, b"updated");
+
+    retire(&setup.folder);
+
+    assert!(!setup.program().exists());
+    assert_eq!(setup.record().installed, None);
+    assert_eq!(setup.updater().take_up(), None);
+    assert_eq!(setup.binaries.preferred(), Some(None));
+}
+
+#[test]
+fn retiring_with_no_update_changes_nothing() {
+    let setup = Setup::new(FakeSource::serving(NEWER, b""), FakeBinaries::default());
+
+    retire(&setup.folder);
+
+    assert_eq!(setup.record(), Record::default());
+}
+
+#[tokio::test]
+async fn a_retire_during_a_check_is_not_lost_when_the_check_saves() {
+    let setup = Setup::new(
+        FakeSource::serving("2026.12.05", b"newest"),
+        FakeBinaries::default(),
+    );
+    setup.installed(NEWER, b"broken");
+    let folder = setup.folder.clone();
+    setup.source.set(|served| {
+        served.breaks = true;
+        served.during_download = Some(Box::new(move || retire(&folder)));
+    });
+
+    let outcome = setup.updater().check(on).await;
+
+    assert_eq!(outcome, Outcome::Failed(UpdateError::Network));
+    let record = setup.record();
+    assert_eq!(record.installed, None);
+    assert_eq!(record.rejected.as_deref(), Some(NEWER));
+    assert!(!setup.program().exists());
+}
+
+#[tokio::test]
+async fn a_retired_release_is_not_installed_again_but_a_newer_one_is() {
+    let exe = b"fixed yt-dlp";
+    let setup = Setup::new(
+        FakeSource::serving(NEWER, b"broken"),
+        FakeBinaries::running(exe, "2026.12.05"),
+    );
+    setup.installed(NEWER, b"broken");
+    retire(&setup.folder);
+
+    assert_eq!(setup.updater().check(on).await, Outcome::UpToDate);
+    assert!(!setup.program().exists());
+
+    setup.source.set(|served| {
+        served.latest = Ok(release("2026.12.05"));
+        served.sums = sums_for(exe);
+        served.exe = exe.to_vec();
+    });
+    setup.clock.advance(Duration::from_millis(record::DAY_MS));
+
+    assert_eq!(
+        setup.updater().check(on).await,
+        Outcome::Updated("2026.12.05".into())
+    );
+    assert_eq!(setup.binaries.preferred(), Some(Some(setup.program())));
+    assert_eq!(setup.record().rejected, None);
 }
 
 #[test]

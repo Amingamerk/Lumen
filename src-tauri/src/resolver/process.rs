@@ -13,7 +13,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 
 use super::ResolveError;
 use super::args::ENVIRONMENT;
-use super::update::Binaries;
+use super::update::{Binaries, FALLBACK_AFTER, retire};
 
 const TIMEOUT: Duration = Duration::from_secs(90);
 /// `--version` answers at once; a copy that does not is not used.
@@ -25,6 +25,18 @@ pub struct ProcessOutput {
     pub success: bool,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+    /// The program that ran, if it is known.
+    pub ran: Option<PathBuf>,
+}
+
+/// How a resolve went, as far as the yt-dlp copy that ran it is concerned.
+/// A run that failed for another reason, like the network or a refused
+/// session, is not reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Health {
+    Worked,
+    /// It failed in a way that points at yt-dlp itself.
+    Broke,
 }
 
 /// The process seam.
@@ -36,6 +48,10 @@ pub trait YtDlp: Send + Sync {
         &self,
         args: Vec<OsString>,
     ) -> impl Future<Output = Result<ProcessOutput, ResolveError>> + Send;
+    /// Tells how a resolve ended, so an updated copy that keeps breaking can
+    /// be given up. `ran` is the program that ran it: a report of any other
+    /// program than the updated copy is not about it.
+    fn report(&self, _ran: Option<&Path>, _health: Health) {}
     /// Ends every run, and refuses new ones.
     fn shut_down(&self);
 }
@@ -54,6 +70,8 @@ struct Running {
     pids: Vec<u32>,
     /// An updated yt-dlp, run in place of the bundled one while it is there.
     preferred: Option<PathBuf>,
+    /// Resolves in a row that broke while the updated copy ran.
+    broken: u32,
 }
 
 impl Sidecars {
@@ -145,6 +163,7 @@ impl Sidecars {
             success: status.map_err(|_| ResolveError::Failed)?.success(),
             stdout,
             stderr,
+            ran: Some(program.to_owned()),
         };
         tree.finished();
         Ok(output)
@@ -184,6 +203,32 @@ impl YtDlp for Sidecars {
         }
     }
 
+    fn report(&self, ran: Option<&Path>, health: Health) {
+        let mut running = self.running();
+        // Only the updated copy, as it is now, can be charged. The bundled
+        // copy has nothing to fall back from, and a run that was started
+        // before a swap says nothing about the copy swapped in.
+        let updated = running.preferred.clone();
+        let Some(updated) = updated.filter(|path| ran == Some(path.as_path())) else {
+            return;
+        };
+        match health {
+            Health::Worked => running.broken = 0,
+            Health::Broke => running.broken += 1,
+        }
+        if running.broken < FALLBACK_AFTER {
+            return;
+        }
+        // The bundled copy runs from the next resolve. The record is changed
+        // while the lock is held, so a swap cannot land in between and lose
+        // its new file; the next start runs the bundled copy too.
+        running.preferred = None;
+        running.broken = 0;
+        if let Some(dir) = updated.parent() {
+            retire(dir);
+        }
+    }
+
     fn shut_down(&self) {
         let mut running = self.running();
         running.closed = true;
@@ -212,6 +257,7 @@ impl Binaries for Sidecars {
         match std::fs::rename(staged, target) {
             Ok(()) => {
                 running.preferred = Some(target.to_owned());
+                running.broken = 0;
                 Ok(true)
             }
             // A killed run leaves the list just before its tree is gone, so
@@ -222,7 +268,9 @@ impl Binaries for Sidecars {
     }
 
     fn prefer(&self, program: Option<PathBuf>) {
-        self.running().preferred = program;
+        let mut running = self.running();
+        running.preferred = program;
+        running.broken = 0;
     }
 }
 
@@ -417,6 +465,113 @@ mod tests {
         assert!(output.success);
         assert!(output.stdout.starts_with(b"ran"));
         assert_eq!(sidecars.program(), Some(dir.path().join("yt-dlp.exe")));
+    }
+
+    /// An updated copy in `dir/yt-dlp-update`, kept in the record as `version`.
+    fn updated_in(dir: &Path, sidecars: &Sidecars) -> PathBuf {
+        let folder = dir.join("yt-dlp-update");
+        std::fs::create_dir_all(&folder).unwrap();
+        let updated = folder.join("yt-dlp.exe");
+        std::fs::write(&updated, "updated").unwrap();
+        std::fs::write(
+            folder.join("update.json"),
+            r#"{"installed":{"version":"2026.12.01","sha256":"ab"}}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("yt-dlp.exe"), "bundled").unwrap();
+        sidecars.prefer(Some(updated.clone()));
+        updated
+    }
+
+    #[test]
+    fn an_updated_copy_that_keeps_breaking_gives_way_to_the_bundled_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecars = sidecars_in(dir.path());
+        let updated = updated_in(dir.path(), &sidecars);
+
+        for _ in 1..super::super::update::FALLBACK_AFTER {
+            sidecars.report(Some(&updated), Health::Broke);
+            assert_eq!(sidecars.program(), Some(updated.clone()));
+        }
+        sidecars.report(Some(&updated), Health::Broke);
+
+        assert_eq!(sidecars.program(), Some(dir.path().join("yt-dlp.exe")));
+        assert!(!updated.exists());
+        let record = std::fs::read_to_string(dir.path().join("yt-dlp-update/update.json")).unwrap();
+        assert!(!record.contains("\"sha256\""), "{record}");
+        assert!(record.contains("2026.12.01"), "{record}");
+    }
+
+    #[test]
+    fn a_report_of_another_program_is_not_charged_to_the_updated_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecars = sidecars_in(dir.path());
+        let updated = updated_in(dir.path(), &sidecars);
+        let bundled = dir.path().join("yt-dlp.exe");
+
+        for _ in 0..10 {
+            sidecars.report(Some(&bundled), Health::Broke);
+            sidecars.report(None, Health::Broke);
+        }
+
+        assert_eq!(sidecars.program(), Some(updated));
+        assert!(bundled.exists());
+    }
+
+    #[test]
+    fn a_report_never_removes_or_prefers_the_bundled_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecars = sidecars_in(dir.path());
+        let updated = updated_in(dir.path(), &sidecars);
+        let bundled = dir.path().join("yt-dlp.exe");
+
+        for _ in 0..10 {
+            sidecars.report(Some(&updated), Health::Broke);
+            sidecars.report(Some(&bundled), Health::Broke);
+            sidecars.report(Some(&bundled), Health::Worked);
+        }
+
+        assert_eq!(sidecars.running().preferred, None);
+        assert_eq!(std::fs::read(&bundled).unwrap(), b"bundled");
+        assert_eq!(sidecars.program(), Some(bundled));
+    }
+
+    #[test]
+    fn a_success_starts_the_count_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecars = sidecars_in(dir.path());
+        let updated = updated_in(dir.path(), &sidecars);
+
+        for _ in 0..super::super::update::FALLBACK_AFTER - 1 {
+            sidecars.report(Some(&updated), Health::Broke);
+        }
+        sidecars.report(Some(&updated), Health::Worked);
+        for _ in 0..super::super::update::FALLBACK_AFTER - 1 {
+            sidecars.report(Some(&updated), Health::Broke);
+        }
+
+        assert_eq!(sidecars.program(), Some(updated));
+    }
+
+    #[test]
+    fn failures_of_the_bundled_copy_count_for_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecars = sidecars_in(dir.path());
+        let updated = updated_in(dir.path(), &sidecars);
+        let bundled = dir.path().join("yt-dlp.exe");
+        sidecars.prefer(None);
+
+        for _ in 0..10 {
+            sidecars.report(Some(&bundled), Health::Broke);
+            sidecars.report(Some(&updated), Health::Broke);
+        }
+        assert_eq!(sidecars.running().preferred, None);
+        assert!(bundled.exists());
+        // An update that arrives later starts from nothing.
+        sidecars.prefer(Some(updated.clone()));
+        sidecars.report(Some(&updated), Health::Broke);
+
+        assert_eq!(sidecars.program(), Some(updated));
     }
 
     #[tokio::test]

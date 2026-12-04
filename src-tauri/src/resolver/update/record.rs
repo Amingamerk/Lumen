@@ -26,6 +26,10 @@ pub struct Record {
     /// The updated copy in place, if any.
     #[serde(default)]
     pub installed: Option<Installed>,
+    /// The newest release that was installed and then failed to resolve. It is
+    /// not installed again; only a newer one is.
+    #[serde(default)]
+    pub rejected: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -73,6 +77,27 @@ impl Record {
         self.failures = self.failures.saturating_add(1);
         let doubled = DAY_MS.saturating_mul(1 << (self.failures - 1).min(3));
         self.wait_ms = doubled.min(MAX_WAIT_MS).max(asked_ms.unwrap_or(0));
+    }
+}
+
+impl Record {
+    /// Takes up a rejection saved by another writer since this record was
+    /// loaded, where `loaded` is the rejection it was loaded with. An
+    /// installed copy that is not newer than the rejection is dropped.
+    pub fn adopt_rejection(&mut self, loaded: Option<&str>, saved: Option<String>) {
+        if let Some(saved) = saved.filter(|saved| Some(saved.as_str()) != loaded)
+            && self
+                .rejected
+                .as_deref()
+                .is_none_or(|ours| is_newer(&saved, ours))
+        {
+            self.rejected = Some(saved);
+        }
+        if let (Some(installed), Some(rejected)) = (&self.installed, &self.rejected)
+            && !is_newer(&installed.version, rejected)
+        {
+            self.installed = None;
+        }
     }
 }
 

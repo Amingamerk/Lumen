@@ -25,7 +25,7 @@ use jar::CookieJarFile;
 pub use jar::default_dir as jar_dir;
 #[cfg(test)]
 pub use process::ProcessOutput;
-pub use process::{Sidecars, YtDlp};
+pub use process::{Health, Sidecars, YtDlp};
 pub use soundcloud::SoundCloudResolver;
 use stream::MAX_WAIT_MS;
 pub use stream::StreamInfo;
@@ -326,7 +326,16 @@ impl<Y: YtDlp, C: GateClock, S: SecretStore, T: Transport, G: GateClock>
             let args = ytdlp_args(&paths, &session.user_agent, url, CLIENTS);
             self.ytdlp.run(args).await?
         };
-        stream::read(&output, self.clock.wall_ms())
+        let stream = stream::read(&output, self.clock.wall_ms());
+        let ran = output.ran.as_deref();
+        match &stream {
+            Ok(_) => self.ytdlp.report(ran, Health::Worked),
+            Err(error) if stream::blames_ytdlp(&output, *error) => {
+                self.ytdlp.report(ran, Health::Broke);
+            }
+            Err(_) => {}
+        }
+        stream
     }
 
     /// Returns once the stream's URL works.

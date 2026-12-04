@@ -861,6 +861,7 @@ impl YtDlp for Arc<Ytdlp> {
             success: stderr.is_none(),
             stdout: json!({ "url": url }).to_string().into_bytes(),
             stderr: stderr.unwrap_or_default().as_bytes().to_vec(),
+            ran: None,
         })
     }
 

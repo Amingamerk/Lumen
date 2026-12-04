@@ -48,6 +48,8 @@ struct Fake {
     /// Runs in progress now, and the most there were at once.
     alive: AtomicUsize,
     most_alive: AtomicUsize,
+    /// What the resolver told about each run.
+    reports: Mutex<Vec<(Option<PathBuf>, Health)>>,
 }
 
 /// Counts one run for as long as its future lives.
@@ -79,7 +81,15 @@ impl YtDlp for Arc<Fake> {
             success: self.success,
             stdout: self.stdout.clone().into_bytes(),
             stderr: self.stderr.clone().into_bytes(),
+            ran: Some("yt-dlp.exe".into()),
         })
+    }
+
+    fn report(&self, ran: Option<&Path>, health: Health) {
+        self.reports
+            .lock()
+            .unwrap()
+            .push((ran.map(Path::to_owned), health));
     }
 
     fn shut_down(&self) {}
@@ -228,6 +238,7 @@ fn debug_output_never_shows_the_url_or_a_header() {
         success: true,
         stdout: answer(STREAM, None).into_bytes(),
         stderr: Vec::new(),
+        ran: None,
     };
     let info = stream::read(&output, NOW_S * 1_000).unwrap();
 
@@ -750,4 +761,91 @@ async fn a_kept_url_on_another_host_is_not_loaded() {
 
     assert_eq!(f.runs(), 1);
     assert!(matches!(media, Media::Stream { url, .. } if url == STREAM));
+}
+
+/// What the resolver reported about a run whose output was `ytdlp`'s.
+async fn reported(ytdlp: Fake) -> Vec<Health> {
+    let f = fixture(ytdlp);
+    let _ = f.resolve().await;
+    let reports = f.ytdlp.reports.lock().unwrap();
+    reports.iter().map(|(_, health)| *health).collect()
+}
+
+#[tokio::test]
+async fn a_run_that_gave_a_stream_is_reported_as_working() {
+    assert_eq!(
+        reported(printing(answer(STREAM, None))).await,
+        [Health::Worked]
+    );
+}
+
+#[tokio::test]
+async fn a_report_names_the_program_that_ran() {
+    let f = fixture(printing(answer(STREAM, None)));
+    f.resolve().await.unwrap();
+
+    let reports = f.ytdlp.reports.lock().unwrap();
+    assert_eq!(reports[0].0.as_deref(), Some(Path::new("yt-dlp.exe")));
+}
+
+#[tokio::test]
+async fn failures_with_positive_evidence_against_yt_dlp_are_reported_as_broken() {
+    for ytdlp in [
+        failing(""),
+        failing(
+            "Traceback (most recent call last):
+  boom",
+        ),
+        failing(
+            "WARNING: HTTP Error 403: Forbidden. Retrying
+Traceback (most recent call last):",
+        ),
+        failing("ERROR: [youtube] x: Unable to extract yt initial data; please report this issue"),
+        failing("ERROR: Unsupported URL: https://music.youtube.com/x"),
+        failing("ERROR: [youtube] x: Signature extraction failed: boom"),
+        failing("ERROR: [jsc:deno] Solving JS challenges using deno failed"),
+        failing("ERROR: [youtube] x: n challenge solving failed"),
+        failing(
+            "WARNING: [youtube] n challenge solving failed: boom
+ERROR: x: Requested format is not available.",
+        ),
+        printing("not json".into()),
+    ] {
+        assert_eq!(reported(ytdlp).await, [Health::Broke]);
+    }
+}
+
+#[tokio::test]
+async fn failures_without_positive_evidence_are_not_reported() {
+    for line in [
+        "ERROR: something new",
+        "ERROR: x: Requested format is not available.",
+        "ERROR: [youtube] x: The uploader has not made this video available in your country",
+        "ERROR: [youtube] x: This video is available to Music Premium members only",
+        "ERROR: [youtube] x: This content isn't available, try again later.",
+        "ERROR: [youtube] x: This video requires payment to watch",
+        "ERROR: [youtube] x: This live event will begin in 2 hours",
+        "ERROR: [youtube] x: Join this channel to get access to members-only content",
+        "ERROR: [youtube] x: This video is DRM protected",
+        "ERROR: x: HTTP Error 403: Forbidden",
+        "ERROR: [youtube] x: Unable to download webpage: <urlopen error [Errno 11001] getaddrinfo failed>",
+        "ERROR: [youtube] x: Unable to download API page: The read operation timed out",
+        "ERROR: [youtube] x: Unable to download API page: HTTP Error 401: Unauthorized",
+        "ERROR: [youtube] x: Sign in to view this video",
+        "ERROR: x: Sign in to confirm you're not a bot.",
+        "ERROR: x: HTTP Error 429: Too Many Requests",
+        "ERROR: x: Video unavailable",
+    ] {
+        assert_eq!(reported(failing(line)).await, [], "{line}");
+    }
+}
+
+#[tokio::test]
+async fn a_stream_from_the_cache_runs_nothing_and_reports_nothing() {
+    let f = fixture(printing(answer(STREAM, None)));
+    f.resolve().await.unwrap();
+    f.resolve().await.unwrap();
+
+    assert_eq!(f.runs(), 1);
+    assert_eq!(f.ytdlp.reports.lock().unwrap().len(), 1);
 }

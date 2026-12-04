@@ -133,6 +133,47 @@ pub fn read(output: &ProcessOutput, now_ms: u64) -> Result<StreamInfo, ResolveEr
     })
 }
 
+/// Whether a failed run points at yt-dlp itself, as a release that does not
+/// work with the bundled Deno or no longer understands YouTube would. It goes
+/// by positive evidence only: a Python traceback, text about Deno, the
+/// JavaScript runtime, signatures or the n challenge, or "unable to extract"
+/// and "unsupported". A run that ended without any `error:` line at all, a
+/// crash, counts too, which includes a kill by an antivirus or the OS. Every
+/// other `error:` line, as for a region lock, Premium-only, members-only, live
+/// or DRM song, "try again later", an HTTP error, a refused session or a
+/// network that is down, counts for nothing. "Requested format is not
+/// available" counts only together with such evidence, since a song can lack
+/// audio formats by itself. A run that was cut short says nothing.
+pub fn blames_ytdlp(output: &ProcessOutput, error: ResolveError) -> bool {
+    match error {
+        ResolveError::UnexpectedOutput => true,
+        ResolveError::Failed | ResolveError::NoFormat => {
+            let stderr = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+            let crashed = !stderr.lines().any(|line| line.starts_with("error:"));
+            let tokens: Vec<&str> = stderr.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+            let evidence = tokens.contains(&"traceback")
+                || tokens.contains(&"deno")
+                || [
+                    "javascript runtime",
+                    "js runtime",
+                    "n challenge",
+                    "nsig",
+                    "signature extraction",
+                    "signature solving",
+                    "unable to extract",
+                    "unsupported",
+                ]
+                .iter()
+                .any(|marker| stderr.contains(marker));
+            match error {
+                ResolveError::NoFormat => evidence,
+                _ => evidence || crashed,
+            }
+        }
+        _ => false,
+    }
+}
+
 /// Headers that carry a login, and the one yt-dlp's own `Range` that mpv sets.
 fn is_secret_header(name: &str) -> bool {
     ["cookie", "authorization", "range"]
