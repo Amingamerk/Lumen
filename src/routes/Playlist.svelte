@@ -102,7 +102,9 @@
             {countLabel(playlist.trackCount, 'track', 'tracks')}
           </span>
           {#if playlist.trackCount > 0 && playlist.durationMs > 0}
-            <span class="whitespace-nowrap">{formatTotalDuration(playlist.durationMs)}</span>
+            <span class="whitespace-nowrap">
+              {playlist.withoutLength > 0 ? 'at least ' : ''}{formatTotalDuration(playlist.durationMs)}
+            </span>
           {/if}
         </p>
         <div class="mt-4 flex flex-wrap gap-2">

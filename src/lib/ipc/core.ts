@@ -18,6 +18,8 @@ export interface PlaylistSummary {
   trackCount: number;
   /** The length of all its entries together. */
   durationMs: number;
+  /** How many entries have no known length, so `durationMs` falls short. */
+  withoutLength: number;
   /** What the cover is asked for under: the playlist's own picture, else a song's. */
   coverTrack: string | null;
   /** The service it was imported from. Such a playlist is read-only here, apart

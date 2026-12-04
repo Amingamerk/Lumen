@@ -17,6 +17,9 @@ pub struct PlaylistSummary {
     pub track_count: usize,
     /// The length of all its entries together.
     pub duration_ms: u64,
+    /// How many of its entries have no known length, so `duration_ms` falls
+    /// short of the real total.
+    pub without_length: usize,
     /// What the playlist's cover is asked for under: the id of its own picture,
     /// else of the first of its songs that has one.
     pub cover_track: Option<Uuid>,
@@ -160,7 +163,8 @@ const SUMMARY: &str = "SELECT p.id, p.name, COUNT(e.id), COALESCE(SUM(t.duration
                WHERE ce.playlist_id = p.id AND c.artwork_url IS NOT NULL
                ORDER BY ce.position LIMIT 1)),
             CASE WHEN p.spotify_id IS NOT NULL THEN 'spotify'
-                 WHEN p.soundcloud_id IS NOT NULL THEN 'soundcloud' END
+                 WHEN p.soundcloud_id IS NOT NULL THEN 'soundcloud' END,
+            COUNT(CASE WHEN e.id IS NOT NULL AND COALESCE(t.duration_ms, 0) = 0 THEN 1 END)
      FROM playlists p
      LEFT JOIN playlist_entries e ON e.playlist_id = p.id
      LEFT JOIN tracks t ON t.id = e.track_id";
@@ -171,6 +175,7 @@ fn summary_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<PlaylistSummary> {
         name: row.get(1)?,
         track_count: usize::try_from(row.get::<_, i64>(2)?).unwrap_or(0),
         duration_ms: u64::try_from(row.get::<_, i64>(3)?).unwrap_or(0),
+        without_length: usize::try_from(row.get::<_, i64>(6)?).unwrap_or(0),
         cover_track: row
             .get::<_, Option<String>>(4)?
             .and_then(|id| Uuid::parse_str(&id).ok()),
@@ -443,6 +448,28 @@ mod tests {
         let again = library.playlist_slice(&playlist.id, 2, 10).unwrap();
         let titles: Vec<&str> = again.tracks.iter().map(|t| t.title.as_str()).collect();
         assert_eq!(titles, ["Song 4", "Song 5"]);
+    }
+
+    #[test]
+    fn a_playlist_counts_its_songs_without_a_length() {
+        let (library, _) = memory();
+        let playlist = library.create_playlist("Mixed").unwrap();
+        let timed = crate::catalog::Track {
+            duration_ms: 200_000,
+            ..song(1)
+        };
+        let untimed = crate::catalog::Track {
+            duration_ms: 0,
+            ..song(2)
+        };
+        library.add_to_playlist(&playlist.id, &timed).unwrap();
+        library.add_to_playlist(&playlist.id, &untimed).unwrap();
+
+        let summary = library.playlist(&playlist.id).unwrap();
+
+        assert_eq!(summary.duration_ms, 200_000);
+        assert_eq!(summary.without_length, 1);
+        assert_eq!(library.playlists().unwrap()[0].without_length, 1);
     }
 
     #[test]

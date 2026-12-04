@@ -383,6 +383,7 @@ mod tests {
                 name: "Mix".to_owned(),
                 track_count: 2,
                 duration_ms: 400_000,
+                without_length: 0,
                 cover_track: None,
                 imported_from: None,
             }],
@@ -393,7 +394,7 @@ mod tests {
             serde_json::to_value(event).unwrap(),
             json!({
                 "revision": 4,
-                "playlists": [{ "id": "p1", "name": "Mix", "trackCount": 2, "durationMs": 400000, "coverTrack": null, "importedFrom": null }],
+                "playlists": [{ "id": "p1", "name": "Mix", "trackCount": 2, "durationMs": 400000, "withoutLength": 0, "coverTrack": null, "importedFrom": null }],
                 "changed": "p1"
             })
         );

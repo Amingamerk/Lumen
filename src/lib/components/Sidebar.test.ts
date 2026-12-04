@@ -8,7 +8,7 @@ function summary(
   name: string,
   importedFrom: PlaylistSummary['importedFrom'] = null,
 ): PlaylistSummary {
-  return { id, name, trackCount: 2, durationMs: 300_000, coverTrack: null, importedFrom };
+  return { id, name, trackCount: 2, durationMs: 300_000, withoutLength: 0, coverTrack: null, importedFrom };
 }
 
 interface Options {

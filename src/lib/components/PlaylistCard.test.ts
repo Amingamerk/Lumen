@@ -9,6 +9,7 @@ function playlist(overrides: Partial<PlaylistSummary> = {}): PlaylistSummary {
     name: 'Night shift',
     trackCount: 12,
     durationMs: 0,
+    withoutLength: 0,
     coverTrack: null,
     importedFrom: null,
     ...overrides,
