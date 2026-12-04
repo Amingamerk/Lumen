@@ -198,6 +198,9 @@ impl<S: ReleaseSource, B: Binaries, C: GateClock> Updater<S, B, C> {
                     retry_after.map(|wait| u64::try_from(wait.as_millis()).unwrap_or(u64::MAX));
                 record.failed(asked);
             }
+            // GitHub answered and the download checked out; only a resolve
+            // was in the way, so the next check is a day away as usual.
+            Outcome::Failed(UpdateError::Busy) => record.succeeded(),
             Outcome::Failed(_) => {}
             _ => record.succeeded(),
         }
@@ -238,6 +241,8 @@ impl<S: ReleaseSource, B: Binaries, C: GateClock> Updater<S, B, C> {
                 record.installed = Some(installed);
                 Outcome::Updated(version)
             }
+            // A checked copy kept for the next check, which reuses it.
+            Err(UpdateError::Busy) => Outcome::Failed(UpdateError::Busy),
             Err(error) => {
                 let _ = std::fs::remove_file(&staged);
                 Outcome::Failed(error)
@@ -245,12 +250,16 @@ impl<S: ReleaseSource, B: Binaries, C: GateClock> Updater<S, B, C> {
         }
     }
 
-    /// Downloads the release to `staged` and checks it.
+    /// Downloads the release to `staged` and checks it. A copy kept from a
+    /// check whose swap stayed busy is used again if it matches.
     async fn fetch(&self, release: &Release, staged: &Path) -> Result<Installed, UpdateError> {
         let sums = self.source.text(&release.sums_url).await?;
         let expected = checksum_for(&sums, EXE_ASSET).ok_or(UpdateError::Unexpected)?;
-        let _ = std::fs::remove_file(staged);
-        self.source.download(&release.exe_url, staged).await?;
+        let kept = sha256_of(staged).is_ok_and(|hash| hash == expected);
+        if !kept {
+            let _ = std::fs::remove_file(staged);
+            self.source.download(&release.exe_url, staged).await?;
+        }
         let actual = sha256_of(staged).map_err(|_| UpdateError::Disk)?;
         if actual != expected {
             return Err(UpdateError::Checksum);

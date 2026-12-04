@@ -69,7 +69,7 @@ lumen/
 │  │  ├─ audio/          libmpv wrapper, engine routing, playback state, player recovery/source switching
 │  │  ├─ queue/          queue, shuffle, repeat, pre-resolve
 │  │  ├─ sources/        Source trait, shared headers; youtube (session, gate, web client, search, radio), spotify (import, playback account, web player, search), soundcloud (session, client id, web client, import, radio)
-│  │  ├─ resolver/       Resolver trait, yt-dlp + Deno runs, SoundCloud resolver, cookie jar, stream cache
+│  │  ├─ resolver/       Resolver trait, yt-dlp + Deno runs, SoundCloud resolver, cookie jar, stream cache, update/ (daily yt-dlp update)
 │  │  ├─ library/        SQLite (rusqlite), migrations, likes, playlists, streams, matches, radio, home, spotify gate
 │  │  ├─ matching/       Spotify -> YouTube Music / SoundCloud scoring and background matching queue
 │  │  ├─ recs/           recommendation engine (taste, radio, home rows)

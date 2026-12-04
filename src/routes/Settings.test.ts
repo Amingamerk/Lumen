@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import { fakeBridge, serviceStatus, soundcloudStatus, spotifyImport, spotifyPlayback } from '../lib/testing';
 import { AccountStore } from '../lib/stores/account.svelte';
@@ -106,5 +106,18 @@ describe('Settings', () => {
       ['setYtdlpAutoUpdate', false],
       ['setYtdlpAutoUpdate', true],
     ]);
+  });
+
+  it('turns the yt-dlp switch back when Rust refuses the change', async () => {
+    const { bridge, updates } = open();
+    const playback = screen.getByRole('region', { name: 'Playback' });
+    const toggle = within(playback).getByRole('switch', { name: 'Update yt-dlp automatically' });
+    bridge.failCommands = 'the library is not open';
+
+    await fireEvent.click(toggle);
+
+    await waitFor(() => expect(updates.error).toBe('the library is not open'));
+    expect(updates.ytdlpAutoUpdate).toBe(true);
+    expect((toggle as HTMLInputElement).checked).toBe(true);
   });
 });

@@ -88,7 +88,12 @@
         aria-describedby="{ytdlpId}-detail"
         checked={updates.ytdlpAutoUpdate ?? true}
         disabled={updates.ytdlpAutoUpdate === null}
-        onchange={(event) => void updates.setYtdlpAutoUpdate(event.currentTarget.checked)}
+        onchange={async (event) => {
+          const toggle = event.currentTarget;
+          await updates.setYtdlpAutoUpdate(toggle.checked);
+          // A refused change leaves the store as it was; the box follows it.
+          toggle.checked = updates.ytdlpAutoUpdate ?? true;
+        }}
       />
     </div>
   </section>

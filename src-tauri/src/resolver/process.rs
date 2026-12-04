@@ -209,9 +209,16 @@ impl Binaries for Sidecars {
         if running.closed || !running.pids.is_empty() {
             return Ok(false);
         }
-        std::fs::rename(staged, target)?;
-        running.preferred = Some(target.to_owned());
-        Ok(true)
+        match std::fs::rename(staged, target) {
+            Ok(()) => {
+                running.preferred = Some(target.to_owned());
+                Ok(true)
+            }
+            // A killed run leaves the list just before its tree is gone, so
+            // the old file can still be in use: busy, tried again later.
+            Err(error) if in_use(&error) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     fn prefer(&self, program: Option<PathBuf>) {
@@ -242,6 +249,16 @@ impl Drop for Tree<'_> {
             kill_tree(pid);
         }
     }
+}
+
+/// Windows refuses to replace a file that is still open or running.
+fn in_use(error: &std::io::Error) -> bool {
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    matches!(
+        error.raw_os_error(),
+        Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+    )
 }
 
 /// Returns once the tree is gone.
@@ -337,6 +354,31 @@ mod tests {
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
         assert!(!staged.exists());
         assert_eq!(sidecars.program(), Some(target));
+    }
+
+    /// A killed run leaves the list just before its tree is gone, so its file
+    /// can still be in use when a swap comes.
+    #[test]
+    fn a_target_still_in_use_is_busy_not_an_error() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (staged, target) = (dir.path().join("new.part"), dir.path().join("updated.exe"));
+        std::fs::write(&staged, "new").unwrap();
+        std::fs::write(&target, "old").unwrap();
+        let sidecars = sidecars_in(dir.path());
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&target)
+            .unwrap();
+
+        assert!(!sidecars.swap_in(&staged, &target).unwrap());
+        assert!(staged.exists());
+
+        drop(held);
+        assert!(sidecars.swap_in(&staged, &target).unwrap());
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
     }
 
     #[test]

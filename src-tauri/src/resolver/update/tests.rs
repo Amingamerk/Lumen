@@ -368,7 +368,39 @@ async fn a_resolve_that_never_ends_leaves_the_old_binary() {
 
     assert_eq!(outcome, Outcome::Failed(UpdateError::Busy));
     assert!(!setup.program().exists());
-    assert!(!setup.folder.join("yt-dlp.exe.part").exists());
+}
+
+#[tokio::test]
+async fn a_busy_swap_does_not_back_off_and_keeps_the_checked_download() {
+    let exe = b"new yt-dlp";
+    let setup = Setup::new(
+        FakeSource::serving(NEWER, exe),
+        FakeBinaries::running(exe, NEWER),
+    );
+    setup.binaries.0.lock().unwrap().busy_for = u32::MAX;
+
+    let outcome = setup.updater().check(on).await;
+
+    assert_eq!(outcome, Outcome::Failed(UpdateError::Busy));
+    let record = setup.record();
+    assert_eq!(record.failures, 0);
+    assert_eq!(record.wait_ms, record::DAY_MS);
+    assert!(setup.folder.join("yt-dlp.exe.part").exists());
+
+    // A day later the kept copy is swapped in without downloading it again.
+    setup.binaries.0.lock().unwrap().busy_for = 0;
+    setup.clock.advance(Duration::from_secs(24 * 3600));
+    assert_eq!(
+        setup.updater().check(on).await,
+        Outcome::Updated(NEWER.into())
+    );
+    let downloads = setup
+        .source
+        .calls()
+        .iter()
+        .filter(|call| call.starts_with("exe/"))
+        .count();
+    assert_eq!(downloads, 1);
 }
 
 #[tokio::test]
