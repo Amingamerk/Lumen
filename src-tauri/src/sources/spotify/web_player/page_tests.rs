@@ -110,6 +110,48 @@ fn the_title_on_the_page_must_be_the_requested_songs() {
 }
 
 #[test]
+fn a_version_suffix_spotify_added_after_the_import_still_names_the_song() {
+    const ASKED: &str = "Never Gonna Give You Up";
+    let shown = |id: &str, title: &str, change: fn(&mut PageState)| {
+        state(|s| {
+            s.track_id = Some(id.to_owned());
+            s.title = Some(title.to_owned());
+            change(s);
+        })
+        .shows(ID, ASKED)
+    };
+    let same = |_: &mut PageState| {};
+
+    for suffixed in [
+        "Never Gonna Give You Up - 2022 Remaster",
+        "never gonna  give you up -  Remastered 2009",
+        "Never Gonna Give You Up - Live",
+        "Never Gonna Give You Up - Radio Edit",
+    ] {
+        assert!(shown(ID, suffixed, same), "{suffixed:?}");
+    }
+    for other in [
+        "Together Forever - 2022 Remaster",
+        "Never Gonna Give You Up Again",
+        "Never Gonna Give You Upbeat - Live",
+        "Never Gonna Give You Up -",
+        "Never Gonna Give You Up - ",
+        "Never Gonna Give You Up-Live",
+        "Never Gonna Give - You Up",
+    ] {
+        assert!(!shown(ID, other, same), "{other:?}");
+    }
+    let suffixed = "Never Gonna Give You Up - 2022 Remaster";
+    assert!(!shown(&"x".repeat(22), suffixed, same));
+    assert!(!shown(&"x".repeat(22), ASKED, same));
+    assert!(!shown(ID, suffixed, |s| s.ad.testids = vec!["ad-link".to_owned()]));
+    assert!(!shown(ID, suffixed, |s| s.ad.skip_disabled = true));
+    assert!(!shown(ID, suffixed, |s| s.music_link = false));
+    // No title in the library is not a prefix of every shown one.
+    assert!(!state(|s| s.title = Some(" - Live".to_owned())).shows(ID, ""));
+}
+
+#[test]
 fn a_start_may_be_pressed_only_on_the_requested_track_page_with_nothing_playing() {
     // The bar is empty, as on a fresh player: its skip button is locked.
     let empty = |change: fn(&mut PageState)| {
