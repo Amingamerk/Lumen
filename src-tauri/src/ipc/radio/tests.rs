@@ -29,6 +29,9 @@ const YOUTUBE_SONGS: [&str; 4] = ["Paper Lanterns", "Salt Road", "Low Orbit", "L
 const CLOUD_SONGS: [&str; 3] = ["Harbour Lights", "Glass Garden", "Slow Ferry"];
 /// How long a test's slow service is waited for.
 const GRACE: Duration = Duration::from_millis(30);
+/// A grace no fake answer can outrun: a failing service is reported by the
+/// failure it was given whatever order the answers settle in.
+const LONG_GRACE: Duration = Duration::from_secs(60);
 
 struct Kept(Arc<Library>);
 
@@ -129,6 +132,12 @@ fn status(status: u16) -> Result<Response, TransportError> {
 impl Rig {
     /// A press of Start radio on the library's song `n`.
     async fn press(&self, n: u128) -> Option<String> {
+        self.press_with_grace(n, GRACE).await
+    }
+
+    /// A press of Start radio whose services get no shorter a grace than
+    /// `grace`.
+    async fn press_with_grace(&self, n: u128, grace: Duration) -> Option<String> {
         let ticket = self.player.claim_radio();
         let seed = self.library.track(Uuid::from_u128(n)).unwrap().unwrap();
         assert!(
@@ -136,14 +145,23 @@ impl Rig {
                 .start_radio(&self.sink, ticket, seed.id, seed.id)
                 .unwrap()
         );
-        self.tune(ticket, &seed).await
+        self.tune_with_grace(ticket, &seed, grace).await
     }
 
     async fn tune(&self, ticket: RadioTicket, seed: &Track) -> Option<String> {
+        self.tune_with_grace(ticket, seed, GRACE).await
+    }
+
+    async fn tune_with_grace(
+        &self,
+        ticket: RadioTicket,
+        seed: &Track,
+        grace: Duration,
+    ) -> Option<String> {
         let services = Services {
             youtube: Arc::clone(&self.youtube),
             soundcloud: Arc::clone(&self.soundcloud),
-            grace: GRACE,
+            grace,
         };
         tune(
             services,
@@ -332,10 +350,10 @@ async fn a_song_known_on_both_services_asks_each_once_and_mixes_their_songs() {
     assert_eq!(rig.sent(), (1, 1));
 }
 
-/// The failing answer decides first: the serving transport is held until the
-/// failure is asked, so the first `hear` hears fails and the keeper is awaited
-/// with no grace deadline at all. A grace in real time let the slower answer
-/// flake between "took too long" and the failure it actually gave.
+/// The failure a service gave is reported whatever order the answers settle
+/// in: whichever side `hear` hears first, the other is still awaited under a
+/// grace no fake answer can outrun, so a loaded machine cannot turn it into
+/// "took too long".
 #[tokio::test]
 async fn one_service_failing_leaves_the_others_songs_and_says_which() {
     let rig_of = || {
@@ -345,15 +363,9 @@ async fn one_service_failing_leaves_the_others_songs_and_says_which() {
     };
     let youtube_fails = rig_of();
     youtube_fails.transport.answer(status(429));
-    let held_cloud = youtube_fails.cloud_transport.hold();
-    let release = async {
-        while youtube_fails.transport.sent() == 0 {
-            yield_now().await;
-        }
-        held_cloud.send(cloud_answer(RELATED)).unwrap();
-    };
+    youtube_fails.cloud_transport.answer(cloud_answer(RELATED));
 
-    let notice = tokio::join!(youtube_fails.press(10), release).0;
+    let notice = youtube_fails.press_with_grace(10, LONG_GRACE).await;
 
     assert_eq!(
         notice.as_deref(),
@@ -365,16 +377,10 @@ async fn one_service_failing_leaves_the_others_songs_and_says_which() {
     assert_eq!(youtube_fails.upcoming(), CLOUD_SONGS);
 
     let cloud_fails = rig_of();
+    cloud_fails.transport.answer(ok(RADIO));
     cloud_fails.cloud_transport.answer(Ok(cloud_status(429)));
-    let held_radio = cloud_fails.transport.hold();
-    let release = async {
-        while cloud_fails.cloud_transport.sent() == 0 {
-            yield_now().await;
-        }
-        held_radio.send(ok(RADIO)).unwrap();
-    };
 
-    let notice = tokio::join!(cloud_fails.press(10), release).0;
+    let notice = cloud_fails.press_with_grace(10, LONG_GRACE).await;
 
     assert_eq!(
         notice.as_deref(),
@@ -552,9 +558,14 @@ async fn a_newer_radio_leaves_the_older_ones_answer_out_of_the_queue() {
         .unwrap();
 
     let answer = async {
-        while rig.transport.sent() == 0 {
-            yield_now().await;
-        }
+        // Fail rather than spin forever should the radio send nothing.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while rig.transport.sent() == 0 {
+                yield_now().await;
+            }
+        })
+        .await
+        .expect("the first radio never sent its request");
         let new = rig.player.claim_radio();
         rig.player
             .start_radio(&rig.sink, new, second.id, second.id)
