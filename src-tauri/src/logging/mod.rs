@@ -217,7 +217,8 @@ fn remove_excess_crash_files(dir: &Path) -> std::io::Result<()> {
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .filter(|name| name.starts_with("crash-"))
         .collect();
-    names.sort();
+    // Without the extension, `crash-<stamp>` sorts before `crash-<stamp>-001`.
+    names.sort_by(|a, b| a.trim_end_matches(".txt").cmp(b.trim_end_matches(".txt")));
     let keep = names.len().saturating_sub(CRASH_FILES);
     for name in &names[..keep] {
         // Best effort, as the crash files themselves are.
@@ -506,6 +507,22 @@ mod tests {
             written.contains("lumen/src/audio/mpv.rs:42:12"),
             "{written}"
         );
+    }
+
+    #[test]
+    fn a_burst_in_one_second_drops_its_first_report_not_its_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = "2026-12-04T14-34-05";
+        std::fs::write(dir.path().join(format!("crash-{stamp}.txt")), b"x").unwrap();
+        for n in 1..=CRASH_FILES {
+            std::fs::write(dir.path().join(format!("crash-{stamp}-{n:03}.txt")), b"x").unwrap();
+        }
+
+        remove_excess_crash_files(dir.path()).unwrap();
+
+        assert!(!dir.path().join(format!("crash-{stamp}.txt")).exists());
+        let last = format!("crash-{stamp}-{CRASH_FILES:03}.txt");
+        assert!(dir.path().join(last).exists());
     }
 
     #[test]

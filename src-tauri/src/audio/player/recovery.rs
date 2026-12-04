@@ -83,7 +83,7 @@ pub(super) struct Recovery {
     failed_at: Duration,
     /// The URL was let go of because it had expired, not because it failed.
     expired: bool,
-    planned: Option<Planned>,
+    pub(super) planned: Option<Planned>,
     /// From a failure until the new stream opens.
     pub(super) reconnecting: bool,
     /// Whether a give-up counts against the service's gate. A stall, or a
