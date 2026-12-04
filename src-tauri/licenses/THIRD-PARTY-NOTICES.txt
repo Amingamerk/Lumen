@@ -1,0 +1,25 @@
+Lumen third-party notices
+=========================
+
+Lumen ships with the programs below. Each keeps its own licence.
+
+libmpv (libmpv-2.dll)
+  Licence: LGPL v2.1 or later (mpv), with FFmpeg linked statically under
+  LGPL v3. Texts: COPYING.LGPLv2.1.txt and COPYING.LGPLv3.txt in this folder.
+  Build: the unmodified LGPL libmpv build of mpv commit 1eab28e7b5 (2026-11-26)
+  from https://github.com/zhongfly/mpv-winbuild, mirrored at
+  https://github.com/Amingamerk/Lumen/releases/tag/deps-libmpv-20261126
+  Source: https://github.com/mpv-player/mpv/commit/1eab28e7b5 and
+  https://github.com/FFmpeg/FFmpeg
+  Lumen only calls libmpv-2.dll; replace the DLL in the install folder with
+  your own build of the same libmpv to relink.
+
+yt-dlp (yt-dlp.exe)
+  Licence: The Unlicense (public domain). Text: yt-dlp-LICENSE.txt.
+  Source: https://github.com/yt-dlp/yt-dlp
+  The bundled build also contains Python and other libraries under their own
+  licences; see the yt-dlp release notes for the list.
+
+Deno (deno.exe)
+  Licence: MIT. Text: deno-LICENSE.txt.
+  Source: https://github.com/denoland/deno
