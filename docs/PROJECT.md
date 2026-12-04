@@ -167,9 +167,11 @@ Measured in Milestone 0 (2026-11-26, see [ADR 0002](adr/0002-in-app-login-no-api
   followed by an authenticated `browse` call and an authenticated yt-dlp resolve (HTTP 206). The fallback
   (import cookies from a browser I am already logged in to) was not needed and was only tested offline.
 - **SoundCloud:** email/password sign-in worked and likes were read via `/users/{id}/track_likes`. The Google
-  social sign-in popup did not open in the default WebView2 window, so Lumen says to use email and password.
-  The login window refuses every popup, and when the page asks for one its title says the same.
-  The login window is InPrivate, so Credential Manager holds the only copy of the session.
+  social sign-in popup did not open in the default WebView2 window. Lumen's login window now allows that popup:
+  it opens as a real popup that shares the login window's InPrivate session, so the provider's sign-in can post its
+  result back and the token-cookie watch completes the login. The popup follows the same HTTPS-only navigation rule,
+  opens no window of its own, is at most one and is destroyed whenever the login window closes, completes, times out
+  or is cancelled. The login window is InPrivate, so Credential Manager holds the only copy of the session.
 - **Spotify:** TOTP version 61 + `client-token` + Pathfinder `fetchLibraryTracks` worked, with ISRC in none of
   the 10 sampled tracks. `spclient` track metadata returned ISRC for 10 of 10. REST `/v1/me/tracks` returned
   HTTP 429 twice and triggered the 36 s cool-down pause.
@@ -636,7 +638,7 @@ Each milestone ends with: it builds, it works in the real app, and RAM is within
 | Stream URLs expire mid-play | Store expiry, pre-resolve next 1-2 tracks, re-resolve on 403 or stall |
 | RAM budget exceeded (WebView2, sidecars) | Hard cap 200 MB idle and playing since 2026-11-28, with 100 / 150 MB soft targets ([ram-baseline.md](ram-baseline.md)). Accepted transient exception: serialized yt-dlp / Deno resolve peaks (~355-380 MB after #78). Virtual lists, thumbnails only, lean mpv settings |
 | SoundCloud `client_id` rotates, new official API credentials need a paid plan | Scrape and re-scrape automatically on 401/403 (once, then retry once), retry on stream-URL step |
-| SoundCloud Google sign-in popup does not open in WebView2 | Email/password sign-in works; login flow guides to email/password |
+| SoundCloud Google sign-in popup does not open in WebView2 | Email/password sign-in works; the login window opens the provider popup on the login's InPrivate session (#295) |
 | Spotify web token flow changes again (TOTP, `client-token`, Pathfinder query hash) | Worked on 2026-11-26 (TOTP v61). Import does not depend on playback; isolate in one module; manual re-login |
 | Spotify web player playback (Milestone 9): page changes, skipped ads raising the ban risk, account warnings, ~281 MB playing / ~548 MB start peak | Separate account, matched songs stay on their match unless the user picks Spotify, stop at the first 429; window destroyed when no Spotify track is playing or next; matching as the fallback ([ADR 0004](adr/0004-spotify-playback-web-player.md)); cold start peak > 550 MB tracked in #197 |
 | Spotify rate limits (REST `/v1/me/tracks` answered 429) | Use Pathfinder, fetch ISRCs lazily and paced, honor 429 with a cool-down |
@@ -668,7 +670,7 @@ the spotDL matching code (`spotdl/providers/audio/base.py`, `utils/matching.py`)
 | Playback and resolver | yt-dlp + Deno resolves and libmpv plays; yt-dlp behind the `Resolver` trait | [ADR 0001](adr/0001-ytdlp-primary-resolver.md) |
 | yt-dlp client set, signed in | Defaults (Opus 251); `web_music,web` needs a PO token for audio on a free account | [ADR 0003](adr/0003-ytdlp-client-set.md) |
 | YouTube Music login | Works in WebView2; authenticated library call and resolve passed | [ADR 0002](adr/0002-in-app-login-no-api-keys.md) |
-| SoundCloud login | Works with email/password; Google popup does not open; likes call passed | [ADR 0002](adr/0002-in-app-login-no-api-keys.md) |
+| SoundCloud login | Works with email/password; Google popup did not open in the spike (allowed since #295); likes call passed | [ADR 0002](adr/0002-in-app-login-no-api-keys.md) |
 | Spotify login | Works; Pathfinder for liked songs, `spclient` metadata for ISRC, REST answers 429 | [ADR 0002](adr/0002-in-app-login-no-api-keys.md) |
 | Domain model | Terms and boundaries for Milestone 1 onwards | [CONTEXT.md](CONTEXT.md) |
 

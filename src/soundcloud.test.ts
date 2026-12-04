@@ -35,7 +35,7 @@ describe('soundcloud account', () => {
     expect(screen.getByRole('main').contains(region)).toBe(true);
     expect(screen.getByRole('navigation', { name: 'Main' }).contains(region)).toBe(false);
     expect(word(region)).toBe('Disconnected');
-    expect(text(region)).toContain('Use email and password');
+    expect(text(region)).toContain('Sign in with email, Google, Apple or Facebook');
     expect(buttons(region)).toEqual(['Connect']);
 
     await fireEvent.click(within(region).getByRole('button', { name: 'Connect' }));
@@ -61,7 +61,7 @@ describe('soundcloud account', () => {
 
     expect(word(region)).toBe('Connected');
     expect(text(region)).toContain('Connected as Test Listener');
-    expect(text(region)).not.toContain('Use email and password');
+    expect(text(region)).not.toContain('Sign in with email, Google, Apple or Facebook');
     expect(buttons(region)).toEqual(['Disconnect']);
 
     await fireEvent.click(within(region).getByRole('button', { name: 'Disconnect' }));
@@ -94,7 +94,7 @@ describe('soundcloud account', () => {
 
     expect(word(region)).toBe('Expired');
     expect(text(region)).toContain('Session expired, log in again');
-    expect(text(region)).toContain('Use email and password');
+    expect(text(region)).toContain('Sign in with email, Google, Apple or Facebook');
     expect(buttons(region)).toEqual(['Log in again', 'Disconnect']);
 
     await fireEvent.click(within(region).getByRole('button', { name: 'Log in again' }));
