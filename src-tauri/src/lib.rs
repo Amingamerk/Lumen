@@ -13,8 +13,10 @@ mod recs;
 mod resolver;
 mod secrets;
 mod sources;
+mod startup;
 mod state;
 
+use startup::Failure;
 use tauri::{Manager, RunEvent, WindowEvent};
 
 /// Builds the app and runs its event loop until the last window closes.
@@ -34,18 +36,32 @@ pub fn run() -> Result<(), tauri::Error> {
     if let Err(error) = ipc::media::identify(&context.config().identifier) {
         tracing::warn!("no app identity: {error}");
     }
-    let result = build_and_run(context, args, &logs);
-    if let Err(error) = &result {
+    let identifier = context.config().identifier.clone();
+    let stages = startup::Stages::default();
+    let result = match startup::require_libmpv(startup::load_libmpv) {
+        Ok(()) => build_and_run(context, args, &logs, &stages)
+            .map_err(|error| (startup::classify(&error, &stages), error)),
+        Err(failure) => Err((
+            failure,
+            tauri::Error::Anyhow(anyhow::anyhow!("libmpv-2.dll could not be loaded")),
+        )),
+    };
+    if let Err((failure, error)) = &result {
         logging::start_failed(error);
+        // A `--list` run is scripted: a box would wait for nobody.
+        if !list {
+            startup::show(&startup::message(*failure, &identifier));
+        }
     }
     logs.flush();
-    result
+    result.map_err(|(_, error)| error)
 }
 
 fn build_and_run(
     context: tauri::Context<tauri::Wry>,
     args: Vec<String>,
     logs: &logging::Logs,
+    stages: &startup::Stages,
 ) -> Result<(), tauri::Error> {
     let list = state::wants_list(&args);
     let keep = state::wants_kept_list(&args);
@@ -78,28 +94,34 @@ fn build_and_run(
         .manage(ipc::SharedState::new(state::AppState::without_samples(
             args,
         )))
-        .setup(move |app| {
-            // The single-instance plugin has run by now: a second launch has
-            // already exited, so the log's files may rotate.
-            logging::rotate_from_now(app.handle());
-            tracing::info!("Lumen {} started", env!("CARGO_PKG_VERSION"));
-            ipc::art::start(app.handle())?;
-            ipc::youtube::start(app.handle())?;
-            ipc::library::start(app.handle(), list, keep)?;
-            ipc::spotify::start(app.handle(), list)?;
-            ipc::spotify_playback::start(app.handle(), list)?;
-            ipc::spotify_player::start(app.handle());
-            ipc::soundcloud::start(app.handle(), list)?;
-            ipc::matching::start(app.handle());
-            app.manage(ipc::review::ReviewHandle::default());
-            ipc::playback::start(app.handle())?;
-            // After the resolver, whose yt-dlp it keeps current.
-            ipc::ytdlp_update::start(app.handle());
-            ipc::player::start(app.handle(), play_file)?;
-            ipc::radio::start(app.handle());
-            // Last: it follows the player, and needs the window.
-            ipc::media::start(app.handle());
-            Ok(())
+        .setup({
+            let stages = stages.clone();
+            move |app| {
+                // The single-instance plugin has run by now: a second launch has
+                // already exited, so the log's files may rotate.
+                logging::rotate_from_now(app.handle());
+                tracing::info!("Lumen {} started", env!("CARGO_PKG_VERSION"));
+                stages.mark(Failure::Folders, ipc::art::start(app.handle()))?;
+                stages.mark(Failure::Folders, ipc::youtube::start(app.handle()))?;
+                stages.mark(
+                    Failure::Folders,
+                    ipc::library::start(app.handle(), list, keep),
+                )?;
+                ipc::spotify::start(app.handle(), list)?;
+                ipc::spotify_playback::start(app.handle(), list)?;
+                ipc::spotify_player::start(app.handle());
+                ipc::soundcloud::start(app.handle(), list)?;
+                ipc::matching::start(app.handle());
+                app.manage(ipc::review::ReviewHandle::default());
+                ipc::playback::start(app.handle())?;
+                // After the resolver, whose yt-dlp it keeps current.
+                ipc::ytdlp_update::start(app.handle());
+                stages.mark(Failure::Player, ipc::player::start(app.handle(), play_file))?;
+                ipc::radio::start(app.handle());
+                // Last: it follows the player, and needs the window.
+                ipc::media::start(app.handle());
+                Ok(())
+            }
         })
         .invoke_handler(tauri::generate_handler![
             ipc::get_app_state,
