@@ -2,6 +2,7 @@
 //! webview through `lumen://art/...`. The webview only ever sees those
 //! addresses; the remote ones stay here.
 
+mod color;
 mod disk;
 mod fetch;
 mod host;
@@ -129,6 +130,8 @@ pub struct ArtCache<F, C = SystemClock> {
     backoff: Mutex<Backoff>,
     /// Pictures that failed, and when they may be tried again.
     failed: Mutex<HashMap<String, Duration>>,
+    /// How many colors were taken from pictures, so tests see the cache work.
+    colors_made: std::sync::atomic::AtomicUsize,
 }
 
 /// What one fetch came to; every caller waiting for it reads the same.
@@ -152,6 +155,7 @@ impl<F: Fetch, C: Clock> ArtCache<F, C> {
             inflight: Mutex::default(),
             backoff: Mutex::default(),
             failed: Mutex::default(),
+            colors_made: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
@@ -184,6 +188,41 @@ impl<F: Fetch, C: Clock> ArtCache<F, C> {
         self.get(address, size).await?;
         let url = host::allowed(address).ok_or(ArtError::NotAllowed)?;
         Ok(self.disk.path(&key(&url), size))
+    }
+
+    /// The dominant color of the picture at `address` as `#rrggbb`, or `None`
+    /// when it has none worth showing or its thumbnail is not fetched yet. It
+    /// never fetches: it is taken once from the small thumbnail on disk and
+    /// kept next to it.
+    pub async fn color(&self, address: &str) -> Result<Option<String>, ArtError> {
+        let url = host::allowed(address).ok_or(ArtError::NotAllowed)?;
+        let (disk, key) = (Arc::clone(&self.disk), key(&url));
+        let made: Result<_, ArtError> = tokio::task::spawn_blocking(move || {
+            if let Some(kept) = disk.read_color(&key) {
+                return Ok((kept, false));
+            }
+            let Some(thumbnail) = disk.read(&key, Size::Small) else {
+                return Ok((None, false));
+            };
+            let color = color::dominant(&thumbnail);
+            drop(thumbnail);
+            disk.write_color(&key, color.as_deref())
+                .map_err(|error| ArtError::Disk(error.to_string()))?;
+            Ok((color, true))
+        })
+        .await
+        .map_err(|_| ArtError::Decode("the work was cut short".to_owned()))?;
+        let (color, computed) = made?;
+        if computed {
+            self.colors_made
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(color)
+    }
+
+    #[cfg(test)]
+    fn colors_made(&self) -> usize {
+        self.colors_made.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     async fn read(&self, key: &str, size: Size) -> Option<Vec<u8>> {
