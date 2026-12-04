@@ -179,14 +179,38 @@ fn log_panics(dir: &Path) {
 fn write_crash_file(dir: &Path, text: &str) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let now = SystemTime::now();
-    let path = dir.join(format!("crash-{}.txt", utc_stamp(now)));
-    std::fs::write(&path, scrub(text).as_bytes())?;
+    let path = crash_path(dir, &utc_stamp(now))?;
+    let mut file = std::fs::File::create(&path)?;
+    file.write_all(scrub(text).as_bytes())?;
     remove_excess_crash_files(dir)?;
     Ok(path)
 }
 
+/// The file a crash is written to, without taking one over: `crash-<stamp>.txt`,
+/// then `crash-<stamp>-001.txt` and so on. Two panics in one second each keep
+/// their file, and the stamp sorts as time order all the same.
+fn crash_path(dir: &Path, stamp: &str) -> std::io::Result<PathBuf> {
+    let names = std::iter::once(format!("crash-{stamp}.txt"))
+        .chain((1..).map(|n| format!("crash-{stamp}-{n:03}.txt")));
+    for name in names {
+        // `create_new` is the guard against a file from the same second.
+        let opened = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dir.join(&name));
+        match opened {
+            Ok(_) => return Ok(dir.join(name)),
+            // A file the second has already seen: the next name does.
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("a crash-file name is free within one second")
+}
+
 /// Drops the oldest of the crash reports past [`CRASH_FILES`]. The stamp in a
-/// name sorts as time order, so no parsing is needed to find them.
+/// name sorts as time order, so no parsing is needed to find them. A report
+/// past the limit that resists removal is left: it costs none of the rest.
 fn remove_excess_crash_files(dir: &Path) -> std::io::Result<()> {
     let mut names: Vec<String> = std::fs::read_dir(dir)?
         .filter_map(|entry| entry.ok())
@@ -196,7 +220,8 @@ fn remove_excess_crash_files(dir: &Path) -> std::io::Result<()> {
     names.sort();
     let keep = names.len().saturating_sub(CRASH_FILES);
     for name in &names[..keep] {
-        std::fs::remove_file(dir.join(name))?;
+        // Best effort, as the crash files themselves are.
+        let _ = std::fs::remove_file(dir.join(name));
     }
     Ok(())
 }
@@ -523,6 +548,71 @@ mod tests {
     }
 
     #[test]
+    fn a_second_crash_in_one_second_keeps_its_own_file_and_stays_in_its_second() {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = "2026-12-04T14-34-05";
+        // The folder already holds a crash from this very second.
+        std::fs::write(dir.path().join(format!("crash-{stamp}.txt")), b"first").unwrap();
+        std::fs::write(dir.path().join("crash-2026-01-01T00-00-00.txt"), b"").unwrap();
+        std::fs::write(dir.path().join("crash-2027-01-01T00-00-00.txt"), b"").unwrap();
+
+        let first = crash_path(dir.path(), stamp).unwrap();
+        let second = crash_path(dir.path(), stamp).unwrap();
+
+        assert_eq!(first, dir.path().join(format!("crash-{stamp}-001.txt")));
+        assert_eq!(second, dir.path().join(format!("crash-{stamp}-002.txt")));
+        let before =
+            std::fs::read_to_string(dir.path().join(format!("crash-{stamp}.txt"))).unwrap();
+        assert_eq!(before, "first", "the first crash is not taken over");
+        // The stamp still sorts as time order: each file joins its second.
+        let mut names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names[0], "crash-2026-01-01T00-00-00.txt");
+        assert_eq!(names[4], "crash-2027-01-01T00-00-00.txt");
+        for name in &names[1..4] {
+            assert!(name.starts_with(&format!("crash-{stamp}")), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_crash_past_the_limit_that_cannot_be_removed_leaves_the_rest_removable() {
+        let dir = tempfile::tempdir().unwrap();
+        // Oldest first in the folder's order, one of them a directory.
+        for second in 0..9u32 {
+            let path = dir
+                .path()
+                .join(format!("crash-2000-01-01T00-00-{second:02}.txt"));
+            if second == 0 {
+                std::fs::create_dir(&path).unwrap();
+            } else {
+                std::fs::write(&path, b"x").unwrap();
+            }
+        }
+
+        write_crash_file(dir.path(), "the recent one").unwrap();
+
+        for gone in 1..5 {
+            assert!(
+                !dir.path()
+                    .join(format!("crash-2000-01-01T00-00-{gone:02}.txt"))
+                    .exists()
+            );
+        }
+        for kept in 5..9 {
+            assert!(
+                dir.path()
+                    .join(format!("crash-2000-01-01T00-00-{kept:02}.txt"))
+                    .exists()
+            );
+        }
+        // Past the limit and held on to: the directory stays as it was.
+        assert!(dir.path().join("crash-2000-01-01T00-00-00.txt").is_dir());
+    }
+
+    #[test]
     fn no_secret_is_kept_in_a_crash_file() {
         let dir = tempfile::tempdir().unwrap();
 
@@ -544,5 +634,12 @@ mod tests {
         let stamp = utc_stamp(UNIX_EPOCH + std::time::Duration::from_secs(1_767_225_600));
 
         assert_eq!(stamp, "2026-01-01T00-00-00");
+    }
+
+    #[test]
+    fn the_stamp_falls_on_a_leap_day() {
+        let stamp = utc_stamp(UNIX_EPOCH + std::time::Duration::from_secs(1_709_164_800));
+
+        assert_eq!(stamp, "2024-02-29T00-00-00");
     }
 }

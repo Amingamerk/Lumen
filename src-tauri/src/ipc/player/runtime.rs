@@ -124,7 +124,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
     let by_panic = (Arc::clone(&player), app.clone());
     let thread = listen(
         events,
-        move |event| guarded(&by_event.0, event, &by_event.1),
+        move |event| guarded(&by_event.0, || true, event, &by_event.1),
         move |_| {
             // A panic inside the guard itself: the hook has logged it, and the
             // player was already failed over, so the notice has been said.
@@ -135,9 +135,9 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
     let player = Arc::clone(&app.state::<PlayerHandle>().player);
     let sink = app.clone();
     spotify_player::run(app, driving, move |web, generation, event| {
-        let current = || web.is_current(generation);
-        // A failure means the window is gone: nobody is left to tell.
-        let _ = relay_current(&player, current, event, &sink);
+        // The driver is a loop of its own: a panic between the engine and the
+        // window is the hook's to log, and is not replayed.
+        guarded(&player, || web.is_current(generation), event, &sink);
     });
     Ok(())
 }
@@ -180,44 +180,52 @@ fn listen(
         })
 }
 
-/// Hands one event to the player. A panic between the engine and the window
-/// is the hook's to log, and is not replayed: the player goes on as failed,
-/// and the UI hears of it once. An emit that fails means the window is gone:
-/// nobody is left to tell.
-fn guarded(player: &Mutex<AppPlayer>, event: EngineEvent, sink: &impl EventSink) {
-    let panicked =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| relay(player, event, sink)))
-            .is_err();
+/// Hands one event to the player, unless `current` says that it is of a song
+/// the engine has let go of. A panic between the engine and the window is the
+/// hook's to log, and is not replayed: the player goes on as failed, and the
+/// UI hears of it once. An emit that fails means the window is gone: nobody
+/// is left to tell.
+fn guarded(
+    player: &Mutex<AppPlayer>,
+    current: impl FnOnce() -> bool,
+    event: EngineEvent,
+    sink: &impl EventSink,
+) {
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        relay_current(player, current, event, sink)
+    }))
+    .is_err();
     if panicked {
-        // A failure here stops nothing more: the hook has logged it.
+        // A failure here stops nothing more, and is said once: the hook has
+        // logged it.
         let _ = report_playback_failure(player, sink);
     }
 }
 
 /// Puts the player in its failed state, so the next play starts it again, and
-/// tells the UI of it once.
+/// tells the UI of it once. A panic here ends the report, never the listener
+/// it is said from; a player already failed over by a half-done report is
+/// left alone.
 fn report_playback_failure(
     player: &Mutex<AppPlayer>,
     sink: &impl EventSink,
 ) -> Result<(), IpcError> {
-    let changed = {
-        let mut player = lock(player);
-        player.record_playback_failure(PANIC_NOTICE)
-    };
-    sink.player_changed(&changed)
+    let reported = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let changed = {
+            let mut player = lock(player);
+            if player.state().error.as_deref() == Some(PANIC_NOTICE) {
+                return Ok(());
+            }
+            player.record_playback_failure(PANIC_NOTICE)
+        };
+        sink.player_changed(&changed)
+    }));
+    reported.unwrap_or(Ok(()))
 }
 
-/// Gives the player what the engine heard, and tells the UI what came of it.
-fn relay(
-    player: &Mutex<AppPlayer>,
-    event: EngineEvent,
-    sink: &impl EventSink,
-) -> Result<(), IpcError> {
-    relay_current(player, || true, event, sink)
-}
-
-/// As [`relay`], unless `current` says that the event is of a song the engine
-/// has let go of. It is asked under the player's lock, so no load comes between.
+/// Gives the player what the engine heard, and tells the UI what came of it,
+/// unless `current` says that the event is of a song the engine has let go
+/// of. It is asked under the player's lock, so no load comes between.
 fn relay_current(
     player: &Mutex<AppPlayer>,
     current: impl FnOnce() -> bool,
@@ -310,11 +318,11 @@ mod tests {
         assert_eq!(state.current.unwrap().track.title, "tone");
 
         engine.fake().duration = std::time::Duration::from_secs(9);
-        relay(&handle.player, EngineEvent::Loaded, &sink).unwrap();
+        relay_current(&handle.player, || true, EngineEvent::Loaded, &sink).unwrap();
         engine.fake().position = std::time::Duration::from_secs(2);
-        relay(&handle.player, EngineEvent::Progress, &sink).unwrap();
-        relay(&handle.player, EngineEvent::Progress, &sink).unwrap();
-        relay(&handle.player, EngineEvent::Failed, &sink).unwrap();
+        relay_current(&handle.player, || true, EngineEvent::Progress, &sink).unwrap();
+        relay_current(&handle.player, || true, EngineEvent::Progress, &sink).unwrap();
+        relay_current(&handle.player, || true, EngineEvent::Failed, &sink).unwrap();
 
         let statuses: Vec<PlaybackStatus> = sink.states.borrow().iter().map(|s| s.status).collect();
         assert_eq!(statuses, [PlaybackStatus::Playing, PlaybackStatus::Error]);
@@ -398,7 +406,7 @@ mod tests {
         handle.play_file(PathBuf::from(r"C:\music\tone.wav"));
         assert_eq!(handle.state().status, PlaybackStatus::Loading);
 
-        guarded(&handle.player, EngineEvent::Loaded, &sink);
+        guarded(&handle.player, || true, EngineEvent::Loaded, &sink);
 
         let said = sink.inner.states.borrow();
         assert_eq!(said.len(), 1, "the notice is said once: {said:?}");
@@ -417,13 +425,77 @@ mod tests {
             ..Default::default()
         };
         handle.play_file(PathBuf::from(r"C:\music\tone.wav"));
-        guarded(&handle.player, EngineEvent::Loaded, &sink);
+        guarded(&handle.player, || true, EngineEvent::Loaded, &sink);
         assert_eq!(handle.state().status, PlaybackStatus::Error);
 
         handle.toggle(&sink).unwrap();
 
         assert_eq!(engine.fake().loads.len(), 2);
         assert!(engine.fake().playing);
+        assert_eq!(handle.state().status, PlaybackStatus::Loading);
+    }
+
+    #[test]
+    fn a_playback_failure_report_survives_a_panicking_emit() {
+        let (handle, _) = real();
+        // Panics on every emit, as the window that was lost does.
+        let sink = FlakySink {
+            panics_left: Cell::new(usize::MAX),
+            ..Default::default()
+        };
+        handle.play_file(PathBuf::from(r"C:\music\tone.wav"));
+
+        // What the listener does with a guard that has panicked: catch it,
+        // and report the failure — without an emit that panics.
+        let escaped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            guarded(&handle.player, || true, EngineEvent::Loaded, &sink);
+        }));
+        if escaped.is_err() {
+            let _ = report_playback_failure(&handle.player, &sink);
+        }
+
+        assert_eq!(handle.state().status, PlaybackStatus::Error);
+        assert_eq!(handle.state().error.as_deref(), Some(PANIC_NOTICE));
+        assert!(
+            sink.inner.states.borrow().is_empty(),
+            "no emit survived the lost window"
+        );
+    }
+
+    #[test]
+    fn a_playback_failure_is_reported_once_even_when_the_report_runs_twice() {
+        let (handle, _) = real();
+        let sink = RecordingSink::default();
+        handle.play_file(PathBuf::from(r"C:\music\tone.wav"));
+
+        report_playback_failure(&handle.player, &sink).unwrap();
+        // What the listener's caught does when the first report panicked
+        // halfway: the player was failed over already.
+        report_playback_failure(&handle.player, &sink).unwrap();
+
+        let said = sink.states.borrow();
+        assert_eq!(said.len(), 1, "the notice is said once: {said:?}");
+        drop(said);
+        assert_eq!(handle.state().error.as_deref(), Some(PANIC_NOTICE));
+    }
+
+    #[test]
+    fn an_event_of_a_lost_song_is_dropped_without_a_report() {
+        let (handle, _) = real();
+        // Panics on the first emit, as the web player that is gone does.
+        let sink = FlakySink {
+            panics_left: Cell::new(1),
+            ..Default::default()
+        };
+        handle.play_file(PathBuf::from(r"C:\music\tone.wav"));
+        let state = lock(&handle.player).state();
+        assert_eq!(state.status, PlaybackStatus::Loading);
+
+        // The song the event is of is no longer the one the engine holds.
+        guarded(&handle.player, || false, EngineEvent::Failed, &sink);
+
+        assert_eq!(sink.panics_left.get(), 1, "nothing was emitted");
+        assert!(sink.inner.states.borrow().is_empty());
         assert_eq!(handle.state().status, PlaybackStatus::Loading);
     }
 }

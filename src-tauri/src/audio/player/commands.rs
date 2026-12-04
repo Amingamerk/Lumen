@@ -516,13 +516,19 @@ impl<E: Engine> Player<E> {
     }
 
     /// A panic in the event loop leaves playback in an unknown state: it is
-    /// shown as failed, so the next play starts it again.
+    /// shown as failed, so the next play starts it again. Whatever recovery
+    /// or the resolves ahead had planned is let go of, so a result that
+    /// lands later cannot load over the notice.
     pub fn record_playback_failure(&mut self, message: &str) -> PlayerState {
         self.stop_engine();
         self.end_skips();
         self.skipped = None;
         self.set_playing(false);
         self.phase = Phase::Failed(message.to_owned());
+        if let Some(direct) = &mut self.direct {
+            direct.recovery.planned = None;
+            direct.recovery.reconnecting = false;
+        }
         self.commit()
     }
 }

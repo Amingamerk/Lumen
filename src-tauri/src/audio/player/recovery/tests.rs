@@ -512,6 +512,37 @@ fn an_abandoned_recovery_says_why() {
     assert_eq!(rig.player.abandon_fetch("again"), None);
 }
 
+#[test]
+fn a_recorded_panic_cancels_the_fetch_that_would_load() {
+    let mut rig = playing();
+    rig.at(secs(42));
+    rig.fail();
+    // The re-resolve is planned, and its time comes.
+    let fetch = rig.due_after(secs(2));
+    assert!(rig.player.fetch_pending());
+
+    let state = rig
+        .player
+        .record_playback_failure("Playback stopped after an error");
+
+    assert_eq!(state.status, PlaybackStatus::Error);
+    assert_eq!(
+        state.error.as_deref(),
+        Some("Playback stopped after an error")
+    );
+    assert!(!rig.player.fetch_pending());
+    assert_eq!(rig.player.due_fetch(), None);
+    // An answer to the fetch no longer loads over the notice: nothing comes
+    // of the recovery that was planned.
+    assert_eq!(
+        rig.player.finish_fetch(fetch.ticket, Ok(stream())),
+        None,
+        "the fetch is not loaded after the panic"
+    );
+    assert_eq!(rig.player.state().status, PlaybackStatus::Error);
+    assert_eq!(rig.loads(), [Duration::ZERO]);
+}
+
 // Expiry.
 
 /// Paused at 42 seconds, with the URL expired since.
