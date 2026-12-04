@@ -1,5 +1,6 @@
 <script lang="ts">
   import BooksIcon from 'phosphor-svelte/lib/BooksIcon';
+  import GearSixIcon from 'phosphor-svelte/lib/GearSixIcon';
   import HouseIcon from 'phosphor-svelte/lib/HouseIcon';
   import MagnifyingGlassIcon from 'phosphor-svelte/lib/MagnifyingGlassIcon';
   import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
@@ -70,6 +71,7 @@
     { view: 'home', label: 'Home', Icon: HouseIcon },
     { view: 'search', label: 'Search', Icon: MagnifyingGlassIcon },
     { view: 'library', label: 'Library', Icon: BooksIcon },
+    { view: 'settings', label: 'Settings', Icon: GearSixIcon },
   ] as const;
 
   const activePlaylistIndex = $derived.by(() => {

@@ -8,6 +8,8 @@ pub enum Route {
     Home,
     Search,
     Library,
+    /// The settings page.
+    Settings,
     Playlist {
         id: String,
     },
@@ -82,6 +84,7 @@ mod tests {
             (Route::Home, json!({ "view": "home" })),
             (Route::Search, json!({ "view": "search" })),
             (Route::Library, json!({ "view": "library" })),
+            (Route::Settings, json!({ "view": "settings" })),
             (
                 playlist_route("abc"),
                 json!({ "view": "playlist", "id": "abc" }),
@@ -97,7 +100,7 @@ mod tests {
     #[test]
     fn routes_reject_unknown_views_and_missing_ids() {
         for wire in [
-            json!({ "view": "settings" }),
+            json!({ "view": "preferences" }),
             json!({ "view": "playlist" }),
             json!("home"),
         ] {
