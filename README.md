@@ -36,7 +36,7 @@ All heavy work (network, stream resolving, audio, database, recommendations, ima
 
 ## Status
 
-Active development on `dev`. Core playback, library, queue, Spotify import, SoundCloud, Spotify web-player playback, and recommendations are implemented; Milestone 9 (#197) and Milestone 6 scripted sign-off are the remaining gates before promoting `dev` to `main`. Milestones are built in this order:
+Active development on `dev`. Core playback, library, queue, Spotify import, SoundCloud, Spotify web-player playback, and recommendations are done and on `main` (promoted in #292); Milestone 8 (Polish) is in progress. Milestones are built in this order:
 
 0. Spikes (yt-dlp + libmpv playback, RAM baseline, in-app login) - **Done**
 1. Skeleton UI - **Done**
@@ -45,8 +45,8 @@ Active development on `dev`. Core playback, library, queue, Spotify import, Soun
 4. Queue + media keys - **Done**
 5. Spotify import - **Done**
 7. SoundCloud - **Done**
-9. Spotify playback (hidden web player, separate account) - **Implemented on `dev`, sign-off pending (#197)**
-6. Recommendations (radio, autoplay, Home rows) - **Implemented on `dev`, scripted sign-off pending**
+9. Spotify playback (hidden web player, separate account) - **Done**
+6. Recommendations (radio, autoplay, Home rows) - **Done**
 8. Polish (UX refinements, settings, mini-player, Discord status, installer, yt-dlp auto-update) - **In progress**
 
 Performance target: hard cap 200 MB RAM idle and while playing a 5,000-track playlist (summed private working set of all processes), aiming for ~100 MB idle and ~150 MB playing; 550 MB cap while the hidden Spotify playback window is open ([ADR 0004](docs/adr/0004-spotify-playback-web-player.md)). Latest `dev` 3-launch medians: 105.0 MB idle, 125.9 MB playing, 281.1 MB Spotify playing ([docs/ram-baseline.md](docs/ram-baseline.md)).
