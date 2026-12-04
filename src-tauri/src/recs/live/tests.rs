@@ -82,8 +82,9 @@ fn continuous_changes_do_not_read_the_library_more_often_than_the_minimum_interv
     let started = Instant::now();
     let mut sent = Vec::new();
     while started.elapsed() < Duration::from_millis(250) {
-        sent.push(Instant::now());
+        let before = Instant::now();
         let _ = changed.try_send(());
+        sent.push((before, Instant::now()));
         thread::sleep(Duration::from_millis(2));
     }
     drop(changed);
@@ -91,9 +92,13 @@ fn continuous_changes_do_not_read_the_library_more_often_than_the_minimum_interv
     let times = std::iter::once(first)
         .chain(reads.try_iter())
         .collect::<Vec<_>>();
+    // A send happened somewhere between its two times, so the widest gap two
+    // sends can have had runs from the first's start to the second's end.
     let paused_between = |from: Instant, to: Instant| {
-        sent.windows(2)
-            .any(|pair| pair[1] > from && pair[0] < to && pair[1] - pair[0] >= gather)
+        sent.windows(2).any(|pair| {
+            let ((left, _), (_, right)) = (pair[0], pair[1]);
+            right > from && left < to && right - left >= gather
+        })
     };
 
     assert!(times.len() >= 3, "only read at {times:?}");
