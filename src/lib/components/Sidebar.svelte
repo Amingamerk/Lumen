@@ -150,5 +150,4 @@
       <p class="text-ink-faint px-3 py-2">No playlists yet</p>
     {/if}
   </div>
-
 </nav>
