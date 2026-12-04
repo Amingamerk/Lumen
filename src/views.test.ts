@@ -504,10 +504,12 @@ describe('Settings', () => {
     await go('Settings');
 
     expect(bridge.requested.at(-1)).toEqual({ view: 'settings' });
-    const headings = main()
-      .getAllByRole('heading', { level: 2 })
-      .map((heading) => heading.textContent?.trim());
-    expect(headings).toEqual(['Accounts', 'Playback', 'About']);
+    for (const name of ['Accounts', 'Playback', 'About']) {
+      expect(main().getByRole('region', { name })).toBeTruthy();
+    }
+    const accounts = within(main().getByRole('region', { name: 'Accounts' }));
+    expect(await accounts.findByRole('region', { name: 'YouTube Music' })).toBeTruthy();
+    expect(accounts.getByRole('region', { name: 'Spotify import' })).toBeTruthy();
   });
 
   it('goes back to another page and returns', async () => {
