@@ -48,6 +48,8 @@ pub fn run() -> Result<(), tauri::Error> {
     };
     if let Err((failure, error)) = &result {
         logging::start_failed(error);
+        // Written down before the box waits on the user, who may end Lumen there.
+        logs.flush();
         // A `--list` run is scripted: a box would wait for nobody.
         if !list {
             startup::show(&startup::message(*failure, &identifier));
