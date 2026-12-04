@@ -12,7 +12,9 @@ use super::player::PlayerHandle;
 use super::{EventSink, IpcError, SharedState, lock, spotify_player};
 use crate::audio::PlayerError;
 use crate::catalog::{Catalog, LONG_PLAYLIST_ID, SourceKind, Track, TrackSlice};
-use crate::library::{HOME_CARDS, HistoryChange, HistoryWriter, Library, LibraryError, LikeChange};
+use crate::library::{
+    Backups, HOME_CARDS, HistoryChange, HistoryWriter, Library, LibraryError, LikeChange, Opened,
+};
 use crate::sources::youtube::SystemClock;
 
 /// Events sent to the UI. Mirrored in `src/lib/ipc.ts`.
@@ -129,19 +131,38 @@ fn library_path(list: bool, data_dir: &Path, temp_dir: &Path) -> PathBuf {
 /// Opens the library for this run. A `--list` run starts from an empty
 /// throwaway library holding the sample long playlist, unless it is told to
 /// `keep` the one an earlier run left.
+#[cfg(test)]
 fn open_library(
     list: bool,
     keep: bool,
     data_dir: &Path,
     temp_dir: &Path,
 ) -> Result<Library, LibraryError> {
+    open_library_with(list, keep, data_dir, temp_dir, None).map(|opened| opened.library)
+}
+
+/// [`open_library`], copying a file that needs a schema step to `backups` first.
+fn open_library_with(
+    list: bool,
+    keep: bool,
+    data_dir: &Path,
+    temp_dir: &Path,
+    backups: Option<&Backups>,
+) -> Result<Opened, LibraryError> {
     let path = library_path(list, data_dir, temp_dir);
     let fresh = list && !(keep && path.exists());
     if fresh {
         // An earlier run's leftovers: a missing folder is as good as an empty one.
         let _ = std::fs::remove_dir_all(temp_dir.join(THROWAWAY_FOLDER));
     }
-    let library = Library::open(&path, SystemClock::default())?;
+    let opened = match backups {
+        Some(backups) => Library::open_backed_up(&path, SystemClock::default(), backups)?,
+        None => Opened {
+            library: Library::open(&path, SystemClock::default())?,
+            backup_problem: None,
+        },
+    };
+    let library = &opened.library;
     if fresh {
         let samples = Catalog::default();
         let tracks: Vec<Track> = samples
@@ -157,16 +178,25 @@ fn open_library(
         // The samples are made up, so nobody is asked what plays them.
         library.give_up_all_matching()?;
     }
-    Ok(library)
+    Ok(opened)
 }
 
 /// Opens the library and starts writing history to it. A file that cannot be
 /// used is reported through the commands and left as it is.
 pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool, keep: bool) -> anyhow::Result<()> {
     let data_dir = app.path().app_local_data_dir()?;
-    let handle = match open_library(list, keep, &data_dir, &std::env::temp_dir()) {
-        Ok(library) => {
-            let library = Arc::new(library);
+    let backups = super::backups::folder_for(list, &data_dir);
+    let mut backup_problem = None;
+    let handle = match open_library_with(
+        list,
+        keep,
+        &data_dir,
+        &std::env::temp_dir(),
+        backups.as_ref(),
+    ) {
+        Ok(opened) => {
+            backup_problem = opened.backup_problem;
+            let library = Arc::new(opened.library);
             let sink = app.clone();
             let writer = HistoryWriter::start(Arc::clone(&library), move |change| {
                 let handle = sink.state::<LibraryHandle>();
@@ -181,6 +211,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool, keep: bool) -> anyhow::
         Err(error) => LibraryHandle::unavailable(error.to_string()),
     };
     app.manage(handle);
+    super::backups::start(app, backups, backup_problem);
     Ok(())
 }
 

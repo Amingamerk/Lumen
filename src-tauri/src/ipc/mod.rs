@@ -4,6 +4,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 pub mod account;
 pub mod art;
+pub mod backups;
 #[cfg(debug_assertions)]
 mod break_url;
 pub mod home;
@@ -66,6 +67,8 @@ pub enum IpcError {
     NotOffered,
     #[error(transparent)]
     YouTube(#[from] ServiceError),
+    #[error(transparent)]
+    Backup(#[from] crate::library::BackupError),
     #[error("the window failed: {0}")]
     Window(#[from] tauri::Error),
     #[error("the logs folder could not be opened: {0}")]

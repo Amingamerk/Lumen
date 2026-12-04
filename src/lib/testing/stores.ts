@@ -11,6 +11,7 @@ import { SoundcloudStore } from '../stores/soundcloud.svelte';
 import { SoundcloudImportStore } from '../stores/soundcloudImport.svelte';
 import { SpotifyStore } from '../stores/spotify.svelte';
 import { SpotifyPlaybackStore } from '../stores/spotifyPlayback.svelte';
+import { BackupsStore } from '../stores/backups.svelte';
 import { UpdatesStore } from '../stores/updates.svelte';
 import { YoutubeStore } from '../stores/youtube.svelte';
 
@@ -30,5 +31,6 @@ export function appStores(bridge: Bridge) {
     spotifyAccount: new SpotifyPlaybackStore(bridge),
     soundcloudImport: new SoundcloudImportStore(bridge),
     updates: new UpdatesStore(bridge),
+    backups: new BackupsStore(bridge),
   };
 }

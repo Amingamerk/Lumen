@@ -1,6 +1,7 @@
 import type { QueuePlacement } from './ipc';
 import type { AccountStore } from './stores/account.svelte';
 import type { AppStore } from './stores/app.svelte';
+import type { BackupsStore } from './stores/backups.svelte';
 import type { CatalogStore } from './stores/catalog.svelte';
 import type { LibraryStore } from './stores/library.svelte';
 import type { LogsStore } from './stores/logs.svelte';
@@ -28,6 +29,7 @@ export interface AppProps {
   spotifyAccount?: SpotifyPlaybackStore;
   soundcloudImport?: SoundcloudImportStore;
   updates?: UpdatesStore;
+  backups?: BackupsStore;
   logs?: LogsStore;
 }
 
