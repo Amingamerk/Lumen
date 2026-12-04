@@ -51,7 +51,7 @@ Per service:
   cookies). Read `navigator.userAgent` from the login window while on `music.youtube.com`: WebView2 sends
   YouTube a different User-Agent than its settings API reports. Capture it at every login. Fallback if Google
   blocks the window: import browser cookies with the source browser's User-Agent (tested offline only).
-- **SoundCloud:** guide users to email/password or handle the OAuth popup. Re-scrape `client_id` once and retry
+- **SoundCloud:** guide users to email/password or handle the OAuth popup (handled since #295: the login window allows one provider popup on its InPrivate session). Re-scrape `client_id` once and retry
   once on 401/403. The scraper is very fragile.
 - **Spotify:** an anonymous token for a cookie request means the session expired. Discover `clientVersion` at
   run time, and the persisted query hash instead of hardcoding it. A client token challenge is unsolved;

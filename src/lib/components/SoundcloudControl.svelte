@@ -42,7 +42,7 @@
     <p class="account-note">Session expired, log in again.</p>
   {/if}
   {#if !connected}
-    <p class="account-note">Use email and password. The Google button does not work here.</p>
+    <p class="account-note">Sign in with email, Google, Apple or Facebook.</p>
   {/if}
   {#if status.problem}
     <p class="account-note" aria-live="polite">{status.problem}</p>

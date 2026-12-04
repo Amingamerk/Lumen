@@ -300,7 +300,7 @@
   <div aria-live="polite">
     {#if soundcloudBlock === 'disconnected'}
       <EmptyState Icon={MagnifyingGlassIcon} title="Connect SoundCloud to search it">
-        Use email and password. The Google button does not work there.
+        Sign in with email, Google, Apple or Facebook.
         <br />
         {@render action('Connect', onsoundcloudlogin)}
       </EmptyState>

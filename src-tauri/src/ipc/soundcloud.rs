@@ -283,9 +283,18 @@ fn open_popup<R: Runtime>(
         .title(POPUP_TITLE)
         .incognito(true)
         .on_navigation(login_window::allows_navigation)
-        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_new_window(|_, _| refuse_new_window())
         .build()
         .ok()
+}
+
+fn refuse_new_window<R: Runtime>() -> NewWindowResponse<R> {
+    NewWindowResponse::Deny
+}
+
+/// Whether a login window event means the window is gone, and the popup with it.
+fn closes_popup(event: &tauri::WindowEvent) -> bool {
+    matches!(event, tauri::WindowEvent::Destroyed)
 }
 
 fn answer_popup<R: Runtime>(
@@ -310,7 +319,7 @@ fn answer_popup<R: Runtime>(
 fn open_login<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let url = Url::parse(LOGIN_URL).map_err(tauri::Error::InvalidUrl)?;
     let opener = app.clone();
-    WebviewWindowBuilder::new(app, LOGIN_WINDOW, WebviewUrl::External(url))
+    let login = WebviewWindowBuilder::new(app, LOGIN_WINDOW, WebviewUrl::External(url))
         .title("Log in to SoundCloud")
         // soundcloud.com scrolls sideways below about 1000 px.
         .inner_size(1040.0, 760.0)
@@ -318,6 +327,18 @@ fn open_login<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .on_navigation(login_window::allows_navigation)
         .on_new_window(move |url, features| answer_popup(&opener, &url, features))
         .build()?;
+    // However the login window goes (by hand too), its popup goes at once. The
+    // popup is destroyed off the event handler, which must not touch windows.
+    let gone = app.clone();
+    login.on_window_event(move |event| {
+        if closes_popup(event) {
+            let app = gone.clone();
+            tauri::async_runtime::spawn(async move {
+                // If this fails, the user can still close the popup by hand.
+                let _ = login_window::close(&app, POPUP_WINDOW);
+            });
+        }
+    });
     Ok(())
 }
 
@@ -378,6 +399,8 @@ fn page_identity_from(result: &str) -> Option<PageIdentity> {
 
 #[cfg(test)]
 mod tests {
+    use std::mem::ManuallyDrop;
+
     use serde_json::json;
 
     use super::*;
@@ -440,9 +463,38 @@ mod tests {
     }
 
     #[test]
-    fn the_popup_is_not_a_window_the_page_may_call_into_rust_from() {
-        assert_ne!(POPUP_WINDOW, LOGIN_WINDOW);
+    fn only_the_main_window_is_granted_ipc_so_the_popup_gets_none() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities");
+        let mut files = 0;
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|extension| extension != "json") {
+                continue;
+            }
+            files += 1;
+            let capability: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(capability["windows"], json!([MAIN_WINDOW]), "{path:?}");
+            assert!(capability.get("webviews").is_none(), "{path:?}");
+            assert!(capability.get("remote").is_none(), "{path:?}");
+        }
+        assert!(files > 0);
         assert_ne!(POPUP_WINDOW, MAIN_WINDOW);
+    }
+
+    #[test]
+    fn the_popup_opens_no_window_of_its_own() {
+        // Never dropped: dropping a Tauri type links the menu library, which the
+        // test binary cannot load. A refusal holds nothing, so nothing leaks.
+        let response = ManuallyDrop::new(refuse_new_window::<tauri::Wry>());
+
+        assert!(matches!(*response, NewWindowResponse::Deny));
+    }
+
+    #[test]
+    fn only_the_login_windows_destruction_takes_the_popup_with_it() {
+        assert!(closes_popup(&tauri::WindowEvent::Destroyed));
+        assert!(!closes_popup(&tauri::WindowEvent::Focused(true)));
     }
 
     #[derive(Default)]
