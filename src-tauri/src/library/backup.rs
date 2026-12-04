@@ -5,6 +5,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use rusqlite::backup::Backup;
@@ -34,10 +35,18 @@ pub enum BackupError {
     Invalid(String),
 }
 
-/// The folder the copies are kept in.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The folder the copies are kept in. Clones share one lock, so only one copy
+/// is made at a time however many callers ask.
+#[derive(Debug, Clone)]
 pub struct Backups {
     dir: PathBuf,
+    making: Arc<Mutex<()>>,
+}
+
+impl PartialEq for Backups {
+    fn eq(&self, other: &Self) -> bool {
+        self.dir == other.dir
+    }
 }
 
 /// The UTC time as `YYYYMMDDTHHMMSSZ`, which sorts like the time itself.
@@ -55,21 +64,29 @@ fn stamp(now_ms: u64) -> String {
     )
 }
 
-/// The stamp in a copy's file name, if the name is one of ours.
+/// The stamp in a copy's file name, if the name is one of ours. Any other
+/// name, however odd its characters, is not.
 fn stamp_of(name: &str) -> Option<&str> {
     let rest = name.strip_prefix(PREFIX)?.strip_suffix(EXTENSION)?;
     let stamp = rest.get(..STAMP_LEN)?;
-    let (day, time) = stamp.split_at(DAY_LEN);
-    let shape = time.starts_with('T')
-        && time.ends_with('Z')
-        && day.bytes().all(|b| b.is_ascii_digit())
-        && time[1..time.len() - 1].bytes().all(|b| b.is_ascii_digit());
-    (shape && (rest.len() == STAMP_LEN || rest[STAMP_LEN..].starts_with('-'))).then_some(stamp)
+    let day = stamp.get(..DAY_LEN)?;
+    let time = stamp.get(DAY_LEN..)?;
+    let digits = |text: &str| text.bytes().all(|b| b.is_ascii_digit());
+    let shape = day.len() == DAY_LEN
+        && digits(day)
+        && time.as_bytes().first() == Some(&b'T')
+        && time.as_bytes().last() == Some(&b'Z')
+        && digits(time.get(1..time.len() - 1)?);
+    let tail = rest.get(STAMP_LEN..)?;
+    (shape && (tail.is_empty() || tail.starts_with('-'))).then_some(stamp)
 }
 
 impl Backups {
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir }
+        Self {
+            dir,
+            making: Arc::default(),
+        }
     }
 
     pub fn dir(&self) -> &Path {
@@ -110,6 +127,7 @@ impl Backups {
 
     /// A copy because the user asked for one.
     pub fn back_up(&self, source: &Connection, now_ms: u64) -> Result<PathBuf, BackupError> {
+        let _one_at_a_time = self.making.lock().unwrap_or_else(PoisonError::into_inner);
         self.make(source, &format!("{PREFIX}{}{EXTENSION}", stamp(now_ms)))
     }
 
@@ -120,6 +138,8 @@ impl Backups {
         now_ms: u64,
     ) -> Result<Option<PathBuf>, BackupError> {
         let today = stamp(now_ms);
+        // Held from the check to the copy, so two askers make one copy.
+        let _one_at_a_time = self.making.lock().unwrap_or_else(PoisonError::into_inner);
         let made_today = self.list().iter().any(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
@@ -129,9 +149,11 @@ impl Backups {
         if made_today {
             return Ok(None);
         }
-        self.back_up(source, now_ms).map(Some)
+        self.make(source, &format!("{PREFIX}{today}{EXTENSION}"))
+            .map(Some)
     }
 
+    /// Makes the copy. The caller holds `making`.
     fn make(&self, source: &Connection, name: &str) -> Result<PathBuf, BackupError> {
         fs::create_dir_all(&self.dir)?;
         let part = self.dir.join(format!("{name}{PART}"));
@@ -159,7 +181,13 @@ impl Backups {
             return;
         };
         for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
-            if path.extension().is_some_and(|ext| ext == &PART[1..]) {
+            let ours = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name.starts_with(PREFIX) && name.ends_with(&format!("{EXTENSION}{PART}"))
+                });
+            if ours {
                 let _ = fs::remove_file(path);
             }
         }
@@ -334,6 +362,113 @@ mod tests {
                 .join("library-20200101T000000Z.db.part")
                 .exists()
         );
+    }
+
+    #[test]
+    fn a_file_with_a_non_ascii_name_is_left_alone_and_does_not_break_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = library_with_rows(dir.path(), 1);
+        let backups = Backups::new(dir.path().join("backups"));
+        fs::create_dir_all(backups.dir()).unwrap();
+        for name in [
+            "library-a日日日日日.db",
+            "library-2023111日日日日日日.db",
+            "library-日.db",
+        ] {
+            fs::write(backups.dir().join(name), "mine").unwrap();
+        }
+
+        assert!(backups.back_up_daily(&source, NOW).unwrap().is_some());
+
+        assert_eq!(backups.list().len(), 1);
+        assert!(backups.dir().join("library-a日日日日日.db").exists());
+    }
+
+    #[test]
+    fn only_our_own_leftovers_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = library_with_rows(dir.path(), 1);
+        let backups = Backups::new(dir.path().join("backups"));
+        fs::create_dir_all(backups.dir()).unwrap();
+        fs::write(backups.dir().join("movie.part"), "mine").unwrap();
+        fs::write(backups.dir().join("library-notes.part"), "mine").unwrap();
+        fs::write(backups.dir().join("library-20200101T000000Z.db.part"), "x").unwrap();
+
+        backups.back_up(&source, NOW).unwrap();
+
+        assert!(backups.dir().join("movie.part").exists());
+        assert!(backups.dir().join("library-notes.part").exists());
+        assert!(
+            !backups
+                .dir()
+                .join("library-20200101T000000Z.db.part")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn copies_asked_for_at_the_same_time_are_made_one_after_the_other() {
+        let dir = tempfile::tempdir().unwrap();
+        library_with_rows(dir.path(), 200);
+        let backups = Backups::new(dir.path().join("backups"));
+        let source_path = dir.path().join("library.db");
+
+        let results: Vec<_> = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..6)
+                .map(|n| {
+                    let backups = backups.clone();
+                    let source_path = source_path.clone();
+                    scope.spawn(move || {
+                        let source = Connection::open(source_path).unwrap();
+                        if n % 2 == 0 {
+                            backups
+                                .back_up_daily(&source, NOW)
+                                .map(|made| made.is_some())
+                        } else {
+                            backups.back_up(&source, NOW).map(|_| true)
+                        }
+                    })
+                })
+                .collect();
+            workers.into_iter().map(|w| w.join().unwrap()).collect()
+        });
+
+        assert!(results.iter().all(Result::is_ok), "{results:?}");
+        // The same second gives the same name, so a copy replaced another at most.
+        assert_eq!(backups.list().len(), 1);
+        assert_eq!(fs::read_dir(backups.dir()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn two_daily_requests_make_one_copy_even_when_asked_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        library_with_rows(dir.path(), 200);
+        let backups = Backups::new(dir.path().join("backups"));
+        let source_path = dir.path().join("library.db");
+
+        let made: usize = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..4)
+                .map(|n| {
+                    let backups = backups.clone();
+                    let source_path = source_path.clone();
+                    // Different seconds, so only the day's rule can stop a second copy.
+                    scope.spawn(move || {
+                        let source = Connection::open(source_path).unwrap();
+                        backups
+                            .back_up_daily(&source, NOW + n * 1000)
+                            .unwrap()
+                            .is_some()
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|w| usize::from(w.join().unwrap()))
+                .sum()
+        });
+
+        assert_eq!(made, 1);
+        assert_eq!(backups.list().len(), 1);
     }
 
     #[test]

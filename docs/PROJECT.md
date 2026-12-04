@@ -328,8 +328,9 @@ own, so playback and writes go on) into `%LOCALAPPDATA%\dev.lumen.player\backups
 - on request: Settings -> Library backups -> Back up now. Open backups folder shows the folder in Explorer.
 
 The newest 7 copies stay; older ones, and leftovers of a cut-short copy, are removed. A copy is written under a
-`.part` name, checked (`quick_check`) and only then renamed, so a copy in the folder is a whole database. A failed
-copy is printed and shown once as a notice, and never stops start-up or a migration. A `--list` run (a throwaway
+`.part` name, checked (`quick_check`) and only then renamed, so a copy in the folder is a whole database. A copy is made one at a time. A failed
+copy is printed and shown once as a notice, and never stops start-up. If the copy before a migration fails, the
+migration still runs and the user is told once that there is no copy of the old file. A `--list` run (a throwaway
 library in the temp folder) is never backed up and never touches the user's backups folder.
 
 Restoring is manual for now: close Lumen, then copy a backup over `library.db` in the folder above `backups`
