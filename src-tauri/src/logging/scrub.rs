@@ -22,15 +22,88 @@ static BEARER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\bbearer\s+[\w.~+/=\-]+").expect("the bearer pattern is valid")
 });
 
-/// A named secret and its value, as `name=value`, `name: value` or in JSON. The
-/// name is made of whole words (`access_token`, `__Secure-3PSID`), so `inside`
-/// or `keyring` are not mistaken for one.
-static NAMED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r#"(?i)\b(?P<name>(?:[a-z0-9_]+[.\-])*(?:[a-z0-9]+_)*(?:token|secret|password|passwd|cookie|signature|sig|sid|sapisid|apisid|hsid|ssid|psid|psidts|psidcc|sp_dc|sp_t|auth|apikey|api_key|key|client_id|clientid)s?)\b(?P<sep>["']?\s*[:=]\s*["']?)[^\s"'&;,}\[\]]+"#,
-    )
-    .expect("the name pattern is valid")
+static OAUTH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\boauth\s+[\w.~+/=\-]+").expect("the oauth pattern is valid")
 });
+
+/// A name and its value, as `name=value`, `name: value` or in JSON. Whether the
+/// name is a secret's is decided by [`is_secret_name`].
+static PAIR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?P<name>[A-Za-z0-9_.\-]+)(?P<sep>["']?\s*[:=]\s*["']?)(?P<value>[^\s"'&;,}\[\]]+)"#,
+    )
+    .expect("the pair pattern is valid")
+});
+
+/// Words that end a secret's name wherever they stand, as in `accesstoken`.
+const SECRET_ENDINGS: [&str; 12] = [
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "cookie",
+    "signature",
+    "apikey",
+    "clientid",
+    "sapisid",
+    "apisid",
+    "psid",
+    "hsid",
+];
+/// Short words that count only as a whole word of the name, so `inside` and
+/// `keyring` do not.
+const SECRET_WORDS: [&str; 7] = ["sig", "sid", "ssid", "auth", "key", "psidts", "psidcc"];
+/// Two words that make a secret's name together.
+const SECRET_PAIRS: [(&str, &str); 5] = [
+    ("client", "id"),
+    ("session", "id"),
+    ("sp", "dc"),
+    ("sp", "t"),
+    ("api", "key"),
+];
+
+/// The words of a name: split at `_`, `.` and `-`, and in camel case before each
+/// capital that follows a small letter or digit.
+fn words(name: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut before: Option<char> = None;
+    for letter in name.chars() {
+        if matches!(letter, '_' | '.' | '-') {
+            words.push(String::new());
+        } else {
+            if letter.is_ascii_uppercase()
+                && before
+                    .is_some_and(|before| before.is_ascii_lowercase() || before.is_ascii_digit())
+            {
+                words.push(String::new());
+            }
+            words
+                .last_mut()
+                .expect("there is always a word")
+                .push(letter.to_ascii_lowercase());
+        }
+        before = Some(letter);
+    }
+    words.retain(|word| !word.is_empty());
+    words
+}
+
+/// Whether a name is that of a secret: `access_token`, `accessToken`,
+/// `__Secure-3PSID`, `sessionId`; not `inside`, `keyring` or `sidecar`.
+fn is_secret_name(name: &str) -> bool {
+    let words = words(name);
+    let Some(last) = words.last() else {
+        return false;
+    };
+    let last = last.strip_suffix('s').unwrap_or(last);
+    if SECRET_ENDINGS.iter().any(|ending| last.ends_with(ending)) || SECRET_WORDS.contains(&last) {
+        return true;
+    }
+    words.len() > 1
+        && SECRET_PAIRS
+            .iter()
+            .any(|&(first, second)| words[words.len() - 2] == first && last == second)
+}
 
 /// Hides what must never reach the log: cookies, tokens, signed query strings
 /// and where a window went. A web address keeps only its scheme and host, since
@@ -43,12 +116,26 @@ pub fn scrub(text: &str) -> Cow<'_, str> {
         (&ADDRESS, "${scheme}${host}/..."),
         (&HEADER, "$1: [hidden]"),
         (&BEARER, "Bearer [hidden]"),
-        (&NAMED, "${name}${sep}[hidden]"),
+        (&OAUTH, "OAuth [hidden]"),
     ];
     for (pattern, replacement) in steps {
         if let Cow::Owned(replaced) = pattern.replace_all(&scrubbed, replacement) {
             scrubbed = Cow::Owned(replaced);
         }
+    }
+    // Only text that holds a secret is copied.
+    if PAIR
+        .captures_iter(&scrubbed)
+        .any(|found| is_secret_name(&found["name"]))
+    {
+        let replaced = PAIR.replace_all(&scrubbed, |found: &regex::Captures| {
+            if is_secret_name(&found["name"]) {
+                format!("{}{}[hidden]", &found["name"], &found["sep"])
+            } else {
+                found[0].to_owned()
+            }
+        });
+        scrubbed = Cow::Owned(replaced.into_owned());
     }
     scrubbed
 }
@@ -128,6 +215,34 @@ mod tests {
             assert!(!scrubbed.contains(secret), "{secret} survived: {scrubbed}");
         }
         assert!(scrubbed.contains("night owl"));
+    }
+
+    #[test]
+    fn camel_case_secret_names_are_hidden_in_json_and_in_pairs() {
+        let line = r#"{"accessToken":"BQaccess","refreshToken":"rfrefresh","authToken":"auth123","sessionId":"sess456"} accessToken=pairaccess&refreshToken=pairrefresh authToken: pairauth sessionId=pairsess"#;
+
+        let scrubbed = scrub(line);
+
+        for secret in [
+            "BQaccess",
+            "rfrefresh",
+            "auth123",
+            "sess456",
+            "pairaccess",
+            "pairrefresh",
+            "pairauth",
+            "pairsess",
+        ] {
+            assert!(!scrubbed.contains(secret), "{secret} survived: {scrubbed}");
+        }
+    }
+
+    #[test]
+    fn an_oauth_token_without_a_header_is_hidden() {
+        let scrubbed = scrub("sent OAuth 2-12345-abcDEF and went on");
+
+        assert!(!scrubbed.contains("12345"));
+        assert!(scrubbed.contains("and went on"));
     }
 
     #[test]

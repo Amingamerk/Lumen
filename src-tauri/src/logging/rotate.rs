@@ -93,13 +93,18 @@ fn remove_if_there(path: &Path) -> io::Result<()> {
 
 impl Write for RotatingFile {
     /// A write is never split between two files. One longer than a whole file
-    /// is cut to it, so the bound holds.
+    /// is cut to it, so the bound holds. If the files cannot be rotated, the
+    /// newest one is emptied instead of the log going quiet.
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let room = usize::try_from(self.max_bytes).unwrap_or(usize::MAX);
         let data = &buf[..buf.len().min(room)];
         let length = data.len() as u64;
-        if self.size > 0 && self.size + length > self.max_bytes {
-            self.rotate()?;
+        if self.size > 0 && self.size + length > self.max_bytes && self.rotate().is_err() {
+            // A file the explorer, a virus scanner or an indexer holds cannot
+            // be moved. The newest file starts over instead, so the log goes on.
+            let (file, size) = fresh(&self.dir)?;
+            self.file = file;
+            self.size = size;
         }
         self.file.write_all(data)?;
         self.size += length;
@@ -202,6 +207,32 @@ mod tests {
             std::fs::read(dir.path().join("lumen.log")).unwrap(),
             b"before\nafter\n"
         );
+    }
+
+    #[test]
+    fn logging_goes_on_when_a_file_cannot_be_rotated() {
+        let dir = tempfile::tempdir().unwrap();
+        // Something that cannot be removed or replaced, as a locked file would be.
+        let stuck = dir.path().join("lumen.1.log");
+        std::fs::create_dir(&stuck).unwrap();
+        std::fs::write(stuck.join("keep"), b"x").unwrap();
+        let mut log = RotatingFile::open(dir.path(), 40, 2).unwrap();
+
+        for number in 0..20 {
+            log.write_all(
+                format!(
+                    "line {number:02} of the log
+"
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        }
+        log.flush().unwrap();
+
+        let newest = std::fs::read_to_string(dir.path().join("lumen.log")).unwrap();
+        assert!(newest.contains("line 19"), "{newest}");
+        assert!(size(dir.path(), "lumen.log") <= 40);
     }
 
     #[test]

@@ -53,10 +53,8 @@ pub fn position<R: Runtime>(app: &AppHandle<R>, position: PlayerPosition) {
 
 /// Gives the process the app's identity, which the overlay is named after.
 /// Called before there is a window.
-pub fn identify(id: &str) {
-    if let Err(error) = name_process(id) {
-        tracing::warn!("no app identity: {error}");
-    }
+pub fn identify(id: &str) -> windows::core::Result<()> {
+    name_process(id)
 }
 
 /// The app's icon as a file, for songs without a picture.

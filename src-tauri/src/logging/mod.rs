@@ -9,6 +9,7 @@
 mod rotate;
 mod scrub;
 
+use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -39,16 +40,27 @@ pub struct Logs {
 }
 
 /// The folder the log goes in: `logs` in the app's local data folder, where
-/// Tauri puts it as well.
-fn folder(identifier: &str) -> Option<PathBuf> {
-    let local = std::env::var_os("LOCALAPPDATA")?;
-    Some(PathBuf::from(local).join(identifier).join("logs"))
+/// Tauri puts it as well. A `--list` run uses a folder of its own in the temp
+/// folder (not the library's, which that run empties), so it never rotates the
+/// real log.
+fn folder(identifier: &str, list: bool, local: Option<OsString>, temp: &Path) -> Option<PathBuf> {
+    if list {
+        return Some(temp.join("lumen-list-logs"));
+    }
+    Some(PathBuf::from(local?).join(identifier).join("logs"))
 }
 
-/// Starts the log, before anything else can fail. Without a folder to write to
+/// Starts the log, as the first thing the app does once it knows it is the only
+/// instance. Without a folder to write to
 /// the app still runs, with no log.
-pub fn start(identifier: &str) -> Logs {
-    let dir = folder(identifier).unwrap_or_else(|| PathBuf::from("logs"));
+pub fn start(identifier: &str, list: bool) -> Logs {
+    let dir = folder(
+        identifier,
+        list,
+        std::env::var_os("LOCALAPPDATA"),
+        &std::env::temp_dir(),
+    )
+    .unwrap_or_else(|| PathBuf::from("logs"));
     let guard = RotatingFile::open(&dir, MAX_BYTES, FILES)
         .ok()
         .and_then(|file| {
@@ -260,8 +272,28 @@ mod tests {
 
     #[test]
     fn the_log_folder_is_in_the_apps_local_data() {
-        if let Some(dir) = folder("dev.lumen.player") {
-            assert!(dir.ends_with(Path::new("dev.lumen.player").join("logs")));
-        }
+        let dir = folder(
+            "dev.lumen.player",
+            false,
+            Some("Local".into()),
+            Path::new("T"),
+        );
+
+        assert_eq!(
+            dir,
+            Some(Path::new("Local").join("dev.lumen.player").join("logs"))
+        );
+    }
+
+    #[test]
+    fn a_list_run_logs_in_the_temp_folder_not_in_the_apps() {
+        let dir = folder(
+            "dev.lumen.player",
+            true,
+            Some("Local".into()),
+            Path::new("T"),
+        );
+
+        assert_eq!(dir, Some(Path::new("T").join("lumen-list-logs")));
     }
 }

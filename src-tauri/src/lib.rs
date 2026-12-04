@@ -30,10 +30,8 @@ pub fn run() -> Result<(), tauri::Error> {
     let keep = state::wants_kept_list(&args);
     let play_file = audio::play_file_arg(std::env::args_os().skip(1));
     let context = tauri::generate_context!();
-    // First, so that what fails while starting is written down.
-    let logs = logging::start(&context.config().identifier);
-    tracing::info!("Lumen {} started", env!("CARGO_PKG_VERSION"));
-    ipc::media::identify(&context.config().identifier);
+    let identifier = context.config().identifier.clone();
+    let identity = ipc::media::identify(&identifier);
     tauri::Builder::default()
         // First, so a second launch exits before it sets anything up.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -58,11 +56,18 @@ pub fn run() -> Result<(), tauri::Error> {
                 responder.respond(ipc::art::serve(&app, &webview, &path).await);
             });
         })
-        .manage(logs)
         .manage(ipc::SharedState::new(state::AppState::without_samples(
             args,
         )))
         .setup(move |app| {
+            // First, so that what fails while starting is written down. The
+            // single-instance plugin has run by now: a second launch has
+            // already exited and never touches the log.
+            app.manage(logging::start(&identifier, list));
+            tracing::info!("Lumen {} started", env!("CARGO_PKG_VERSION"));
+            if let Err(error) = identity {
+                tracing::warn!("no app identity: {error}");
+            }
             ipc::art::start(app.handle())?;
             ipc::youtube::start(app.handle())?;
             ipc::library::start(app.handle(), list, keep)?;
