@@ -68,6 +68,8 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::matching::start(app.handle());
             app.manage(ipc::review::ReviewHandle::default());
             ipc::playback::start(app.handle())?;
+            // After the resolver, whose yt-dlp it keeps current.
+            ipc::ytdlp_update::start(app.handle());
             ipc::player::start(app.handle(), play_file)?;
             ipc::radio::start(app.handle());
             // Last: it follows the player, and needs the window.
@@ -130,6 +132,8 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::account::disconnect,
             ipc::youtube::get_youtube_status,
             ipc::youtube::resume_youtube,
+            ipc::ytdlp_update::get_ytdlp_auto_update,
+            ipc::ytdlp_update::set_ytdlp_auto_update,
             ipc::spotify::get_spotify_import,
             ipc::spotify::import_from_spotify,
             ipc::spotify::cancel_spotify_import,

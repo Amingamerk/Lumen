@@ -566,7 +566,7 @@ a radio, and `home.rs` (with `taste/rows.rs`) builds Home's recommendation rows,
 `resolver/` holds the `Resolver` trait, the `SoundCloudResolver` (`soundcloud.rs`) and `YtDlpResolver`, which runs the bundled yt-dlp and
 Deno for one video at a time through that gate: the arguments (`args.rs`), the temporary cookie jar (`jar.rs`),
 the process tree (`process.rs`), reading the answer (`stream.rs`), the in-memory stream cache and the streams kept
-in the library (`kept.rs`, over `library/streams.rs`). `ipc/` connects these to the UI (`account.rs`, `home.rs`, `radio.rs`, `review.rs`, `search.rs`, `playback.rs`, `recovery.rs`, plus service and library modules), `queue/` handles queue state and shuffle/repeat modes (`modes.rs`), `media/` owns global media keys and SMTC identity (`identity.rs`, `smtc.rs`),
+in the library (`kept.rs`, over `library/streams.rs`), and the daily yt-dlp update (`update/`: GitHub release check, checksum and swap-in, with its record on disk). `ipc/` connects these to the UI (`account.rs`, `home.rs`, `radio.rs`, `review.rs`, `search.rs`, `playback.rs`, `recovery.rs`, plus service and library modules), `queue/` handles queue state and shuffle/repeat modes (`modes.rs`), `media/` owns global media keys and SMTC identity (`identity.rs`, `smtc.rs`),
 and `audio/` holds the engines (libmpv, and `route.rs` over it and the web player) and the player (`player/*`), including pre-resolve (`ahead.rs`), stream
 recovery, the fall back from the web player to a song's match (`player/web.rs`) and the user's change of source
 (`player/switch.rs`).
@@ -593,8 +593,8 @@ recovery, the fall back from the web player to a song's match (`player/web.rs`) 
    account, watched by the safety gate, plus live Spotify search (#207) and per-song source switcher (#205). Runs after 7 and before 6 ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
 6. **Recommendations** *(Implemented on `dev`; scripted sign-off pending)* - radio from any track, paced autoplay refills, Home screen rows, skip/like signals.
 8. **Polish** *(In progress)* -
-   - Done on `dev`: dark theme/palette polish, dialog focus trap + shortcut pausing (#214), persistent volume (#213), queue jump (#216), scroll preservation (#210), page load retries (#211), closable error banner (#212), disconnect confirm + queue toast (#217), search hit pages for YTM albums/artists/playlists (#215), history-jump autoplay fix (#226).
-   - Remaining: follow-ups (#221, #230, #196, #194, #186, #136, #122, #123), artwork-color gradients, settings page, mini-player, Discord status, installer, auto-update of yt-dlp.
+   - Done on `dev`: dark theme/palette polish, dialog focus trap + shortcut pausing (#214), persistent volume (#213), queue jump (#216), scroll preservation (#210), page load retries (#211), closable error banner (#212), disconnect confirm + queue toast (#217), search hit pages for YTM albums/artists/playlists (#215), history-jump autoplay fix (#226), daily yt-dlp auto-update with a Settings switch (#270).
+   - Remaining: follow-ups (#221, #230, #196, #194, #186, #136, #122, #123), artwork-color gradients, settings page, mini-player, Discord status, installer.
 
 Each milestone ends with: it builds, it works in the real app, and RAM is within budget (3-launch `scripts/ram-run.ps1`).
 
@@ -603,7 +603,7 @@ Each milestone ends with: it builds, it works in the real app, and RAM is within
 - Rust (stable) with the MSVC toolchain, Node 20+, pnpm, Tauri CLI, Tauri 2 prerequisites for Windows
   (WebView2 is built into Windows 11).
 - `libmpv` DLL (`libmpv-2.dll`) bundled next to the exe.
-- `yt-dlp.exe` and `deno.exe` as Tauri sidecars (`scripts/fetch-pinned-binaries.ps1`); yt-dlp auto-update planned in Milestone 8.
+- `yt-dlp.exe` and `deno.exe` as Tauri sidecars (`scripts/fetch-pinned-binaries.ps1`). Once a day Lumen fetches a newer yt-dlp from GitHub, checks its SHA-256 and that it runs, and uses it in place of the bundled copy, which stays as the fallback (switch in Settings, #270).
 - Accounts for the services I want to use (YouTube Music, SoundCloud, Spotify). No API keys, no developer apps:
   each service is connected by logging in inside Lumen (see section 3b).
 - Session data is stored with `keyring-core` (Windows Credential Manager), never committed.

@@ -28,6 +28,7 @@
   import { SpotifyStore } from './lib/stores/spotify.svelte';
   import { SpotifyPlaybackStore } from './lib/stores/spotifyPlayback.svelte';
   import { SoundcloudImportStore } from './lib/stores/soundcloudImport.svelte';
+  import { UpdatesStore } from './lib/stores/updates.svelte';
   import { providePlayback } from './lib/playback';
   import { provideRadio } from './lib/radio';
   import { tauriBridge } from './lib/ipc';
@@ -45,6 +46,7 @@
     spotify = new SpotifyStore(tauriBridge),
     spotifyAccount = new SpotifyPlaybackStore(tauriBridge),
     soundcloudImport = new SoundcloudImportStore(tauriBridge),
+    updates = new UpdatesStore(tauriBridge),
   }: AppProps = $props();
 
   // With it, songs still waiting for a match can be played.
@@ -68,6 +70,7 @@
     youtube,
     soundcloud,
     spotifyAccount,
+    updates,
   ]);
 
   /** All of them, so no older error takes the place of a closed one. */
@@ -204,7 +207,7 @@
           onsettings={openSettings}
         />
     {:else if route?.view === 'settings'}
-      <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} />
+      <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} {updates} />
     {:else if route?.view === 'playlist'}
       {@const id = route.id}
       <Playlist
