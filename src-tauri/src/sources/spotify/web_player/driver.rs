@@ -196,6 +196,11 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
                 }
             }
             self.page.press(action, &track).await;
+            // Or while it was pressed: a stale song is not to be heard.
+            if !self.handle.is_current(generation) {
+                self.silence().await;
+                return;
+            }
         }
         if look.audible {
             let page = reading.as_ref().and_then(|reading| reading.page.as_ref());

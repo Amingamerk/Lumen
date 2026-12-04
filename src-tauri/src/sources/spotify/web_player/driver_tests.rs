@@ -35,6 +35,8 @@ struct Window {
     heard: Vec<(String, String, u64)>,
     /// Runs while the window is being woken, as if the UI thread stalled there.
     on_wake: Option<Box<dyn FnOnce() + Send>>,
+    /// Runs while a button is pressed, as if the UI thread stalled there.
+    on_press: Option<Box<dyn FnOnce() + Send>>,
 }
 
 /// A page the test shows what it likes on.
@@ -63,8 +65,14 @@ impl Page for FakePage {
     }
 
     async fn press(&mut self, action: &Action, track: &str) {
-        let call = format!("press {action:?} {track}");
-        self.0.lock().unwrap().calls.push(call);
+        let on_press = {
+            let mut window = self.0.lock().unwrap();
+            window.calls.push(format!("press {action:?} {track}"));
+            window.on_press.take()
+        };
+        if let Some(on_press) = on_press {
+            on_press();
+        }
     }
 
     async fn hear(&mut self, track: &str, title: &str, epoch: u64) {
@@ -395,6 +403,62 @@ async fn a_song_replaced_while_the_window_wakes_is_not_started() {
     assert_eq!(window.calls.first().map(String::as_str), Some("wake"));
     assert!(
         !window.calls.iter().any(|c| c.starts_with("press")),
+        "{:?}",
+        window.calls
+    );
+}
+
+#[tokio::test]
+async fn a_song_replaced_while_a_press_is_made_is_not_unmuted() {
+    let Rig {
+        engine,
+        mut driver,
+        page,
+        clock,
+        ..
+    } = rig();
+    let engine = Arc::new(Mutex::new(engine));
+    {
+        let mut engine = engine.lock().unwrap();
+        engine.load(&spotify(ID), Duration::ZERO).unwrap();
+        engine.set_playing(true);
+    }
+    driver.take_commands().await;
+    for position in 0..=3 {
+        page.0.lock().unwrap().reading = Some(shown(ID, true, position));
+        clock.advance(Duration::from_millis(500));
+        driver.tick().await;
+    }
+    assert!(!page.0.lock().unwrap().muted);
+    // A pause mutes; a seek and a play wait for the next look.
+    engine.lock().unwrap().set_playing(false);
+    driver.take_commands().await;
+    {
+        let mut engine = engine.lock().unwrap();
+        engine.seek(Duration::from_secs(60));
+        engine.set_playing(true);
+    }
+    driver.take_commands().await;
+    let stopper = Arc::clone(&engine);
+    {
+        let mut window = page.0.lock().unwrap();
+        assert!(window.muted);
+        window.calls.clear();
+        // The engine moves on while the seek is pressed.
+        window.on_press = Some(Box::new(move || stopper.lock().unwrap().stop()));
+    }
+
+    clock.advance(Duration::from_millis(500));
+    driver.tick().await;
+
+    let window = page.0.lock().unwrap();
+    assert!(
+        window.calls.iter().any(|c| c.starts_with("press Seek")),
+        "{:?}",
+        window.calls
+    );
+    assert!(
+        !window.calls.iter().any(|c| c == "mute false"),
         "{:?}",
         window.calls
     );
