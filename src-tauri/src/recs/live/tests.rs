@@ -60,25 +60,31 @@ fn it_reads_the_library_when_it_starts_and_again_after_a_change() {
     picks(&recommender, Some(id(2)));
 }
 
+/// Two reads may come closer than the minimum interval only after no change
+/// came for a whole gather time: then `keep_up_with` either times out waiting
+/// for quiet, or starts a fresh gather that the interval does not apply to. A
+/// loaded machine can cause such a pause by starving the sending thread, so
+/// pairs with a send gap of at least the gather time between them are left
+/// out; every other pair must keep the interval.
 #[test]
 fn continuous_changes_do_not_read_the_library_more_often_than_the_minimum_interval() {
+    let gather = Duration::from_millis(10);
+    let interval = Duration::from_millis(80);
     let (changed, changes) = mpsc::sync_channel(1);
     let (read, reads) = mpsc::channel();
     let worker = thread::spawn(move || {
-        keep_up_with(
-            &changes,
-            Duration::from_millis(10),
-            Duration::from_millis(80),
-            || {
-                let _ = read.send(Instant::now());
-                true
-            },
-        );
+        keep_up_with(&changes, gather, interval, || {
+            let _ = read.send(Instant::now());
+            true
+        });
     });
     let first = reads.recv_timeout(Duration::from_secs(1)).unwrap();
     let started = Instant::now();
+    let mut sent = Vec::new();
     while started.elapsed() < Duration::from_millis(250) {
+        let before = Instant::now();
         let _ = changed.try_send(());
+        sent.push((before, Instant::now()));
         thread::sleep(Duration::from_millis(2));
     }
     drop(changed);
@@ -86,15 +92,26 @@ fn continuous_changes_do_not_read_the_library_more_often_than_the_minimum_interv
     let times = std::iter::once(first)
         .chain(reads.try_iter())
         .collect::<Vec<_>>();
+    // A send happened somewhere between its two times, so the widest gap two
+    // sends can have had runs from the first's start to the second's end.
+    let paused_between = |from: Instant, to: Instant| {
+        sent.windows(2).any(|pair| {
+            let ((left, _), (_, right)) = (pair[0], pair[1]);
+            right > from && left < to && right - left >= gather
+        })
+    };
 
     assert!(times.len() >= 3, "only read at {times:?}");
     let sustained = times.len().saturating_sub(2);
+    let too_soon = times
+        .windows(2)
+        .take(sustained)
+        .filter(|pair| pair[1].duration_since(pair[0]) < interval - Duration::from_millis(10))
+        .filter(|pair| !paused_between(pair[0], pair[1]))
+        .collect::<Vec<_>>();
     assert!(
-        times
-            .windows(2)
-            .take(sustained)
-            .all(|pair| pair[1].duration_since(pair[0]) >= Duration::from_millis(70)),
-        "read too often while changes continued at {times:?}"
+        too_soon.is_empty(),
+        "read too often while changes continued: {too_soon:?} of {times:?}"
     );
 }
 

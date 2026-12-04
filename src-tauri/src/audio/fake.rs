@@ -25,6 +25,8 @@ pub struct Fake {
     pub keep: bool,
     /// What it had been told at each stop.
     pub kept_at_stops: Vec<bool>,
+    /// What it had been told at each load.
+    pub kept_at_loads: Vec<bool>,
     /// What it holds to go on to.
     pub next: Option<Media>,
     /// Every media it was given to go on to, in order.
@@ -51,6 +53,8 @@ impl Engine for FakeEngine {
     fn load(&mut self, media: &Media, start: Duration) -> Result<(), EngineError> {
         let mut fake = self.fake();
         fake.loads.push((media.clone(), start));
+        let keep = fake.keep;
+        fake.kept_at_loads.push(keep);
         fake.next = None;
         fake.playing = false;
         fake.position = Duration::ZERO;

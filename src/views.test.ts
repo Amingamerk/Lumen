@@ -19,7 +19,7 @@ async function openApp(bridge = fakeBridge()) {
   return { ...view, bridge };
 }
 
-async function go(name: 'Home' | 'Search' | 'Library') {
+async function go(name: 'Home' | 'Search' | 'Library' | 'Settings') {
   await fireEvent.click(sidebar().getByRole('link', { name }));
   await waitFor(() => expect(pageTitle()).toBe(name));
 }
@@ -494,5 +494,35 @@ describe('catalog views', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('Settings', () => {
+  it('opens from the sidebar through Rust with its sections', async () => {
+    const { bridge } = await openApp();
+
+    await go('Settings');
+
+    expect(bridge.requested.at(-1)).toEqual({ view: 'settings' });
+    for (const name of ['Accounts', 'Playback', 'About']) {
+      expect(main().getByRole('region', { name })).toBeTruthy();
+    }
+    const accounts = within(main().getByRole('region', { name: 'Accounts' }));
+    expect(await accounts.findByRole('region', { name: 'YouTube Music' })).toBeTruthy();
+    expect(accounts.getByRole('region', { name: 'Spotify import' })).toBeTruthy();
+  });
+
+  it('goes back to another page and returns', async () => {
+    const { bridge } = await openApp();
+
+    await go('Settings');
+    await go('Library');
+    await go('Settings');
+
+    expect(bridge.requested.slice(-3)).toEqual([
+      { view: 'settings' },
+      { view: 'library' },
+      { view: 'settings' },
+    ]);
   });
 });

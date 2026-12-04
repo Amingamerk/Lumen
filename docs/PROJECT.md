@@ -454,7 +454,7 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
 ## 5. UI layout (Spotify / YouTube Music style)
 
 - **Dark theme**, own accent color, rounded corners, subtle hover states.
-- **Left sidebar**: Home, Search, Library, list of playlists (with source badges).
+- **Left sidebar**: Home, Search, Library, Settings, list of playlists (with source badges). No account controls.
 - **Main view**:
   - Home: horizontal rows of song and playlist cards (responsive grid), then the recommendation rows.
   - Search: source chips (All / YouTube / SoundCloud / Spotify) and type chips (All / Songs / Albums / Artists /
@@ -462,7 +462,10 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
     shelves of songs, albums, artists and playlists, each row led by its thumbnail. No Shuffle or Mix button on
     the page; each song has **Start radio** on its row. An album, artist or playlist row (and the Top Result card)
     opens its hit page, a list of its songs that play and queue; a hit that cannot open is not pressable.
-  - Playlist / album page: header with large artwork and a background gradient (currently a deterministic placeholder tone; **dominant-color extraction from artwork** is planned for Milestone 8), then a virtualized track list.
+  - Settings: **Accounts** holds the controls of every service (YouTube Music, SoundCloud, Spotify import,
+    Spotify playback); a page that says why a service is not asked, or where to log in, has an **Open Settings**
+    button. Then Playback and About.
+  - Playlist / album page: header with large artwork and a background gradient tinted with the artwork's dominant color, which Rust takes from the cached thumbnail (a deterministic placeholder tone until the cover has loaded once or when the cover has no clear color), then a virtualized track list.
 - **Player bar (bottom)**: artwork + title, like and **Start radio**, controls, seek bar, volume, queue button.
 - **Start radio** is a button on every playable song row (search, library, playlists, import lists and the Queue)
   and in the player bar, except on a Search result only Spotify has.
@@ -529,9 +532,10 @@ and the safety gate it shares with the web player; `ipc/spotify_search.rs` hands
 on the page's structure (`page.rs` and `player.js`), the rules for one load (`rules.rs`: mute, presses, end and
 failure), the `Engine` the player calls (`engine.rs`) and the task that carries a load out on a window behind the
 `Page` trait (`driver.rs`). `ipc/spotify_player.rs` is that window: hidden WebView2, muted and watched before it
-loads anything. To stay under its memory cap its webview loads unseen with a low memory target, is made seen at
-the normal level before the press that starts a song (an unseen page starts none), and is set to low again once the
-song plays.
+loads anything. To stay under its memory cap its webview loads unseen with a low memory target and never leaves
+that level: before the press that starts a song it is made seen (an unseen page starts none) and set to low anew,
+which gives up what the page took while it loaded, and again once the song plays. A window kept for the next song is
+trimmed the same way before that song's page loads.
 
 `sources/soundcloud/` holds the SoundCloud account: the captured session (`session.rs`), finding the public
 `client_id` in the web player's bundles (`scrape.rs`), the web client's requests and what their replies mean
@@ -562,7 +566,7 @@ a radio, and `home.rs` (with `taste/rows.rs`) builds Home's recommendation rows,
 `resolver/` holds the `Resolver` trait, the `SoundCloudResolver` (`soundcloud.rs`) and `YtDlpResolver`, which runs the bundled yt-dlp and
 Deno for one video at a time through that gate: the arguments (`args.rs`), the temporary cookie jar (`jar.rs`),
 the process tree (`process.rs`), reading the answer (`stream.rs`), the in-memory stream cache and the streams kept
-in the library (`kept.rs`, over `library/streams.rs`). `ipc/` connects these to the UI (`account.rs`, `home.rs`, `radio.rs`, `review.rs`, `search.rs`, `playback.rs`, `recovery.rs`, plus service and library modules), `queue/` handles queue state and shuffle/repeat modes (`modes.rs`), `media/` owns global media keys and SMTC identity (`identity.rs`, `smtc.rs`),
+in the library (`kept.rs`, over `library/streams.rs`), and the daily yt-dlp update (`update/`: GitHub release check, checksum and swap-in, with its record on disk). `ipc/` connects these to the UI (`account.rs`, `home.rs`, `radio.rs`, `review.rs`, `search.rs`, `playback.rs`, `recovery.rs`, plus service and library modules), `queue/` handles queue state and shuffle/repeat modes (`modes.rs`), `media/` owns global media keys and SMTC identity (`identity.rs`, `smtc.rs`),
 and `audio/` holds the engines (libmpv, and `route.rs` over it and the web player) and the player (`player/*`), including pre-resolve (`ahead.rs`), stream
 recovery, the fall back from the web player to a song's match (`player/web.rs`) and the user's change of source
 (`player/switch.rs`).
@@ -587,10 +591,10 @@ recovery, the fall back from the web player to a song's match (`player/web.rs`) 
    Runs before Milestone 6 (decided 2026-11-29) so recommendations draw on every source.
 9. **Spotify playback** *(Implemented on `dev`; sign-off pending in #197)* - Spotify tracks play in Spotify's web player in a hidden WebView2 window on a separate
    account, watched by the safety gate, plus live Spotify search (#207) and per-song source switcher (#205). Runs after 7 and before 6 ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
-6. **Recommendations** *(Implemented on `dev`; scripted sign-off pending)* - radio from any track, paced autoplay refills, Home screen rows, skip/like signals.
+6. **Recommendations** *(Implemented on `dev`; sign-off by `scripts/milestone-check.ps1 -Milestone 6`, #290)* - radio from any track, paced autoplay refills, Home screen rows, skip/like signals. The script runs six real-app checks on a `--list` library: Start radio, the kept answer after a restart, autoplay past a short list, the three Home rows, an empty library, and skips in the history. Budget: one YouTube Music search and at most one radio request, muted.
 8. **Polish** *(In progress)* -
-   - Done on `dev`: dark theme/palette polish, dialog focus trap + shortcut pausing (#214), persistent volume (#213), queue jump (#216), scroll preservation (#210), page load retries (#211), closable error banner (#212), disconnect confirm + queue toast (#217), search hit pages for YTM albums/artists/playlists (#215), history-jump autoplay fix (#226).
-   - Remaining: follow-ups (#221, #230, #196, #194, #186, #136, #122, #123), artwork-color gradients, settings page, mini-player, Discord status, installer, auto-update of yt-dlp.
+   - Done on `dev`: dark theme/palette polish, dialog focus trap + shortcut pausing (#214), persistent volume (#213), queue jump (#216), scroll preservation (#210), page load retries (#211), closable error banner (#212), disconnect confirm + queue toast (#217), search hit pages for YTM albums/artists/playlists (#215), history-jump autoplay fix (#226), daily yt-dlp auto-update with a Settings switch (#270).
+   - Remaining: follow-ups (#221, #230, #196, #194, #186, #136, #122, #123), artwork-color gradients, settings page, mini-player, Discord status, installer.
 
 Each milestone ends with: it builds, it works in the real app, and RAM is within budget (3-launch `scripts/ram-run.ps1`).
 
@@ -599,7 +603,7 @@ Each milestone ends with: it builds, it works in the real app, and RAM is within
 - Rust (stable) with the MSVC toolchain, Node 20+, pnpm, Tauri CLI, Tauri 2 prerequisites for Windows
   (WebView2 is built into Windows 11).
 - `libmpv` DLL (`libmpv-2.dll`) bundled next to the exe.
-- `yt-dlp.exe` and `deno.exe` as Tauri sidecars (`scripts/fetch-pinned-binaries.ps1`); yt-dlp auto-update planned in Milestone 8.
+- `yt-dlp.exe` and `deno.exe` as Tauri sidecars (`scripts/fetch-pinned-binaries.ps1`). Once a day Lumen fetches a newer yt-dlp from GitHub, checks its SHA-256 and that it runs, and uses it in place of the bundled copy, which stays as the fallback (switch in Settings, #270).
 - Accounts for the services I want to use (YouTube Music, SoundCloud, Spotify). No API keys, no developer apps:
   each service is connected by logging in inside Lumen (see section 3b).
 - Session data is stored with `keyring-core` (Windows Credential Manager), never committed.

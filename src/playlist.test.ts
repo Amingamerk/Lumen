@@ -18,8 +18,11 @@ function inMain(selector: string): HTMLElement {
   return found;
 }
 
-async function openPlaylist(count: number, bridge = fakeBridge()) {
-  bridge.lists[0].entries = trackSlice(0, count, count).tracks;
+async function openPlaylist(count: number, bridge = fakeBridge(), durationMs = 201_000) {
+  bridge.lists[0].entries = trackSlice(0, count, count).tracks.map((track) => ({
+    ...track,
+    durationMs,
+  }));
   const view = render(App, {
     props: appStores(bridge),
   });
@@ -62,12 +65,63 @@ describe('playlist page', () => {
     expect(text).toContain('279 hr 10 min');
   });
 
+  it('leaves out the total length when every song length is unknown', async () => {
+    await openPlaylist(2, fakeBridge(), 0);
+
+    const text = inMain('header p').textContent?.replace(/\s+/g, ' ').trim();
+    expect(text).toBe('Playlist 2 tracks');
+  });
+
+  it('marks the total as partial when some song lengths are unknown', async () => {
+    const bridge = fakeBridge();
+    bridge.lists[0].entries = trackSlice(0, 3, 3).tracks.map((track, at) => ({
+      ...track,
+      durationMs: at === 1 ? 0 : 201_000,
+    }));
+    render(App, { props: appStores(bridge) });
+    await fireEvent.click(await screen.findByRole('link', { name: /^night shift, playlist$/i }));
+    await main().findByRole('heading', { level: 1, name: 'Night shift' });
+
+    const text = inMain('header p').textContent?.replace(/\s+/g, ' ').trim();
+    expect(text).toBe('Playlist 3 tracks at least 7 min');
+  });
+
   it('lights the backdrop with the colour of the cover', async () => {
     await openPlaylist(2);
 
     const tone = inMain('header .art').getAttribute('data-tone');
     expect(tone).toMatch(/^[0-5]$/);
     expect(inMain('header').getAttribute('data-tone')).toBe(tone);
+  });
+
+  it("tints the backdrop with the cover's own colour once its picture has loaded", async () => {
+    const bridge = fakeBridge();
+    const cover = bridge.lists[0].entries.find((entry) => entry.hasArt)?.id ?? '';
+    expect(cover).not.toBe('');
+    bridge.artworkColors = { [cover]: '#2b4a6e' };
+    await openPlaylist(2, bridge);
+    const header = inMain('header');
+    // Nothing to take a colour from before the thumbnail is there.
+    expect(bridge.artworkColorAsks).toEqual([]);
+    expect(header.style.getPropertyValue('--glow')).toBe('');
+
+    await fireEvent.load(inMain('header img'));
+
+    await waitFor(() => expect(header.style.getPropertyValue('--glow')).toBe('#2b4a6e'));
+    expect(header.style.getPropertyValue('--ground')).toMatch(/^#[0-9a-f]{6}$/);
+    expect(bridge.artworkColorAsks).toEqual([cover]);
+  });
+
+  it('asks for the colour once, and keeps the placeholder tone while Rust knows none', async () => {
+    const { bridge } = await openPlaylist(2);
+    const header = inMain('header');
+
+    await fireEvent.load(inMain('header img'));
+    await fireEvent.load(inMain('header img'));
+
+    await waitFor(() => expect(bridge.artworkColorAsks).toHaveLength(1));
+    expect(header.style.getPropertyValue('--glow')).toBe('');
+    expect(header.getAttribute('data-tone')).toMatch(/^[0-5]$/);
   });
 
   it('lists index, title, artists, album, length and source badges', async () => {
@@ -138,6 +192,7 @@ describe('playlist page', () => {
   it('says so when a playlist is empty and asks for no rows', async () => {
     const { bridge } = await openPlaylist(0);
 
+    expect(inMain('header p').textContent?.replace(/\s+/g, ' ').trim()).toBe('Playlist 0 tracks');
     expect(main().getByRole('heading', { name: 'No songs here yet' })).toBeTruthy();
     expect(main().queryByRole('table')).toBeNull();
     expect(bridge.slices).toEqual([]);
@@ -197,6 +252,7 @@ describe('playlist page', () => {
         name: list.name,
         trackCount: list.entries.length,
         durationMs: 0,
+        withoutLength: 0,
         coverTrack: null,
         importedFrom: null,
       })),

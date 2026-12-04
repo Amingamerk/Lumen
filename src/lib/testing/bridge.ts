@@ -93,6 +93,7 @@ export function fakeBridge({ announce = true } = {}) {
       name: list.name,
       trackCount: list.entries.length,
       durationMs,
+      withoutLength: list.entries.filter((row) => row.durationMs === 0).length,
       coverTrack,
       importedFrom: list.importedFrom ?? null,
     };
@@ -348,6 +349,17 @@ export function fakeBridge({ announce = true } = {}) {
       return status;
     },
     resumeYoutube: () => command('resumeYoutube'),
+    /** What `getYtdlpAutoUpdate` answers. */
+    ytdlpAutoUpdate: true,
+    async getYtdlpAutoUpdate(): Promise<boolean> {
+      bridge.calls.push('getYtdlpAutoUpdate');
+      return bridge.ytdlpAutoUpdate;
+    },
+    async setYtdlpAutoUpdate(enabled: boolean): Promise<boolean> {
+      await command('setYtdlpAutoUpdate', enabled);
+      bridge.ytdlpAutoUpdate = enabled;
+      return enabled;
+    },
     async onYoutubeStatusChanged(handler: (status: ServiceStatus) => void) {
       bridge.calls.push('onYoutubeStatusChanged');
       youtubeHandlers.add(handler);
@@ -604,6 +616,13 @@ export function fakeBridge({ announce = true } = {}) {
       return () => {
         spotifyHandlers.delete(handler);
       };
+    },
+    /** The colours Rust has taken from covers, by track id. Others have none yet. */
+    artworkColors: {} as Record<string, string>,
+    artworkColorAsks: [] as string[],
+    async getArtworkColor(trackId: string): Promise<string | null> {
+      bridge.artworkColorAsks.push(trackId);
+      return bridge.artworkColors[trackId] ?? null;
     },
     /** The pages Rust would list, by hit id. A hit not here has no page. */
     pages: {} as Record<string, HitPage>,

@@ -18,6 +18,8 @@ export interface PlaylistSummary {
   trackCount: number;
   /** The length of all its entries together. */
   durationMs: number;
+  /** How many entries have no known length, so `durationMs` falls short. */
+  withoutLength: number;
   /** What the cover is asked for under: the playlist's own picture, else a song's. */
   coverTrack: string | null;
   /** The service it was imported from. Such a playlist is read-only here, apart
@@ -176,6 +178,7 @@ export type Route =
   | { view: 'home' }
   | { view: 'search' }
   | { view: 'library' }
+  | { view: 'settings' }
   | { view: 'playlist'; id: string }
   /** The page a search hit opened. */
   | { view: 'hit'; id: string };
@@ -554,6 +557,17 @@ export interface Bridge {
   /** Ends a pause. Sends nothing to YouTube. The outcome arrives as an event. */
   resumeYoutube(): Promise<void>;
   onYoutubeStatusChanged(handler: (status: ServiceStatus) => void): Promise<() => void>;
+
+  /** Whether Rust keeps the bundled yt-dlp current from its GitHub releases. */
+  getYtdlpAutoUpdate(): Promise<boolean>;
+  /** Turns that on or off. Answers with the switch as Rust kept it. */
+  setYtdlpAutoUpdate(enabled: boolean): Promise<boolean>;
+
+  /**
+   * The dominant colour of a track's cover as `#rrggbb`, by the id its picture
+   * is shown by. `null` until that picture has been loaded once.
+   */
+  getArtworkColor(trackId: string): Promise<string | null>;
 
   getSoundcloudStatus(): Promise<SoundcloudStatus>;
   /** Opens the SoundCloud login window, or focuses it. The outcome arrives as events. */

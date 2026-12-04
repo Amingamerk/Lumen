@@ -40,7 +40,7 @@ const SPOTIFY_PLAYBACK_CHANGED = 'spotify-playback-changed';
 /** Must match the name in src-tauri/src/ipc/matching.rs. */
 const MATCHING_CHANGED = 'matching-changed';
 
-export const libraryBridge: Pick<Bridge, 'getLibrarySummary' | 'likeTrack' | 'unlikeTrack' | 'getLikedIds' | 'getLikedSlice' | 'getRecentSlice' | 'playList' | 'onLikesChanged' | 'onHistoryChanged' | 'getPlaylists' | 'getPlaylistSlice' | 'createPlaylist' | 'renamePlaylist' | 'deletePlaylist' | 'addToPlaylist' | 'removeFromPlaylist' | 'onPlaylistsChanged' | 'getAccountStatus' | 'signIn' | 'disconnect' | 'onAccountChanged' | 'onSignInFailed' | 'getYoutubeStatus' | 'resumeYoutube' | 'onYoutubeStatusChanged' | 'getSoundcloudStatus' | 'connectSoundcloud' | 'disconnectSoundcloud' | 'checkSoundcloud' | 'resumeSoundcloud' | 'onSoundcloudChanged' | 'getSoundcloudImport' | 'getSoundcloudSlice' | 'importFromSoundcloud' | 'cancelSoundcloudImport' | 'onSoundcloudImportChanged' | 'getSpotifyPlayback' | 'connectSpotifyPlayback' | 'disconnectSpotifyPlayback' | 'onSpotifyPlaybackChanged' | 'getSpotifyImport' | 'getSpotifySlice' | 'importFromSpotify' | 'cancelSpotifyImport' | 'onSpotifyImportChanged' | 'getMatching' | 'resumeMatching' | 'onMatchingChanged' | 'getReviewSlice' | 'playMatch' | 'acceptMatch' | 'searchReplacements' | 'replaceMatch' | 'keepSpotifyMatch' | 'playSpotifyMatch'> = {
+export const libraryBridge: Pick<Bridge, 'getLibrarySummary' | 'likeTrack' | 'unlikeTrack' | 'getLikedIds' | 'getLikedSlice' | 'getRecentSlice' | 'playList' | 'onLikesChanged' | 'onHistoryChanged' | 'getPlaylists' | 'getArtworkColor' | 'getPlaylistSlice' | 'createPlaylist' | 'renamePlaylist' | 'deletePlaylist' | 'addToPlaylist' | 'removeFromPlaylist' | 'onPlaylistsChanged' | 'getAccountStatus' | 'signIn' | 'disconnect' | 'onAccountChanged' | 'onSignInFailed' | 'getYoutubeStatus' | 'resumeYoutube' | 'getYtdlpAutoUpdate' | 'setYtdlpAutoUpdate' | 'onYoutubeStatusChanged' | 'getSoundcloudStatus' | 'connectSoundcloud' | 'disconnectSoundcloud' | 'checkSoundcloud' | 'resumeSoundcloud' | 'onSoundcloudChanged' | 'getSoundcloudImport' | 'getSoundcloudSlice' | 'importFromSoundcloud' | 'cancelSoundcloudImport' | 'onSoundcloudImportChanged' | 'getSpotifyPlayback' | 'connectSpotifyPlayback' | 'disconnectSpotifyPlayback' | 'onSpotifyPlaybackChanged' | 'getSpotifyImport' | 'getSpotifySlice' | 'importFromSpotify' | 'cancelSpotifyImport' | 'onSpotifyImportChanged' | 'getMatching' | 'resumeMatching' | 'onMatchingChanged' | 'getReviewSlice' | 'playMatch' | 'acceptMatch' | 'searchReplacements' | 'replaceMatch' | 'keepSpotifyMatch' | 'playSpotifyMatch'> = {
   getLibrarySummary: () => invoke<LibrarySummary>('get_library_summary'),
   likeTrack: (trackId) => invoke('like_track', { trackId }),
   unlikeTrack: (trackId) => invoke('unlike_track', { trackId }),
@@ -54,6 +54,7 @@ export const libraryBridge: Pick<Bridge, 'getLibrarySummary' | 'likeTrack' | 'un
   onHistoryChanged: (handler) =>
     listen<HistoryChanged>(HISTORY_CHANGED, (event) => handler(event.payload)),
   getPlaylists: () => invoke<PlaylistsChanged>('get_playlists'),
+  getArtworkColor: (trackId) => invoke<string | null>('get_artwork_color', { trackId }),
   getPlaylistSlice: (id, offset, limit) =>
     invoke<TrackSlice>('get_playlist_slice', { id, offset, limit }),
   createPlaylist: (name) => invoke<PlaylistSummary>('create_playlist', { name }),
@@ -73,6 +74,8 @@ export const libraryBridge: Pick<Bridge, 'getLibrarySummary' | 'likeTrack' | 'un
     listen<string>(SIGN_IN_FAILED, (event) => handler(event.payload)),
   getYoutubeStatus: () => invoke<ServiceStatus>('get_youtube_status'),
   resumeYoutube: () => invoke('resume_youtube'),
+  getYtdlpAutoUpdate: () => invoke<boolean>('get_ytdlp_auto_update'),
+  setYtdlpAutoUpdate: (enabled) => invoke<boolean>('set_ytdlp_auto_update', { enabled }),
   onYoutubeStatusChanged: (handler) =>
     listen<ServiceStatus>(YOUTUBE_STATUS_CHANGED, (event) => handler(event.payload)),
   getSoundcloudStatus: () => invoke<SoundcloudStatus>('get_soundcloud_status'),

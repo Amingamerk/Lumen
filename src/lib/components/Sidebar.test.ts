@@ -8,7 +8,7 @@ function summary(
   name: string,
   importedFrom: PlaylistSummary['importedFrom'] = null,
 ): PlaylistSummary {
-  return { id, name, trackCount: 2, durationMs: 300_000, coverTrack: null, importedFrom };
+  return { id, name, trackCount: 2, durationMs: 300_000, withoutLength: 0, coverTrack: null, importedFrom };
 }
 
 interface Options {
@@ -27,19 +27,6 @@ function open({
     route,
     onnavigate,
     oncreate,
-    account: null,
-    youtube: null,
-    onsignin: vi.fn(),
-    ondisconnect: vi.fn(),
-    onresume: vi.fn(),
-    soundcloud: null,
-    onsoundcloudlogin: vi.fn(),
-    onsoundclouddisconnect: vi.fn(),
-    onsoundcloudcheck: vi.fn(),
-    onsoundcloudresume: vi.fn(),
-    spotifyPlayback: null,
-    onplaybackconnect: vi.fn(),
-    onplaybackdisconnect: vi.fn(),
   });
   const nav = () => screen.getByRole('navigation', { name: 'Main' });
   const link = (name: string) => within(nav()).getByRole('link', { name });
@@ -75,6 +62,17 @@ describe('Sidebar', () => {
     await fireEvent.click(link('Library'));
 
     expect(onnavigate.mock.calls).toEqual([[{ view: 'search' }], [{ view: 'library' }]]);
+  });
+
+  it('opens Settings and marks it when it is open', async () => {
+    const { onnavigate, link } = open({ route: { view: 'settings' } });
+
+    expect(link('Settings').getAttribute('aria-current')).toBe('page');
+    expect(link('Home').getAttribute('aria-current')).toBeNull();
+
+    await fireEvent.click(link('Settings'));
+
+    expect(onnavigate.mock.calls).toEqual([[{ view: 'settings' }]]);
   });
 
   it('lists playlists with their import source and opens one', async () => {

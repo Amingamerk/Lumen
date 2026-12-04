@@ -1,0 +1,133 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import AccountControl from '../lib/components/AccountControl.svelte';
+  import SoundcloudControl from '../lib/components/SoundcloudControl.svelte';
+  import SpotifyImportControl from '../lib/components/SpotifyImportControl.svelte';
+  import SpotifyPlaybackControl from '../lib/components/SpotifyPlaybackControl.svelte';
+  import type { AccountStore } from '../lib/stores/account.svelte';
+  import type { SoundcloudStore } from '../lib/stores/soundcloud.svelte';
+  import type { SpotifyStore } from '../lib/stores/spotify.svelte';
+  import type { SpotifyPlaybackStore } from '../lib/stores/spotifyPlayback.svelte';
+  import type { UpdatesStore } from '../lib/stores/updates.svelte';
+  import type { YoutubeStore } from '../lib/stores/youtube.svelte';
+
+  interface Props {
+    account: AccountStore;
+    youtube: YoutubeStore;
+    soundcloud: SoundcloudStore;
+    spotify: SpotifyStore;
+    spotifyAccount: SpotifyPlaybackStore;
+    updates: UpdatesStore;
+  }
+
+  let { account, youtube, soundcloud, spotify, spotifyAccount, updates }: Props = $props();
+
+  const uid = $props.id();
+  const spotifyImportId = `${uid}-spotify-import`;
+  const ytdlpId = `${uid}-ytdlp`;
+
+  // Asked when the page opens, so the start of the app asks nothing more.
+  onMount(() => {
+    void updates.connect();
+  });
+</script>
+
+<div class="page">
+  <h1 class="page-title">Settings</h1>
+
+  <section class="mt-9" aria-labelledby="settings-accounts">
+    <h2 id="settings-accounts" class="shelf-title mb-2">Accounts</h2>
+    <div class="settings-accounts">
+      {#if account.status}
+        <AccountControl
+          status={account.status}
+          youtube={youtube.status}
+          onsignin={() => void account.signIn()}
+          ondisconnect={() => void account.disconnect()}
+          onresume={() => void youtube.resume()}
+        />
+      {/if}
+      {#if soundcloud.status}
+        <SoundcloudControl
+          status={soundcloud.status}
+          onlogin={() => void soundcloud.logIn()}
+          ondisconnect={() => void soundcloud.disconnect()}
+          oncheck={() => void soundcloud.check()}
+          onresume={() => void soundcloud.resume()}
+        />
+      {/if}
+      <section class="account" aria-labelledby={spotifyImportId}>
+        <h2 id={spotifyImportId} class="text-ink-soft font-semibold">Spotify import</h2>
+        <SpotifyImportControl {spotify} />
+      </section>
+      {#if spotifyAccount.status}
+        <SpotifyPlaybackControl
+          status={spotifyAccount.status}
+          onconnect={() => void spotifyAccount.logIn()}
+          ondisconnect={() => void spotifyAccount.disconnect()}
+        />
+      {/if}
+    </div>
+  </section>
+
+  <section class="mt-9" aria-labelledby="settings-playback">
+    <h2 id="settings-playback" class="shelf-title mb-2">Playback</h2>
+    <div class="setting">
+      <div>
+        <p id="{ytdlpId}-title" class="font-semibold">Update yt-dlp automatically</p>
+        <p id="{ytdlpId}-detail" class="text-ink-faint mt-1 text-sm">
+          Once a day Lumen looks for a newer yt-dlp on GitHub, checks it and uses it. The bundled
+          copy stays as the fallback.
+        </p>
+      </div>
+      <input
+        type="checkbox"
+        role="switch"
+        class="setting-switch"
+        aria-labelledby="{ytdlpId}-title"
+        aria-describedby="{ytdlpId}-detail"
+        checked={updates.ytdlpAutoUpdate ?? true}
+        disabled={updates.ytdlpAutoUpdate === null}
+        onchange={async (event) => {
+          const toggle = event.currentTarget;
+          await updates.setYtdlpAutoUpdate(toggle.checked);
+          // A refused change leaves the store as it was; the box follows it.
+          toggle.checked = updates.ytdlpAutoUpdate ?? true;
+        }}
+      />
+    </div>
+  </section>
+
+  <section class="mt-9" aria-labelledby="settings-about">
+    <h2 id="settings-about" class="shelf-title mb-2">About</h2>
+  </section>
+</div>
+
+<style>
+  .settings-accounts {
+    display: grid;
+    gap: 0.75rem;
+    max-width: 32rem;
+  }
+
+  .setting {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1.5rem;
+    max-width: 32rem;
+  }
+
+  .setting-switch {
+    flex: none;
+    width: 1.125rem;
+    height: 1.125rem;
+    margin-top: 0.2rem;
+    accent-color: var(--color-lume-hi);
+    cursor: pointer;
+  }
+
+  .setting-switch:disabled {
+    cursor: default;
+  }
+</style>

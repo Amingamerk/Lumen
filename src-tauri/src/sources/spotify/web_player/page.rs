@@ -151,14 +151,22 @@ impl PageState {
 }
 
 /// Whether two titles read the same, whatever their case and spacing. An empty
-/// one names no song.
+/// one names no song. Spotify may since have given the song a version, such as
+/// "Song - 2022 Remaster" for "Song": that still names it, as the track id is
+/// checked beside the title.
 fn same_title(shown: &str, asked: &str) -> bool {
     let words = |title: &str| {
         let lower = title.to_lowercase();
         lower.split_whitespace().collect::<Vec<_>>().join(" ")
     };
-    let shown = words(shown);
-    !shown.is_empty() && shown == words(asked)
+    let (shown, asked) = (words(shown), words(asked));
+    let versioned = || {
+        shown
+            .strip_prefix(asked.as_str())
+            .and_then(|rest| rest.strip_prefix(" - "))
+            .is_some_and(|version| !version.is_empty())
+    };
+    !shown.is_empty() && !asked.is_empty() && (shown == asked || versioned())
 }
 
 /// A Spotify track id: 22 base62 characters.

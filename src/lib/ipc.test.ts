@@ -110,6 +110,7 @@ const invokeCases: InvokeCase[] = [
     [{ list: { kind: 'liked' }, position: 0, trackId: 'track-1', source: undefined }],
   ],
   ['getPlaylists', 'getPlaylists', [], 'get_playlists', undefined, { revision: 0, playlists: [], changed: null }],
+  ['getArtworkColor', 'getArtworkColor', ['track-1'], 'get_artwork_color', [{ trackId: 'track-1' }], '#3a5f8c'],
   [
     'getPlaylistSlice',
     'getPlaylistSlice',
@@ -134,6 +135,15 @@ const invokeCases: InvokeCase[] = [
   ['disconnect', 'disconnect', [], 'disconnect', undefined],
   ['getYoutubeStatus', 'getYoutubeStatus', [], 'get_youtube_status', undefined, { revision: 1 }],
   ['resumeYoutube', 'resumeYoutube', [], 'resume_youtube', undefined],
+  ['getYtdlpAutoUpdate', 'getYtdlpAutoUpdate', [], 'get_ytdlp_auto_update', undefined, true],
+  [
+    'setYtdlpAutoUpdate',
+    'setYtdlpAutoUpdate',
+    [false],
+    'set_ytdlp_auto_update',
+    [{ enabled: false }],
+    false,
+  ],
   ['getSoundcloudStatus', 'getSoundcloudStatus', [], 'get_soundcloud_status', undefined, { revision: 1 }],
   ['connectSoundcloud', 'connectSoundcloud', [], 'connect_soundcloud', undefined],
   ['disconnectSoundcloud', 'disconnectSoundcloud', [], 'disconnect_soundcloud', undefined],

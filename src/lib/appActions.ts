@@ -10,6 +10,7 @@ import type { SoundcloudStore } from './stores/soundcloud.svelte';
 import type { SoundcloudImportStore } from './stores/soundcloudImport.svelte';
 import type { SpotifyStore } from './stores/spotify.svelte';
 import type { SpotifyPlaybackStore } from './stores/spotifyPlayback.svelte';
+import type { UpdatesStore } from './stores/updates.svelte';
 import type { YoutubeStore } from './stores/youtube.svelte';
 
 export interface AppProps {
@@ -25,6 +26,7 @@ export interface AppProps {
   spotify?: SpotifyStore;
   spotifyAccount?: SpotifyPlaybackStore;
   soundcloudImport?: SoundcloudImportStore;
+  updates?: UpdatesStore;
 }
 
 export function createAppActions(

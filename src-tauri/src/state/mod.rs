@@ -901,6 +901,18 @@ mod tests {
     }
 
     #[test]
+    fn navigates_to_settings_and_back() {
+        let mut state = AppState::default();
+
+        let settings = state.navigate(Route::Settings).unwrap().unwrap();
+        let home = state.navigate(Route::Home).unwrap().unwrap();
+
+        assert_eq!(settings.route, Route::Settings);
+        assert_eq!(home.route, Route::Home);
+        assert_eq!(home.revision, settings.revision + 1);
+    }
+
+    #[test]
     fn rejects_an_unknown_playlist_and_stays_put() {
         let mut state = AppState::default();
         state.navigate(Route::Library).unwrap();

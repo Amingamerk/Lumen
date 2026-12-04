@@ -795,6 +795,108 @@ fn playing_again_after_the_web_player_kept_failing_starts_the_count_over() {
     assert_ne!(state.status, PlaybackStatus::Error);
 }
 
+#[test]
+fn a_failure_that_falls_back_to_a_match_is_not_counted_in_a_row() {
+    let unmatched: Vec<u128> = (1..=3).collect();
+    let mut rig = rig(3, &[], &unmatched);
+    rig.play(3, 0);
+    rig.event(EngineEvent::Failed);
+    rig.event(EngineEvent::Failed);
+    // Matching finds song 3 while the web player has it.
+    rig.library.spotify(3, true);
+
+    let state = rig.event(EngineEvent::Failed);
+
+    assert_eq!(title(&state), "Track 3");
+    assert_ne!(state.status, PlaybackStatus::Error);
+    assert_eq!(rig.resolve(), "v3");
+}
+
+#[test]
+fn a_matched_failure_between_unmatched_ones_is_not_counted_in_a_row() {
+    let unmatched: Vec<u128> = (1..=5).collect();
+    let mut rig = rig(5, &[], &unmatched);
+    rig.play(5, 0);
+    rig.event(EngineEvent::Failed);
+    // Matching finds song 2 while the web player has it.
+    rig.library.spotify(2, true);
+    rig.event(EngineEvent::Failed);
+    // Its match never starts: song 3 is next.
+    let (ticket, video) = rig.due().expect("a fetch for the match");
+    assert_eq!(video, "v2");
+    let no = NoStream {
+        reason: "this song is unavailable".to_owned(),
+        retry: false,
+        skip: true,
+    };
+    let state = rig.player.finish_fetch(ticket, Err(no)).unwrap();
+    assert_eq!(title(&state), "Track 3");
+    assert_eq!(rig.last_load(), (web(3), 0));
+
+    let state = rig.event(EngineEvent::Failed);
+
+    assert_eq!(title(&state), "Track 4");
+    assert_ne!(state.status, PlaybackStatus::Error);
+    assert_eq!(rig.last_load(), (web(4), 0));
+}
+
+#[test]
+fn a_matched_song_the_web_player_keeps_failing_keeps_going_back_to_its_match() {
+    let mut rig = rig(1, &[1], &[]);
+    rig.play_spotify(1, 0);
+
+    for round in 0..4 {
+        if round > 0 {
+            rig.player.switch_source(SourceKind::Spotify).unwrap();
+            assert_eq!(rig.last_load(), (web(1), 0));
+        }
+        let state = rig.event(EngineEvent::Failed);
+        assert_ne!(state.status, PlaybackStatus::Error, "round {round}");
+        assert_eq!(rig.resolve(), "v1");
+    }
+    assert_eq!(web_loads(&rig), 4);
+}
+
+#[test]
+fn a_new_play_starts_the_failures_in_a_row_over() {
+    let unmatched: Vec<u128> = (1..=6).collect();
+    let mut rig = rig(6, &[], &unmatched);
+    rig.play(6, 0);
+    rig.event(EngineEvent::Failed);
+    rig.event(EngineEvent::Failed);
+
+    rig.play(6, 0);
+    rig.event(EngineEvent::Failed);
+    let state = rig.event(EngineEvent::Failed);
+    assert_ne!(state.status, PlaybackStatus::Error);
+
+    let state = rig.event(EngineEvent::Failed);
+    assert_eq!(state.error.as_deref(), Some(FAILED_IN_A_ROW));
+}
+
+#[test]
+fn switching_a_stopped_song_to_spotify_starts_the_failures_in_a_row_over() {
+    let unmatched: Vec<u128> = (1..=6).collect();
+    let mut rig = rig(6, &[], &unmatched);
+    rig.play(6, 0);
+    for _ in 0..3 {
+        rig.event(EngineEvent::Failed);
+    }
+
+    rig.player.switch_source(SourceKind::Spotify).unwrap();
+    assert_eq!(rig.last_load(), (web(3), 0));
+    let state = rig.event(EngineEvent::Failed);
+    assert_eq!(title(&state), "Track 4");
+    assert_ne!(state.status, PlaybackStatus::Error);
+    rig.event(EngineEvent::Failed);
+
+    let state = rig.event(EngineEvent::Failed);
+    assert_eq!(
+        state.error.as_deref(),
+        Some("Lumen could not play “Track 5”: Spotify's player failed 3 songs in a row.")
+    );
+}
+
 mod choice;
 mod on_demand;
 mod window;

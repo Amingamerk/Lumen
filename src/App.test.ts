@@ -27,6 +27,18 @@ describe('app shell', () => {
     expect(screen.getByRole('main')).toBeTruthy();
   });
 
+  it('keeps the account controls out of the sidebar', async () => {
+    const bridge = fakeBridge();
+    bridge.accountStatus = 'connected';
+    await openApp(bridge);
+    await waitFor(() => expect(bridge.calls).toContain('getSpotifyPlayback'));
+
+    for (const name of ['YouTube Music', 'SoundCloud', 'Spotify playback']) {
+      expect(sidebar().queryByRole('region', { name })).toBeNull();
+    }
+    expect(sidebar().queryByRole('button', { name: /sign in|connect|disconnect/i })).toBeNull();
+  });
+
   it('lists the playlists from Rust', async () => {
     const bridge = fakeBridge();
     bridge.lists.push({ id: 'p2', name: 'Tunnel mixes', entries: [] });

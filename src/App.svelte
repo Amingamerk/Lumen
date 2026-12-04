@@ -12,6 +12,7 @@
   import Library from './routes/Library.svelte';
   import Playlist from './routes/Playlist.svelte';
   import HitPage from './routes/HitPage.svelte';
+  import Settings from './routes/Settings.svelte';
   import Search from './routes/Search.svelte';
   import type { AppProps } from './lib/appActions';
   import { createAppActions } from './lib/appActions';
@@ -27,6 +28,7 @@
   import { SpotifyStore } from './lib/stores/spotify.svelte';
   import { SpotifyPlaybackStore } from './lib/stores/spotifyPlayback.svelte';
   import { SoundcloudImportStore } from './lib/stores/soundcloudImport.svelte';
+  import { UpdatesStore } from './lib/stores/updates.svelte';
   import { providePlayback } from './lib/playback';
   import { provideRadio } from './lib/radio';
   import { tauriBridge } from './lib/ipc';
@@ -44,6 +46,7 @@
     spotify = new SpotifyStore(tauriBridge),
     spotifyAccount = new SpotifyPlaybackStore(tauriBridge),
     soundcloudImport = new SoundcloudImportStore(tauriBridge),
+    updates = new UpdatesStore(tauriBridge),
   }: AppProps = $props();
 
   // With it, songs still waiting for a match can be played.
@@ -67,6 +70,7 @@
     youtube,
     soundcloud,
     spotifyAccount,
+    updates,
   ]);
 
   /** All of them, so no older error takes the place of a closed one. */
@@ -92,6 +96,9 @@
     createAndAdd,
     addTo,
   } = createAppActions(() => player, () => playlists, () => store);
+
+  /** Where every service is connected; prompts elsewhere send the user here. */
+  const openSettings = () => void store.navigate({ view: 'settings' });
 
   /** Set by Ctrl+F until the search box has taken the focus. */
   let searchFocusWanted = $state(false);
@@ -153,19 +160,6 @@
     {route}
     onnavigate={(next) => store.navigate(next)}
     oncreate={(name) => void createAndOpen(name)}
-    account={account.status}
-    youtube={youtube.status}
-    onsignin={() => void account.signIn()}
-    ondisconnect={() => void account.disconnect()}
-    onresume={() => void youtube.resume()}
-    soundcloud={soundcloud.status}
-    onsoundcloudlogin={() => void soundcloud.logIn()}
-    onsoundclouddisconnect={() => void soundcloud.disconnect()}
-    onsoundcloudcheck={() => void soundcloud.check()}
-    onsoundcloudresume={() => void soundcloud.resume()}
-    spotifyPlayback={spotifyAccount.status}
-    onplaybackconnect={() => void spotifyAccount.logIn()}
-    onplaybackdisconnect={() => void spotifyAccount.disconnect()}
   />
 
   <MainFrame view={route?.view} {pageKey}>
@@ -195,6 +189,7 @@
         onresume={() => void youtube.resume()}
         onsoundcloudlogin={() => void soundcloud.logIn()}
         onsoundcloudresume={() => void soundcloud.resume()}
+        onsettings={openSettings}
         onplay={(trackId) => void player.playSearchResult(trackId)}
         onqueue={queueTrack}
         onopen={(hit) => void store.navigate({ view: 'hit', id: hit.id })}
@@ -209,7 +204,10 @@
           {soundcloudImport}
           onopen={openPlaylist}
           onqueue={queueTrack}
+          onsettings={openSettings}
         />
+    {:else if route?.view === 'settings'}
+      <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} {updates} />
     {:else if route?.view === 'playlist'}
       {@const id = route.id}
       <Playlist
@@ -229,6 +227,7 @@
         onplay={(trackId) => void player.playSearchResult(trackId)}
         onqueue={queueTrack}
         onback={() => void store.navigate({ view: 'search' })}
+        onsettings={openSettings}
       />
     {/if}
   </MainFrame>

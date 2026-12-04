@@ -43,7 +43,7 @@ describe('PlaylistsStore', () => {
 
     bridge.emitPlaylists({
       revision: 4,
-      playlists: [{ id: 'old', name: 'Old', trackCount: 0, durationMs: 0, coverTrack: null, importedFrom: null }],
+      playlists: [{ id: 'old', name: 'Old', trackCount: 0, durationMs: 0, withoutLength: 0, coverTrack: null, importedFrom: null }],
       changed: 'old',
     });
 

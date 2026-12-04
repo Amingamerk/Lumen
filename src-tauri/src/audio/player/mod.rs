@@ -254,10 +254,21 @@ impl<E: Engine> Player<E> {
             // Where it goes on from if it never opens.
             direct.recovery.resume_at = start;
         }
-        // Other media takes the place of what was to come, too.
-        self.review_web();
+        // Other media takes the place of what was to come, too. A Spotify song
+        // takes the window that may wait for one: it is kept across the load,
+        // and told what follows once the song is in.
+        let web = matches!(media, Media::Spotify { .. });
+        if web {
+            self.engine.keep_web(true);
+        } else {
+            self.review_web();
+        }
         self.handover.let_go();
-        match self.engine.load(&media, start) {
+        let loaded = self.engine.load(&media, start);
+        if web {
+            self.review_web();
+        }
+        match loaded {
             Ok(()) => {
                 self.watch_from_now();
                 // A sample has nothing to open.

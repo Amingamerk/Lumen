@@ -20,10 +20,11 @@ $script:CheckMaxLicences = 8
 $script:NotConnected = 'the Spotify playback account is not connected for --list runs: start lumen.exe --list, connect Spotify playback, close it and rerun'
 
 # Public catalogue songs of spikes/7-spotify-playback/tracks.txt. The web player plays a song only under the title
-# the library holds, so these are Spotify's own.
+# the library holds, so these are the titles it shows for them (since December 2026 the first one with its remaster
+# suffix): with another, the song plays in the window but never counts as started, and the app falls back to its match.
 function Get-SpotifySongs {
     foreach ($song in @(
-            @('4cOdK2wGLETKBW3PvgPWqT', 'Never Gonna Give You Up', 'Rick Astley', 213573),
+            @('4cOdK2wGLETKBW3PvgPWqT', 'Never Gonna Give You Up - 2022 Remaster', 'Rick Astley', 213573),
             @('3n3Ppam7vgaVa1iaRUc9Lp', 'Mr. Brightside', 'The Killers', 222973))) {
         [pscustomobject]@{ SpotifyId = $song[0]; Title = $song[1]; Artists = $song[2]; DurationMs = $song[3] }
     }

@@ -33,6 +33,10 @@ struct Window {
     /// Each time the page was told it may be heard: the song, its title and
     /// the epoch of the read.
     heard: Vec<(String, String, u64)>,
+    /// Runs while the window gives up memory, as if the UI thread stalled there.
+    on_save: Option<Box<dyn FnOnce() + Send>>,
+    /// Runs while a button is pressed, as if the UI thread stalled there.
+    on_press: Option<Box<dyn FnOnce() + Send>>,
 }
 
 /// A page the test shows what it likes on.
@@ -61,8 +65,14 @@ impl Page for FakePage {
     }
 
     async fn press(&mut self, action: &Action, track: &str) {
-        let call = format!("press {action:?} {track}");
-        self.0.lock().unwrap().calls.push(call);
+        let on_press = {
+            let mut window = self.0.lock().unwrap();
+            window.calls.push(format!("press {action:?} {track}"));
+            window.on_press.take()
+        };
+        if let Some(on_press) = on_press {
+            on_press();
+        }
     }
 
     async fn hear(&mut self, track: &str, title: &str, epoch: u64) {
@@ -93,12 +103,15 @@ impl Page for FakePage {
         Ok(())
     }
 
-    async fn wake(&mut self) {
-        self.0.lock().unwrap().calls.push("wake".to_owned());
-    }
-
     async fn save_memory(&mut self) {
-        self.0.lock().unwrap().calls.push("save memory".to_owned());
+        let on_save = {
+            let mut window = self.0.lock().unwrap();
+            window.calls.push("save memory".to_owned());
+            window.on_save.take()
+        };
+        if let Some(on_save) = on_save {
+            on_save();
+        }
     }
 
     async fn close(&mut self) {
@@ -336,7 +349,7 @@ async fn the_volume_set_before_or_during_a_song_goes_to_the_page() {
 }
 
 #[tokio::test]
-async fn a_press_that_starts_a_song_wakes_the_window_and_names_the_song() {
+async fn a_press_that_starts_a_song_trims_the_window_first_and_names_the_song() {
     let mut rig = rig();
     rig.load(ID).await;
     rig.calls();
@@ -348,12 +361,111 @@ async fn a_press_that_starts_a_song_wakes_the_window_and_names_the_song() {
     // A window nobody sees loads a song and does not start it.
     assert_eq!(
         rig.calls(),
-        ["wake".to_owned(), format!("press Resume {ID}")]
+        ["save memory".to_owned(), format!("press Resume {ID}")]
     );
 }
 
 #[tokio::test]
-async fn the_window_is_asked_for_memory_once_each_time_a_song_starts() {
+async fn a_song_replaced_while_the_window_is_trimmed_is_not_started() {
+    let Rig {
+        engine,
+        mut driver,
+        page,
+        clock,
+        ..
+    } = rig();
+    let engine = Arc::new(Mutex::new(engine));
+    {
+        let mut engine = engine.lock().unwrap();
+        engine.load(&spotify(ID), Duration::ZERO).unwrap();
+        engine.set_playing(true);
+    }
+    driver.take_commands().await;
+    let stopper = Arc::clone(&engine);
+    {
+        let mut window = page.0.lock().unwrap();
+        window.calls.clear();
+        window.reading = Some(shown(ID, false, 0));
+        // The engine moves on while the window is trimmed.
+        window.on_save = Some(Box::new(move || stopper.lock().unwrap().stop()));
+    }
+
+    for _ in 0..12 {
+        clock.advance(Duration::from_millis(500));
+        driver.tick().await;
+    }
+
+    let window = page.0.lock().unwrap();
+    assert_eq!(
+        window.calls.first().map(String::as_str),
+        Some("save memory")
+    );
+    assert!(
+        !window.calls.iter().any(|c| c.starts_with("press")),
+        "{:?}",
+        window.calls
+    );
+}
+
+#[tokio::test]
+async fn a_song_replaced_while_a_press_is_made_is_not_unmuted() {
+    let Rig {
+        engine,
+        mut driver,
+        page,
+        clock,
+        ..
+    } = rig();
+    let engine = Arc::new(Mutex::new(engine));
+    {
+        let mut engine = engine.lock().unwrap();
+        engine.load(&spotify(ID), Duration::ZERO).unwrap();
+        engine.set_playing(true);
+    }
+    driver.take_commands().await;
+    for position in 0..=3 {
+        page.0.lock().unwrap().reading = Some(shown(ID, true, position));
+        clock.advance(Duration::from_millis(500));
+        driver.tick().await;
+    }
+    assert!(!page.0.lock().unwrap().muted);
+    // A pause mutes; a seek and a play wait for the next look.
+    engine.lock().unwrap().set_playing(false);
+    driver.take_commands().await;
+    {
+        let mut engine = engine.lock().unwrap();
+        engine.seek(Duration::from_secs(60));
+        engine.set_playing(true);
+    }
+    driver.take_commands().await;
+    let stopper = Arc::clone(&engine);
+    {
+        let mut window = page.0.lock().unwrap();
+        assert!(window.muted);
+        window.calls.clear();
+        // The engine moves on while the seek is pressed.
+        window.on_press = Some(Box::new(move || stopper.lock().unwrap().stop()));
+    }
+
+    clock.advance(Duration::from_millis(500));
+    driver.tick().await;
+
+    let window = page.0.lock().unwrap();
+    assert!(
+        window.calls.iter().any(|c| c.starts_with("press Seek")),
+        "{:?}",
+        window.calls
+    );
+    assert!(
+        !window.calls.iter().any(|c| c == "mute false"),
+        "{:?}",
+        window.calls
+    );
+    assert!(window.muted);
+}
+
+#[tokio::test]
+async fn the_window_gives_up_memory_before_its_next_page_and_once_each_song_plays() {
     let mut rig = rig();
     let asked = |calls: Vec<String>| calls.iter().filter(|c| *c == "save memory").count();
     rig.load(ID).await;
@@ -363,14 +475,16 @@ async fn the_window_is_asked_for_memory_once_each_time_a_song_starts() {
     rig.play(ID, 3).await;
     assert_eq!(asked(rig.calls()), 1);
 
+    // What the last song left is given up before the next page loads.
     rig.wait(90);
     rig.load(NEXT).await;
+    assert_eq!(asked(rig.calls()), 1);
     rig.play(NEXT, 3).await;
     assert_eq!(asked(rig.calls()), 1);
 }
 
 #[tokio::test]
-async fn a_press_in_a_song_that_has_started_wakes_nothing() {
+async fn a_press_in_a_song_that_has_started_trims_nothing() {
     let mut rig = rig();
     rig.load(ID).await;
     rig.play(ID, 3).await;
@@ -387,7 +501,7 @@ async fn a_press_in_a_song_that_has_started_wakes_nothing() {
 
     let calls = rig.calls();
     assert!(calls.contains(&format!("press Resume {ID}")), "{calls:?}");
-    assert!(!calls.contains(&"wake".to_owned()), "{calls:?}");
+    assert!(!calls.contains(&"save memory".to_owned()), "{calls:?}");
 }
 
 #[tokio::test]
@@ -500,7 +614,7 @@ async fn the_next_spotify_song_reuses_the_window_and_is_muted_first() {
         rig.calls(),
         [
             "mute true".to_owned(),
-            "wake".to_owned(),
+            "save memory".to_owned(),
             format!("open {NEXT}")
         ]
     );
@@ -544,7 +658,7 @@ async fn at_the_end_the_window_stays_for_a_spotify_song_that_follows() {
         rig.calls(),
         [
             "mute true".to_owned(),
-            "wake".to_owned(),
+            "save memory".to_owned(),
             format!("open {NEXT}")
         ]
     );
@@ -591,7 +705,10 @@ async fn the_song_that_was_to_come_takes_the_window_that_stayed() {
 
     rig.load(NEXT).await;
 
-    assert_eq!(rig.calls(), ["wake".to_owned(), format!("open {NEXT}")]);
+    assert_eq!(
+        rig.calls(),
+        ["save memory".to_owned(), format!("open {NEXT}")]
+    );
     assert!(rig.muted());
     rig.play(NEXT, 2).await;
     assert!(!rig.muted());

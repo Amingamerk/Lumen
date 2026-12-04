@@ -258,3 +258,16 @@ fn a_match_found_for_a_paused_spotify_only_song_releases_the_window_without_libr
     assert!(!rig.player.web_comes_next());
     assert_eq!(rig.library.reads(), reads);
 }
+
+#[test]
+fn a_song_played_by_itself_is_loaded_into_the_window_that_was_kept() {
+    let mut rig = Rig::playing(2, &[1, 2]);
+    assert!(rig.keeps());
+
+    rig.player.play_spotify(Uuid::from_u128(2)).unwrap();
+
+    // The window is not let go of between the songs, only once the song is in.
+    assert_eq!(rig.last_load(), (web(2), 0));
+    assert_eq!(rig.engine.fake().kept_at_loads.last(), Some(&true));
+    assert!(!rig.keeps());
+}
