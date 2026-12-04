@@ -454,7 +454,7 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
 ## 5. UI layout (Spotify / YouTube Music style)
 
 - **Dark theme**, own accent color, rounded corners, subtle hover states.
-- **Left sidebar**: Home, Search, Library, list of playlists (with source badges).
+- **Left sidebar**: Home, Search, Library, Settings, list of playlists (with source badges). No account controls.
 - **Main view**:
   - Home: horizontal rows of song and playlist cards (responsive grid), then the recommendation rows.
   - Search: source chips (All / YouTube / SoundCloud / Spotify) and type chips (All / Songs / Albums / Artists /
@@ -462,6 +462,9 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
     shelves of songs, albums, artists and playlists, each row led by its thumbnail. No Shuffle or Mix button on
     the page; each song has **Start radio** on its row. An album, artist or playlist row (and the Top Result card)
     opens its hit page, a list of its songs that play and queue; a hit that cannot open is not pressable.
+  - Settings: **Accounts** holds the controls of every service (YouTube Music, SoundCloud, Spotify import,
+    Spotify playback); a page that says why a service is not asked, or where to log in, has an **Open Settings**
+    button. Then Playback and About.
   - Playlist / album page: header with large artwork and a background gradient tinted with the artwork's dominant color, which Rust takes from the cached thumbnail (a deterministic placeholder tone until the cover has loaded once or when the cover has no clear color), then a virtualized track list.
 - **Player bar (bottom)**: artwork + title, like and **Start radio**, controls, seek bar, volume, queue button.
 - **Start radio** is a button on every playable song row (search, library, playlists, import lists and the Queue)

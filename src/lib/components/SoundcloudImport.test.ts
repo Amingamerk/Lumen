@@ -23,7 +23,7 @@ function open(status: SoundcloudImportState | null, options: Options = {}) {
   const library = new LibraryStore(bridge);
   const playlists = new PlaylistsStore(bridge);
   const onqueue = vi.fn();
-  render(SoundcloudImport, { imports, library, playlists, onqueue });
+  render(SoundcloudImport, { imports, library, playlists, onqueue, onsettings: vi.fn() });
   return { bridge };
 }
 

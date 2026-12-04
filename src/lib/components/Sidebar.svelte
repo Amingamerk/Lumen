@@ -5,18 +5,8 @@
   import MagnifyingGlassIcon from 'phosphor-svelte/lib/MagnifyingGlassIcon';
   import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
   import { tick } from 'svelte';
-  import type {
-    AccountStatus,
-    PlaylistSummary,
-    Route,
-    ServiceStatus,
-    SoundcloudStatus,
-    SpotifyPlayback,
-  } from '../ipc';
-  import AccountControl from './AccountControl.svelte';
+  import type { PlaylistSummary, Route } from '../ipc';
   import BrandMark from './BrandMark.svelte';
-  import SoundcloudControl from './SoundcloudControl.svelte';
-  import SpotifyPlaybackControl from './SpotifyPlaybackControl.svelte';
   import { SOURCE_BADGES, SOURCE_NAMES } from '../sources';
   import SourceBadge from './SourceBadge.svelte';
   import VirtualRows from './VirtualRows.svelte';
@@ -28,44 +18,9 @@
     onnavigate: (route: Route) => void;
     /** Makes a playlist with this name and opens it. */
     oncreate: (name: string) => void;
-    /** `null` until Rust has said. */
-    account: AccountStatus | null;
-    /** `null` until Rust has said. */
-    youtube: ServiceStatus | null;
-    onsignin: () => void;
-    ondisconnect: () => void;
-    onresume: () => void;
-    /** `null` until Rust has said. */
-    soundcloud: SoundcloudStatus | null;
-    onsoundcloudlogin: () => void;
-    onsoundclouddisconnect: () => void;
-    onsoundcloudcheck: () => void;
-    onsoundcloudresume: () => void;
-    /** `null` until Rust has said. */
-    spotifyPlayback: SpotifyPlayback | null;
-    onplaybackconnect: () => void;
-    onplaybackdisconnect: () => void;
   }
 
-  let {
-    playlists,
-    route,
-    onnavigate,
-    oncreate,
-    account,
-    youtube,
-    onsignin,
-    ondisconnect,
-    onresume,
-    soundcloud,
-    onsoundcloudlogin,
-    onsoundclouddisconnect,
-    onsoundcloudcheck,
-    onsoundcloudresume,
-    spotifyPlayback,
-    onplaybackconnect,
-    onplaybackdisconnect,
-  }: Props = $props();
+  let { playlists, route, onnavigate, oncreate }: Props = $props();
 
   const destinations = [
     { view: 'home', label: 'Home', Icon: HouseIcon },
@@ -196,23 +151,4 @@
     {/if}
   </div>
 
-  {#if account}
-    <AccountControl status={account} {youtube} {onsignin} {ondisconnect} {onresume} />
-  {/if}
-  {#if soundcloud}
-    <SoundcloudControl
-      status={soundcloud}
-      onlogin={onsoundcloudlogin}
-      ondisconnect={onsoundclouddisconnect}
-      oncheck={onsoundcloudcheck}
-      onresume={onsoundcloudresume}
-    />
-  {/if}
-  {#if spotifyPlayback}
-    <SpotifyPlaybackControl
-      status={spotifyPlayback}
-      onconnect={onplaybackconnect}
-      ondisconnect={onplaybackdisconnect}
-    />
-  {/if}
 </nav>

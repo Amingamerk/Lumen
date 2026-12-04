@@ -65,6 +65,18 @@ async function openSearch() {
 }
 
 describe('Opening a search hit', () => {
+  it('opens Settings from a page YouTube Music is not asked for', async () => {
+    const bridge = await openSearch();
+    bridge.pages.a1 = albumPage({ status: 'blocked', tracks: [] });
+    await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));
+    await screen.findByRole('heading', { name: 'YouTube Music is not asked right now' });
+
+    await fireEvent.click(main().getByRole('button', { name: 'Open Settings' }));
+
+    expect(bridge.requested.at(-1)).toEqual({ view: 'settings' });
+    expect(await main().findByRole('region', { name: 'Accounts' })).toBeTruthy();
+  });
+
   it('presses on an album row, and asks Rust for its page only then', async () => {
     const bridge = await openSearch();
     expect(bridge.hitPageAsks).toEqual([]);
@@ -189,6 +201,8 @@ describe('Opening a search hit', () => {
     bridge.pages.a1 = albumPage({ status: 'blocked', tracks: [] });
     await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));
     await screen.findByRole('heading', { name: 'YouTube Music is not asked right now' });
+    expect(screen.getByRole('main').textContent).toContain('Settings says why.');
+    expect(screen.getByRole('main').textContent).not.toContain('sidebar');
 
     await fireEvent.click(screen.getByRole('button', { name: 'Back to search' }));
     await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));

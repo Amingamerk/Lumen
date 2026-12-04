@@ -37,6 +37,8 @@
     onresume: () => void;
     onsoundcloudlogin: () => void;
     onsoundcloudresume: () => void;
+    /** Opens Settings, where the accounts are. */
+    onsettings: () => void;
     /** Plays the chosen result. */
     onplay: (trackId: string) => void;
     onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
@@ -60,6 +62,7 @@
     onresume,
     onsoundcloudlogin,
     onsoundcloudresume,
+    onsettings,
     onplay,
     onqueue,
     onopen,
@@ -159,6 +162,8 @@
     return results?.soundcloud === results?.status ? 'SoundCloud' : 'Spotify';
   });
 
+  const SETTINGS_SAYS = 'Settings says why.';
+
   /** What one service's trouble adds to a page that shows the other's answer. */
   function trouble(service: string, status: SearchStatus, silent: boolean): string | null {
     if (status === 'loading') return `Searching ${service}…`;
@@ -168,7 +173,7 @@
       return `${service} search is paused after repeated errors. Restart Lumen to search again.`;
     }
     return status === 'blocked' && !silent
-      ? `${service} is not searched right now. The sidebar says why.`
+      ? `${service} is not searched right now. ${SETTINGS_SAYS}`
       : null;
   }
 
@@ -373,6 +378,9 @@
     {#each notes as note (note)}
       <p class="account-note mt-4">{note}</p>
     {/each}
+    {#if notes.some((note) => note.endsWith(SETTINGS_SAYS))}
+      {@render action('Open Settings', onsettings)}
+    {/if}
   </div>
 
   {#if found}

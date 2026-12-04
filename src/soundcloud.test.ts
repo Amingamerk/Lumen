@@ -4,6 +4,12 @@ import App from './App.svelte';
 import type { SoundcloudStatus } from './lib/ipc';
 import { appStores, fakeBridge, soundcloudStatus } from './lib/testing';
 
+/** The account controls live only on the settings page. */
+async function openSettings() {
+  const nav = within(screen.getByRole('navigation', { name: 'Main' }));
+  await fireEvent.click(await nav.findByRole('link', { name: 'Settings' }));
+}
+
 const control = () => screen.findByRole('region', { name: 'SoundCloud' });
 const buttons = (region: HTMLElement) =>
   within(region)
@@ -17,15 +23,17 @@ async function openApp(status: Partial<SoundcloudStatus> = {}) {
   const bridge = fakeBridge();
   bridge.soundcloud = soundcloudStatus(status);
   const view = render(App, { props: appStores(bridge) });
+  await openSettings();
   const region = await control();
   return { ...view, bridge, region };
 }
 
 describe('soundcloud account', () => {
-  it('sits in the sidebar and says how to log in', async () => {
+  it('sits on the settings page and says how to log in', async () => {
     const { bridge, region } = await openApp();
 
-    expect(screen.getByRole('navigation', { name: 'Main' }).contains(region)).toBe(true);
+    expect(screen.getByRole('main').contains(region)).toBe(true);
+    expect(screen.getByRole('navigation', { name: 'Main' }).contains(region)).toBe(false);
     expect(word(region)).toBe('Disconnected');
     expect(text(region)).toContain('Use email and password');
     expect(buttons(region)).toEqual(['Connect']);

@@ -4,6 +4,12 @@ import App from './App.svelte';
 import type { SpotifyPlayback } from './lib/ipc';
 import { appStores, fakeBridge, playerState, spotifyPlayback } from './lib/testing';
 
+/** The account controls live only on the settings page. */
+async function openSettings() {
+  const nav = within(screen.getByRole('navigation', { name: 'Main' }));
+  await fireEvent.click(await nav.findByRole('link', { name: 'Settings' }));
+}
+
 const control = () => screen.findByRole('region', { name: 'Spotify playback' });
 const buttons = (region: HTMLElement) =>
   within(region)
@@ -17,6 +23,7 @@ async function openApp(status: Partial<SpotifyPlayback> = {}) {
   const bridge = fakeBridge();
   bridge.spotifyPlayback = spotifyPlayback(status);
   const view = render(App, { props: appStores(bridge) });
+  await openSettings();
   const region = await control();
   return { ...view, bridge, region };
 }
@@ -37,10 +44,11 @@ describe('a Spotify ad', () => {
 });
 
 describe('spotify playback account', () => {
-  it('sits in the sidebar, asks for a separate account and connects on request', async () => {
+  it('sits on the settings page, asks for a separate account and connects on request', async () => {
     const { bridge, region } = await openApp();
 
-    expect(screen.getByRole('navigation', { name: 'Main' }).contains(region)).toBe(true);
+    expect(screen.getByRole('main').contains(region)).toBe(true);
+    expect(screen.getByRole('navigation', { name: 'Main' }).contains(region)).toBe(false);
     expect(word(region)).toBe('Not connected');
     expect(text(region)).toContain('Use a separate free Spotify account, never your main one.');
     expect(buttons(region)).toEqual(['Connect']);

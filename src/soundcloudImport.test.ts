@@ -41,6 +41,17 @@ describe('the SoundCloud import', () => {
     expect(main().getByText('Nothing imported yet')).toBeTruthy();
   });
 
+  it('sends the user to Settings to log in, not to the sidebar', async () => {
+    const bridge = await openImport();
+
+    expect(main().getByText(/Log in to SoundCloud in Settings/)).toBeTruthy();
+    expect(screen.getByRole('main').textContent).not.toContain('sidebar');
+    await fireEvent.click(button('Open Settings'));
+
+    expect(bridge.requested.at(-1)).toEqual({ view: 'settings' });
+    expect(await main().findByRole('region', { name: 'Accounts' })).toBeTruthy();
+  });
+
   it('shows the progress and the liked songs as they arrive, and plays them', async () => {
     const bridge = await openImport();
 

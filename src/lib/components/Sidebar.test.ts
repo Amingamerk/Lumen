@@ -27,19 +27,6 @@ function open({
     route,
     onnavigate,
     oncreate,
-    account: null,
-    youtube: null,
-    onsignin: vi.fn(),
-    ondisconnect: vi.fn(),
-    onresume: vi.fn(),
-    soundcloud: null,
-    onsoundcloudlogin: vi.fn(),
-    onsoundclouddisconnect: vi.fn(),
-    onsoundcloudcheck: vi.fn(),
-    onsoundcloudresume: vi.fn(),
-    spotifyPlayback: null,
-    onplaybackconnect: vi.fn(),
-    onplaybackdisconnect: vi.fn(),
   });
   const nav = () => screen.getByRole('navigation', { name: 'Main' });
   const link = (name: string) => within(nav()).getByRole('link', { name });

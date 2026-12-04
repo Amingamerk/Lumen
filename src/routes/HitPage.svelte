@@ -23,9 +23,11 @@
     onplay: (trackId: string) => void;
     onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
     onback: () => void;
+    /** Opens Settings, where the accounts are. */
+    onsettings: () => void;
   }
 
-  let { catalog, library, playlists, id, onplay, onqueue, onback }: Props = $props();
+  let { catalog, library, playlists, id, onplay, onqueue, onback, onsettings }: Props = $props();
 
   /** Only the page of this hit counts; an older one's answer may still be on its way. */
   const page = $derived(catalog.hitPage?.hit.id === id ? catalog.hitPage : null);
@@ -111,8 +113,9 @@
       </EmptyState>
     {:else if page.status === 'blocked'}
       <EmptyState Icon={MusicNotesIcon} title="YouTube Music is not asked right now">
-        The sidebar says why.
+        Settings says why.
         <br />
+        <button type="button" class="chip mt-4" onclick={onsettings}>Open Settings</button>
         <button type="button" class="chip mt-4" onclick={() => void catalog.loadHitPage(id, true)}>
           Try again
         </button>
