@@ -99,16 +99,19 @@ function Confirm-SecondSong {
     }
 }
 
-# A check that needs Spotify; with -Needs176 a failure in a build without it is a skip.
+# A check that needs Spotify; with -Needs176 a failure in a build without it is a skip. The check is handed over as
+# an argument: Invoke-Check's own $Body would hide this function's, and the wrapper would run itself until the call
+# depth overflowed.
 function Invoke-SpotifyCheck([int]$Number, [string]$Name, [scriptblock]$Body, [switch]$Needs176) {
     Invoke-Check $Number $Name {
+        param([scriptblock]$Check, [bool]$Only176)
         if ($script:spotifySkip) { throw "SKIP: $($script:spotifySkip)" }
-        try { & $Body }
+        try { & $Check }
         catch {
-            if (-not $Needs176) { throw }
+            if (-not $Only176) { throw }
             throw (Get-176Failure $_.Exception.Message $script:has176)
         }
-    }
+    } -Arguments @($Body, [bool]$Needs176)
     # "Could not play" stops one check, not the ones that play something else.
     $script:halt = $null
 }

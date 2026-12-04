@@ -185,6 +185,21 @@ function Get-ExitCode([object[]]$Rows) {
     if (-not $Rows -or @($Rows | Where-Object Result -EQ 'FAIL').Count) { 1 } else { 0 }
 }
 
+# Runs one check and adds its row through Add-Row (the driver's, or a test's). The body's last output is the reason
+# for a pass; a thrown 'SKIP: ...' skips, any other error fails. -Arguments go to the body as its parameters: a body
+# that wraps another must take it from there, since a name it looked up would find this function's own $Body.
+function Invoke-Check([int]$Number, [string]$Name, [scriptblock]$Body, [object[]]$Arguments = @()) {
+    if (-not (Test-Selected $Number $Only)) { return }
+    if ($script:halt) { Add-Row (New-CheckRow $Number $Name 'SKIP' "not run: $($script:halt)"); return }
+    try {
+        Add-Row (New-CheckRow $Number $Name 'PASS' (@(& $Body @Arguments)[-1]))
+    } catch {
+        $message = $_.Exception.Message
+        if ($message -like 'SKIP: *') { Add-Row (New-CheckRow $Number $Name 'SKIP' $message.Substring(6)) }
+        else { Add-Row (New-CheckRow $Number $Name 'FAIL' $message) }
+    }
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 # ---- Driver (needs a desktop, UI Automation, a signed-in account and the release build) ----
@@ -403,18 +418,6 @@ function Assert-Session([int]$Row, [string]$Status) {
 function Add-Row($Row) {
     $script:rows += $Row
     Log "check $($Row.Number) $($Row.Result): $($Row.Reason)"
-}
-# The body's last output is the reason for a pass; a thrown 'SKIP: ...' skips, any other error fails.
-function Invoke-Check([int]$Number, [string]$Name, [scriptblock]$Body) {
-    if (-not (Test-Selected $Number $Only)) { return }
-    if ($script:halt) { Add-Row (New-CheckRow $Number $Name 'SKIP' "not run: $($script:halt)"); return }
-    try {
-        Add-Row (New-CheckRow $Number $Name 'PASS' (@(& $Body)[-1]))
-    } catch {
-        $message = $_.Exception.Message
-        if ($message -like 'SKIP: *') { Add-Row (New-CheckRow $Number $Name 'SKIP' $message.Substring(6)) }
-        else { Add-Row (New-CheckRow $Number $Name 'FAIL' $message) }
-    }
 }
 
 # Puts the song of -Row, which is on show, into the playlist as its entry -Row; the first one makes the playlist.
