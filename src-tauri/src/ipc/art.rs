@@ -74,6 +74,28 @@ pub async fn respond<F: Fetch, C: Clock>(
     }
 }
 
+/// The dominant color of a track's picture as `#rrggbb`, or `None` when it has
+/// none worth showing or its thumbnail was never fetched. Never fetches.
+pub async fn color_of<F: Fetch, C: Clock>(
+    cache: &ArtCache<F, C>,
+    track: Uuid,
+    address_of: impl AsyncFnOnce(Uuid) -> Option<String>,
+) -> Option<String> {
+    let address = address_of(track).await?;
+    cache.color(&address).await.ok().flatten()
+}
+
+/// The color for the tinted head of a playlist or a hit page, by the same
+/// track id the webview shows its picture by (`lumen://art/300/<id>`). Ask it
+/// once the picture has loaded: until then there is no thumbnail to take a
+/// color from, and the answer is `null`.
+#[tauri::command]
+pub async fn get_artwork_color(app: AppHandle, track_id: Uuid) -> Option<String> {
+    let handle = app.try_state::<ArtHandle>()?;
+    let cache = handle.cache().await.ok()?;
+    color_of(cache, track_id, async |id| address_of(&app, id).await).await
+}
+
 /// The art cache as the app holds it. It opens on the first picture asked for,
 /// so starting the app does not count what is on disk.
 pub struct ArtHandle {
@@ -263,5 +285,35 @@ mod tests {
 
         assert_eq!(reply, Reply::status(404));
         assert_eq!(host.0.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_track_whose_picture_was_shown_gets_its_color() {
+        let host = Host::default();
+        let (_dir, cache) = cache(&host);
+        let address = || Some("https://i.ytimg.com/vi/a/hq720.jpg".to_owned());
+        let id = Uuid::parse_str(ID).unwrap();
+
+        assert_eq!(color_of(&cache, id, async |_| address()).await, None);
+        assert_eq!(
+            host.0.load(Ordering::SeqCst),
+            0,
+            "asking for a color fetches nothing"
+        );
+
+        respond(&cache, &format!("/art/300/{ID}"), async |_| address()).await;
+        let color = color_of(&cache, id, async |_| address()).await.unwrap();
+
+        assert_eq!(color.len(), 7, "{color}");
+        assert!(color.starts_with('#'), "{color}");
+    }
+
+    #[tokio::test]
+    async fn a_track_without_a_picture_has_no_color() {
+        let host = Host::default();
+        let (_dir, cache) = cache(&host);
+        let id = Uuid::parse_str(ID).unwrap();
+
+        assert_eq!(color_of(&cache, id, async |_| None).await, None);
     }
 }

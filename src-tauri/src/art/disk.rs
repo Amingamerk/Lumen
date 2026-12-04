@@ -30,11 +30,18 @@ struct Entry {
 
 const EXTENSION: &str = "jpg";
 const UNFINISHED: &str = "tmp";
+/// A picture's color sits next to its thumbnails, outside the cap: it is a few
+/// bytes, and goes when the small thumbnail it was taken from goes.
+const COLOR: &str = "color";
 
 /// The file a picture is kept in. Keys are hex digests, so a name never holds a
 /// separator or a dot.
 fn file_name(key: &str, size: Size) -> String {
     format!("{key}-{}.{EXTENSION}", size.name())
+}
+
+fn color_name(key: &str) -> String {
+    format!("{key}.{COLOR}")
 }
 
 impl Disk {
@@ -128,6 +135,23 @@ impl Disk {
         Ok(())
     }
 
+    /// The kept color: `Some(None)` when the picture was found to have none,
+    /// `None` when no color was kept.
+    pub fn read_color(&self, key: &str) -> Option<Option<String>> {
+        let text = fs::read_to_string(self.dir.join(color_name(key))).ok()?;
+        Some(Some(text).filter(|text| !text.is_empty()))
+    }
+
+    /// Keeps a picture's color, or that it has none.
+    pub fn write_color(&self, key: &str, color: Option<&str>) -> io::Result<()> {
+        let name = color_name(key);
+        let unfinished = self.dir.join(format!("{name}.{UNFINISHED}"));
+        fs::write(&unfinished, color.unwrap_or_default())?;
+        fs::rename(&unfinished, self.dir.join(&name)).inspect_err(|_| {
+            let _ = fs::remove_file(&unfinished);
+        })
+    }
+
     fn forget(&self, name: &str) {
         let mut state = lock(&self.state);
         if let Some(entry) = state.files.remove(name) {
@@ -152,6 +176,9 @@ impl Disk {
             // A file that cannot be removed is forgotten anyway; the next start
             // counts it again.
             let _ = fs::remove_file(self.dir.join(&name));
+            if let Some(key) = name.strip_suffix(&format!("-{}.{EXTENSION}", Size::Small.name())) {
+                let _ = fs::remove_file(self.dir.join(color_name(key)));
+            }
         }
     }
 }

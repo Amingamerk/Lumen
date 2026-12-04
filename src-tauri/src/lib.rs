@@ -76,6 +76,7 @@ pub fn run() -> Result<(), tauri::Error> {
         })
         .invoke_handler(tauri::generate_handler![
             ipc::get_app_state,
+            ipc::art::get_artwork_color,
             ipc::navigate,
             ipc::get_home,
             ipc::home::get_home_recs,

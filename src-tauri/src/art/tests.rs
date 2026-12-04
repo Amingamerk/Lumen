@@ -329,3 +329,106 @@ async fn the_kept_large_picture_can_be_had_as_a_file() {
     assert_eq!(dimensions(&std::fs::read(file).unwrap()), (300, 300));
     assert_eq!(host.asked().len(), 1);
 }
+
+/// A plain picture of one color, as the image host would send it.
+fn plain(rgb: [u8; 3]) -> Vec<u8> {
+    let image = image::RgbImage::from_pixel(400, 400, image::Rgb(rgb));
+    let mut bytes = Vec::new();
+    image
+        .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .unwrap();
+    bytes
+}
+
+#[tokio::test]
+async fn a_fetched_cover_gives_its_color_once_and_from_the_cache_after() {
+    let host = FakeHost::default().serving(COVER, Ok(plain([200, 30, 40])));
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), &host, &HandClock::default(), CACHE_CAP_BYTES);
+    cache.get(COVER, Size::Large).await.unwrap();
+
+    let first = cache
+        .color(COVER)
+        .await
+        .unwrap()
+        .expect("a red cover has a color");
+    let second = cache.color(COVER).await.unwrap();
+
+    assert_eq!(second.as_deref(), Some(first.as_str()));
+    assert!(first.starts_with('#') && first.len() == 7, "{first}");
+    assert_eq!(cache.colors_made(), 1);
+    assert_eq!(host.asked().len(), 1, "only the thumbnail fetch itself");
+
+    // A new start reads the color off disk.
+    drop(cache);
+    let reopened = cache_in(dir.path(), &host, &HandClock::default(), CACHE_CAP_BYTES);
+    assert_eq!(reopened.color(COVER).await.unwrap(), Some(first));
+    assert_eq!(reopened.colors_made(), 0);
+}
+
+#[tokio::test]
+async fn a_grey_cover_has_no_color_and_that_is_kept_too() {
+    let host = FakeHost::default().serving(COVER, Ok(plain([120, 120, 120])));
+    let (_dir, cache) = open(&host);
+    cache.get(COVER, Size::Small).await.unwrap();
+
+    assert_eq!(cache.color(COVER).await.unwrap(), None);
+    assert_eq!(cache.color(COVER).await.unwrap(), None);
+    assert_eq!(cache.colors_made(), 1);
+}
+
+#[tokio::test]
+async fn a_cover_never_fetched_has_no_color_yet_and_nothing_is_fetched() {
+    let host = FakeHost::default().serving(COVER, Ok(plain([200, 30, 40])));
+    let (_dir, cache) = open(&host);
+
+    assert_eq!(cache.color(COVER).await.unwrap(), None);
+    assert_eq!(host.asked(), Vec::<String>::new());
+    assert_eq!(cache.colors_made(), 0);
+
+    // Once the thumbnail is there, the color is made after all.
+    cache.get(COVER, Size::Small).await.unwrap();
+    assert!(cache.color(COVER).await.unwrap().is_some());
+    assert_eq!(cache.colors_made(), 1);
+}
+
+#[tokio::test]
+async fn the_color_of_an_address_off_the_allowlist_is_refused() {
+    let host = FakeHost::default();
+    let (_dir, cache) = open(&host);
+
+    assert_eq!(
+        cache.color("https://evil.example/a.jpg").await,
+        Err(ArtError::NotAllowed)
+    );
+}
+
+#[tokio::test]
+async fn a_dropped_picture_takes_its_color_along() {
+    const OTHER: &str = "https://i.ytimg.com/vi/other/hq720.jpg";
+    let host = FakeHost::default()
+        .serving(COVER, Ok(plain([200, 30, 40])))
+        .serving(OTHER, Ok(picture(2, 544, 544)));
+    let dir = tempfile::tempdir().unwrap();
+    // Room for the other picture's large thumbnail and no more.
+    let cache = cache_in(dir.path(), &host, &HandClock::default(), 40 * 1024);
+    cache.get(COVER, Size::Small).await.unwrap();
+    cache.color(COVER).await.unwrap();
+    let colors = |dir: &std::path::Path| {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|x| x == "color")
+            })
+            .count()
+    };
+    assert_eq!(colors(dir.path()), 1);
+
+    cache.get(OTHER, Size::Large).await.unwrap();
+
+    assert_eq!(colors(dir.path()), 0);
+}
