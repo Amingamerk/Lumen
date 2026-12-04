@@ -188,8 +188,19 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
             // A press that is to start the song.
             if !started && matches!(action, Action::Start | Action::Resume) {
                 self.page.wake().await;
+                // The engine may have moved on while the window woke: a stale
+                // press would start a song nobody asked for.
+                if !self.handle.is_current(generation) {
+                    self.silence().await;
+                    return;
+                }
             }
             self.page.press(action, &track).await;
+            // Or while it was pressed: a stale song is not to be heard.
+            if !self.handle.is_current(generation) {
+                self.silence().await;
+                return;
+            }
         }
         if look.audible {
             let page = reading.as_ref().and_then(|reading| reading.page.as_ref());
