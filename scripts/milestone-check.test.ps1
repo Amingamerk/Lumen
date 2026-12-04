@@ -478,6 +478,50 @@ Test-Case 'the seek goes well ahead of where the song is' {
     Assert-Equal 80000 (Get-SeekTarget 50000) 'later'
 }
 
+# Runs -Script in a pwsh of its own, with the check scripts dot-sourced, and kills it after -Seconds: a check that
+# calls itself would otherwise hold the test run for minutes before it overflows. Returns its output lines.
+function Invoke-Bounded([string]$Script, [double]$Seconds = 20) {
+    $load = @('milestone-check.ps1', 'milestone-check-m9.ps1' | ForEach-Object { ". '$(Join-Path $PSScriptRoot $_)'" }) -join "`n"
+    $file = Join-Path ([IO.Path]::GetTempPath()) "milestone-check-test-$PID.ps1"
+    Set-Content -LiteralPath $file -Value "`$ErrorActionPreference = 'Stop'`n$load`n$Script" -Encoding utf8NoBOM
+    try {
+        $info = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+        foreach ($a in '-NoProfile', '-NonInteractive', '-File', $file) { $info.ArgumentList.Add($a) }
+        $info.UseShellExecute = $false
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        $p = [Diagnostics.Process]::Start($info)
+        $out = $p.StandardOutput.ReadToEndAsync()
+        $err = $p.StandardError.ReadToEndAsync()
+        if (-not $p.WaitForExit([int]($Seconds * 1000))) { $p.Kill($true); throw "still running after $Seconds s" }
+        $p.WaitForExit()
+        if ($p.ExitCode) { throw "exit code $($p.ExitCode): $($err.Result)" }
+        @($out.Result -split "`r?`n" | Where-Object { $_ })
+    } finally { Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue }
+}
+
+Test-Case 'a Spotify check runs its body once and reports it' {
+    $out = Invoke-Bounded @'
+$Only = 0
+$script:halt = $null
+$seen = [Collections.Generic.List[string]]::new()
+function Add-Row($Row) { $seen.Add("$($Row.Number) $($Row.Result) $($Row.Reason)") }
+$runs = @{ n = 0 }
+$script:spotifySkip = ''
+$script:has176 = $true
+Invoke-SpotifyCheck 1 'plays' { $runs.n++; 'ran' }
+Invoke-SpotifyCheck 2 'fails' -Needs176 { $runs.n++; throw 'broke' }
+$script:has176 = $false
+Invoke-SpotifyCheck 3 'lacks 176' -Needs176 { $runs.n++; throw 'broke' }
+Invoke-SpotifyCheck 4 'fails anyway' { $runs.n++; throw 'broke' }
+$script:spotifySkip = 'no account'
+Invoke-SpotifyCheck 5 'no account' { $runs.n++; 'ran' }
+"runs $($runs.n)"
+$seen
+'@
+    Assert-Equal @('runs 4', '1 PASS ran', '2 FAIL broke', '3 SKIP this build lacks #176: broke', '4 FAIL broke', '5 SKIP no account') $out 'rows'
+}
+
 Write-Host "$script:passed passed, $script:failed failed"
 if ($script:failed -gt 0) { exit 1 }
 exit 0
