@@ -12,6 +12,7 @@
   import Library from './routes/Library.svelte';
   import Playlist from './routes/Playlist.svelte';
   import HitPage from './routes/HitPage.svelte';
+  import Settings from './routes/Settings.svelte';
   import Search from './routes/Search.svelte';
   import type { AppProps } from './lib/appActions';
   import { createAppActions } from './lib/appActions';
@@ -210,6 +211,8 @@
           onopen={openPlaylist}
           onqueue={queueTrack}
         />
+    {:else if route?.view === 'settings'}
+      <Settings />
     {:else if route?.view === 'playlist'}
       {@const id = route.id}
       <Playlist

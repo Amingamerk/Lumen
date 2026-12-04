@@ -77,6 +77,17 @@ describe('Sidebar', () => {
     expect(onnavigate.mock.calls).toEqual([[{ view: 'search' }], [{ view: 'library' }]]);
   });
 
+  it('opens Settings and marks it when it is open', async () => {
+    const { onnavigate, link } = open({ route: { view: 'settings' } });
+
+    expect(link('Settings').getAttribute('aria-current')).toBe('page');
+    expect(link('Home').getAttribute('aria-current')).toBeNull();
+
+    await fireEvent.click(link('Settings'));
+
+    expect(onnavigate.mock.calls).toEqual([[{ view: 'settings' }]]);
+  });
+
   it('lists playlists with their import source and opens one', async () => {
     const { onnavigate, link } = open({
       playlists: [

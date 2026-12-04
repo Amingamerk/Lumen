@@ -178,6 +178,7 @@ export type Route =
   | { view: 'home' }
   | { view: 'search' }
   | { view: 'library' }
+  | { view: 'settings' }
   | { view: 'playlist'; id: string }
   /** The page a search hit opened. */
   | { view: 'hit'; id: string };
