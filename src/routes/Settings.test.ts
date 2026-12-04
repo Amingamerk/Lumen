@@ -1,15 +1,89 @@
-import { render, screen, within } from '@testing-library/svelte';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
+import { fakeBridge, serviceStatus, soundcloudStatus, spotifyImport, spotifyPlayback } from '../lib/testing';
+import { AccountStore } from '../lib/stores/account.svelte';
+import { SoundcloudStore } from '../lib/stores/soundcloud.svelte';
+import { SpotifyStore } from '../lib/stores/spotify.svelte';
+import { SpotifyPlaybackStore } from '../lib/stores/spotifyPlayback.svelte';
+import { YoutubeStore } from '../lib/stores/youtube.svelte';
 import Settings from './Settings.svelte';
 
+function open() {
+  const bridge = fakeBridge();
+  const account = new AccountStore(bridge);
+  const youtube = new YoutubeStore(bridge);
+  const soundcloud = new SoundcloudStore(bridge);
+  const spotify = new SpotifyStore(bridge);
+  const spotifyAccount = new SpotifyPlaybackStore(bridge);
+  account.status = 'disconnected';
+  youtube.status = serviceStatus();
+  soundcloud.status = soundcloudStatus({ account: 'connected', name: 'night owl' });
+  spotify.status = spotifyImport({ state: 'idle' });
+  spotifyAccount.status = spotifyPlayback({ connected: true });
+  render(Settings, { account, youtube, soundcloud, spotify, spotifyAccount });
+  const accounts = screen.getByRole('region', { name: 'Accounts' });
+  return { bridge, accounts, account, soundcloud, spotifyAccount };
+}
+
 describe('Settings', () => {
-  it('shows its title and an empty section for accounts, playback and about', () => {
-    render(Settings);
+  it('shows its title and a section for accounts, playback and about', () => {
+    open();
 
     expect(screen.getByRole('heading', { level: 1 }).textContent?.trim()).toBe('Settings');
     for (const name of ['Accounts', 'Playback', 'About']) {
       const region = screen.getByRole('region', { name });
-      expect(within(region).getByRole('heading', { level: 2 }).textContent?.trim()).toBe(name);
+      expect(within(region).getByRole('heading', { level: 2, name })).toBeTruthy();
     }
+  });
+
+  it('shows every service connection under Accounts', () => {
+    const { accounts } = open();
+
+    for (const name of ['YouTube Music', 'SoundCloud', 'Spotify import', 'Spotify playback']) {
+      expect(within(accounts).getByRole('region', { name })).toBeTruthy();
+    }
+    const soundcloud = within(accounts).getByRole('region', { name: 'SoundCloud' });
+    expect(within(soundcloud).getByText('Connected as night owl')).toBeTruthy();
+    const playback = within(accounts).getByRole('region', { name: 'Spotify playback' });
+    expect(within(playback).getByRole('status').textContent?.trim()).toBe('Connected');
+  });
+
+  it('sends each connect action to Rust through the stores', async () => {
+    const { bridge, accounts } = open();
+
+    const youtube = within(accounts).getByRole('region', { name: 'YouTube Music' });
+    await fireEvent.click(within(youtube).getByRole('button', { name: 'Sign in' }));
+    const spotify = within(accounts).getByRole('region', { name: 'Spotify import' });
+    await fireEvent.click(within(spotify).getByRole('button', { name: 'Import from Spotify' }));
+
+    expect(bridge.commands).toEqual([['signIn'], ['importFromSpotify']]);
+  });
+
+  it('disconnects SoundCloud after the second answer', async () => {
+    const { bridge, accounts } = open();
+
+    const soundcloud = within(accounts).getByRole('region', { name: 'SoundCloud' });
+    await fireEvent.click(within(soundcloud).getByRole('button', { name: 'Disconnect' }));
+    await fireEvent.click(within(soundcloud).getByRole('button', { name: 'Yes, disconnect' }));
+
+    expect(bridge.commands).toEqual([['disconnectSoundcloud']]);
+  });
+
+  it('follows the stores when Rust reports a change', async () => {
+    const { accounts, account, spotifyAccount } = open();
+
+    account.status = 'connected';
+    spotifyAccount.status = spotifyPlayback({ connected: false });
+
+    const youtube = within(accounts).getByRole('region', { name: 'YouTube Music' });
+    expect(await within(youtube).findByRole('button', { name: 'Disconnect' })).toBeTruthy();
+    const playback = within(accounts).getByRole('region', { name: 'Spotify playback' });
+    expect(within(playback).getByRole('status').textContent?.trim()).toBe('Not connected');
+  });
+
+  it('leaves out the Spotify import songs, which live in the Library', () => {
+    const { accounts } = open();
+
+    expect(within(accounts).queryByText('Nothing imported yet')).toBeNull();
   });
 });

@@ -212,7 +212,7 @@
           onqueue={queueTrack}
         />
     {:else if route?.view === 'settings'}
-      <Settings />
+      <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} />
     {:else if route?.view === 'playlist'}
       {@const id = route.id}
       <Playlist

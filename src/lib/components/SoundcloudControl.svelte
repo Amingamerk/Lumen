@@ -12,6 +12,7 @@
   }
 
   let { status, onlogin, ondisconnect, oncheck, onresume }: Props = $props();
+  const titleId = $props.id();
 
   const WORDS: Record<AccountStatus, string> = {
     connected: 'Connected',
@@ -30,9 +31,9 @@
   );
 </script>
 
-<section class="account" aria-labelledby="soundcloud-title">
+<section class="account" aria-labelledby={titleId}>
   <div class="flex items-baseline justify-between gap-3">
-    <h2 id="soundcloud-title" class="text-ink-soft font-semibold">SoundCloud</h2>
+    <h2 id={titleId} class="text-ink-soft font-semibold">SoundCloud</h2>
     <p class="account-status" role="status" data-status={status.account}>{word}</p>
   </div>
   {#if connected && status.name !== null}
