@@ -15,7 +15,33 @@ Hard caps: **<= 200 MB** idle and while playing a 5,000-row playlist (soft targe
 | **M4** (queue) | 2026-11-29 | `55e5258` | 101.3 MB | 100.2 MB | 124.0 MB | 124.3 MB | 365.8 MB | 0.2 % |
 | **M5** (Spotify import) | 2026-11-29 | `a6dddc3` | 97.5 MB | 102.7 MB | 121.8 MB | 123.4 MB | 339.5 MB | 0.2 % |
 | **M7** (SoundCloud) | 2026-11-30 | `7635bc2` | 102.5 MB | 104.7 MB | 130.5 MB | 131.1 MB | 364.3 MB | 0.3 % |
-| **M9 / M6** (`dev`) | 2026-12-01 | `7a95e91` | **105.0 MB** | **107.4 MB** | **125.9 MB** | **123.4 MB** | **355.2 MB** | **0.2 %** |
+| M9 / M6 (`dev`) | 2026-12-01 | `7a95e91` | 105.0 MB | 107.4 MB | 125.9 MB | 123.4 MB | 355.2 MB | 0.2 % |
+| **M9 / M6 sign-off** (`dev` + #283) | 2026-12-04 | `8753585` | **106.7 MB** | **108.5 MB** | **134.5 MB** | **136.4 MB** | **361.1 MB** | **0.2 %** |
+
+---
+
+## Milestone 9 sign-off runs (#197, 2026-12-04)
+
+Release build of PR #283 head `8753585` (merged as `5e6565f`), which keeps the Spotify playback window at the low WebView2 memory target level also through the start press. YouTube scenarios from one 3-launch `scripts/ram-run.ps1`; the Spotify phase from three separate single launches of the same build (14:57, 15:09, 15:20), because the 14:57 run stopped after its first Spotify launch (see below).
+
+| Scenario | Run 1 | Run 2 | Run 3 | Median | Limit | Verdict |
+|---|---|---|---|---|---|---|
+| Idle, Home | 107.2 MB | 104.8 MB | 106.7 MB | **106.7 MB** | 200 MB | pass |
+| 5,000-row playlist open | 108.5 MB | 107.1 MB | 109.6 MB | **108.5 MB** | 200 MB | pass |
+| Search + resolve, sampled peak | 374.3 MB | 357.5 MB | 361.1 MB | **361.1 MB** | transient | accepted exception (#78) |
+| Playing, 5,000-row playlist open | 134.5 MB | 134.2 MB | 137.2 MB | **134.5 MB** | 200 MB | pass |
+| Playing, sampled peak over 30 s | 136.6 MB | 137.0 MB | 138.6 MB | **137.0 MB** | 200 MB | pass |
+| CPU, playing, minimized | 0.2 % | 0.2 % | 0.1 % | **0.2 %** | 2 % | pass |
+| Idle after playback ended | 136.8 MB | 130.8 MB | 136.4 MB | **136.4 MB** | 200 MB | pass |
+| Spotify: start, sampled peak | 478.3 MB | 482.8 MB | 492.5 MB | **482.8 MB** | 550 MB | pass (every launch) |
+| Spotify: playing, 5,000-row playlist open | - | 273.3 MB | 280.1 MB | **276.7 MB** (2 runs) | 550 MB | pass |
+| Spotify: playing, sampled peak over 30 s | 278.2 MB | 281.4 MB | 288.7 MB | **281.4 MB** | 550 MB | pass |
+| Spotify: after the window closed | did not close | 101.8 MB | 108.3 MB | **105.1 MB** (2 runs) | 200 MB | pass |
+
+**Findings:**
+- Earlier the same day, `dev` at `b754ab8` (before #283) peaked at 543.0 / 559.8 / 544.4 MB at the Spotify start press; the peak came about 16.5 s into each start, when the window was raised to the normal memory level for the press (GPU process 82.5 MB at the peak against 7.5 MB playing). Keeping the low level through the press removed it, and the song still starts.
+- In the 14:57 launch the window did not close within 240 s after the seek to the song's end. Two traced launches could not reproduce it (seek landed, end event counted, window closed 8.0 s after the seek). No trace of the failed launch survives; watch for it.
+- `scripts/milestone-check.ps1 -Milestone 9` on the release build of `937df1f` with #286: checks 1-6 and 8 pass, check 7 is skipped by design (mute state cannot be read from outside the app). Check 1 had failed because Spotify now titles the seeded song "Never Gonna Give You Up - 2022 Remaster"; the app's start rule needs the library title, so #287 accepts Spotify's version suffix.
 
 ---
 
