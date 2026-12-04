@@ -94,6 +94,36 @@ describe('playlist page', () => {
     expect(inMain('header').getAttribute('data-tone')).toBe(tone);
   });
 
+  it("tints the backdrop with the cover's own colour once its picture has loaded", async () => {
+    const bridge = fakeBridge();
+    const cover = bridge.lists[0].entries.find((entry) => entry.hasArt)?.id ?? '';
+    expect(cover).not.toBe('');
+    bridge.artworkColors = { [cover]: '#2b4a6e' };
+    await openPlaylist(2, bridge);
+    const header = inMain('header');
+    // Nothing to take a colour from before the thumbnail is there.
+    expect(bridge.artworkColorAsks).toEqual([]);
+    expect(header.style.getPropertyValue('--glow')).toBe('');
+
+    await fireEvent.load(inMain('header img'));
+
+    await waitFor(() => expect(header.style.getPropertyValue('--glow')).toBe('#2b4a6e'));
+    expect(header.style.getPropertyValue('--ground')).toMatch(/^#[0-9a-f]{6}$/);
+    expect(bridge.artworkColorAsks).toEqual([cover]);
+  });
+
+  it('asks for the colour once, and keeps the placeholder tone while Rust knows none', async () => {
+    const { bridge } = await openPlaylist(2);
+    const header = inMain('header');
+
+    await fireEvent.load(inMain('header img'));
+    await fireEvent.load(inMain('header img'));
+
+    await waitFor(() => expect(bridge.artworkColorAsks).toHaveLength(1));
+    expect(header.style.getPropertyValue('--glow')).toBe('');
+    expect(header.getAttribute('data-tone')).toMatch(/^[0-5]$/);
+  });
+
   it('lists index, title, artists, album, length and source badges', async () => {
     await openPlaylist(2);
     await waitFor(() => expect(rows()).toHaveLength(2));

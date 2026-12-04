@@ -36,6 +36,20 @@ describe('CoverArt', () => {
     expect(container.querySelector('.art > span')?.textContent?.trim()).toBe('LT');
   });
 
+  it("says which track's picture has loaded, and nothing before", async () => {
+    const loaded: string[] = [];
+    const { container } = render(CoverArt, {
+      title: 'Low Tide',
+      trackId: ID,
+      onpicture: (trackId: string) => loaded.push(trackId),
+    });
+    expect(loaded).toEqual([]);
+
+    await fireEvent.load(container.querySelector('img') as HTMLImageElement);
+
+    expect(loaded).toEqual([ID]);
+  });
+
   it('falls back to the placeholder when the picture fails', async () => {
     const { container } = render(CoverArt, { title: 'Low Tide', trackId: ID });
 

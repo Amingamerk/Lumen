@@ -3,6 +3,7 @@
   import { untrack } from 'svelte';
   import ArrowLeftIcon from 'phosphor-svelte/lib/ArrowLeftIcon';
   import MusicNotesIcon from 'phosphor-svelte/lib/MusicNotesIcon';
+  import { placeholderArt } from '../lib/art';
   import CoverArt from '../lib/components/CoverArt.svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';
   import TrackList from '../lib/components/TrackList.svelte';
@@ -10,6 +11,7 @@
   import type { QueuePlacement } from '../lib/ipc';
   import type { CatalogStore } from '../lib/stores/catalog.svelte';
   import type { LibraryStore } from '../lib/stores/library.svelte';
+  import { HeaderTint } from '../lib/stores/headerTint.svelte';
   import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
 
   interface Props {
@@ -39,6 +41,12 @@
     if (page) void library.watch(page.tracks.map((track) => track.id));
   });
 
+  /** Albums and playlists are headed under their cover's colour; artists are not. */
+  const lit = $derived(page !== null && page.hit.kind !== 'artist');
+  const cover = $derived(page?.hit.hasArt ? page.hit.id : null);
+  const headerTint = new HeaderTint((trackId) => library.artworkColor(trackId));
+  const tint = $derived(lit ? headerTint.of(cover) : null);
+
   const line = $derived(
     page ? [...page.hit.by, page.hit.detail].filter(Boolean).join(' · ') : '',
   );
@@ -51,9 +59,19 @@
   </button>
 
   {#if page}
-    <header class="mt-6 flex items-center gap-6">
-      <div class="size-32 shrink-0 {page.hit.kind === 'artist' ? '[&_.art]:rounded-full' : ''}">
-        <CoverArt title={page.hit.title} trackId={page.hit.hasArt ? page.hit.id : null} size={300} />
+    <header
+      class={lit ? 'hero mt-2' : 'mt-6 flex items-center gap-6'}
+      data-tone={lit ? placeholderArt(page.hit.title).tone : undefined}
+      style:--glow={tint?.glow}
+      style:--ground={tint?.ground}
+    >
+      <div class={lit ? 'cover' : 'size-32 shrink-0 [&_.art]:rounded-full'}>
+        <CoverArt
+          title={page.hit.title}
+          trackId={cover}
+          size={300}
+          onpicture={lit ? (trackId) => void headerTint.pictureLoaded(trackId) : undefined}
+        />
       </div>
       <div class="min-w-0">
         <h1 class="page-title truncate" title={page.hit.title}>{page.hit.title}</h1>

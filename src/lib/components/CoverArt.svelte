@@ -12,9 +12,11 @@
     trackId?: string | null;
     /** The size to ask for: 64 for rows and the player bar, 300 for cards and page heads. */
     size?: ArtSize;
+    /** Called with the track id once its picture has loaded. */
+    onpicture?: (trackId: string) => void;
   }
 
-  let { title, trackId = null, size = 64 }: Props = $props();
+  let { title, trackId = null, size = 64, onpicture }: Props = $props();
 
   const art = $derived(placeholderArt(title));
   const src = $derived(trackId ? artUrl(trackId, size) : null);
@@ -35,7 +37,10 @@
       loading="lazy"
       decoding="async"
       draggable="false"
-      onload={() => (loaded = src)}
+      onload={() => {
+        loaded = src;
+        if (trackId) onpicture?.(trackId);
+      }}
       onerror={() => (failed = src)}
     />
   {/if}
