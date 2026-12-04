@@ -33,7 +33,7 @@ pub(super) async fn watch<Y: Source + 'static, S: Source + 'static>(
             continue;
         };
         if let Err(error) = fill(&services, &player, &library, due, &sink).await {
-            eprintln!("lumen: could not refill the queue: {error}");
+            tracing::warn!("could not refill the queue: {error}");
         }
     }
 }

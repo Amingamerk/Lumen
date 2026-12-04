@@ -65,7 +65,7 @@ pub fn start<R: Runtime>(
         problem: Arc::new(Mutex::new(None)),
     };
     if let Some(message) = startup_problem {
-        eprintln!("lumen: the backup before a migration failed: {message}");
+        tracing::warn!("the backup before a migration failed: {message}");
         handle.remember(message);
     }
     app.manage(handle.clone());
@@ -77,7 +77,7 @@ pub fn start<R: Runtime>(
         tokio::time::sleep(START_DELAY).await;
         let task = tauri::async_runtime::spawn_blocking(move || run_daily(&library, &backups));
         if let Ok(Some(message)) = task.await {
-            eprintln!("lumen: the daily backup failed: {message}");
+            tracing::warn!("the daily backup failed: {message}");
             handle.remember(message.clone());
             // Nobody listening yet is fine: the UI asks for what it missed.
             let _ = app.emit(BACKUP_FAILED, message);

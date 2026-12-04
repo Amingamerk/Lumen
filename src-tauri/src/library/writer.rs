@@ -56,7 +56,7 @@ impl HistoryWriter {
                             match library.begin_play(id, &track, started_at_ms) {
                                 Ok(change) => changed(change),
                                 Err(error) => {
-                                    eprintln!("lumen: could not write play {id}: {error}")
+                                    tracing::warn!("could not write play {id}: {error}")
                                 }
                             }
                         }
@@ -66,7 +66,7 @@ impl HistoryWriter {
                             reason,
                         } => {
                             if let Err(error) = library.end_play(id, listened, reason) {
-                                eprintln!("lumen: could not close play {id}: {error}");
+                                tracing::warn!("could not close play {id}: {error}");
                             }
                         }
                         Job::Stop => break,

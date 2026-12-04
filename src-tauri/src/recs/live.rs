@@ -128,7 +128,7 @@ fn read(library: &Library, latest: &Latest) {
             // Freed after unlocking, so a pick never waits for it.
             drop(old);
         }
-        Err(error) => eprintln!("lumen: autoplay could not read the library: {error}"),
+        Err(error) => tracing::warn!("autoplay could not read the library: {error}"),
     }
 }
 

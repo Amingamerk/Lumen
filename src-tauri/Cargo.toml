@@ -48,6 +48,10 @@ thiserror = "2"
 # The calendar date in the web client's version.
 time = "0.3"
 tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+# The log file: events, their formatting and the thread that writes them.
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
 # Version 5 gives a live YouTube Music song the same id every time it is found.
 uuid = { version = "1", features = ["serde", "v4", "v5"] }
 # Mutes the Spotify player window and reads its response statuses; the versions

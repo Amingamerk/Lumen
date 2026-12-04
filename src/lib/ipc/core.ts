@@ -571,6 +571,8 @@ export interface Bridge {
   takeBackupProblem(): Promise<string | null>;
   /** A backup made in the background failed; the reason is in words. */
   onBackupFailed(handler: (reason: string) => void): Promise<() => void>;
+  /** Shows the folder with Lumen's log files in the file explorer. */
+  openLogsFolder(): Promise<void>;
 
   /**
    * The dominant colour of a track's cover as `#rrggbb`, by the id its picture

@@ -57,8 +57,8 @@ pub fn retire(dir: &Path) {
         record.rejected = Some(installed.version);
     }
     let saved = record.save(&path);
-    if cfg!(debug_assertions) && (removed.is_err() || saved.is_err()) {
-        eprintln!("yt-dlp update: the updated copy could not be fully retired");
+    if removed.is_err() || saved.is_err() {
+        tracing::warn!("yt-dlp update: the updated copy could not be fully retired");
     }
 }
 

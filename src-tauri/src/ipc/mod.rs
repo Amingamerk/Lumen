@@ -71,6 +71,8 @@ pub enum IpcError {
     Backup(#[from] crate::library::BackupError),
     #[error("the window failed: {0}")]
     Window(#[from] tauri::Error),
+    #[error("the logs folder could not be opened: {0}")]
+    Logs(#[from] std::io::Error),
 }
 
 /// The webview receives the message as a plain string.

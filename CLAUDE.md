@@ -74,7 +74,8 @@ lumen/
 │  │  ├─ matching/       Spotify -> YouTube Music / SoundCloud scoring and background matching queue
 │  │  ├─ recs/           recommendation engine (taste, radio, home rows)
 │  │  ├─ art/            thumbnail download, resize, disk cache
-│  │  └─ media/          souvlaki media keys, SMTC identity
+│  │  ├─ media/          souvlaki media keys, SMTC identity
+│  │  └─ logging/        rotating log file (tracing), scrubber for secrets
 │  └─ binaries/          libmpv, yt-dlp and Deno sidecars (not committed; fetched via scripts/fetch-pinned-binaries.ps1)
 ├─ src/                  Svelte 5 app
 │  ├─ lib/components/    Sidebar, PlayerBar, TrackList, TrackTable, PlaylistCard, TrackCard, Shelf, QueuePanel, HitList, ReviewMatches, dialogs

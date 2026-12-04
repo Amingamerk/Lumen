@@ -4,8 +4,10 @@
   import SoundcloudControl from '../lib/components/SoundcloudControl.svelte';
   import SpotifyImportControl from '../lib/components/SpotifyImportControl.svelte';
   import SpotifyPlaybackControl from '../lib/components/SpotifyPlaybackControl.svelte';
+  import { releasePointerFocus } from '../lib/focus';
   import type { AccountStore } from '../lib/stores/account.svelte';
   import type { BackupsStore } from '../lib/stores/backups.svelte';
+  import type { LogsStore } from '../lib/stores/logs.svelte';
   import type { SoundcloudStore } from '../lib/stores/soundcloud.svelte';
   import type { SpotifyStore } from '../lib/stores/spotify.svelte';
   import type { SpotifyPlaybackStore } from '../lib/stores/spotifyPlayback.svelte';
@@ -20,13 +22,16 @@
     spotifyAccount: SpotifyPlaybackStore;
     updates: UpdatesStore;
     backups: BackupsStore;
+    logs: LogsStore;
   }
 
-  let { account, youtube, soundcloud, spotify, spotifyAccount, updates, backups }: Props = $props();
+  let { account, youtube, soundcloud, spotify, spotifyAccount, updates, backups, logs }: Props =
+    $props();
 
   const uid = $props.id();
   const spotifyImportId = `${uid}-spotify-import`;
   const ytdlpId = `${uid}-ytdlp`;
+  const logsId = `${uid}-logs`;
 
   // Asked when the page opens, so the start of the app asks nothing more.
   onMount(() => {
@@ -126,6 +131,26 @@
 
   <section class="mt-9" aria-labelledby="settings-about">
     <h2 id="settings-about" class="shelf-title mb-2">About</h2>
+    <div class="setting">
+      <div>
+        <p id="{logsId}-title" class="font-semibold">Logs</p>
+        <p id="{logsId}-detail" class="text-ink-faint mt-1 text-sm">
+          When something goes wrong Lumen writes it down in a few small files here. They hold no
+          passwords or cookies.
+        </p>
+      </div>
+      <button
+        type="button"
+        class="chip flex-none"
+        aria-describedby="{logsId}-detail"
+        onclick={(event) => {
+          releasePointerFocus(event);
+          void logs.openFolder();
+        }}
+      >
+        Open logs folder
+      </button>
+    </div>
   </section>
 </div>
 

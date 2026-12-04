@@ -61,7 +61,7 @@ fn recommender(library: Option<&Arc<Library>>) -> Box<dyn Recommender> {
     match LibraryRecommender::start(Arc::clone(library)) {
         Ok(recommender) => Box::new(recommender),
         Err(error) => {
-            eprintln!("lumen: autoplay is off: {error}");
+            tracing::warn!("autoplay is off: {error}");
             Box::new(NoPicks)
         }
     }

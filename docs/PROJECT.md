@@ -329,7 +329,7 @@ own, so playback and writes go on) into `%LOCALAPPDATA%\dev.lumen.player\backups
 
 The newest 7 copies stay; older ones, and leftovers of a cut-short copy, are removed. A copy is written under a
 `.part` name, checked (`quick_check`) and only then renamed, so a copy in the folder is a whole database. A copy is made one at a time. A failed
-copy is printed and shown once as a notice, and never stops start-up. If the copy before a migration fails, the
+copy is logged and shown once as a notice, and never stops start-up. If the copy before a migration fails, the
 migration still runs and the user is told once that there is no copy of the old file. A `--list` run (a throwaway
 library in the temp folder) is never backed up and never touches the user's backups folder.
 
@@ -499,7 +499,7 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
 
 ## 6. Project structure
 
-The layout is summarized in [CLAUDE.md](../CLAUDE.md) under "Repo layout". Rust code lives in `src-tauri/src/` (`main.rs` entrypoint, `lib.rs` Tauri setup and command/protocol registration, `state/` for navigation/search/catalog state, `secrets.rs` for chunked Credential Manager storage via `keyring-core`), split into `ipc/`, `catalog/`, `audio/`, `queue/`, `sources/`, `resolver/`, `library/`, `matching/`, `recs/`, `art/` and `media/`. The Svelte 5 app lives in `src/` (`routes/`: `Home`, `Search`, `Library`, `Playlist`, `HitPage`; `lib/stores/` mirroring Rust events; `lib/components/` including `Sidebar`, `PlayerBar`, `TrackList`, `TrackTable`, `PlaylistCard`, `TrackCard`, `Shelf`, `QueuePanel`, `HitList`, `ReviewMatches`). Spikes live in `spikes/`, developer scripts in `scripts/`, and docs in `docs/`. `catalog/` holds the domain
+The layout is summarized in [CLAUDE.md](../CLAUDE.md) under "Repo layout". Rust code lives in `src-tauri/src/` (`main.rs` entrypoint, `lib.rs` Tauri setup and command/protocol registration, `state/` for navigation/search/catalog state, `secrets.rs` for chunked Credential Manager storage via `keyring-core`), split into `ipc/`, `catalog/`, `audio/`, `queue/`, `sources/`, `resolver/`, `library/`, `matching/`, `recs/`, `art/` and `media/` and `logging/` (the log file). The Svelte 5 app lives in `src/` (`routes/`: `Home`, `Search`, `Library`, `Playlist`, `HitPage`; `lib/stores/` mirroring Rust events; `lib/components/` including `Sidebar`, `PlayerBar`, `TrackList`, `TrackTable`, `PlaylistCard`, `TrackCard`, `Shelf`, `QueuePanel`, `HitList`, `ReviewMatches`). Spikes live in `spikes/`, developer scripts in `scripts/`, and docs in `docs/`. `catalog/` holds the domain
 shapes, the views built from them, search and Track slices; its static fixtures (sample playlists and albums,
 and a generated 5,000-Track playlist) are used by tests and, through `--list`, to fill a throwaway library. The
 app itself starts with an empty catalog. `library/` keeps Tracks, likes, history (`listening.rs`), Home data (`home.rs`), local playlists
@@ -634,6 +634,7 @@ Each milestone ends with: it builds, it works in the real app, and RAM is within
   - WebView2 is fetched with Microsoft's bootstrapper when it is missing.
   - The Start menu shortcut carries the AppUserModelID `dev.lumen.player`, the bundle `identifier`, which is the same string the app sets at startup (`ipc::media::identify`). That is what names the app "Lumen" in the Windows media overlay and on the lock screen (#123). Keep the two the same: the app reads the `identifier` from `tauri.conf.json`.
   - The daily yt-dlp update writes only under `%LOCALAPPDATA%\dev.lumen.player\yt-dlp-update`, never into the install folder.
+  - The log is `%LOCALAPPDATA%\dev.lumen.player\logs\lumen.log`, with up to three older files beside it (`lumen.1.log` to `lumen.3.log`, 512 KiB each, the oldest removed). Written by a thread of its own through `tracing`; every line passes a scrubber that cuts web addresses to their host and hides cookies, tokens and signatures. Settings > About has "Open logs folder".
   - Uninstall removes the program folder and shortcut and keeps the library and settings in `%LOCALAPPDATA%\dev.lumen.player`; ticking "Delete the application data" removes that folder too. Credential Manager entries are not removed by either choice (Disconnect in Settings clears them).
 - Accounts for the services I want to use (YouTube Music, SoundCloud, Spotify). No API keys, no developer apps:
   each service is connected by logging in inside Lumen (see section 3b).
@@ -663,7 +664,7 @@ Each milestone ends with: it builds, it works in the real app, and RAM is within
 | Spotify web player playback (Milestone 9): page changes, skipped ads raising the ban risk, account warnings, ~281 MB playing / ~548 MB start peak | Separate account, matched songs stay on their match unless the user picks Spotify, stop at the first 429; window destroyed when no Spotify track is playing or next; matching as the fallback ([ADR 0004](adr/0004-spotify-playback-web-player.md)); cold start peak > 550 MB tracked in #197 |
 | Spotify rate limits (REST `/v1/me/tracks` answered 429) | Use Pathfinder, fetch ISRCs lazily and paced, honor 429 with a cool-down |
 | Account flagged or banned for unofficial access | Section 3c: one session per service (except ADR 0004 separate playback account), low rates, backoff, caching, resolve only current + next 1-2, pause on 429/captcha. Not a guarantee |
-| Session cookies leaked or expired | Credential Manager only (`keyring-core`), re-login on 401/403, never log tokens |
+| Session cookies leaked or expired | Credential Manager only (`keyring-core`), re-login on 401/403, never log tokens (the log scrubs them, section 8) |
 | Google blocks login in embedded webviews | Not blocked in live checks; fallback is importing cookies from a logged-in browser |
 | Wrong Spotify -> YouTube matches | spotDL-style scoring, review list for > 3 s off or score < 80, manual "fix match" or "keep Spotify", cached corrections |
 | GPL-3 if `rustypipe` is linked | Not linked; keep optional and decide license before publishing |
