@@ -69,6 +69,42 @@ describe('Settings', () => {
     expect(bridge.commands).toEqual([['signIn'], ['importFromSpotify']]);
   });
 
+  it('does nothing when Disconnect all services is cancelled', async () => {
+    const { bridge, accounts } = open();
+
+    await fireEvent.click(within(accounts).getByRole('button', { name: 'Disconnect all services' }));
+    await fireEvent.click(within(accounts).getByRole('button', { name: 'Cancel' }));
+
+    expect(bridge.commands).toEqual([]);
+    expect(within(accounts).getByRole('button', { name: 'Disconnect all services' })).toBeTruthy();
+  });
+
+  it('disconnects every service through one command after confirmation', async () => {
+    const { bridge, accounts } = open();
+
+    await fireEvent.click(within(accounts).getByRole('button', { name: 'Disconnect all services' }));
+    await fireEvent.click(within(accounts).getByRole('button', { name: 'Yes, disconnect all' }));
+
+    expect(bridge.commands).toEqual([['disconnectAllServices']]);
+  });
+
+  it('shows a failure from the disconnect-all command', async () => {
+    const { bridge, accounts } = open();
+    bridge.disconnectAllResult = [
+      { service: 'YouTube Music', message: 'could not clear credentials' },
+      { service: 'Spotify playback', message: 'profile is in use' },
+    ];
+
+    await fireEvent.click(within(accounts).getByRole('button', { name: 'Disconnect all services' }));
+    await fireEvent.click(within(accounts).getByRole('button', { name: 'Yes, disconnect all' }));
+
+    const alert = await within(accounts).findByRole('alert');
+    expect(alert.textContent).toContain(
+      'YouTube Music: could not clear credentials; Spotify playback: profile is in use',
+    );
+    expect(bridge.commands).toEqual([['disconnectAllServices']]);
+  });
+
   it('disconnects SoundCloud after the second answer', async () => {
     const { bridge, accounts } = open();
 

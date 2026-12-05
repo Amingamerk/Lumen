@@ -162,12 +162,19 @@ pub async fn cancel_spotify_import<R: Runtime>(
     app: AppHandle<R>,
     handle: State<'_, SpotifyHandle>,
 ) -> Result<(), IpcError> {
+    disconnect_import(&app, handle.inner()).await
+}
+
+pub(super) async fn disconnect_import<R: Runtime>(
+    app: &AppHandle<R>,
+    handle: &SpotifyHandle,
+) -> Result<(), IpcError> {
     // This also cancels the open window's attempt, so it cannot save again.
     let cancelled = handle.service()?.cancel();
     // The window goes even if cancelling failed: it can no longer sign in.
-    close_login(&app)?;
+    close_login(app)?;
     // What waited for the sign-in goes on without it.
-    matching::go_on(&app);
+    matching::go_on(app);
     Ok(cancelled?)
 }
 

@@ -5,6 +5,7 @@
   import SoundcloudControl from '../lib/components/SoundcloudControl.svelte';
   import SpotifyImportControl from '../lib/components/SpotifyImportControl.svelte';
   import SpotifyPlaybackControl from '../lib/components/SpotifyPlaybackControl.svelte';
+  import { describeError } from '../lib/errors';
   import { releasePointerFocus } from '../lib/focus';
   import type { AccountStore } from '../lib/stores/account.svelte';
   import type { BackupsStore } from '../lib/stores/backups.svelte';
@@ -34,6 +35,26 @@
   const spotifyImportId = `${uid}-spotify-import`;
   const ytdlpId = `${uid}-ytdlp`;
   const logsId = `${uid}-logs`;
+  let disconnectAllAsking = $state(false);
+  let disconnectAllBusy = $state(false);
+  let disconnectAllError = $state<string | null>(null);
+
+  async function disconnectAll() {
+    disconnectAllBusy = true;
+    disconnectAllError = null;
+    try {
+      const failures = await account.disconnectAllServices();
+      if (failures.length > 0) {
+        disconnectAllError = failures
+          .map(({ service, message }) => `${service}: ${message}`)
+          .join('; ');
+      }
+    } catch (error) {
+      disconnectAllError = describeError(error);
+    } finally {
+      disconnectAllBusy = false;
+    }
+  }
 
   // Asked when the page opens, so the start of the app asks nothing more.
   onMount(() => {
@@ -76,6 +97,46 @@
           onconnect={() => void spotifyAccount.logIn()}
           ondisconnect={() => void spotifyAccount.disconnect()}
         />
+      {/if}
+      <div class="setting-actions">
+        {#if disconnectAllAsking}
+          <div role="group" aria-label="Disconnect all services?" class="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              class="chip"
+              disabled={disconnectAllBusy}
+              onclick={() => {
+                disconnectAllAsking = false;
+                void disconnectAll();
+              }}
+            >
+              Yes, disconnect all
+            </button>
+            <button
+              type="button"
+              class="chip"
+              disabled={disconnectAllBusy}
+              onclick={() => (disconnectAllAsking = false)}
+            >
+              Cancel
+            </button>
+          </div>
+        {:else}
+          <button
+            type="button"
+            class="chip"
+            disabled={disconnectAllBusy}
+            onclick={() => {
+              disconnectAllError = null;
+              disconnectAllAsking = true;
+            }}
+          >
+            Disconnect all services
+          </button>
+        {/if}
+      </div>
+      {#if disconnectAllError}
+        <p class="text-sm" role="alert">Could not disconnect every service: {disconnectAllError}</p>
       {/if}
     </div>
   </section>

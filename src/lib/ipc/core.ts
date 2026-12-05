@@ -456,6 +456,11 @@ export type Matching = {
   | { state: 'waiting'; message: string }
 );
 
+export interface DisconnectFailure {
+  service: string;
+  message: string;
+}
+
 export interface Bridge {
   getAppState(): Promise<AppSnapshot>;
   navigate(route: Route): Promise<void>;
@@ -559,6 +564,7 @@ export interface Bridge {
   /** Opens the sign-in window, or focuses it. The outcome arrives as an event. */
   signIn(): Promise<void>;
   disconnect(): Promise<void>;
+  disconnectAllServices(): Promise<DisconnectFailure[]>;
   onAccountChanged(handler: (status: AccountStatus) => void): Promise<() => void>;
   /** Why a sign-in window could not be read or its session saved. */
   onSignInFailed(handler: (reason: string) => void): Promise<() => void>;
