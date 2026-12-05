@@ -661,6 +661,7 @@ fn a_next_stream_that_replaces_a_fetched_one_is_opened_at_the_change() {
     until(&mut events, EngineEvent::Ended);
 
     // Nothing beside the one already fetched.
+    seen.extend(requests.try_iter());
     assert_eq!(paths(&seen), ["/first", "/old"]);
     assert!(engine.follow_next());
     until(&mut events, EngineEvent::Loaded);
