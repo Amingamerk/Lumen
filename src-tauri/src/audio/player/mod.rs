@@ -263,6 +263,7 @@ impl<E: Engine> Player<E> {
 
     /// Gives the engine the current media at `start`.
     fn load(&mut self, start: Duration, playing: bool) {
+        self.restored_position = None;
         let media = self.current_media();
         if let Some(direct) = &mut self.direct {
             // Where it goes on from if it never opens.

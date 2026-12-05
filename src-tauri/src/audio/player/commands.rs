@@ -155,6 +155,7 @@ impl<E: Engine> Player<E> {
     /// Shows a song as loading while its stream is resolved: what played before
     /// is let go of, and the Queue is emptied. The key names this attempt.
     pub fn begin_stream(&mut self, source: SourceRef, row: TrackRow) -> (u32, PlayerState) {
+        self.restored_position = None;
         self.drop_radio();
         let key = self.queue.clear();
         self.skipped = None;
@@ -304,8 +305,10 @@ impl<E: Engine> Player<E> {
 
     pub fn previous_track(&mut self) -> Option<PlayerState> {
         self.queue.current()?;
-        // On the first entry there is nowhere back to go, so it restarts.
-        let early = self.engine.position() <= RESTART_THRESHOLD;
+        // A restored queue has not loaded its stream into the engine yet.
+        // Use the visible position so Previous restarts it instead of going back.
+        let restored = self.restored_position.is_some();
+        let early = self.position() <= RESTART_THRESHOLD;
         let moved = early && self.queue.retreat();
         // A search that goes on is still part of the skips that led to it.
         if moved || !self.awaiting_match() {
@@ -323,7 +326,7 @@ impl<E: Engine> Player<E> {
             self.watch_from_now();
         } else if self.awaiting_match() {
             // It is on its way already: nothing is asked a second time.
-        } else if early || self.direct.as_ref().is_some_and(|d| d.media.is_none()) {
+        } else if early || restored || self.direct.as_ref().is_some_and(|d| d.media.is_none()) {
             self.start_entry();
         } else if self.on_web() || !self.restart_on_web() {
             self.play_current();

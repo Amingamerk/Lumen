@@ -126,8 +126,106 @@ fn restoring_a_queue_stays_paused_without_resolving_or_loading_until_play() {
     let state = player.toggle_play().unwrap();
 
     assert_eq!(state.status, PlaybackStatus::Loading);
-    assert!(player.due_fetch().is_some());
+    let fetch = player
+        .due_fetch()
+        .expect("playing asks for the restored stream");
     assert!(observed.fake().loads.is_empty());
+
+    player.finish_fetch(fetch.ticket, Ok(stream())).unwrap();
+
+    assert_eq!(observed.fake().loads, [(stream(), millis(12_345))]);
+}
+
+#[test]
+fn previous_on_a_restored_song_past_the_threshold_restarts_it() {
+    let engine = FakeEngine::default();
+    let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
+    player.set_tracks(Box::new(crate::audio::FakeTracks::of(3)));
+    player
+        .restore_queue(crate::library::SavedQueue {
+            history: vec![Uuid::from_u128(1)],
+            current: Uuid::from_u128(2),
+            upcoming: vec![Uuid::from_u128(3)],
+            position_ms: 60_000,
+        })
+        .unwrap();
+
+    let state = player.previous_track().unwrap();
+
+    assert_eq!((track_of(&state), state.position_ms), (2, 0));
+    assert_eq!(state.status, PlaybackStatus::Loading);
+}
+
+#[test]
+fn playing_a_new_list_discards_the_restored_position() {
+    let engine = FakeEngine::default();
+    engine.fake().plays_samples = true;
+    let observed = engine.clone();
+    let mut player = Player::new(engine, Arc::new(Catalog::default()), Box::new(Silent));
+    player
+        .restore_queue(crate::library::SavedQueue {
+            history: vec![Uuid::from_u128(24)],
+            current: Uuid::from_u128(25),
+            upcoming: vec![Uuid::from_u128(26)],
+            position_ms: 12_345,
+        })
+        .unwrap();
+
+    let state = player
+        .play_tracks(vec![Uuid::from_u128(24), Uuid::from_u128(25)], 0)
+        .unwrap();
+    assert_eq!((track_of(&state), state.position_ms), (24, 0));
+
+    let resumed = player.toggle_play().unwrap();
+
+    assert_eq!(resumed.position_ms, 0);
+    assert_eq!(observed.fake().loads.last().unwrap().1, Duration::ZERO);
+}
+
+#[test]
+fn beginning_a_stream_discards_the_restored_position() {
+    let engine = FakeEngine::default();
+    let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
+    player.set_tracks(Box::new(crate::audio::FakeTracks::of(1)));
+    player
+        .restore_queue(crate::library::SavedQueue {
+            history: vec![],
+            current: Uuid::from_u128(1),
+            upcoming: vec![],
+            position_ms: 12_345,
+        })
+        .unwrap();
+
+    let (_, state) = player.begin_stream(
+        SourceRef::youtube("dQw4w9WgXcQ"),
+        TrackRow::untagged("New stream".to_owned()),
+    );
+
+    assert_eq!(state.position_ms, 0);
+}
+
+#[test]
+fn playing_standalone_media_discards_the_restored_position() {
+    let engine = FakeEngine::default();
+    let observed = engine.clone();
+    let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
+    player.set_tracks(Box::new(crate::audio::FakeTracks::of(1)));
+    player
+        .restore_queue(crate::library::SavedQueue {
+            history: vec![],
+            current: Uuid::from_u128(1),
+            upcoming: vec![],
+            position_ms: 12_345,
+        })
+        .unwrap();
+
+    let state = player.play_media(
+        Media::File("new.wav".into()),
+        TrackRow::untagged("New file".to_owned()),
+    );
+
+    assert_eq!(state.position_ms, 0);
+    assert_eq!(observed.fake().loads.last().unwrap().1, Duration::ZERO);
 }
 
 #[test]

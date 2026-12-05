@@ -138,14 +138,10 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
             Box::new(move || spotify_player::ready(&sink)),
             Box::new(move || spotify_player::connected(&account)),
         )));
-        let saved_library = Arc::clone(&library);
-        match tauri::async_runtime::block_on(tauri::async_runtime::spawn_blocking(move || {
-            saved_library.saved_queue()
-        })) {
-            Ok(Ok(Some(saved))) => restored = handle.restore_queue(saved),
-            Ok(Ok(None)) => {}
-            Ok(Err(error)) => tracing::warn!("could not restore the saved queue: {error}"),
-            Err(error) => tracing::warn!("the saved queue read was interrupted: {error}"),
+        match library.saved_queue() {
+            Ok(Some(saved)) => restored = handle.restore_queue(saved),
+            Ok(None) => {}
+            Err(error) => tracing::warn!("could not restore the saved queue: {error}"),
         }
     }
     if let Some(path) = file {
