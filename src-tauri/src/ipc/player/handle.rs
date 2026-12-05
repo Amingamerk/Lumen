@@ -14,7 +14,7 @@ use crate::audio::{
     RadioContext, RadioTicket, Refill, RefillTicket, TrackLookup, file_media,
 };
 use crate::catalog::{Catalog, SourceKind, SourceRef, Track, TrackRow, Unplayable};
-use crate::library::{Library, PlayLog};
+use crate::library::{Library, PlayLog, SavedQueue};
 use crate::queue::Repeat;
 #[cfg(test)]
 use crate::recs::LibraryRecommender;
@@ -110,6 +110,16 @@ impl PlayerHandle {
     /// Where the plays of this run are written.
     pub(super) fn log_to(&self, log: Box<dyn PlayLog>) {
         lock(&self.player).set_log(log);
+    }
+
+    /// The queue state for persistence, read under one player lock.
+    pub(super) fn saved_queue_snapshot(&self) -> (u64, bool, Option<SavedQueue>) {
+        lock(&self.player).queue_persistence_snapshot()
+    }
+
+    /// Restores a saved queue without resolving or loading its current song.
+    pub(super) fn restore_queue(&self, saved: SavedQueue) -> Option<PlayerState> {
+        lock(&self.player).restore_queue(saved)
     }
 
     /// The song that is current, as the library would keep it.

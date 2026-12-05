@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::Notify;
+use tokio::time::{self, Instant as TokioInstant, MissedTickBehavior};
 
 use super::super::account::AccountHandle;
 use super::super::playback::AppResolver;
@@ -18,6 +19,8 @@ use crate::recs::{LibraryRecommender, NoPicks, Recommender};
 
 /// How long [`AudioThread::stop`] waits for mpv to shut down.
 const STOP_PATIENCE: Duration = Duration::from_secs(2);
+/// Refresh the saved playback position infrequently while a song is playing.
+const QUEUE_SAVE_INTERVAL: Duration = Duration::from_secs(20);
 
 /// The thread that reads mpv's events. It holds the player, and with it the
 /// engine, so dropping the engine cannot end it: [`AudioThread::stop`] does.
@@ -67,6 +70,45 @@ fn recommender(library: Option<&Arc<Library>>) -> Box<dyn Recommender> {
     }
 }
 
+fn queue_revision_changed(previous: &mut Option<u64>, revision: u64) -> bool {
+    if *previous == Some(revision) {
+        return false;
+    }
+    *previous = Some(revision);
+    true
+}
+
+/// Saves queue edits promptly and the current position only at a calm interval.
+async fn save_queue_in_background<R: Runtime>(
+    app: AppHandle<R>,
+    player: PlayerHandle,
+    wake: Arc<Notify>,
+) {
+    let (revision, _, _) = player.saved_queue_snapshot();
+    let mut last_revision = Some(revision);
+    let mut interval = time::interval_at(
+        TokioInstant::now() + QUEUE_SAVE_INTERVAL,
+        QUEUE_SAVE_INTERVAL,
+    );
+    interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            _ = wake.notified() => {
+                let (revision, _, saved) = player.saved_queue_snapshot();
+                if queue_revision_changed(&mut last_revision, revision) {
+                    super::super::library::save_queue(&app, saved);
+                }
+            }
+            _ = interval.tick() => {
+                let (_, playing, saved) = player.saved_queue_snapshot();
+                if playing {
+                    super::super::library::save_queue(&app, saved);
+                }
+            }
+        }
+    }
+}
+
 /// Sets the player up over libmpv, plays `file` if the launch asked for one,
 /// and starts listening to mpv.
 pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::Result<()> {
@@ -85,16 +127,22 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
         handle.log_to(Box::new(writer));
     }
     let refill_library = library.clone();
+    let mut restored = None;
     if let Some(library) = library {
         handle.restore_modes(&library);
         handle.restore_volume(&library);
         let sink = app.clone();
         let account = app.clone();
         lock(&handle.player).set_tracks(Box::new(LibraryTracks::new(
-            library,
+            Arc::clone(&library),
             Box::new(move || spotify_player::ready(&sink)),
             Box::new(move || spotify_player::connected(&account)),
         )));
+        match library.saved_queue() {
+            Ok(Some(saved)) => restored = handle.restore_queue(saved),
+            Ok(None) => {}
+            Err(error) => tracing::warn!("could not restore the saved queue: {error}"),
+        }
     }
     if let Some(path) = file {
         handle.play_file(path);
@@ -104,14 +152,20 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
     let changed = Arc::clone(&wake);
     let refill = Arc::new(Notify::new());
     let queued = Arc::clone(&refill);
+    let queue_wake = Arc::new(Notify::new());
+    let queue_changed = Arc::clone(&queue_wake);
     lock(&player).on_change(move || {
         changed.notify_one();
         queued.notify_one();
+        queue_changed.notify_one();
     });
     if let Some(library) = refill_library {
         radio::refill_after(app, handle.clone(), library, refill);
     }
-    app.manage(handle);
+    app.manage(handle.clone());
+    if let Some(state) = restored {
+        app.player_changed(&state)?;
+    }
     tauri::async_runtime::spawn(recovery::watch(
         app.clone(),
         Arc::clone(&player),
@@ -120,6 +174,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
         Arc::clone(app.state::<Arc<AppResolver>>().inner()),
         wake,
     ));
+    tauri::async_runtime::spawn(save_queue_in_background(app.clone(), handle, queue_wake));
     let by_event = (Arc::clone(&player), app.clone());
     let by_panic = (Arc::clone(&player), app.clone());
     let thread = listen(
@@ -144,6 +199,10 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
 
 /// Ends playback before the app exits, so mpv shuts down cleanly.
 pub fn stop<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(handle) = app.try_state::<PlayerHandle>() {
+        let (_, _, saved) = handle.saved_queue_snapshot();
+        super::super::library::save_queue(app, saved);
+    }
     if let Some(audio) = app.try_state::<AudioThread>() {
         audio.stop();
     }
@@ -277,6 +336,15 @@ mod tests {
         let handle = PlayerHandle::new(Arc::default(), Box::new(engine.clone()));
         (handle, engine)
     }
+    #[test]
+    fn queue_persistence_ignores_non_queue_player_changes() {
+        let mut last_revision = Some(4);
+
+        assert!(!queue_revision_changed(&mut last_revision, 4));
+        assert!(queue_revision_changed(&mut last_revision, 5));
+        assert!(!queue_revision_changed(&mut last_revision, 5));
+    }
+
     #[test]
     fn stopping_ends_the_event_thread_while_it_holds_the_player() {
         let (engine, events) = MpvEngine::silent().expect("libmpv-2.dll starts");

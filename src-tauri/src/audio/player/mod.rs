@@ -129,6 +129,8 @@ pub struct Player<E: Engine> {
     refills: Refills,
     /// Whether it should be playing, also while still loading.
     playing: bool,
+    /// A restored position, held until the user asks the queue to play.
+    restored_position: Option<Duration>,
     volume: u8,
     revision: u64,
     /// The whole second of the track the UI last heard about.
@@ -218,6 +220,9 @@ impl<E: Engine> Player<E> {
 
     /// Where playback is, also while there is no stream to ask.
     fn position(&self) -> Duration {
+        if let Some(position) = self.restored_position {
+            return position;
+        }
         match &self.direct {
             Some(direct) if direct.media.is_none() => direct.recovery.resume_at,
             _ => self.engine.position(),
@@ -227,10 +232,18 @@ impl<E: Engine> Player<E> {
     /// The length, as last known while the engine does not say.
     fn duration(&self) -> Duration {
         let known = self.engine.duration();
-        match &self.direct {
-            Some(direct) if known.is_zero() => direct.recovery.duration,
-            _ => known,
+        if !known.is_zero() {
+            return known;
         }
+        if let Some(direct) = &self.direct {
+            return direct.recovery.duration;
+        }
+        self.restored_position
+            .and_then(|_| self.queue.current())
+            .and_then(|entry| self.find(entry.track))
+            .map_or(Duration::ZERO, |track| {
+                Duration::from_millis(track.duration_ms.into())
+            })
     }
 
     /// The real audio, or the current Queue entry's sample.
@@ -250,6 +263,7 @@ impl<E: Engine> Player<E> {
 
     /// Gives the engine the current media at `start`.
     fn load(&mut self, start: Duration, playing: bool) {
+        self.restored_position = None;
         let media = self.current_media();
         if let Some(direct) = &mut self.direct {
             // Where it goes on from if it never opens.
