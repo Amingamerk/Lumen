@@ -5,7 +5,7 @@
 //! back: whatever fails leaves the working binary in place.
 
 mod github;
-pub(crate) mod record;
+mod record;
 
 #[cfg(test)]
 mod tests;
@@ -36,7 +36,7 @@ const SWAP_TRIES: u32 = 120;
 /// which the bundled copy takes over.
 pub const FALLBACK_AFTER: u32 = 3;
 
-/// The selected yt-dlp copy, as recorded by the updater, without running it.
+/// The selected yt-dlp copy, as reported by the resolver.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InstalledVersion {
     pub version: String,
@@ -44,9 +44,22 @@ pub struct InstalledVersion {
     pub rejected: bool,
 }
 
-/// Reads the updater's local record and confirms its updated file is present.
-/// A rejected release is reported only when the bundled copy is in use.
-pub fn version_in_use(dir: Option<&Path>, bundled: &str) -> InstalledVersion {
+/// The release `take_up` will select only when it is newer and its file still
+/// matches the checksum recorded when it was installed.
+fn selected_update(record: &Record, program: &Path, bundled: &str) -> Option<Installed> {
+    record.installed.clone().filter(|installed| {
+        is_newer(&installed.version, bundled)
+            && sha256_of(program).is_ok_and(|hash| hash == installed.sha256)
+    })
+}
+
+/// Reads the updater's record using the same integrity check as `take_up`, but
+/// only reports the updated copy when the resolver currently prefers it.
+pub fn version_in_use(
+    dir: Option<&Path>,
+    bundled: &str,
+    resolver_prefers_updated: bool,
+) -> InstalledVersion {
     let Some(dir) = dir else {
         return InstalledVersion {
             version: bundled.to_owned(),
@@ -55,9 +68,9 @@ pub fn version_in_use(dir: Option<&Path>, bundled: &str) -> InstalledVersion {
         };
     };
     let record = Record::load(&dir.join(RECORD));
-    let installed = record
-        .installed
-        .filter(|installed| is_newer(&installed.version, bundled) && dir.join(PROGRAM).is_file());
+    let installed = resolver_prefers_updated
+        .then(|| selected_update(&record, &dir.join(PROGRAM), bundled))
+        .flatten();
     match installed {
         Some(installed) => InstalledVersion {
             version: installed.version,
@@ -73,6 +86,28 @@ pub fn version_in_use(dir: Option<&Path>, bundled: &str) -> InstalledVersion {
                 .is_some_and(|rejected| is_newer(rejected, bundled)),
         },
     }
+}
+
+#[cfg(test)]
+pub(crate) fn write_test_record(
+    dir: &Path,
+    installed: Option<(&str, &str)>,
+    rejected: Option<&str>,
+) {
+    let record = Record {
+        installed: installed.map(|(version, sha256)| Installed {
+            version: version.to_owned(),
+            sha256: sha256.to_owned(),
+        }),
+        rejected: rejected.map(str::to_owned),
+        ..Default::default()
+    };
+    record.save(&dir.join(RECORD)).unwrap();
+}
+
+#[cfg(test)]
+pub(crate) fn sha256_for_test(path: &Path) -> String {
+    sha256_of(path).unwrap()
 }
 
 /// Gives up the updated copy in `dir` for good: its release is kept as
@@ -218,21 +253,17 @@ impl<S: ReleaseSource, B: Binaries, C: GateClock> Updater<S, B, C> {
         let _ = std::fs::remove_file(self.staged());
         let path = self.record_path();
         let mut record = Record::load(&path);
-        let Some(installed) = record.installed.clone() else {
-            self.binaries.prefer(None);
-            return None;
-        };
         let program = self.program();
-        let sound = is_newer(&installed.version, &self.bundled)
-            && sha256_of(&program).is_ok_and(|hash| hash == installed.sha256);
-        if sound {
+        if let Some(installed) = selected_update(&record, &program, &self.bundled) {
             self.binaries.prefer(Some(program));
             return Some(installed.version);
         }
         self.binaries.prefer(None);
-        let _ = std::fs::remove_file(&program);
-        record.installed = None;
-        let _ = record.save(&path);
+        if record.installed.is_some() {
+            let _ = std::fs::remove_file(&program);
+            record.installed = None;
+            let _ = record.save(&path);
+        }
         None
     }
 
