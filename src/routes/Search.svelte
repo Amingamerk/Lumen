@@ -131,7 +131,7 @@
       case 'until':
         return `It starts again at ${clock(paused.untilMs)}.`;
       case 'login':
-        return 'Disconnect and connect again under Spotify playback in Settings.';
+        return 'Log in again to search Spotify.';
       case 'history':
         return 'Lumen cannot keep its pacing history.';
       default:
@@ -330,7 +330,7 @@
         {spotifyPause}
         {#if spotifyPlayback?.paused?.kind === 'login'}
           <br />
-          {@render action('Open Settings', onsettings)}
+          {@render action('Log in again', onspotifyconnect)}
         {/if}
       </EmptyState>
     {:else if youtubeFills && youtubeBlock === 'disconnected'}

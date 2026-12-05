@@ -126,7 +126,7 @@ describe('Spotify search', () => {
   });
 
   it.each([
-    [{ kind: 'login' }, 'Disconnect and connect again'],
+    [{ kind: 'login' }, 'Log in again to search Spotify.'],
     [{ kind: 'history' }, 'cannot keep its pacing history'],
     [{ kind: 'until', untilMs: 1_700_000_000_000 }, 'It starts again at'],
   ] as const)('says that search is paused: %o', async (paused, why) => {
@@ -138,16 +138,15 @@ describe('Spotify search', () => {
     expect(text()).toContain(why);
   });
 
-  it('sends a paused login to Settings, not the sidebar', async () => {
+  it('opens the playback-account login when Spotify search is paused for a login', async () => {
     const bridge = await openSearch('spotify', nothing('blocked'), (bridge) => {
       bridge.spotifyPlayback = spotifyPlayback({ connected: true, paused: { kind: 'login' } });
     });
 
     expect(await heading('Spotify search is paused')).toBeTruthy();
-    expect(text()).toContain('under Spotify playback in Settings.');
-    expect(text()).not.toContain('sidebar');
-    await fireEvent.click(main().getByRole('button', { name: 'Open Settings' }));
-    expect(bridge.requested.at(-1)).toEqual({ view: 'settings' });
+    expect(text()).toContain('Log in again to search Spotify.');
+    await fireEvent.click(main().getByRole('button', { name: 'Log in again' }));
+    expect(bridge.commands).toEqual([['connectSpotifyPlayback']]);
   });
 
   it.each([

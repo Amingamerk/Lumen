@@ -36,12 +36,17 @@ describe('SpotifyPlaybackControl', () => {
     expect(ondisconnect).toHaveBeenCalledTimes(1);
   });
 
-  it('says why a pause without an end took', () => {
-    const { box } = open({ revision: 0, connected: true, problem: null, paused: { kind: 'login' } });
+  it('offers to log in again when playback is paused for a login', async () => {
+    const { onconnect, box } = open({
+      revision: 0,
+      connected: true,
+      problem: null,
+      paused: { kind: 'login' },
+    });
 
-    expect(
-      within(box).getByText('Spotify playback is paused. Disconnect and connect again to use it.'),
-    ).toBeTruthy();
+    expect(within(box).getByText('Spotify playback is paused. Log in again to use it.')).toBeTruthy();
+    await fireEvent.click(within(box).getByRole('button', { name: 'Log in again' }));
+    expect(onconnect).toHaveBeenCalledTimes(1);
   });
 
   it('says when the pause runs out', () => {

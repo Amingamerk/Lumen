@@ -124,11 +124,12 @@ describe('spotify playback account', () => {
     await waitFor(() => expect(text(region)).not.toContain('paused'));
   });
 
-  it('says what a pause without an end takes', async () => {
+  it('offers the playback-account login when a pause needs a fresh login', async () => {
     const { bridge, region } = await openApp({ connected: true, paused: { kind: 'login' } });
-    expect(text(region)).toContain(
-      'Spotify playback is paused. Disconnect and connect again to use it.',
-    );
+    expect(text(region)).toContain('Spotify playback is paused. Log in again to use it.');
+
+    await fireEvent.click(within(region).getByRole('button', { name: 'Log in again' }));
+    expect(bridge.commands).toEqual([['connectSpotifyPlayback']]);
 
     bridge.emitSpotifyPlayback(
       spotifyPlayback({ revision: 2, connected: true, paused: { kind: 'history' } }),
