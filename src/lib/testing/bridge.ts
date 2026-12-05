@@ -1,6 +1,7 @@
 // Fake Bridge implementation for testing
 import type {
   AccountStatus,
+  AboutInfo,
   AppSnapshot,
   Bridge,
   Candidate,
@@ -377,6 +378,19 @@ export function fakeBridge({ announce = true } = {}) {
     },
     /** What `getYtdlpAutoUpdate` answers. */
     ytdlpAutoUpdate: true,
+    aboutInfo: {
+      lumenVersion: '0.1.0',
+      ytdlpVersion: '2026.11.23',
+      ytdlpSource: 'bundled',
+      ytdlpUpdateRejected: false,
+      denoVersion: 'v2.9.8',
+      licensesAvailable: true,
+    } as AboutInfo,
+    async getAboutInfo(): Promise<AboutInfo> {
+      bridge.calls.push('getAboutInfo');
+      return bridge.aboutInfo;
+    },
+    openLicensesFolder: () => command('openLicensesFolder'),
     async getYtdlpAutoUpdate(): Promise<boolean> {
       bridge.calls.push('getYtdlpAutoUpdate');
       return bridge.ytdlpAutoUpdate;

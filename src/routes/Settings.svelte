@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import AccountControl from '../lib/components/AccountControl.svelte';
+  import type { AboutStore } from '../lib/stores/about.svelte';
   import SoundcloudControl from '../lib/components/SoundcloudControl.svelte';
   import SpotifyImportControl from '../lib/components/SpotifyImportControl.svelte';
   import SpotifyPlaybackControl from '../lib/components/SpotifyPlaybackControl.svelte';
@@ -15,6 +16,7 @@
   import type { YoutubeStore } from '../lib/stores/youtube.svelte';
 
   interface Props {
+    about: AboutStore;
     account: AccountStore;
     youtube: YoutubeStore;
     soundcloud: SoundcloudStore;
@@ -25,7 +27,7 @@
     logs: LogsStore;
   }
 
-  let { account, youtube, soundcloud, spotify, spotifyAccount, updates, backups, logs }: Props =
+  let { about, account, youtube, soundcloud, spotify, spotifyAccount, updates, backups, logs }: Props =
     $props();
 
   const uid = $props.id();
@@ -36,6 +38,7 @@
   // Asked when the page opens, so the start of the app asks nothing more.
   onMount(() => {
     void updates.connect();
+    void about.connect();
   });
 </script>
 
@@ -131,7 +134,38 @@
 
   <section class="mt-9" aria-labelledby="settings-about">
     <h2 id="settings-about" class="shelf-title mb-2">About</h2>
-    <div class="setting">
+    {#if about.info}
+      <div class="settings-about text-ink-faint text-sm" aria-label="Versions">
+        <p>Lumen {about.info.lumenVersion}</p>
+        <p>yt-dlp {about.info.ytdlpVersion} ({about.info.ytdlpSource})</p>
+        {#if about.info.denoVersion}<p>Deno {about.info.denoVersion}</p>{/if}
+      </div>
+      {#if about.info.ytdlpUpdateRejected}
+        <p class="mt-2 text-ink-faint text-sm" role="status">
+          An updated yt-dlp was rejected after repeated playback failures; the bundled version is in use.
+        </p>
+      {/if}
+      {#if about.info.licensesAvailable}
+        <div class="setting mt-4">
+          <div>
+            <p class="font-semibold">Third-party licences</p>
+            <p class="text-ink-faint mt-1 text-sm">Notices for bundled third-party software.</p>
+          </div>
+          <button
+            type="button"
+            class="chip flex-none"
+            onclick={(event) => {
+              releasePointerFocus(event);
+              void about.openLicensesFolder();
+            }}
+          >
+            Open licences folder
+          </button>
+        </div>
+      {/if}
+    {/if}
+    {#if about.error}<p class="mt-2 text-sm" role="alert">{about.error}</p>{/if}
+    <div class="setting mt-4">
       <div>
         <p id="{logsId}-title" class="font-semibold">Logs</p>
         <p id="{logsId}-detail" class="text-ink-faint mt-1 text-sm">
@@ -158,6 +192,12 @@
   .settings-accounts {
     display: grid;
     gap: 0.75rem;
+    max-width: 32rem;
+  }
+
+  .settings-about {
+    display: grid;
+    gap: 0.25rem;
     max-width: 32rem;
   }
 

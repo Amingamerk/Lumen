@@ -5,7 +5,7 @@
 //! back: whatever fails leaves the working binary in place.
 
 mod github;
-mod record;
+pub(crate) mod record;
 
 #[cfg(test)]
 mod tests;
@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub use github::GitHub;
-pub use record::bundled_version;
 use record::{Installed, Record, checksum_for, is_newer, sha256_of};
+pub use record::{bundled_deno_version, bundled_version};
 
 use crate::sources::youtube::GateClock;
 
@@ -35,6 +35,45 @@ const SWAP_TRIES: u32 = 120;
 /// Resolves in a row that fail because of the updated yt-dlp itself, after
 /// which the bundled copy takes over.
 pub const FALLBACK_AFTER: u32 = 3;
+
+/// The selected yt-dlp copy, as recorded by the updater, without running it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InstalledVersion {
+    pub version: String,
+    pub updated: bool,
+    pub rejected: bool,
+}
+
+/// Reads the updater's local record and confirms its updated file is present.
+/// A rejected release is reported only when the bundled copy is in use.
+pub fn version_in_use(dir: Option<&Path>, bundled: &str) -> InstalledVersion {
+    let Some(dir) = dir else {
+        return InstalledVersion {
+            version: bundled.to_owned(),
+            updated: false,
+            rejected: false,
+        };
+    };
+    let record = Record::load(&dir.join(RECORD));
+    let installed = record
+        .installed
+        .filter(|installed| is_newer(&installed.version, bundled) && dir.join(PROGRAM).is_file());
+    match installed {
+        Some(installed) => InstalledVersion {
+            version: installed.version,
+            updated: true,
+            rejected: false,
+        },
+        None => InstalledVersion {
+            version: bundled.to_owned(),
+            updated: false,
+            rejected: record
+                .rejected
+                .as_deref()
+                .is_some_and(|rejected| is_newer(rejected, bundled)),
+        },
+    }
+}
 
 /// Gives up the updated copy in `dir` for good: its release is kept as
 /// rejected, so the next start runs the bundled copy and only a newer release

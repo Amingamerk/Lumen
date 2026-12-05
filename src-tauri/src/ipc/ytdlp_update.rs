@@ -17,7 +17,7 @@ use crate::sources::youtube::SystemClock;
 /// The switch is kept in the library under this setting.
 const SETTING: &str = "ytdlp_auto_update";
 /// The updated copy and its record, in the app's local data folder.
-const FOLDER: &str = "yt-dlp-update";
+pub(super) const FOLDER: &str = "yt-dlp-update";
 /// The check waits this long after start, so it never slows the start down.
 const START_DELAY: Duration = Duration::from_secs(30);
 

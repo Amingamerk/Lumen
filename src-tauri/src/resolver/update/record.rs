@@ -148,8 +148,8 @@ pub fn sha256_of(path: &Path) -> io::Result<String> {
         .collect())
 }
 
-/// The version of the yt-dlp the app ships, from the pinned manifest.
-pub fn bundled_version() -> String {
+/// The version of a bundled binary, from the pinned manifest.
+fn bundled_binary_version(name: &str) -> String {
     #[derive(Deserialize)]
     struct Manifest {
         artifacts: Vec<Artifact>,
@@ -165,8 +165,18 @@ pub fn bundled_version() -> String {
             manifest
                 .artifacts
                 .into_iter()
-                .find(|artifact| artifact.name == "yt-dlp")
+                .find(|artifact| artifact.name == name)
         })
         .map(|artifact| artifact.version)
         .unwrap_or_default()
+}
+
+/// The version of the yt-dlp the app ships, from the pinned manifest.
+pub fn bundled_version() -> String {
+    bundled_binary_version("yt-dlp")
+}
+
+/// The bundled Deno version, known from the pinned manifest without starting it.
+pub fn bundled_deno_version() -> String {
+    bundled_binary_version("deno")
 }

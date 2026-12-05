@@ -193,6 +193,16 @@ export interface AppSnapshot {
   navigation: NavigationState;
 }
 
+/** Versions known locally, with no sidecar process started to read them. */
+export interface AboutInfo {
+  lumenVersion: string;
+  ytdlpVersion: string;
+  ytdlpSource: 'bundled' | 'updated';
+  ytdlpUpdateRejected: boolean;
+  denoVersion?: string;
+  licensesAvailable: boolean;
+}
+
 // Playback. Mirrors src-tauri/src/audio/state.rs.
 
 export type PlaybackStatus =
@@ -559,6 +569,9 @@ export interface Bridge {
   onYoutubeStatusChanged(handler: (status: ServiceStatus) => void): Promise<() => void>;
 
   /** Whether Rust keeps the bundled yt-dlp current from its GitHub releases. */
+  getAboutInfo(): Promise<AboutInfo>;
+  /** Shows the bundled third-party licences folder in Explorer. */
+  openLicensesFolder(): Promise<void>;
   getYtdlpAutoUpdate(): Promise<boolean>;
   /** Turns that on or off. Answers with the switch as Rust kept it. */
   setYtdlpAutoUpdate(enabled: boolean): Promise<boolean>;

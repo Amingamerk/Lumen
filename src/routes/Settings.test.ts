@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it } from 'vitest';
 import { fakeBridge, serviceStatus, soundcloudStatus, spotifyImport, spotifyPlayback } from '../lib/testing';
 import { AccountStore } from '../lib/stores/account.svelte';
+import { AboutStore } from '../lib/stores/about.svelte';
 import { LogsStore } from '../lib/stores/logs.svelte';
 import { SoundcloudStore } from '../lib/stores/soundcloud.svelte';
 import { SpotifyStore } from '../lib/stores/spotify.svelte';
@@ -11,8 +12,7 @@ import { UpdatesStore } from '../lib/stores/updates.svelte';
 import { YoutubeStore } from '../lib/stores/youtube.svelte';
 import Settings from './Settings.svelte';
 
-function open() {
-  const bridge = fakeBridge();
+function open(bridge = fakeBridge()) {
   const account = new AccountStore(bridge);
   const youtube = new YoutubeStore(bridge);
   const soundcloud = new SoundcloudStore(bridge);
@@ -29,7 +29,8 @@ function open() {
   const said: string[] = [];
   void backups.connect({ say: (m) => said.push(m), warn: (m) => said.push(`warn: ${m}`) });
   const logs = new LogsStore(bridge);
-  render(Settings, { account, youtube, soundcloud, spotify, spotifyAccount, updates, backups, logs });
+  const about = new AboutStore(bridge);
+  render(Settings, { account, youtube, soundcloud, spotify, spotifyAccount, updates, backups, logs, about });
   const accounts = screen.getByRole('region', { name: 'Accounts' });
   return { bridge, accounts, account, soundcloud, spotifyAccount, updates, said, logs };
 }
@@ -139,6 +140,40 @@ describe('Settings', () => {
       expect(bridge.commands).toEqual([['backUpLibrary'], ['openBackupsFolder']]),
     );
     expect(said).toEqual([expect.stringContaining('Backed up the library')]);
+  });
+
+  it('shows Rust-reported versions and opens the licences folder through Rust', async () => {
+    const { bridge } = open();
+    const about = screen.getByRole('region', { name: 'About' });
+
+    expect(await within(about).findByText('Lumen 0.1.0')).toBeTruthy();
+    expect(within(about).getByText('yt-dlp 2026.11.23 (bundled)')).toBeTruthy();
+    expect(within(about).getByText('Deno v2.9.8')).toBeTruthy();
+    expect(within(about).queryByText(/rejected/i)).toBeNull();
+
+    await fireEvent.click(within(about).getByRole('button', { name: 'Open licences folder' }));
+    expect(bridge.commands).toContainEqual(['openLicensesFolder']);
+  });
+
+  it('hides the licences action when Rust says the folder is unavailable', async () => {
+    const bridge = fakeBridge();
+    bridge.aboutInfo = { ...bridge.aboutInfo, licensesAvailable: false };
+    open(bridge);
+    const about = screen.getByRole('region', { name: 'About' });
+
+    expect(await within(about).findByText('Lumen 0.1.0')).toBeTruthy();
+    expect(within(about).queryByRole('button', { name: 'Open licences folder' })).toBeNull();
+  });
+
+  it('explains when a rejected yt-dlp update fell back to the bundled copy', async () => {
+    const bridge = fakeBridge();
+    bridge.aboutInfo = {
+      ...bridge.aboutInfo,
+      ytdlpUpdateRejected: true,
+      ytdlpSource: 'bundled',
+    };
+    open(bridge);
+    expect(await screen.findByText(/updated yt-dlp was rejected/i)).toBeTruthy();
   });
 
   it('opens the logs folder through Rust, under About', async () => {
