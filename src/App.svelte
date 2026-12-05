@@ -175,6 +175,11 @@
       <Home
         {catalog}
         {library}
+        account={account.status}
+        soundcloud={soundcloud.status}
+        spotify={spotify.status}
+        spotifyPlayback={spotifyAccount.status}
+        onsettings={openSettings}
         onopen={openPlaylist}
         onshowall={(part) => {
           library.part = part;

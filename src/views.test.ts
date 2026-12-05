@@ -217,9 +217,10 @@ describe('Home', () => {
     });
   });
 
-  it('says so when there is nothing to show', async () => {
+  it('keeps the normal empty state for a connected service', async () => {
     const bridge = fakeBridge();
     bridge.lists = [];
+    bridge.accountStatus = 'connected';
 
     render(App, { props: appStores(bridge) });
 
