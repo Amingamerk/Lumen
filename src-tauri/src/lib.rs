@@ -75,6 +75,7 @@ fn build_and_run(
             ipc::focus_main_window(app);
         }))
         .on_window_event(|window, event| {
+            ipc::window_state::on_window_event(window, event);
             // Without the main window the login window would keep Lumen alive.
             if window.label() == ipc::MAIN_WINDOW && matches!(event, WindowEvent::Destroyed) {
                 // If this fails, the user can still close it by hand.
@@ -123,6 +124,7 @@ fn build_and_run(
                 ipc::radio::start(app.handle());
                 // Last: it follows the player, and needs the window.
                 ipc::media::start(app.handle());
+                ipc::window_state::restore_and_start(app.handle())?;
                 Ok(())
             }
         })
