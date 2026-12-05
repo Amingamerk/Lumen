@@ -19,6 +19,7 @@ mod matches;
 mod playlists;
 mod radio;
 mod review;
+mod saved_queue;
 mod schema;
 mod settings;
 mod soundcloud;
@@ -36,6 +37,7 @@ pub use listening::{LibrarySong, Listening, Play};
 pub use matches::{Match, MatchScores, SpotifyMeta, Waiting};
 pub use playlists::PlaylistSummary;
 pub use review::ReviewLimits;
+pub use saved_queue::SavedQueue;
 pub use soundcloud::{
     QueuedSoundcloudPlaylist, SoundcloudImport, SoundcloudPlaylist, SoundcloudSong,
 };
