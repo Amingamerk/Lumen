@@ -81,10 +81,7 @@ fn build_and_run(
                 let _ = ipc::account::close_login(window.app_handle());
                 let _ = ipc::spotify::close_login(window.app_handle());
                 let _ = ipc::spotify_playback::close_login(window.app_handle());
-                let app = window.app_handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    ipc::spotify_player::shutdown(&app).await;
-                });
+                let _ = ipc::spotify_player::close_window(window.app_handle());
                 let _ = ipc::soundcloud::close_login(window.app_handle());
             }
         })

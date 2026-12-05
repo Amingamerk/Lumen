@@ -73,28 +73,28 @@ enum ShutdownLog {
 
 #[derive(Clone, Copy)]
 struct ShutdownWaits {
-    close_tries: u32,
-    close_pause: Duration,
+    gone_tries: u32,
+    gone_pause: Duration,
     force_tries: u32,
     force_pause: Duration,
 }
 
 const SHUTDOWN_WAITS: ShutdownWaits = ShutdownWaits {
-    close_tries: GONE_TRIES,
-    close_pause: GONE_PAUSE,
+    gone_tries: GONE_TRIES,
+    gone_pause: GONE_PAUSE,
     force_tries: FORCE_GONE_TRIES,
     force_pause: FORCE_GONE_PAUSE,
 };
 
 trait ShutdownWindow {
     fn exists(&self) -> bool;
-    fn close(&mut self);
     fn destroy(&mut self);
     fn log(&mut self, event: ShutdownLog);
 }
 
-/// Requests a close, then destroys only if the window outlives the bounded wait.
-/// The wait callback keeps the decision testable without sleeping in fake-window tests.
+/// Destroys the window, retries once if it outlives the bounded wait, and logs
+/// whether it was released. The wait callback keeps this testable without
+/// sleeping in fake-window tests.
 async fn shutdown_with<W, Wait, WaitFuture>(window: &mut W, mut wait: Wait, waits: ShutdownWaits)
 where
     W: ShutdownWindow,
@@ -106,13 +106,13 @@ where
     }
 
     window.log(ShutdownLog::Started);
-    window.close();
-    for _ in 0..waits.close_tries {
+    window.destroy();
+    for _ in 0..waits.gone_tries {
         if !window.exists() {
             window.log(ShutdownLog::Gone);
             return;
         }
-        wait(waits.close_pause).await;
+        wait(waits.gone_pause).await;
     }
     if !window.exists() {
         window.log(ShutdownLog::Gone);
@@ -298,7 +298,7 @@ pub fn close_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         return Ok(());
     };
     tracing::info!("Spotify playback window shutdown started");
-    tracing::warn!("destroying Spotify playback window during app shutdown");
+    tracing::info!("destroying Spotify playback window during app shutdown");
     let result = window.destroy();
     if app.get_webview_window(PLAYER_WINDOW).is_none() {
         tracing::info!("Spotify playback window is gone");
@@ -324,12 +324,6 @@ struct PlayerWindowShutdown<'a, R: Runtime> {
 impl<R: Runtime> ShutdownWindow for PlayerWindowShutdown<'_, R> {
     fn exists(&self) -> bool {
         self.app.get_webview_window(PLAYER_WINDOW).is_some()
-    }
-
-    fn close(&mut self) {
-        if let Some(window) = self.app.get_webview_window(PLAYER_WINDOW) {
-            let _ = window.close();
-        }
     }
 
     fn destroy(&mut self) {
@@ -578,8 +572,7 @@ mod tests {
 
     struct FakeShutdownWindow {
         open: bool,
-        close_closes: bool,
-        close_calls: u32,
+        destroy_closes_on: Option<u32>,
         destroy_calls: u32,
         logs: Vec<ShutdownLog>,
     }
@@ -589,16 +582,11 @@ mod tests {
             self.open
         }
 
-        fn close(&mut self) {
-            self.close_calls += 1;
-            if self.close_closes {
-                self.open = false;
-            }
-        }
-
         fn destroy(&mut self) {
             self.destroy_calls += 1;
-            self.open = false;
+            if self.destroy_closes_on == Some(self.destroy_calls) {
+                self.open = false;
+            }
         }
 
         fn log(&mut self, event: ShutdownLog) {
@@ -606,38 +594,35 @@ mod tests {
         }
     }
 
-    fn test_waits(close_tries: u32) -> ShutdownWaits {
+    fn test_waits(gone_tries: u32) -> ShutdownWaits {
         ShutdownWaits {
-            close_tries,
-            close_pause: Duration::ZERO,
+            gone_tries,
+            gone_pause: Duration::ZERO,
             force_tries: 2,
             force_pause: Duration::ZERO,
         }
     }
 
     #[tokio::test]
-    async fn a_window_that_closes_is_logged_once_and_not_destroyed() {
+    async fn a_window_gone_after_the_first_destroy_is_logged_once() {
         let mut window = FakeShutdownWindow {
             open: true,
-            close_closes: true,
-            close_calls: 0,
+            destroy_closes_on: Some(1),
             destroy_calls: 0,
             logs: Vec::new(),
         };
 
         shutdown_with(&mut window, |_| std::future::ready(()), test_waits(3)).await;
 
-        assert_eq!(window.close_calls, 1);
-        assert_eq!(window.destroy_calls, 0);
+        assert_eq!(window.destroy_calls, 1);
         assert_eq!(window.logs, [ShutdownLog::Started, ShutdownLog::Gone]);
     }
 
     #[tokio::test]
-    async fn a_stuck_window_is_destroyed_after_the_bounded_wait() {
+    async fn a_stuck_window_is_destroyed_again_and_then_gone() {
         let mut window = FakeShutdownWindow {
             open: true,
-            close_closes: false,
-            close_calls: 0,
+            destroy_closes_on: Some(2),
             destroy_calls: 0,
             logs: Vec::new(),
         };
@@ -653,8 +638,7 @@ mod tests {
         )
         .await;
 
-        assert_eq!(window.close_calls, 1);
-        assert_eq!(window.destroy_calls, 1);
+        assert_eq!(window.destroy_calls, 2);
         assert_eq!(waits, 3);
         assert!(!window.open);
         assert_eq!(
@@ -668,18 +652,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_window_still_stuck_after_the_second_destroy_is_logged() {
+        let mut window = FakeShutdownWindow {
+            open: true,
+            destroy_closes_on: None,
+            destroy_calls: 0,
+            logs: Vec::new(),
+        };
+        let mut waits = 0;
+
+        shutdown_with(
+            &mut window,
+            |_| {
+                waits += 1;
+                std::future::ready(())
+            },
+            test_waits(3),
+        )
+        .await;
+
+        assert_eq!(window.destroy_calls, 2);
+        assert_eq!(waits, 5);
+        assert!(window.open);
+        assert_eq!(
+            window.logs,
+            [
+                ShutdownLog::Started,
+                ShutdownLog::ForceDestroy,
+                ShutdownLog::StillOpen
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn an_already_gone_window_does_nothing() {
         let mut window = FakeShutdownWindow {
             open: false,
-            close_closes: false,
-            close_calls: 0,
+            destroy_closes_on: Some(1),
             destroy_calls: 0,
             logs: Vec::new(),
         };
 
         shutdown_with(&mut window, |_| std::future::ready(()), test_waits(3)).await;
 
-        assert_eq!(window.close_calls, 0);
         assert_eq!(window.destroy_calls, 0);
         assert!(window.logs.is_empty());
     }
