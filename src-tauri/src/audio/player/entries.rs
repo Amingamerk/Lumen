@@ -128,9 +128,7 @@ impl<E: Engine> Player<E> {
     /// already dropped missing history and upcoming Tracks; a missing current
     /// Track makes the snapshot unusable.
     pub fn restore_queue(&mut self, saved: crate::library::SavedQueue) -> Option<PlayerState> {
-        if self.find(saved.current).is_none() {
-            return None;
-        }
+        self.find(saved.current)?;
         let position = Duration::from_millis(saved.position_ms);
         let start = saved.current_index();
         self.queue.restore_saved(saved.tracks(), start).ok()?;
@@ -376,10 +374,7 @@ impl<E: Engine> Player<E> {
                     .as_ref()
                     .is_some_and(|track| self.tracks.web_only(track)),
                 row,
-                recovery: Recovery {
-                    resume_at: at,
-                    ..Recovery::default()
-                },
+                recovery: Recovery::going_on(at, Duration::ZERO),
             });
             self.phase = Phase::Loading;
             self.set_playing(true);

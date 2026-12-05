@@ -70,6 +70,7 @@ pub struct LibraryHandle {
 }
 
 impl LibraryHandle {
+    #[cfg(test)]
     pub fn available(library: Arc<Library>, writer: Option<Arc<HistoryWriter>>) -> Self {
         Self::with_writers(library, writer, None)
     }
