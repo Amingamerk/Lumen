@@ -34,6 +34,8 @@ Implemented on `dev` (see [Status](#status)):
 
 All heavy work (network, stream resolving, audio, database, recommendations, image resizing) lives in Rust. The webview only renders and mirrors player state from Rust events. The full spec is in [docs/PROJECT.md](docs/PROJECT.md).
 
+New to Lumen? Start with the [user guide](docs/USER-GUIDE.md).
+
 ## Status
 
 Active development on `dev`. Core playback, library, queue, Spotify import, SoundCloud, Spotify web-player playback, and recommendations are done and on `main` (promoted in #292); Milestone 8 (Polish) is in progress. Milestones are built in this order:
