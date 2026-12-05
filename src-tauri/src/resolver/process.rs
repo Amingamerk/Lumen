@@ -104,6 +104,12 @@ impl Sidecars {
             .or_else(|| self.find("yt-dlp"))
     }
 
+    /// Whether the resolver currently chooses to run the updated copy.
+    pub fn uses_updated(&self) -> bool {
+        let preferred = self.running().preferred.clone();
+        preferred.is_some_and(|path| self.program().as_ref() == Some(&path))
+    }
+
     fn find(&self, name: &str) -> Option<PathBuf> {
         self.places
             .iter()

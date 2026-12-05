@@ -17,6 +17,7 @@
   import type { AppProps } from './lib/appActions';
   import { createAppActions } from './lib/appActions';
   import { AppStore } from './lib/stores/app.svelte';
+  import { AboutStore } from './lib/stores/about.svelte';
   import { BackupsStore } from './lib/stores/backups.svelte';
   import { CatalogStore } from './lib/stores/catalog.svelte';
   import { LibraryStore } from './lib/stores/library.svelte';
@@ -36,6 +37,7 @@
   import { tauriBridge } from './lib/ipc';
 
   let {
+    about = new AboutStore(tauriBridge),
     store = new AppStore(tauriBridge),
     catalog = new CatalogStore(tauriBridge),
     library = new LibraryStore(tauriBridge),
@@ -76,6 +78,7 @@
     spotifyAccount,
     updates,
     logs,
+    about,
   ]);
 
   /** All of them, so no older error takes the place of a closed one. */
@@ -218,7 +221,7 @@
           onsettings={openSettings}
         />
     {:else if route?.view === 'settings'}
-      <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} {updates} {backups} {logs} />
+      <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} {updates} {backups} {logs} {about} />
     {:else if route?.view === 'playlist'}
       {@const id = route.id}
       <Playlist

@@ -552,8 +552,9 @@ fn the_sums_file_gives_the_hash_of_the_exe_only() {
 }
 
 #[test]
-fn the_bundled_version_is_read_from_the_pinned_manifest() {
+fn the_bundled_versions_are_read_from_the_pinned_manifest() {
     assert!(record::parse_version(&bundled_version()).is_some());
+    assert!(!bundled_deno_version().is_empty());
 }
 
 #[test]

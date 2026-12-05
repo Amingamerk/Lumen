@@ -1,4 +1,5 @@
 import type { QueuePlacement } from './ipc';
+import type { AboutStore } from './stores/about.svelte';
 import type { AccountStore } from './stores/account.svelte';
 import type { AppStore } from './stores/app.svelte';
 import type { BackupsStore } from './stores/backups.svelte';
@@ -16,6 +17,7 @@ import type { UpdatesStore } from './stores/updates.svelte';
 import type { YoutubeStore } from './stores/youtube.svelte';
 
 export interface AppProps {
+  about?: AboutStore;
   store?: AppStore;
   catalog?: CatalogStore;
   library?: LibraryStore;

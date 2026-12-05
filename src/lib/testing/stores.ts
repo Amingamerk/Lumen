@@ -1,5 +1,6 @@
 // App stores factory helper
 import type { Bridge } from '../ipc';
+import { AboutStore } from '../stores/about.svelte';
 import { AccountStore } from '../stores/account.svelte';
 import { AppStore } from '../stores/app.svelte';
 import { CatalogStore } from '../stores/catalog.svelte';
@@ -18,6 +19,7 @@ import { YoutubeStore } from '../stores/youtube.svelte';
 /** Every store the app takes, mirroring the same fake. */
 export function appStores(bridge: Bridge) {
   return {
+    about: new AboutStore(bridge),
     store: new AppStore(bridge),
     catalog: new CatalogStore(bridge),
     library: new LibraryStore(bridge),

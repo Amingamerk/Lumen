@@ -129,6 +129,8 @@ fn build_and_run(
             }
         })
         .invoke_handler(tauri::generate_handler![
+            ipc::about::get_about_info,
+            ipc::about::open_licenses_folder,
             ipc::get_app_state,
             ipc::art::get_artwork_color,
             ipc::navigate,

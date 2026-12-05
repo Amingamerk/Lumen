@@ -2,6 +2,7 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+pub mod about;
 pub mod account;
 pub mod art;
 pub mod backups;
@@ -74,6 +75,8 @@ pub enum IpcError {
     Window(#[from] tauri::Error),
     #[error("the logs folder could not be opened: {0}")]
     Logs(#[from] std::io::Error),
+    #[error("the licences folder could not be opened: {0}")]
+    Licenses(String),
 }
 
 /// The webview receives the message as a plain string.
