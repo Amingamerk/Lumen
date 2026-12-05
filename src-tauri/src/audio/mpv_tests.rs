@@ -525,6 +525,52 @@ fn requests_until(
     }
 }
 
+/// Waits for mpv's next-stream request without letting a paused current stream end.
+fn requests_until_while_paused(
+    requests: &mpsc::Receiver<(String, Instant)>,
+    seen: &mut Vec<(String, Instant)>,
+    wanted: &[&str],
+    events: &mut MpvEvents,
+    engine: &MpvEngine,
+) {
+    let started = Instant::now();
+    loop {
+        if let Step::Event(event) = events.step(Duration::from_millis(25)) {
+            assert_ne!(
+                event,
+                EngineEvent::Ended,
+                "the current stream ended while paused"
+            );
+        }
+        seen.extend(requests.try_iter());
+        let asked = |path: &&str| {
+            seen.iter()
+                .any(|(request, _)| request.starts_with(&format!("GET {path} ")))
+        };
+        if wanted.iter().all(asked) {
+            assert!(
+                engine.position() < engine.duration(),
+                "the current stream reached its end while paused"
+            );
+            while let Step::Event(event) = events.step(Duration::ZERO) {
+                assert_ne!(
+                    event,
+                    EngineEvent::Ended,
+                    "the current stream ended while paused"
+                );
+            }
+            return;
+        }
+        if started.elapsed() >= PATIENCE {
+            let paths: Vec<&str> = seen
+                .iter()
+                .filter_map(|(request, _)| request.split(' ').nth(1))
+                .collect();
+            panic!("mpv never asked for {wanted:?} within {PATIENCE:?}; saw {paths:?}");
+        }
+    }
+}
+
 /// The paths among `seen`, in the order they were asked for.
 fn paths(seen: &[(String, Instant)]) -> Vec<&str> {
     seen.iter()
@@ -551,25 +597,29 @@ fn the_next_stream_is_fetched_with_its_own_headers_before_the_current_one_ends()
         .unwrap();
     engine.set_playing(true);
     until(&mut events, EngineEvent::Loaded);
+    engine.set_playing(false);
 
     let mut seen = Vec::new();
     requests_until(&requests, &mut seen, &["/first"]);
     assert!(engine.set_next(Some(&stream("/next", "Lumen-Next"))));
-    // mpv asks for the next stream while the first one plays. The end is heard
-    // of after it has happened, so a loaded test thread only makes the
-    // comparison below easier, never tighter.
-    requests_until(&requests, &mut seen, &["/first", "/next"]);
-    until(&mut events, EngineEvent::Ended);
-    let ended = Instant::now();
-
+    requests_until_while_paused(
+        &requests,
+        &mut seen,
+        &["/first", "/next"],
+        &mut events,
+        &engine,
+    );
     assert_eq!(seen.len(), 2, "{} requests", seen.len());
-    let (request, at) = &seen[1];
+    let (request, _) = &seen[1];
     assert!(request.starts_with("GET /next "), "{request}");
     assert!(request.contains("Lumen-Next"), "{request}");
-    assert!(*at < ended, "fetched only after the first ended");
+
+    engine.set_playing(true);
+    until(&mut events, EngineEvent::Ended);
 
     assert!(engine.follow_next());
-    until(&mut events, EngineEvent::Loaded);
+    let loaded = until(&mut events, EngineEvent::Loaded);
+    assert!(!loaded.contains(&EngineEvent::Failed), "{loaded:?}");
     // Opened from what mpv already fetched: it asks for nothing a second time.
     // A stream loaded only at the change would have to be asked for here.
     assert_eq!(

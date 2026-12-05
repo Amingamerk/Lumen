@@ -395,7 +395,7 @@ mod tests {
             quoted(ready),
         );
         let script = format!(
-            "{} -NoProfile -NonInteractive -EncodedCommand {}",
+            "\"{}\" -NoProfile -NonInteractive -EncodedCommand {}",
             powershell().display(),
             encoded(&script),
         );
@@ -740,15 +740,13 @@ mod tests {
             .execute(
                 &cmd(),
                 holding_the_file(&lock, &ready),
-                Duration::from_millis(700),
+                Duration::from_secs(15),
                 false,
             )
             .await;
 
         assert_eq!(outcome.err(), Some(ResolveError::TimedOut));
-        // The timeout is deliberately short, so a loaded machine can fire it
-        // before the tree starts. When the tree did start, the process holding
-        // the file must have gone with it.
+        assert!(ready.exists(), "the tree never started before the timeout");
         wait_until("the timed-out run to let go of its file", || {
             released(&lock)
         })
