@@ -762,8 +762,9 @@ mod tests {
         std::fs::write(&lock, "").unwrap();
         let sidecars = Sidecars::default();
 
+        let program = cmd();
         let mut run =
-            Box::pin(sidecars.execute(&cmd(), holding_the_file(&lock, &ready), TIMEOUT, false));
+            Box::pin(sidecars.execute(&program, holding_the_file(&lock, &ready), TIMEOUT, false));
         // The run itself has time to spare: drop it only once its tree is there.
         tokio::select! {
             () = wait_until("the run's tree to hold its file", || ready.exists()) => {}
