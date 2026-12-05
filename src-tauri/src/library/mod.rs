@@ -19,6 +19,7 @@ mod matches;
 mod playlists;
 mod radio;
 mod review;
+mod saved_queue;
 mod schema;
 mod settings;
 mod soundcloud;

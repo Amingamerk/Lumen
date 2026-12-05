@@ -255,6 +255,21 @@ const STEPS: &[&str] = &[
         PRIMARY KEY (kind, seed)
     ) STRICT;
     ",
+    // 16: The queue and the song it was on, written down so the next start can
+    // put them back paused. A song's place is its role, so the index is kept
+    // once, as the count of the history rows. The queue is a snapshot: a song
+    // the library no longer keeps is dropped when it is read.
+    "
+    CREATE TABLE saved_queue (
+        position INTEGER PRIMARY KEY NOT NULL,
+        track_id TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('history', 'current', 'upcoming'))
+    ) STRICT;
+    CREATE TABLE saved_queue_state (
+        id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+        position_ms INTEGER NOT NULL CHECK (position_ms >= 0)
+    ) STRICT;
+    ",
 ];
 
 /// The version a fresh database ends at.
@@ -378,5 +393,36 @@ mod tests {
             )
             .unwrap();
         assert_eq!(import, (2, 50, false, false, 0));
+    }
+
+    #[test]
+    fn a_version_15_library_keeps_its_likes_and_gains_the_saved_queue() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        make_at(&conn, 15);
+        conn.execute_batch(
+            "INSERT INTO tracks (id, title, artists, duration_ms) VALUES ('t', 'T', '[]', 1);
+             INSERT INTO likes (track_id, liked_at) VALUES ('t', 7);",
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+
+        let liked: i64 = conn
+            .query_row("SELECT COUNT(*) FROM likes", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(liked, 1);
+        conn.execute_batch(
+            "INSERT INTO saved_queue (position, track_id, role) VALUES (0, 't', 'current');
+             INSERT INTO saved_queue_state (id, position_ms) VALUES (1, 1000);",
+        )
+        .unwrap();
+        let saved: (String, i64) = conn
+            .query_row(
+                "SELECT e.track_id, s.position_ms FROM saved_queue e, saved_queue_state s",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(saved, ("t".to_owned(), 1000));
     }
 }
