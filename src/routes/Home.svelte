@@ -5,19 +5,41 @@
   import PlaylistCard from '../lib/components/PlaylistCard.svelte';
   import Shelf from '../lib/components/Shelf.svelte';
   import TrackCard from '../lib/components/TrackCard.svelte';
-  import type { PlayList, TrackRow } from '../lib/ipc';
+  import type {
+    AccountStatus,
+    PlayList,
+    SoundcloudStatus,
+    SpotifyImport,
+    SpotifyPlayback,
+    TrackRow,
+  } from '../lib/ipc';
   import type { CatalogStore } from '../lib/stores/catalog.svelte';
   import type { LibraryPart, LibraryStore } from '../lib/stores/library.svelte';
 
   interface Props {
     catalog: CatalogStore;
     library: LibraryStore;
+    account: AccountStatus | null;
+    soundcloud: SoundcloudStatus | null;
+    spotify: SpotifyImport | null;
+    spotifyPlayback: SpotifyPlayback | null;
+    onsettings: () => void;
     onopen: (id: string) => void;
     /** Opens the Library on this tab. */
     onshowall: (part: LibraryPart) => void;
   }
 
-  let { catalog, library, onopen, onshowall }: Props = $props();
+  let {
+    catalog,
+    library,
+    account,
+    soundcloud,
+    spotify,
+    spotifyPlayback,
+    onsettings,
+    onopen,
+    onshowall,
+  }: Props = $props();
 
   onMount(() => {
     void catalog.loadHome();
@@ -43,6 +65,22 @@
   );
   // Known only once the rows have answered, so the message does not show and then vanish.
   const empty = $derived(bare && recs !== null && !recommended.length);
+  const servicesLoaded = $derived(
+    account !== null && soundcloud !== null && spotify !== null && spotifyPlayback !== null,
+  );
+  const spotifyImportConnected = $derived(
+    spotify?.signInKept === true ||
+      spotify?.state === 'importing' ||
+      spotify?.state === 'paused' ||
+      spotify?.state === 'coolingDown',
+  );
+  const serviceConnected = $derived(
+    account === 'connected' ||
+      soundcloud?.account === 'connected' ||
+      spotifyImportConnected ||
+      spotifyPlayback?.connected === true,
+  );
+  const showEmpty = $derived(empty && (servicesLoaded || serviceConnected));
 
   /** Queues a recommendation row and plays from the card pressed. */
   function playRow(cards: TrackRow[], position: number) {
@@ -67,10 +105,18 @@
 
 <div class="page">
   <h1 class="page-title">Home</h1>
-  {#if empty}
-    <EmptyState Icon={VinylRecordIcon} title="Nothing to play yet">
-      Search for a song and play it. Your recent songs, likes and playlists will gather here.
-    </EmptyState>
+  {#if showEmpty}
+    {#if !serviceConnected}
+      <EmptyState Icon={VinylRecordIcon} title="Welcome to Lumen">
+        One library and queue across YouTube Music, SoundCloud and Spotify.
+        <br />
+        <button type="button" class="chip mt-4" onclick={onsettings}>Connect a service</button>
+      </EmptyState>
+    {:else}
+      <EmptyState Icon={VinylRecordIcon} title="Nothing to play yet">
+        Search for a song and play it. Your recent songs, likes and playlists will gather here.
+      </EmptyState>
+    {/if}
   {:else if home}
     <div class="mt-9 flex flex-col gap-8">
       {#each songShelves as { title, cards, list, part } (title)}

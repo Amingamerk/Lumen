@@ -176,4 +176,17 @@ describe('SoundCloud search', () => {
     await waitFor(() => expect(text()).toContain('YouTube Music is not searched right now.'));
     expect(main().queryByRole('heading', { name: 'Sign in to search YouTube Music' })).toBeNull();
   });
+
+  it('shows the empty result from SoundCloud when YouTube Music is signed out', async () => {
+    await openSearch(
+      'all',
+      nothing('noResults'),
+      (bridge) => {
+        bridge.accountStatus = 'disconnected';
+      },
+    );
+
+    expect(await heading('No matches for “rain”')).toBeTruthy();
+    expect(main().queryByRole('heading', { name: 'Sign in to search YouTube Music' })).toBeNull();
+  });
 });

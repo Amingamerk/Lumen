@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import { appStores, fakeBridge } from './lib/testing';
+import { appStores, fakeBridge, spotifyImport, spotifyPlayback, soundcloudStatus } from './lib/testing';
 
 async function openApp(bridge = fakeBridge()) {
   const view = render(App, { props: appStores(bridge) });
@@ -57,6 +57,47 @@ describe('app shell', () => {
     render(App, { props: appStores(bridge) });
 
     expect(await sidebar().findByText('No playlists yet')).toBeTruthy();
+  });
+
+  it('welcomes a new listener and opens Settings from the welcome card', async () => {
+    const bridge = fakeBridge();
+    bridge.lists = [];
+    render(App, { props: appStores(bridge) });
+
+    expect(await screen.findByRole('heading', { name: 'Welcome to Lumen' })).toBeTruthy();
+    expect(screen.getByText(/one library and queue across YouTube Music, SoundCloud and Spotify/i)).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Connect a service' }));
+
+    expect(bridge.requested.at(-1)).toEqual({ view: 'settings' });
+  });
+
+  it('replaces the welcome card when a service connects', async () => {
+    const bridge = fakeBridge();
+    bridge.lists = [];
+    render(App, { props: appStores(bridge) });
+
+    expect(await screen.findByRole('heading', { name: 'Welcome to Lumen' })).toBeTruthy();
+
+    bridge.emitAccount('connected');
+
+    expect(await screen.findByRole('heading', { name: 'Nothing to play yet' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Welcome to Lumen' })).toBeNull();
+  });
+
+  it.each([
+    ['YouTube Music', (bridge: ReturnType<typeof fakeBridge>) => (bridge.accountStatus = 'connected')],
+    ['SoundCloud', (bridge: ReturnType<typeof fakeBridge>) => (bridge.soundcloud = soundcloudStatus({ account: 'connected' }))],
+    ['Spotify import', (bridge: ReturnType<typeof fakeBridge>) => (bridge.spotify = spotifyImport({ state: 'done', signInKept: true }))],
+    ['Spotify playback', (bridge: ReturnType<typeof fakeBridge>) => (bridge.spotifyPlayback = spotifyPlayback({ connected: true }))],
+  ])('keeps the existing empty state when %s is connected', async (_service, connect) => {
+    const bridge = fakeBridge();
+    bridge.lists = [];
+    connect(bridge);
+    render(App, { props: appStores(bridge) });
+
+    expect(await screen.findByRole('heading', { name: 'Nothing to play yet' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Welcome to Lumen' })).toBeNull();
   });
 
   it('asks Rust to switch view and shows what Rust reports', async () => {

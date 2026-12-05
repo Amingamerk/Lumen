@@ -185,6 +185,19 @@ describe('Spotify search', () => {
     expect(main().queryByRole('heading', { name: 'Sign in to search YouTube Music' })).toBeNull();
   });
 
+  it('shows the empty result from Spotify when YouTube Music is signed out', async () => {
+    await openSearch(
+      'all',
+      { youtube: 'blocked', spotify: 'noResults', status: 'noResults', tracks: [] },
+      (bridge) => {
+        bridge.accountStatus = 'disconnected';
+      },
+    );
+
+    expect(await heading('No matches for “rain”')).toBeTruthy();
+    expect(main().queryByRole('heading', { name: 'Sign in to search YouTube Music' })).toBeNull();
+  });
+
   it.each([
     ['offline', 'Could not reach Spotify.'],
     ['blocked', 'Spotify is not searched right now.'],
