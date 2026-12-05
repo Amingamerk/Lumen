@@ -102,6 +102,60 @@ fn changed(event: Option<PlayerEvent>) -> PlayerState {
 }
 
 #[test]
+fn restoring_a_queue_stays_paused_without_resolving_or_loading_until_play() {
+    let engine = FakeEngine::default();
+    let observed = engine.clone();
+    let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
+    player.set_tracks(Box::new(crate::audio::FakeTracks::of(3)));
+    let saved = crate::library::SavedQueue {
+        history: vec![Uuid::from_u128(1)],
+        current: Uuid::from_u128(2),
+        upcoming: vec![Uuid::from_u128(3)],
+        position_ms: 12_345,
+    };
+
+    let state = player.restore_queue(saved.clone()).unwrap();
+
+    assert_eq!(state.status, PlaybackStatus::Paused);
+    assert_eq!((track_of(&state), state.position_ms), (2, 12_345));
+    assert_eq!((state.history, state.upcoming), (1, 1));
+    assert_eq!(player.saved_queue(), Some(saved));
+    assert!(player.due_fetch().is_none());
+    assert!(observed.fake().loads.is_empty());
+
+    let state = player.toggle_play().unwrap();
+
+    assert_eq!(state.status, PlaybackStatus::Loading);
+    assert!(player.due_fetch().is_some());
+    assert!(observed.fake().loads.is_empty());
+}
+
+#[test]
+fn seeking_a_restored_queue_keeps_it_paused_and_unloaded() {
+    let engine = FakeEngine::default();
+    let observed = engine.clone();
+    let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
+    player.set_tracks(Box::new(crate::audio::FakeTracks::of(1)));
+    player
+        .restore_queue(crate::library::SavedQueue {
+            history: vec![],
+            current: Uuid::from_u128(1),
+            upcoming: vec![],
+            position_ms: 12_345,
+        })
+        .unwrap();
+
+    let state = player.seek(25_000).unwrap();
+
+    assert_eq!(
+        (state.status, state.position_ms),
+        (PlaybackStatus::Paused, 25_000)
+    );
+    assert!(player.due_fetch().is_none());
+    assert!(observed.fake().loads.is_empty());
+}
+
+#[test]
 fn starts_idle() {
     let state = idle().0.state();
 
@@ -377,6 +431,23 @@ fn a_tick_reports_each_second_once() {
     clock.advance(millis(100));
     assert_eq!(player.tick(), None);
     assert_eq!(player.state().revision, revision);
+}
+
+#[test]
+fn position_ticks_do_not_wake_queue_persistence() {
+    let (mut player, clock) = playing(0);
+    let wake_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let woke = Arc::clone(&wake_count);
+    player.on_change(move || {
+        woke.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    });
+    clock.advance(secs(1));
+
+    assert!(matches!(player.tick(), Some(PlayerEvent::Position(_))));
+    assert_eq!(wake_count.load(std::sync::atomic::Ordering::Relaxed), 0);
+
+    player.enqueue(Uuid::from_u128(3), Placement::Last).unwrap();
+    assert_eq!(wake_count.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
 
 #[test]

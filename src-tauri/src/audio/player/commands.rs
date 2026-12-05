@@ -16,6 +16,7 @@ impl<E: Engine> Player<E> {
             radio: 0,
             refills: Refills::default(),
             playing: false,
+            restored_position: None,
             volume: DEFAULT_VOLUME,
             revision: 0,
             reported_second: 0,
@@ -251,6 +252,10 @@ impl<E: Engine> Player<E> {
 
     /// After the end or a failure, playing starts the media over.
     pub fn toggle_play(&mut self) -> Option<PlayerState> {
+        if let Some(position) = self.restored_position.take() {
+            self.start_entry_at(position);
+            return Some(self.commit());
+        }
         // A stream that never arrived has nothing to play: it is asked for again.
         let unresolved = self.direct.as_ref().is_some_and(|d| d.media.is_none());
         let failed = matches!(self.phase, Phase::Failed(_));
@@ -338,6 +343,14 @@ impl<E: Engine> Player<E> {
         let wanted = Duration::from_millis(u64::try_from(position_ms).unwrap_or(0));
         if self.phase == Phase::Broken {
             return self.seek_without_stream(wanted).then(|| self.commit());
+        }
+        if self.restored_position.is_some() {
+            let target = wanted.min(self.duration());
+            if target == self.position() {
+                return None;
+            }
+            self.restored_position = Some(target);
+            return Some(self.commit());
         }
         let target = wanted.min(self.engine.duration());
         let unchanged = if self.phase == Phase::Ended {

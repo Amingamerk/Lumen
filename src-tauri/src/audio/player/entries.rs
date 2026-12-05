@@ -124,6 +124,55 @@ impl<E: Engine> Player<E> {
         Ok(())
     }
 
+    /// Restores a saved queue without starting playback. The library has
+    /// already dropped missing history and upcoming Tracks; a missing current
+    /// Track makes the snapshot unusable.
+    pub fn restore_queue(&mut self, saved: crate::library::SavedQueue) -> Option<PlayerState> {
+        if self.find(saved.current).is_none() {
+            return None;
+        }
+        let position = Duration::from_millis(saved.position_ms);
+        let start = saved.current_index();
+        self.queue.restore(saved.tracks(), start).ok()?;
+        self.direct = None;
+        self.playing = false;
+        self.phase = Phase::Open;
+        self.restored_position = Some(position);
+        self.skipped = None;
+        Some(self.commit())
+    }
+
+    /// A snapshot for the background queue writer: queue edits, playing state,
+    /// and the current position. It does not read or write the library.
+    pub fn queue_persistence_snapshot(&self) -> (u64, bool, Option<crate::library::SavedQueue>) {
+        (
+            self.queue.revision(),
+            self.playing && self.phase == Phase::Open && self.queue.current().is_some(),
+            self.saved_queue(),
+        )
+    }
+
+    /// The current saved queue, if one is active.
+    pub fn saved_queue(&self) -> Option<crate::library::SavedQueue> {
+        let current = self.queue.current()?.track;
+        Some(crate::library::SavedQueue {
+            history: self
+                .queue
+                .history()
+                .iter()
+                .map(|entry| entry.track)
+                .collect(),
+            current,
+            upcoming: self
+                .queue
+                .upcoming()
+                .iter()
+                .map(|entry| entry.track)
+                .collect(),
+            position_ms: u64::try_from(self.position().as_millis()).unwrap_or(u64::MAX),
+        })
+    }
+
     /// Adds a song the library knows to the Queue. The current song is left
     /// alone: it is neither restarted nor reloaded. With nothing in the Queue
     /// the song plays at once, unless a stand-alone song is playing: that one
@@ -240,6 +289,11 @@ impl<E: Engine> Player<E> {
         self.start(false, None, None);
     }
 
+    /// Starts a restored entry from its saved position.
+    pub(super) fn start_entry_at(&mut self, at: Duration) {
+        self.start_at(false, None, None, at);
+    }
+
     /// As [`Self::start_entry`], after a step back: songs with nothing to play
     /// from are passed over backwards, and forwards again once there is nothing
     /// further back.
@@ -255,7 +309,18 @@ impl<E: Engine> Player<E> {
 
     /// `picked` is the source the user chose for the entry that starts; the ones
     /// it is passed over for play as usual.
-    fn start(&mut self, mut back: bool, no_web: Option<u32>, mut picked: Option<SourceKind>) {
+    fn start(&mut self, back: bool, no_web: Option<u32>, picked: Option<SourceKind>) {
+        self.start_at(back, no_web, picked, Duration::ZERO);
+    }
+
+    fn start_at(
+        &mut self,
+        mut back: bool,
+        no_web: Option<u32>,
+        mut picked: Option<SourceKind>,
+        mut at: Duration,
+    ) {
+        self.restored_position = None;
         // Passing over such a song sends no request, so it does not count
         // towards `MAX_SKIPS`. One round of the Queue is the most it takes, also
         // when the Recommender keeps adding songs.
@@ -272,7 +337,7 @@ impl<E: Engine> Player<E> {
             let picked = picked.take();
             if self.catalog.track(entry.track).is_some() {
                 self.direct = None;
-                self.play_current();
+                self.load(at, true);
                 return;
             }
             let track = self.tracks.track(entry.track);
@@ -288,7 +353,7 @@ impl<E: Engine> Player<E> {
             let web = track
                 .as_ref()
                 .filter(|_| web_first && no_web != Some(entry.key));
-            if web.is_some_and(|track| self.try_web(entry.key, track)) {
+            if web.is_some_and(|track| self.try_web_at(entry.key, track, at, true)) {
                 return;
             }
             let barred = track.as_ref().and_then(|t| self.tracks.unplayable(t));
@@ -311,7 +376,10 @@ impl<E: Engine> Player<E> {
                     .as_ref()
                     .is_some_and(|track| self.tracks.web_only(track)),
                 row,
-                recovery: Recovery::default(),
+                recovery: Recovery {
+                    resume_at: at,
+                    ..Recovery::default()
+                },
             });
             self.phase = Phase::Loading;
             self.set_playing(true);
@@ -369,6 +437,7 @@ impl<E: Engine> Player<E> {
             let earlier = self.skipped.take();
             if !round && passed < limit && self.advance() {
                 self.skipped = skipped.or(earlier);
+                at = Duration::ZERO;
                 continue;
             }
             self.set_playing(false);

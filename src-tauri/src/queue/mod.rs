@@ -60,6 +60,21 @@ pub struct Queue {
 impl Queue {
     /// Replaces the whole Queue and makes `tracks[start]` current.
     pub fn replace(&mut self, tracks: Vec<Uuid>, start: usize) -> Result<(), QueueError> {
+        self.replace_inner(tracks, start, true)
+    }
+
+    /// Restores a saved play order without reshuffling it, even when shuffle is
+    /// on. The saved order is the one the user was already listening to.
+    pub fn restore(&mut self, tracks: Vec<Uuid>, start: usize) -> Result<(), QueueError> {
+        self.replace_inner(tracks, start, false)
+    }
+
+    fn replace_inner(
+        &mut self,
+        tracks: Vec<Uuid>,
+        start: usize,
+        reshuffle: bool,
+    ) -> Result<(), QueueError> {
         if start >= tracks.len() {
             return Err(QueueError::OutOfRange {
                 index: start,
@@ -74,7 +89,10 @@ impl Queue {
         self.current = start;
         self.list.clone_from(&self.entries);
         self.forget_passes();
-        self.shuffle_replaced();
+        self.ordered = if self.shuffled { self.current + 1 } else { 0 };
+        if reshuffle {
+            self.shuffle_replaced();
+        }
         self.revision += 1;
         Ok(())
     }
@@ -381,6 +399,21 @@ mod tests {
         assert_eq!(numbers(queue.history()), [1, 2]);
         assert!(queue.retreat());
         assert_eq!(current(&queue), 2);
+    }
+
+    #[test]
+    fn restoring_a_shuffled_queue_keeps_its_saved_play_order() {
+        let mut queue = Queue::default();
+        queue.set_shuffle(true);
+
+        queue.restore(vec![id(1), id(2), id(3)], 1).unwrap();
+
+        assert_eq!(current(&queue), 2);
+        assert_eq!(numbers(queue.history()), [1]);
+        assert_eq!(numbers(queue.upcoming()), [3]);
+        assert!(queue.shuffled());
+        queue.set_shuffle(false);
+        assert_eq!(numbers(&queue.entries), [1, 2, 3]);
     }
 
     #[test]
