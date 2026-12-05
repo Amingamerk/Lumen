@@ -24,6 +24,7 @@ pub mod spotify;
 pub mod spotify_playback;
 pub mod spotify_player;
 pub mod spotify_search;
+pub mod window_state;
 pub mod youtube;
 pub mod ytdlp_update;
 
