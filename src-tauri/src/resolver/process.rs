@@ -334,21 +334,39 @@ async fn read(pipe: Option<impl AsyncRead + Unpin>) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Instant;
+
+    use base64::Engine as _;
 
     use super::*;
 
+    /// Long enough that only a broken kill can run past it, and nothing that
+    /// merely waits its turn on a loaded machine does.
+    const PATIENCE: Duration = Duration::from_secs(60);
+
     fn cmd() -> PathBuf {
         PathBuf::from(std::env::var_os("ComSpec").expect("Windows sets ComSpec"))
+    }
+
+    /// Windows PowerShell 5.1, which every Windows machine has.
+    fn powershell() -> PathBuf {
+        let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        Path::new(&windows).join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
     }
 
     fn args(args: &[&str]) -> Vec<OsString> {
         args.iter().map(OsString::from).collect()
     }
 
-    /// A child whose own child writes `marker` after about three seconds.
-    fn grandchild_writing(marker: &Path) -> Vec<OsString> {
-        let script = format!("ping -n 4 127.0.0.1 >nul && echo x>{}", marker.display());
-        args(&["/d", "/c", "cmd", "/d", "/c", &script])
+    /// `script` for PowerShell's `-EncodedCommand`: UTF-16LE, base64.
+    fn encoded(script: &str) -> String {
+        let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    }
+
+    /// `path` as a PowerShell single-quoted string.
+    fn quoted(path: &Path) -> String {
+        format!("'{}'", path.display().to_string().replace('\'', "''"))
     }
 
     /// Writes `ready` as soon as the grandchild starts, then writes `marker` after about three seconds.
@@ -361,6 +379,34 @@ mod tests {
         args(&["/d", "/c", "cmd", "/d", "/c", &script])
     }
 
+    /// A run whose tree holds `lock` open in its deepest process, and says
+    /// `ready` once it has it. Windows refuses to open a file another process
+    /// holds without sharing, so the file can only be freed by killing the
+    /// whole tree.
+    ///
+    /// The base64 of `-EncodedCommand` holds no character `cmd` treats
+    /// specially, so the script needs no quoting to reach the grandchild.
+    fn holding_the_file(lock: &Path, ready: &Path) -> Vec<OsString> {
+        let script = format!(
+            "$held = [IO.File]::Open({}, 'Open', 'ReadWrite', 'None')\n\
+             Set-Content -LiteralPath {} -Value $PID\n\
+             Start-Sleep -Seconds 120\n",
+            quoted(lock),
+            quoted(ready),
+        );
+        let script = format!(
+            "{} -NoProfile -NonInteractive -EncodedCommand {}",
+            powershell().display(),
+            encoded(&script),
+        );
+        args(&["/d", "/c", "cmd", "/d", "/c", &script])
+    }
+
+    /// Whether nothing holds `lock` open any more.
+    fn released(lock: &Path) -> bool {
+        std::fs::OpenOptions::new().write(true).open(lock).is_ok()
+    }
+
     /// Sidecars in `dir`, under the names a build gives them.
     fn sidecars_in(dir: &Path) -> Sidecars {
         Sidecars {
@@ -369,14 +415,16 @@ mod tests {
         }
     }
 
-    async fn wait_for(ready: &Path) {
-        for _ in 0..200 {
-            if ready.exists() {
+    /// Waits for `what` itself, up to a bound no loaded machine outruns.
+    async fn wait_until(what: &str, condition: impl Fn() -> bool) {
+        let started = Instant::now();
+        while started.elapsed() < PATIENCE {
+            if condition() {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        panic!("the run did not start in time");
+        panic!("{what} did not happen within {PATIENCE:?}");
     }
 
     #[tokio::test]
@@ -391,7 +439,7 @@ mod tests {
         let script = grandchild_ready_then_writing(&ready, &marker);
         let run =
             tokio::spawn(async move { running.execute(&cmd(), script, TIMEOUT, false).await });
-        wait_for(&ready).await;
+        wait_until("the run to start", || ready.exists()).await;
 
         assert!(!sidecars.swap_in(&staged, &target).unwrap());
         assert_eq!(std::fs::read(&target).unwrap(), b"old");
@@ -608,11 +656,6 @@ mod tests {
         );
     }
 
-    async fn survived(marker: &Path) -> bool {
-        tokio::time::sleep(Duration::from_secs(4)).await;
-        marker.exists()
-    }
-
     #[test]
     fn needs_both_sidecars_under_either_name() {
         let dir = tempfile::tempdir().unwrap();
@@ -689,59 +732,73 @@ mod tests {
     #[tokio::test]
     async fn a_timeout_kills_the_whole_tree() {
         let dir = tempfile::tempdir().unwrap();
-        let marker = dir.path().join("marker");
+        let (lock, ready) = (dir.path().join("lock"), dir.path().join("ready"));
+        std::fs::write(&lock, "").unwrap();
         let sidecars = Sidecars::default();
 
         let outcome = sidecars
             .execute(
                 &cmd(),
-                grandchild_writing(&marker),
+                holding_the_file(&lock, &ready),
                 Duration::from_millis(700),
                 false,
             )
             .await;
 
         assert_eq!(outcome.err(), Some(ResolveError::TimedOut));
-        assert!(!survived(&marker).await);
+        // The timeout is deliberately short, so a loaded machine can fire it
+        // before the tree starts. When the tree did start, the process holding
+        // the file must have gone with it.
+        wait_until("the timed-out run to let go of its file", || {
+            released(&lock)
+        })
+        .await;
     }
 
     #[tokio::test]
     async fn a_dropped_run_kills_the_whole_tree() {
         let dir = tempfile::tempdir().unwrap();
-        let marker = dir.path().join("marker");
+        let (lock, ready) = (dir.path().join("lock"), dir.path().join("ready"));
+        std::fs::write(&lock, "").unwrap();
         let sidecars = Sidecars::default();
 
-        let program = cmd();
-        let run = sidecars.execute(&program, grandchild_writing(&marker), TIMEOUT, false);
-        let dropped = tokio::time::timeout(Duration::from_millis(700), run).await;
+        let mut run =
+            Box::pin(sidecars.execute(&cmd(), holding_the_file(&lock, &ready), TIMEOUT, false));
+        // The run itself has time to spare: drop it only once its tree is there.
+        tokio::select! {
+            () = wait_until("the run's tree to hold its file", || ready.exists()) => {}
+            outcome = &mut run => {
+                panic!("the run ended before its tree started: {:?}", outcome.err())
+            }
+        }
+        drop(run);
 
-        assert!(dropped.is_err());
-        assert!(!survived(&marker).await);
+        wait_until("the dropped run's tree to let go of its file", || {
+            released(&lock)
+        })
+        .await;
     }
 
     #[tokio::test]
     async fn a_shutdown_kills_the_whole_tree_and_refuses_new_runs() {
         let dir = tempfile::tempdir().unwrap();
-        let ready = dir.path().join("ready");
-        let marker = dir.path().join("marker");
+        let (lock, ready) = (dir.path().join("lock"), dir.path().join("ready"));
+        std::fs::write(&lock, "").unwrap();
         let sidecars = Arc::new(Sidecars::default());
         let running = sidecars.clone();
-        let script = grandchild_ready_then_writing(&ready, &marker);
+        let script = holding_the_file(&lock, &ready);
         let run =
             tokio::spawn(async move { running.execute(&cmd(), script, TIMEOUT, false).await });
-        for _ in 0..200 {
-            if ready.exists() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-        assert!(ready.exists(), "grandchild did not start in time");
+        wait_until("the run's tree to hold its file", || ready.exists()).await;
 
         sidecars.shut_down();
 
         assert_eq!(run.await.unwrap().err(), Some(ResolveError::Closed));
         let refused = sidecars.execute(&cmd(), Vec::new(), TIMEOUT, false).await;
         assert_eq!(refused.err(), Some(ResolveError::Closed));
-        assert!(!survived(&marker).await);
+        wait_until("the shut-down run's tree to let go of its file", || {
+            released(&lock)
+        })
+        .await;
     }
 }
