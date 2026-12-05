@@ -89,8 +89,10 @@ describe('app shell', () => {
     ['YouTube Music', (bridge: ReturnType<typeof fakeBridge>) => (bridge.accountStatus = 'connected')],
     ['SoundCloud', (bridge: ReturnType<typeof fakeBridge>) => (bridge.soundcloud = soundcloudStatus({ account: 'connected' }))],
     ['Spotify import', (bridge: ReturnType<typeof fakeBridge>) => (bridge.spotify = spotifyImport({ state: 'done', signInKept: true }))],
+    ['stopped Spotify import', (bridge: ReturnType<typeof fakeBridge>) => (bridge.spotify = spotifyImport({ state: 'stopped' }))],
+    ['expired Spotify import', (bridge: ReturnType<typeof fakeBridge>) => (bridge.spotify = spotifyImport({ state: 'expired' }))],
     ['Spotify playback', (bridge: ReturnType<typeof fakeBridge>) => (bridge.spotifyPlayback = spotifyPlayback({ connected: true }))],
-  ])('keeps the existing empty state when %s is connected', async (_service, connect) => {
+  ])('keeps the existing empty state when %s is set up', async (_service, connect) => {
     const bridge = fakeBridge();
     bridge.lists = [];
     connect(bridge);

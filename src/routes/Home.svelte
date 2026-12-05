@@ -72,7 +72,9 @@
     spotify?.signInKept === true ||
       spotify?.state === 'importing' ||
       spotify?.state === 'paused' ||
-      spotify?.state === 'coolingDown',
+      spotify?.state === 'coolingDown' ||
+      spotify?.state === 'stopped' ||
+      spotify?.state === 'expired',
   );
   const serviceConnected = $derived(
     account === 'connected' ||
