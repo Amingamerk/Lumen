@@ -292,12 +292,15 @@ impl<W: Write> Write for ScrubbingWriter<W> {
 pub fn open_logs_folder(logs: State<'_, Logs>) -> Result<(), IpcError> {
     show_folder(&logs.0.dir, |dir| {
         // Not waited for: the explorer's exit code says nothing about success.
-        std::process::Command::new("explorer.exe")
-            .arg(dir)
-            .spawn()
-            .map(drop)
+        logs_folder_command(dir).spawn().map(drop)
     })?;
     Ok(())
+}
+
+fn logs_folder_command(dir: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(crate::shell::explorer());
+    command.arg(dir);
+    command
 }
 
 fn show_folder(dir: &Path, show: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
@@ -428,6 +431,17 @@ mod tests {
         assert!(!dir.path().join("lumen.1.log").exists());
         let text = std::fs::read(dir.path().join("lumen.log")).unwrap();
         assert!(text.starts_with(&live));
+    }
+
+    #[test]
+    fn the_logs_folder_opener_uses_explorer_from_system_root() {
+        let command = logs_folder_command(Path::new("logs"));
+        let program = Path::new(command.get_program());
+        let windows = std::env::var_os("SystemRoot")
+            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+
+        assert!(program.is_absolute(), "{program:?}");
+        assert_eq!(program, windows.join("explorer.exe"));
     }
 
     #[test]

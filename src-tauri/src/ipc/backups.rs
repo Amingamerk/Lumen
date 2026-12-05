@@ -2,7 +2,7 @@
 //! The rules live in `library::backup`; this only runs them off the UI thread
 //! and says so when one fails.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -117,19 +117,11 @@ pub fn open_backups_folder(backups: State<'_, BackupHandle>) -> Result<(), IpcEr
     let folder = backups.backups()?.dir();
     std::fs::create_dir_all(folder).map_err(crate::library::BackupError::from)?;
     // Explorer is not waited for: it answers with a code that means nothing here.
-    std::process::Command::new(explorer())
+    std::process::Command::new(crate::shell::explorer())
         .arg(folder)
         .spawn()
         .map_err(crate::library::BackupError::from)?;
     Ok(())
-}
-
-/// Explorer by its full path, so no program of that name earlier on the search
-/// path is started instead.
-fn explorer() -> PathBuf {
-    let windows =
-        std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-    windows.join("explorer.exe")
 }
 
 /// A failure the UI was not listening for, once.
@@ -169,14 +161,6 @@ mod tests {
         std::fs::write(&blocked, "x").unwrap();
         let problem = run_daily(&library, &Backups::new(blocked)).unwrap();
         assert!(problem.contains("backups folder"), "{problem}");
-    }
-
-    #[test]
-    fn explorer_is_started_by_its_full_path() {
-        let path = explorer();
-
-        assert!(path.is_absolute(), "{path:?}");
-        assert!(path.ends_with("explorer.exe"));
     }
 
     #[test]
