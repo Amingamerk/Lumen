@@ -62,6 +62,7 @@ lumen/
 │  ├─ src/
 │  │  ├─ main.rs         binary entrypoint
 │  │  ├─ lib.rs          app setup, commands, plugin/protocol wiring
+│  │  ├─ shell.rs        safe Windows shell executable paths
 │  │  ├─ ipc/            Tauri commands and event emitters
 │  │  ├─ state/          navigation, search and catalog state
 │  │  ├─ secrets.rs      Credential Manager storage (keyring-core), split into chunks

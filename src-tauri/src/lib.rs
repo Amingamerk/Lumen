@@ -12,6 +12,7 @@ mod queue;
 mod recs;
 mod resolver;
 mod secrets;
+mod shell;
 mod sources;
 mod startup;
 mod state;
