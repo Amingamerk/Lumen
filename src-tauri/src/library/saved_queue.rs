@@ -57,11 +57,13 @@ impl Library {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM saved_queue", [])?;
-        for (position, (track, role)) in queue.rows().enumerate() {
-            tx.execute(
+        {
+            let mut insert = tx.prepare_cached(
                 "INSERT INTO saved_queue (position, track_id, role) VALUES (?1, ?2, ?3)",
-                params![sql_int(position), track.to_string(), role],
             )?;
+            for (position, (track, role)) in queue.rows().enumerate() {
+                insert.execute(params![sql_int(position), track.to_string(), role])?;
+            }
         }
         tx.execute(
             "INSERT INTO saved_queue_state (id, position_ms) VALUES (1, ?1)
@@ -260,6 +262,24 @@ mod tests {
         library.clear_saved_queue().unwrap();
 
         assert_eq!(library.saved_queue().unwrap(), None);
+    }
+
+    #[test]
+    fn saved_rows_without_a_state_row_restore_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lumen.db");
+        let (library, _) = library_at(&path);
+        library.keep(&song(1)).unwrap();
+        library.save_queue(&saved(&[], 1, &[], 900)).unwrap();
+        drop(library);
+        // The songs are kept, the state is not: there is no position to start
+        // at.
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("DELETE FROM saved_queue_state;")
+            .unwrap();
+
+        assert_eq!(reopen(&path).saved_queue().unwrap(), None);
     }
 
     #[test]

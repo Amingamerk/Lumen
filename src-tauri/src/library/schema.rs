@@ -267,7 +267,7 @@ const STEPS: &[&str] = &[
     ) STRICT;
     CREATE TABLE saved_queue_state (
         id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
-        position_ms INTEGER NOT NULL
+        position_ms INTEGER NOT NULL CHECK (position_ms >= 0)
     ) STRICT;
     ",
 ];
