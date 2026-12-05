@@ -15,8 +15,8 @@ If Lumen cannot start, it shows a message box that says why and where its log is
 
 Open **Settings → Accounts**. Each service is connected by logging in to its own website in a Lumen window. Lumen keeps the login in Windows Credential Manager, never in a file, and uses no API keys.
 
-- **YouTube Music**: click **Log in** and sign in with your Google account. YouTube Music is where Lumen plays most songs from, including matched Spotify songs.
-- **SoundCloud**: click **Log in** and sign in (email or "Continue with Google"). Your SoundCloud likes can be imported into the library.
+- **YouTube Music**: click **Sign in** and sign in with your Google account. YouTube Music is where Lumen plays most songs from, including matched Spotify songs.
+- **SoundCloud**: click **Connect** and sign in with email, Google, Apple or Facebook. Your SoundCloud likes can be imported into the library.
 - **Spotify import**: log in to import your playlists and liked songs. Lumen matches each Spotify song to YouTube Music (and then SoundCloud). Songs it could not match well are listed for review.
 
 Lumen paces its requests to each service, like a person using the website would, and pauses a service for a while if that service asks it to slow down.
@@ -25,7 +25,7 @@ Lumen paces its requests to each service, like a person using the website would,
 
 Songs that have no YouTube Music or SoundCloud match can play through Spotify's own web player, hidden inside Lumen. Lumen never plays ads: it mutes and skips them. Because that is against Spotify's terms, **use a separate, free Spotify account for playback**, not the account your library comes from. That account may get banned; your main account and library are not touched.
 
-Connect it under **Settings → Accounts → Spotify playback**. Without it, songs with no match are greyed out and skipped.
+Connect it under **Settings → Accounts → Spotify playback** with **Connect**. Without it, songs with no match are greyed out and skipped.
 
 ## Backups
 
