@@ -168,9 +168,11 @@ pub async fn disconnect_spotify_playback<R: Runtime>(
     handle: State<'_, SpotifyPlaybackHandle>,
 ) -> Result<(), IpcError> {
     let turn = handle.turn.lock().await;
-    // A song playing on the account goes on from its match.
+    // A song playing on the account goes on from its match. Wait for the hidden
+    // player window to release the profile before deleting it below.
     spotify_player::leave(&app);
-    // First, so the window lets go of the profile.
+    spotify_player::shutdown(&app).await;
+    // First, so the login window lets go of the profile too.
     let closed = close_login(&app);
     // This also cancels the window's attempt, so it cannot save again.
     let disconnected = handle.account.disconnect().await;

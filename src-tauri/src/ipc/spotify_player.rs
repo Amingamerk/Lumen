@@ -2,6 +2,7 @@
 //! playback account's profile, the watcher of its responses, and the safety
 //! gate that paces it. The rules are in `sources::spotify::web_player`.
 
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -55,15 +56,92 @@ const SETUP_TIMEOUT: Duration = Duration::from_secs(10);
 /// muted. With the half second between two looks, a change on the page is heard
 /// for about 600 ms at most.
 const ANSWER_TIMEOUT: Duration = Duration::from_millis(100);
-/// How often, and how many times, a destroyed window is looked for.
+/// How often, and how many times, a closing window is looked for.
 const GONE_PAUSE: Duration = Duration::from_millis(50);
 const GONE_TRIES: u32 = 100;
+/// Give a forced destroy another short chance to finish.
+const FORCE_GONE_PAUSE: Duration = Duration::from_millis(50);
+const FORCE_GONE_TRIES: u32 = 10;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShutdownLog {
+    Started,
+    ForceDestroy,
+    Gone,
+    StillOpen,
+}
+
+#[derive(Clone, Copy)]
+struct ShutdownWaits {
+    close_tries: u32,
+    close_pause: Duration,
+    force_tries: u32,
+    force_pause: Duration,
+}
+
+const SHUTDOWN_WAITS: ShutdownWaits = ShutdownWaits {
+    close_tries: GONE_TRIES,
+    close_pause: GONE_PAUSE,
+    force_tries: FORCE_GONE_TRIES,
+    force_pause: FORCE_GONE_PAUSE,
+};
+
+trait ShutdownWindow {
+    fn exists(&self) -> bool;
+    fn close(&mut self);
+    fn destroy(&mut self);
+    fn log(&mut self, event: ShutdownLog);
+}
+
+/// Requests a close, then destroys only if the window outlives the bounded wait.
+/// The wait callback keeps the decision testable without sleeping in fake-window tests.
+async fn shutdown_with<W, Wait, WaitFuture>(window: &mut W, mut wait: Wait, waits: ShutdownWaits)
+where
+    W: ShutdownWindow,
+    Wait: FnMut(Duration) -> WaitFuture,
+    WaitFuture: Future<Output = ()>,
+{
+    if !window.exists() {
+        return;
+    }
+
+    window.log(ShutdownLog::Started);
+    window.close();
+    for _ in 0..waits.close_tries {
+        if !window.exists() {
+            window.log(ShutdownLog::Gone);
+            return;
+        }
+        wait(waits.close_pause).await;
+    }
+    if !window.exists() {
+        window.log(ShutdownLog::Gone);
+        return;
+    }
+
+    window.log(ShutdownLog::ForceDestroy);
+    window.destroy();
+    for _ in 0..waits.force_tries {
+        if !window.exists() {
+            window.log(ShutdownLog::Gone);
+            return;
+        }
+        wait(waits.force_pause).await;
+    }
+    if window.exists() {
+        window.log(ShutdownLog::StillOpen);
+    } else {
+        window.log(ShutdownLog::Gone);
+    }
+}
 
 /// The web player the rest of the app reaches.
 pub struct SpotifyPlayer {
     gate: Arc<Gate>,
     /// Set once the player has its engine.
     web: std::sync::OnceLock<WebHandle>,
+    /// Serializes driver shutdown with account disconnect.
+    shutdown: tokio::sync::Mutex<()>,
 }
 
 /// The pacing history, in the library.
@@ -99,6 +177,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
     app.manage(SpotifyPlayer {
         gate,
         web: std::sync::OnceLock::new(),
+        shutdown: tokio::sync::Mutex::new(()),
     });
     tell(app.clone());
 }
@@ -208,11 +287,69 @@ pub fn stop<R: Runtime>(app: &AppHandle<R>) {
     if let Some(web) = web(app) {
         web.settle();
     }
+    // RunEvent::Exit is the final chance to release the WebView2 process. It
+    // cannot wait for the UI loop to finish a requested close.
+    let _ = close_window(app);
 }
 
-/// Destroys the player window, which would keep Lumen alive on its own.
+/// Force-destroys the player window during app exit, if one is still present.
 pub fn close_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    login_window::close(app, PLAYER_WINDOW)
+    let Some(window) = app.get_webview_window(PLAYER_WINDOW) else {
+        return Ok(());
+    };
+    tracing::info!("Spotify playback window shutdown started");
+    tracing::warn!("destroying Spotify playback window during app shutdown");
+    let result = window.destroy();
+    if app.get_webview_window(PLAYER_WINDOW).is_none() {
+        tracing::info!("Spotify playback window is gone");
+    }
+    result
+}
+
+/// Shuts down the hidden player and waits for WebView2 to release its profile.
+pub async fn shutdown<R: Runtime>(app: &AppHandle<R>) {
+    let Some(player) = app.try_state::<SpotifyPlayer>() else {
+        let _ = close_window(app);
+        return;
+    };
+    let _shutdown = player.shutdown.lock().await;
+    let mut window = PlayerWindowShutdown { app };
+    shutdown_with(&mut window, tokio::time::sleep, SHUTDOWN_WAITS).await;
+}
+
+struct PlayerWindowShutdown<'a, R: Runtime> {
+    app: &'a AppHandle<R>,
+}
+
+impl<R: Runtime> ShutdownWindow for PlayerWindowShutdown<'_, R> {
+    fn exists(&self) -> bool {
+        self.app.get_webview_window(PLAYER_WINDOW).is_some()
+    }
+
+    fn close(&mut self) {
+        if let Some(window) = self.app.get_webview_window(PLAYER_WINDOW) {
+            let _ = window.close();
+        }
+    }
+
+    fn destroy(&mut self) {
+        if let Some(window) = self.app.get_webview_window(PLAYER_WINDOW) {
+            let _ = window.destroy();
+        }
+    }
+
+    fn log(&mut self, event: ShutdownLog) {
+        match event {
+            ShutdownLog::Started => tracing::info!("Spotify playback window shutdown started"),
+            ShutdownLog::ForceDestroy => {
+                tracing::warn!("Spotify playback window did not close; destroying it")
+            }
+            ShutdownLog::Gone => tracing::info!("Spotify playback window is gone"),
+            ShutdownLog::StillOpen => {
+                tracing::warn!("Spotify playback window is still present after destroy")
+            }
+        }
+    }
 }
 
 fn web<R: Runtime>(app: &AppHandle<R>) -> Option<WebHandle> {
@@ -330,15 +467,8 @@ impl<R: Runtime> Page for PlayerWindow<R> {
 
     async fn close(&mut self) {
         self.prepared = false;
-        // If this fails, the window is muted or about to be.
-        let _ = close_window(&self.app);
-        // Until it is gone, no new one can take its name.
-        for _ in 0..GONE_TRIES {
-            if self.window().is_none() {
-                return;
-            }
-            tokio::time::sleep(GONE_PAUSE).await;
-        }
+        // Until it is gone, no new one can take its name or keep the profile open.
+        shutdown(&self.app).await;
     }
 }
 
@@ -445,6 +575,114 @@ mod tests {
     use super::*;
     use crate::ipc::MAIN_WINDOW;
     use crate::library::testing::memory;
+
+    struct FakeShutdownWindow {
+        open: bool,
+        close_closes: bool,
+        close_calls: u32,
+        destroy_calls: u32,
+        logs: Vec<ShutdownLog>,
+    }
+
+    impl ShutdownWindow for FakeShutdownWindow {
+        fn exists(&self) -> bool {
+            self.open
+        }
+
+        fn close(&mut self) {
+            self.close_calls += 1;
+            if self.close_closes {
+                self.open = false;
+            }
+        }
+
+        fn destroy(&mut self) {
+            self.destroy_calls += 1;
+            self.open = false;
+        }
+
+        fn log(&mut self, event: ShutdownLog) {
+            self.logs.push(event);
+        }
+    }
+
+    fn test_waits(close_tries: u32) -> ShutdownWaits {
+        ShutdownWaits {
+            close_tries,
+            close_pause: Duration::ZERO,
+            force_tries: 2,
+            force_pause: Duration::ZERO,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_window_that_closes_is_logged_once_and_not_destroyed() {
+        let mut window = FakeShutdownWindow {
+            open: true,
+            close_closes: true,
+            close_calls: 0,
+            destroy_calls: 0,
+            logs: Vec::new(),
+        };
+
+        shutdown_with(&mut window, |_| std::future::ready(()), test_waits(3)).await;
+
+        assert_eq!(window.close_calls, 1);
+        assert_eq!(window.destroy_calls, 0);
+        assert_eq!(window.logs, [ShutdownLog::Started, ShutdownLog::Gone]);
+    }
+
+    #[tokio::test]
+    async fn a_stuck_window_is_destroyed_after_the_bounded_wait() {
+        let mut window = FakeShutdownWindow {
+            open: true,
+            close_closes: false,
+            close_calls: 0,
+            destroy_calls: 0,
+            logs: Vec::new(),
+        };
+        let mut waits = 0;
+
+        shutdown_with(
+            &mut window,
+            |_| {
+                waits += 1;
+                std::future::ready(())
+            },
+            test_waits(3),
+        )
+        .await;
+
+        assert_eq!(window.close_calls, 1);
+        assert_eq!(window.destroy_calls, 1);
+        assert_eq!(waits, 3);
+        assert!(!window.open);
+        assert_eq!(
+            window.logs,
+            [
+                ShutdownLog::Started,
+                ShutdownLog::ForceDestroy,
+                ShutdownLog::Gone
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_already_gone_window_does_nothing() {
+        let mut window = FakeShutdownWindow {
+            open: false,
+            close_closes: false,
+            close_calls: 0,
+            destroy_calls: 0,
+            logs: Vec::new(),
+        };
+
+        shutdown_with(&mut window, |_| std::future::ready(()), test_waits(3)).await;
+
+        assert_eq!(window.close_calls, 0);
+        assert_eq!(window.destroy_calls, 0);
+        assert!(window.logs.is_empty());
+    }
 
     #[test]
     fn the_player_window_is_its_own_and_in_no_capability() {
