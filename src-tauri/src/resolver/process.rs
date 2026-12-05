@@ -395,7 +395,7 @@ mod tests {
             quoted(ready),
         );
         let script = format!(
-            "\"{}\" -NoProfile -NonInteractive -EncodedCommand {}",
+            "{} -NoProfile -NonInteractive -EncodedCommand {}",
             powershell().display(),
             encoded(&script),
         );
