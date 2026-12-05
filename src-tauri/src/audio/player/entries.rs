@@ -133,7 +133,7 @@ impl<E: Engine> Player<E> {
         }
         let position = Duration::from_millis(saved.position_ms);
         let start = saved.current_index();
-        self.queue.restore(saved.tracks(), start).ok()?;
+        self.queue.restore_saved(saved.tracks(), start).ok()?;
         self.direct = None;
         self.playing = false;
         self.phase = Phase::Open;

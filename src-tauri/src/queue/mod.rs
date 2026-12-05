@@ -65,7 +65,7 @@ impl Queue {
 
     /// Restores a saved play order without reshuffling it, even when shuffle is
     /// on. The saved order is the one the user was already listening to.
-    pub fn restore(&mut self, tracks: Vec<Uuid>, start: usize) -> Result<(), QueueError> {
+    pub fn restore_saved(&mut self, tracks: Vec<Uuid>, start: usize) -> Result<(), QueueError> {
         self.replace_inner(tracks, start, false)
     }
 
@@ -406,7 +406,7 @@ mod tests {
         let mut queue = Queue::default();
         queue.set_shuffle(true);
 
-        queue.restore(vec![id(1), id(2), id(3)], 1).unwrap();
+        queue.restore_saved(vec![id(1), id(2), id(3)], 1).unwrap();
 
         assert_eq!(current(&queue), 2);
         assert_eq!(numbers(queue.history()), [1]);
