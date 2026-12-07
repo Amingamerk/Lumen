@@ -28,21 +28,26 @@ describe('the log in again banner', () => {
     [
       'YouTube Music',
       'signIn',
-      (bridge: FakeBridge) => (bridge.accountStatus = 'expired'),
+      (bridge: FakeBridge) => {
+        bridge.accountStatus = 'expired';
+      },
       (bridge: FakeBridge) => bridge.emitAccount('connected'),
     ],
     [
       'SoundCloud',
       'connectSoundcloud',
-      (bridge: FakeBridge) => (bridge.soundcloud = soundcloudStatus({ account: 'expired' })),
+      (bridge: FakeBridge) => {
+        bridge.soundcloud = soundcloudStatus({ account: 'expired' });
+      },
       (bridge: FakeBridge) =>
         bridge.emitSoundcloud(soundcloudStatus({ revision: 9, account: 'connected' })),
     ],
     [
       'Spotify playback',
       'connectSpotifyPlayback',
-      (bridge: FakeBridge) =>
-        (bridge.spotifyPlayback = spotifyPlayback({ connected: true, paused: { kind: 'login' } })),
+      (bridge: FakeBridge) => {
+        bridge.spotifyPlayback = spotifyPlayback({ connected: true, paused: { kind: 'login' } });
+      },
       (bridge: FakeBridge) =>
         bridge.emitSpotifyPlayback(spotifyPlayback({ revision: 9, connected: true })),
     ],
@@ -63,14 +68,20 @@ describe('the log in again banner', () => {
   );
 
   it.each([
-    ['an expired Spotify import', (bridge: FakeBridge) => (bridge.spotify = spotifyImport({ state: 'expired' }))],
+    [
+      'an expired Spotify import',
+      (bridge: FakeBridge) => {
+        bridge.spotify = spotifyImport({ state: 'expired' });
+      },
+    ],
     [
       'a Spotify cool-down',
-      (bridge: FakeBridge) =>
-        (bridge.spotifyPlayback = spotifyPlayback({
+      (bridge: FakeBridge) => {
+        bridge.spotifyPlayback = spotifyPlayback({
           connected: true,
           paused: { kind: 'until', untilMs: Date.now() + 60_000 },
-        })),
+        });
+      },
     ],
     ['disconnected services', () => {}],
   ])('stays away for %s', async (_what, set) => {
