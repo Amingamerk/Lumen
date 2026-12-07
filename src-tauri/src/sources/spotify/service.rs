@@ -17,8 +17,8 @@ use super::{Session, isrc};
 use crate::library::{Library, LibraryError, QueuedPlaylist, SpotifyImport};
 use crate::secrets::{ChunkedSecret, SecretError, SecretStore};
 use crate::sources::youtube::{
-    Gate, GateClock, GateError, GateView, Kind, Request, Response, Transport, TransportError,
-    Verdict,
+    Gate, GateClock, GateError, GateView, Kind, Request, Response, ServiceError, Transport,
+    TransportError, Verdict,
 };
 
 /// Waited between two pages, on top of the gate's spacing, plus up to as much
@@ -124,7 +124,7 @@ enum Failure {
     /// One song's own lookup failed; the requests before it did not.
     #[error("Spotify did not answer as expected")]
     BadSong,
-    #[error("Spotify changed how its web player works, so Lumen needs an update")]
+    #[error("{}", ServiceError::Changed)]
     Changed,
     #[error("Spotify asked for a check that Lumen cannot pass")]
     Challenge,
@@ -151,6 +151,7 @@ impl From<TokenError> for Failure {
             TokenError::Unreadable => Self::Unexpected,
             TokenError::Anonymous => Self::Refused,
             TokenError::Challenge => Self::Challenge,
+            TokenError::Rotated => Self::Changed,
         }
     }
 }
@@ -696,7 +697,10 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     }
 
     fn stop(&self, generation: u64, failure: Failure) {
-        let state = if matches!(self.gate.view(), GateView::Paused { .. }) {
+        // That Spotify changed is said even when this failure paused the gate.
+        let paused =
+            failure != Failure::Changed && matches!(self.gate.view(), GateView::Paused { .. });
+        let state = if paused {
             ImportState::Paused
         } else {
             let message = failure.to_string();
@@ -877,6 +881,10 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                         let retry_after = reply.retry_after;
                         let verdict = Verdict::RateLimited { retry_after };
                         (verdict, Err(Failure::RateLimited))
+                    }
+                    // An unknown query does not always come as a 200 or a 400.
+                    _ if page::query_rotated(&reply.body) => {
+                        (Verdict::Failure, Err(Failure::Changed))
                     }
                     _ => (Verdict::Failure, Err(Failure::Unexpected)),
                 }

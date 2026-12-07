@@ -3,6 +3,7 @@
 use super::*;
 use crate::library::SpotifyMeta;
 use crate::sources::spotify::page::fake::id;
+use crate::sources::spotify::testing::{CHANGED, TOTP_REJECTED};
 
 const ISRC: &str = r#"{"gid":"00","external_id":[{"type":"isrc","id":"USUM71703861"}]}"#;
 
@@ -154,6 +155,23 @@ async fn lookups_that_keep_failing_pause_the_gate() {
     assert_eq!(f.spotify.look_up(&id(1)).await, Err(LookupError::Paused));
 
     assert_eq!(f.http.sent(), sent);
+}
+
+#[tokio::test]
+async fn a_lookup_that_meets_a_rejected_totp_version_says_that_spotify_changed() {
+    let f = imported().await;
+    // A new process asks for tokens of its own.
+    let again = f.restarted();
+    let before = f.http.sent();
+    f.ok(web_page());
+    f.ok(SERVER_TIME);
+    f.reply(400, TOTP_REJECTED);
+
+    let outcome = again.look_up(&id(1)).await;
+
+    assert_eq!(outcome, Err(LookupError::Failed(CHANGED.to_owned())));
+    assert_eq!(f.http.sent(), before + 3);
+    assert!(f.stored_secret().contains(COOKIE));
 }
 
 #[tokio::test]

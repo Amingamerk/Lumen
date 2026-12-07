@@ -113,6 +113,16 @@ describe('Spotify search', () => {
     expect(main().queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
+  it('says under its chip that Spotify changed and Lumen needs an update', async () => {
+    await openSearch('spotify', nothing('changed'));
+
+    expect(
+      await heading('Spotify changed how its web player works; Lumen needs an update'),
+    ).toBeTruthy();
+    // Only an update helps.
+    expect(main().queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
   it('asks to connect the playback account under its chip', async () => {
     const bridge = await openSearch('spotify', nothing('idle'), (bridge) => {
       bridge.spotifyPlayback = spotifyPlayback();

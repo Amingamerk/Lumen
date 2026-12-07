@@ -100,6 +100,7 @@ impl Share {
             Ok(None) if self.pending.as_deref() == Some(key) => SearchStatus::Loading,
             Ok(None) => SearchStatus::Idle,
             Err(ServiceError::SearchPaused) => SearchStatus::Paused,
+            Err(ServiceError::Changed) => SearchStatus::Changed,
             Err(_) => SearchStatus::Blocked,
         };
     }
@@ -338,6 +339,27 @@ mod search_tests {
         let view = state.set_search_filter(SourceFilter::Spotify, "paper", cached);
 
         assert_eq!(view.spotify, SearchStatus::Paused);
+    }
+
+    #[test]
+    fn a_changed_web_player_says_so_when_asked_and_from_its_cache() {
+        let mut state = with_spotify();
+        let ticket = only(state.submit_search("paper", SourceFilter::Spotify).tickets);
+
+        let view = state
+            .finish_search(&ticket, Err(ServiceError::Changed))
+            .unwrap();
+
+        assert_eq!(view.spotify, SearchStatus::Changed);
+        assert_eq!(view.status, SearchStatus::Changed);
+
+        let cached = Cached {
+            spotify: Err(ServiceError::Changed),
+            ..nothing_cached()
+        };
+        let view = state.set_search_filter(SourceFilter::Spotify, "paper", cached);
+
+        assert_eq!(view.spotify, SearchStatus::Changed);
     }
 
     #[test]

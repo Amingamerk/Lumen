@@ -31,6 +31,8 @@ pub enum SearchStatus {
     Blocked,
     /// Spotify only: search stands still after repeated errors.
     Paused,
+    /// Spotify only: its web player changed, so Lumen needs an update.
+    Changed,
 }
 
 /// A search and what it found.

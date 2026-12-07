@@ -65,7 +65,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                     return Err(LookupError::Unanswered(failure.to_string()));
                 }
                 return Err(match self.gate.view() {
-                    GateView::Paused { .. } => LookupError::Paused,
+                    GateView::Paused { .. } if failure != Failure::Changed => LookupError::Paused,
                     _ => LookupError::Failed(failure.to_string()),
                 });
             }
