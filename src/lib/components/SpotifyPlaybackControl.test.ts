@@ -21,6 +21,8 @@ describe('SpotifyPlaybackControl', () => {
     expect(within(box).queryByRole('button', { name: 'Disconnect' })).toBeNull();
 
     await fireEvent.click(within(box).getByRole('button', { name: 'Connect' }));
+    await fireEvent.click(screen.getByRole('checkbox'));
+    await fireEvent.click(screen.getByRole('button', { name: 'Continue to Spotify' }));
     expect(onconnect).toHaveBeenCalledTimes(1);
   });
 
@@ -76,5 +78,33 @@ describe('SpotifyPlaybackControl', () => {
 
     expect(within(box).getByText('That account looks like Spotify Premium.')).toBeTruthy();
     expect(within(box).getByText('Connected')).toBeTruthy();
+  });
+
+  it('sends nothing when the notice is cancelled or escaped', async () => {
+    const { onconnect, box } = open({ revision: 0, connected: false, problem: null, paused: null });
+
+    await fireEvent.click(within(box).getByRole('button', { name: 'Connect' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await fireEvent.click(within(box).getByRole('button', { name: 'Connect' }));
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    expect(onconnect).not.toHaveBeenCalled();
+  });
+
+  it('logs a connected account in again without the notice', async () => {
+    const { onconnect, box } = open({
+      revision: 0,
+      connected: true,
+      problem: null,
+      paused: { kind: 'login' },
+    });
+
+    await fireEvent.click(within(box).getByRole('button', { name: 'Log in again' }));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onconnect).toHaveBeenCalledOnce();
   });
 });

@@ -54,6 +54,8 @@ describe('spotify playback account', () => {
     expect(buttons(region)).toEqual(['Connect']);
 
     await fireEvent.click(within(region).getByRole('button', { name: 'Connect' }));
+    await fireEvent.click(screen.getByRole('checkbox'));
+    await fireEvent.click(screen.getByRole('button', { name: 'Continue to Spotify' }));
 
     expect(bridge.commands).toEqual([['connectSpotifyPlayback']]);
     // Rust says when that changes anything.
@@ -156,6 +158,8 @@ describe('spotify playback account', () => {
     bridge.failCommands = 'the window failed';
 
     await fireEvent.click(within(region).getByRole('button', { name: 'Connect' }));
+    await fireEvent.click(screen.getByRole('checkbox'));
+    await fireEvent.click(screen.getByRole('button', { name: 'Continue to Spotify' }));
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('the window failed');

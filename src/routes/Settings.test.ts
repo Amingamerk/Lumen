@@ -93,8 +93,10 @@ describe('Settings', () => {
 
     const youtube = within(accounts).getByRole('region', { name: 'YouTube Music' });
     await fireEvent.click(within(youtube).getByRole('button', { name: 'Sign in' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Continue to YouTube Music' }));
     const spotify = within(accounts).getByRole('region', { name: 'Spotify import' });
     await fireEvent.click(within(spotify).getByRole('button', { name: 'Import from Spotify' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Continue to Spotify' }));
 
     expect(bridge.commands).toEqual([['signIn'], ['importFromSpotify']]);
   });

@@ -1,5 +1,7 @@
 <script lang="ts">
+  import ConnectNoticeDialog from './ConnectNoticeDialog.svelte';
   import DisconnectButton from './DisconnectButton.svelte';
+  import { releasePointerFocus } from '../focus';
   import { formatClock } from '../format';
   import type { SpotifyPlayback } from '../ipc';
 
@@ -11,6 +13,7 @@
 
   let { status, onconnect, ondisconnect }: Props = $props();
   const titleId = $props.id();
+  let asking = $state(false);
 
   const pause = $derived.by(() => {
     const paused = status.connected ? status.paused : null;
@@ -54,7 +57,26 @@
       {/if}
       <DisconnectButton {ondisconnect} />
     {:else}
-      <button type="button" class="chip" onclick={onconnect}>Connect</button>
+      <button
+        type="button"
+        class="chip"
+        onclick={(event) => {
+          releasePointerFocus(event);
+          asking = true;
+        }}
+      >
+        Connect
+      </button>
     {/if}
   </div>
+  {#if asking && !status.connected}
+    <ConnectNoticeDialog
+      service="spotify-playback"
+      onconfirm={() => {
+        asking = false;
+        onconnect();
+      }}
+      oncancel={() => (asking = false)}
+    />
+  {/if}
 </section>

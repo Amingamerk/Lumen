@@ -1,5 +1,7 @@
 <script lang="ts">
+  import ConnectNoticeDialog from './ConnectNoticeDialog.svelte';
   import DisconnectButton from './DisconnectButton.svelte';
+  import { releasePointerFocus } from '../focus';
   import type { AccountStatus, ServiceStatus } from '../ipc';
   import GateNotice from './GateNotice.svelte';
 
@@ -14,6 +16,7 @@
 
   let { status, youtube, onsignin, ondisconnect, onresume }: Props = $props();
   const titleId = $props.id();
+  let asking = $state(false);
 
   const WORDS: Record<AccountStatus, string> = {
     connected: 'Connected',
@@ -44,11 +47,34 @@
   {/if}
   <GateNotice gate={youtube?.gate} {check} {onresume} />
   <div class="mt-2.5 flex flex-wrap gap-1.5">
-    <button type="button" class="chip" onclick={onsignin}>{SIGN_IN[status]}</button>
+    <button
+      type="button"
+      class="chip"
+      onclick={(event) => {
+        if (status === 'disconnected') {
+          releasePointerFocus(event);
+          asking = true;
+        } else {
+          onsignin();
+        }
+      }}
+    >
+      {SIGN_IN[status]}
+    </button>
     {#if status !== 'disconnected'}
       {#key status}
         <DisconnectButton {ondisconnect} />
       {/key}
     {/if}
   </div>
+  {#if asking && status === 'disconnected'}
+    <ConnectNoticeDialog
+      service="youtube"
+      onconfirm={() => {
+        asking = false;
+        onsignin();
+      }}
+      oncancel={() => (asking = false)}
+    />
+  {/if}
 </section>

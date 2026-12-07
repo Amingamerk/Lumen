@@ -58,6 +58,7 @@ describe('account control', () => {
     const { bridge, region } = await openApp('disconnected');
 
     await fireEvent.click(within(region).getByRole('button', { name: 'Sign in' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Continue to YouTube Music' }));
     expect(bridge.commands).toEqual([['signIn']]);
     expect(within(region).getByRole('status').textContent?.trim()).toBe('Disconnected');
 

@@ -39,6 +39,7 @@ describe('soundcloud account', () => {
     expect(buttons(region)).toEqual(['Connect']);
 
     await fireEvent.click(within(region).getByRole('button', { name: 'Connect' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Continue to SoundCloud' }));
 
     expect(bridge.commands).toEqual([['connectSoundcloud']]);
     // Rust says when that changes anything.
@@ -140,6 +141,7 @@ describe('soundcloud account', () => {
     bridge.failCommands = 'the window failed';
 
     await fireEvent.click(within(region).getByRole('button', { name: 'Connect' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Continue to SoundCloud' }));
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('the window failed');
