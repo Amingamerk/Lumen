@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatTotalDuration } from '../format';
+  import { formatDateTime, formatTotalDuration } from '../format';
   import type { GateView, PauseReason, SessionCheck } from '../ipc';
 
   interface Props {
@@ -25,15 +25,13 @@
     unexpected: 'YouTube Music gave an unexpected answer. Three failures in a row pause it.',
   };
 
-  // The date too: a long cool-down can end days from now.
-  const endFormat = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
-
   /** The wait as it is when the status arrives; Rust says when it is over. */
   function waiting(untilMs: number): string {
     const end = new Date(untilMs);
     if (Number.isNaN(end.getTime())) return 'The end of the wait is too far off to show.';
     const left = formatTotalDuration(untilMs - Date.now());
-    return `Waiting about ${left}, until ${endFormat.format(end)}.`;
+    // The date too: a long cool-down can end days from now.
+    return `Waiting about ${left}, until ${formatDateTime(untilMs)}.`;
   }
 
   const problem = $derived(check && PROBLEMS[check]);

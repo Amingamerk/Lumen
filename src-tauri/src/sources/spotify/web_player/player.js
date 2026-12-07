@@ -134,14 +134,31 @@
   const disabled = (element) =>
     !!element && (element.disabled === true || element.getAttribute('aria-disabled') === 'true');
 
+  // The zero of the other digits a time may be written in: Arabic, Persian,
+  // Devanagari, Bengali and Thai.
+  const ZEROS = [0x660, 0x6f0, 0x966, 0x9e6, 0xe50];
+  const ascii = (digit) => {
+    const code = digit.codePointAt(0);
+    const zero = ZEROS.find((first) => code >= first && code <= first + 9);
+    return zero === undefined ? digit : String(code - zero);
+  };
+  // A time without the unseen marks that set its direction, and with a plain
+  // minus.
+  const plain = (value) =>
+    value
+      ?.replace(/\p{Cf}/gu, '')
+      .replace(/\p{Nd}/gu, ascii)
+      .replace(/−/g, '-')
+      .trim();
   const clock = (value) => {
-    const parts = value?.replace('-', '').split(':').map(Number);
+    // Some languages, such as Danish, part a time with a full stop.
+    const parts = plain(value)?.replace('-', '').split(/[:.]/).map(Number);
     if (!parts || parts.some(Number.isNaN)) return null;
     return parts.reduce((total, part) => total * 60 + part, 0);
   };
   // The length can be shown as the time that is left, with a minus.
   const length = () => {
-    const shown = text(find('playback-duration'));
+    const shown = plain(text(find('playback-duration')));
     const value = clock(shown);
     if (value === null || !shown.startsWith('-')) return value;
     const position = clock(text(find('playback-position')));
@@ -156,7 +173,21 @@
     'context-item-info-ad-title',
     'track-info-advertiser',
   ];
-  const AD_WORDS = /advertisement|reklame|annonce/i;
+  // What a title may call an ad, in the language of the web player. Only a help
+  // beside the elements above. English; Danish, Norwegian and Swedish (with
+  // "reklam" also Polish, Czech and Turkish); German, Dutch, French, Spanish,
+  // Portuguese, Italian, Finnish, Icelandic, Hungarian, Romanian, Indonesian and
+  // Vietnamese; Greek, Russian, Chinese, Japanese, Korean, Arabic, Hebrew, Hindi
+  // and Thai.
+  const AD_WORDS = new RegExp(
+    [
+      'advertisement|reklam|annonce|annons',
+      'werbung|werbeanzeige|advertentie|reclame|publicité|publicidad|anuncio',
+      'publicidade|anúncio|pubblicità|mainos|auglýsing|hirdetés|reclamă|iklan|quảng cáo',
+      'διαφ[ήη]μιση|реклама|广告|廣告|広告|광고|إعلان|פרסומת|विज्ञापन|โฆษณา',
+    ].join('|'),
+    'iu',
+  );
 
   // The fibers React shows now, from its host root down to the one of `node`, or
   // null if that is not certain. The fiber kept on a node is not repointed on an
@@ -228,7 +259,7 @@
     const titles = `${document.title} ${navigator.mediaSession?.metadata?.title ?? ''}`;
     return {
       testids: root ? AD_ELEMENTS.filter((id) => find(id, root)) : [],
-      title_says_ad: AD_WORDS.test(titles),
+      title_says_ad: AD_WORDS.test(titles.normalize('NFC')),
       skip_disabled: disabled(skip),
     };
   };

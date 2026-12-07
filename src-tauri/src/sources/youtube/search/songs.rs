@@ -27,18 +27,68 @@ pub struct SongHit {
 const OFFICIAL_AUDIO: &str = "MUSIC_VIDEO_TYPE_ATV";
 const EXPLICIT_BADGE: &str = "MUSIC_EXPLICIT_BADGE";
 
-/// What a row writes after a play count's number to scale it. English and
-/// Danish; a row in another language gives no count.
-const SCALES: [(&str, u64); 6] = [
+/// What a row writes after a play count's number to scale it. YouTube Music
+/// writes the count in the language of the session; a scale or word not listed
+/// here gives no count.
+const SCALES: &[(&str, u64)] = &[
+    // English.
     ("K", 1_000),
     ("M", 1_000_000),
     ("B", 1_000_000_000),
+    // Danish.
     ("t", 1_000),
     ("mio.", 1_000_000),
     ("mia.", 1_000_000_000),
+    // German, French, Spanish, Portuguese and Italian.
+    ("Tsd.", 1_000),
+    ("Mio.", 1_000_000),
+    ("Mrd.", 1_000_000_000),
+    ("k", 1_000),
+    ("Md", 1_000_000_000),
+    ("mil", 1_000),
+    ("mi", 1_000_000),
+    ("bi", 1_000_000_000),
+    ("Mln", 1_000_000),
+    ("Mrd", 1_000_000_000),
+    // Russian.
+    ("тыс.", 1_000),
+    ("млн", 1_000_000),
+    ("млрд", 1_000_000_000),
+    // Japanese, Chinese and Korean.
+    ("万", 10_000),
+    ("萬", 10_000),
+    ("億", 100_000_000),
+    ("亿", 100_000_000),
+    ("천", 1_000),
+    ("만", 10_000),
+    ("억", 100_000_000),
 ];
-/// The word that ends a play count, in the same two languages.
-const PLAY_WORDS: [&str; 4] = ["play", "plays", "afspilning", "afspilninger"];
+/// The words that end a play count.
+const PLAY_WORDS: &[&str] = &[
+    "plays",
+    "play",
+    "afspilninger",
+    "afspilning",
+    "Aufrufe",
+    "Wiedergaben",
+    "écoutes",
+    "lectures",
+    "reproducciones",
+    "reproduções",
+    "riproduzioni",
+    "прослушиваний",
+    "прослушивания",
+    "прослушивание",
+    "回再生",
+    "次播放",
+    "次观看",
+    "次觀看",
+    "次",
+    "회 재생",
+    "회",
+];
+/// What some languages put before the count.
+const PLAY_LEADS: &[&str] = &["조회수", "播放次數：", "觀看次數："];
 
 /// The songs of a reply to a search narrowed to songs. `None` as for
 /// [`parse::results`].
@@ -101,14 +151,28 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
     }
 }
 
-/// A play count as a row writes it, in English or Danish.
+/// A play count as a row writes it.
 fn plays(text: &str) -> Option<u64> {
-    let (count, word) = text.trim().rsplit_once(char::is_whitespace)?;
-    if !PLAY_WORDS.contains(&word) {
+    let text = text.trim();
+    let count = PLAY_WORDS
+        .iter()
+        .find_map(|word| text.strip_suffix(word))?
+        .trim_end();
+    let count = PLAY_LEADS
+        .iter()
+        .find_map(|lead| count.strip_prefix(lead))
+        .unwrap_or(count)
+        .trim_start();
+    // "1,2 M de lectures".
+    let count = count.strip_suffix(" de").unwrap_or(count);
+    if !count.starts_with(|c: char| c.is_ascii_digit()) {
         return None;
     }
-    let end = count.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','));
+    // Some languages group thousands with a space.
+    let marks = |c: char| c.is_ascii_digit() || c == '.' || c == ',' || c.is_whitespace();
+    let end = count.find(|c: char| !marks(c));
     let (number, scale) = count.split_at(end.unwrap_or(count.len()));
+    let number: String = number.chars().filter(|c| !c.is_whitespace()).collect();
     let scale = scale.trim();
     if scale.is_empty() {
         // Without a scale the marks only group thousands.
@@ -219,21 +283,48 @@ mod tests {
     }
 
     #[test]
-    fn play_counts_are_read_in_english_and_danish() {
+    fn play_counts_are_read_across_locales() {
         for (text, expected) in [
+            // English.
             ("532 plays", Some(532)),
+            ("1 play", Some(1)),
             ("1,234 plays", Some(1_234)),
             ("980K plays", Some(980_000)),
             ("1.2M plays", Some(1_200_000)),
             ("1.5B plays", Some(1_500_000_000)),
+            // Danish.
             ("12 t afspilninger", Some(12_000)),
             ("1,2 mio. afspilninger", Some(1_200_000)),
             ("1,1 mia. afspilninger", Some(1_100_000_000)),
             ("1.234 afspilninger", Some(1_234)),
-            // A scale Lumen does not know says nothing.
-            ("3 Mrd. Aufrufe", None),
+            // German, French, Spanish, Portuguese and Italian.
+            ("3 Mrd. Aufrufe", Some(3_000_000_000)),
+            ("1,2\u{a0}Mio. Wiedergaben", Some(1_200_000)),
+            ("12\u{202f}345 écoutes", Some(12_345)),
+            ("1,2 M de lectures", Some(1_200_000)),
+            ("12 mil reproducciones", Some(12_000)),
+            ("1,2 mi de reproduções", Some(1_200_000)),
+            ("1,2 Mln riproduzioni", Some(1_200_000)),
+            // Russian.
+            ("12 тыс. прослушиваний", Some(12_000)),
+            ("1,2 млн прослушиваний", Some(1_200_000)),
+            // Japanese, Chinese and Korean.
+            ("532回再生", Some(532)),
+            ("1.2億回再生", Some(120_000_000)),
+            ("123万次播放", Some(1_230_000)),
+            ("播放次數：123萬次", Some(1_230_000)),
+            ("1.2亿次观看", Some(120_000_000)),
+            ("조회수 1.2만회", Some(12_000)),
+            ("3억회 재생", Some(300_000_000)),
+            // A scale or word Lumen does not know says nothing.
+            ("3 zillion plays", None),
+            ("3 odsłon", None),
+            ("plays", None),
+            ("次播放", None),
+            ("M plays", None),
             ("3:14", None),
             ("Night Market", None),
+            ("Replays", None),
         ] {
             assert_eq!(plays(text), expected, "{text}");
         }
