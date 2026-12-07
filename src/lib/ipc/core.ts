@@ -624,6 +624,10 @@ export interface Bridge {
   onSoundcloudImportChanged(handler: (status: SoundcloudImport) => void): Promise<() => void>;
 
   getSpotifyPlayback(): Promise<SpotifyPlayback>;
+  /** Whether Spotify songs may play through Spotify's web player. */
+  getSpotifyWebPlayback(): Promise<boolean>;
+  /** Turns that on or off. Answers with the switch as Rust kept it. */
+  setSpotifyWebPlayback(enabled: boolean): Promise<boolean>;
   /**
    * Opens the login window of the separate playback account, or focuses it. The
    * outcome arrives as events.

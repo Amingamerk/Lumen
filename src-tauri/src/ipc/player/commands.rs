@@ -286,6 +286,7 @@ mod tests {
         QueueItem, QueueSlice, SimulatedEngine, Skipped, SystemClock,
     };
     use crate::catalog::{Catalog, SourceKind, SourceRef, SourceTag, TrackRow};
+    use crate::ipc::spotify_player::Switch;
     use crate::library::testing::memory;
     use crate::queue::Repeat;
 
@@ -388,6 +389,40 @@ mod tests {
             }]
         );
         assert_eq!(sink.states.borrow().len(), 1);
+    }
+    #[test]
+    fn with_web_playback_off_an_unmatched_spotify_song_is_skipped_unopened() {
+        let library = Arc::new(memory().0);
+        let switch = Arc::new(Switch::load(Some(&library)));
+        switch.keep(&library, false).unwrap();
+        let (ready, connected) = (Arc::clone(&switch), switch);
+        let engine = FakeEngine::default();
+        let handle = PlayerHandle::with_tracks(
+            Arc::new(Catalog::empty()),
+            Box::new(engine.clone()),
+            Box::new(LibraryTracks::new(
+                Arc::clone(&library),
+                // A usable account and an open gate: only the switch refuses.
+                Box::new(move || ready.allows(true)),
+                Box::new(move || connected.allows(true)),
+            )),
+        );
+        let sink = RecordingSink::default();
+        let mut hit = FakeTracks::track(1);
+        hit.sources = vec![SourceRef {
+            kind: SourceKind::Spotify,
+            id: "4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+        }];
+
+        play_on_spotify(&handle, &library, &sink, &hit).unwrap();
+
+        assert!(engine.fake().loads.is_empty());
+        let state = handle.state();
+        assert_eq!(state.status, PlaybackStatus::Error);
+        assert_eq!(
+            state.error.as_deref(),
+            Some(format!("“{}” is not matched yet.", hit.title).as_str())
+        );
     }
     #[test]
     fn player_payloads_serialize_for_the_ui() {

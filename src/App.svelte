@@ -56,7 +56,7 @@
   }: AppProps = $props();
 
   // With it, songs still waiting for a match can be played.
-  providePlayback(() => spotifyAccount.status?.connected ?? false);
+  providePlayback(() => spotifyAccount.playable);
   provideRadio((trackId) => void player.startRadio(trackId));
 
   const route = $derived(store.navigation?.route);

@@ -432,6 +432,17 @@ export function fakeBridge({ announce = true } = {}) {
       bridge.calls.push('getSpotifyPlayback');
       return bridge.spotifyPlayback;
     },
+    /** What `getSpotifyWebPlayback` answers. */
+    spotifyWebPlayback: true,
+    async getSpotifyWebPlayback(): Promise<boolean> {
+      bridge.calls.push('getSpotifyWebPlayback');
+      return bridge.spotifyWebPlayback;
+    },
+    async setSpotifyWebPlayback(enabled: boolean): Promise<boolean> {
+      await command('setSpotifyWebPlayback', enabled);
+      bridge.spotifyWebPlayback = enabled;
+      return enabled;
+    },
     connectSpotifyPlayback: () => command('connectSpotifyPlayback'),
     disconnectSpotifyPlayback: () => command('disconnectSpotifyPlayback'),
     async onSpotifyPlaybackChanged(handler: (status: SpotifyPlayback) => void) {
