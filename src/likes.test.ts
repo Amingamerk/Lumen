@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import { appStores, deferred, fakeBridge, playerState, tracks } from './lib/testing';
+import { appStores, deferred, fakeBridge, playerState, tracks, showSearch } from './lib/testing';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
@@ -22,7 +22,7 @@ async function openApp(bridge = connected()) {
 }
 
 async function go(name: 'Search' | 'Library') {
-  await fireEvent.click(sidebar().getByRole('link', { name }));
+  await (name === 'Search' ? showSearch() : fireEvent.click(sidebar().getByRole('link', { name })));
   await waitFor(() => expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(name));
 }
 

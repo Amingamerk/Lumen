@@ -83,7 +83,7 @@ lumen/
 │  └─ binaries/          libmpv, yt-dlp and Deno sidecars (not committed; fetched via scripts/fetch-pinned-binaries.ps1)
 ├─ src/                  Svelte 5 app
 │  ├─ lib/components/    AppShell, TopBar, MainFrame, Sidebar, PlayerBar, TrackList, TrackTable, PlaylistCard, TrackCard, QueuePanel, HitList, ReviewMatches, dialogs
-│  ├─ lib/components/ui/ shared primitives: Button, IconButton, Chip, Card, Shelf, track row blocks, ContextMenu, Tooltip
+│  ├─ lib/components/ui/ shared primitives: Button, IconButton, Chip, Card, Shelf, SongShelf, track row blocks, ContextMenu, Tooltip
 │  ├─ lib/stores/        state mirrored from Rust events
 │  └─ routes/            Home, Search, Library, Playlist, HitPage
 ├─ spikes/               Milestone 0 and #79 spike records

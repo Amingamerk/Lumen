@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import { appStores, deferred, fakeBridge, playerState, trackSlice } from './lib/testing';
+import { appStores, deferred, fakeBridge, playerState, trackSlice, showSearch } from './lib/testing';
 
 async function openApp(bridge = fakeBridge()) {
   const view = render(App, { props: appStores(bridge) });
@@ -196,7 +196,7 @@ describe('playing from a list', () => {
     // Only the sample catalog can be played from Search so far.
     bridge.emitAccount('connected');
     bridge.remembered = { query: '', filter: 'all', kind: 'all' };
-    await fireEvent.click(screen.getByRole('link', { name: 'Search' }));
+    await showSearch();
 
     await fireEvent.click(
       await main().findByRole('button', { name: 'Play Harbor Lights by Mira Sol, Juno Park' }),

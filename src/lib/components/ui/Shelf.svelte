@@ -1,4 +1,7 @@
-<!-- One horizontal row of cards. Buttons step through it when the cards do not all fit. -->
+<!--
+  A titled row that scrolls sideways: cards, or with `layout="songs"` song rows four
+  deep. Buttons step through it a page at a time when not everything fits.
+-->
 <script lang="ts">
   import CaretLeftIcon from 'phosphor-svelte/lib/CaretLeftIcon';
   import CaretRightIcon from 'phosphor-svelte/lib/CaretRightIcon';
@@ -7,13 +10,29 @@
 
   interface Props {
     title: string;
-    /** The cards, each in an `<li>`. */
+    /** A small line above the title. */
+    eyebrow?: string;
+    /** A small round picture beside the title. */
+    avatar?: Snippet;
+    /** The items, each in an `<li>`. */
     children: Snippet;
-    /** Where "Show all" goes. Without it there is no link. */
+    /** Cards in one row, or song rows in columns. */
+    layout?: 'cards' | 'songs';
+    /** Where the button beside the arrows goes. Without it there is no button. */
     onall?: () => void;
+    /** What that button says. */
+    allLabel?: string;
   }
 
-  let { title, children, onall }: Props = $props();
+  let {
+    title,
+    eyebrow,
+    avatar,
+    children,
+    layout = 'cards',
+    onall,
+    allLabel = 'Show all',
+  }: Props = $props();
 
   const uid = $props.id();
   let row: HTMLElement | undefined;
@@ -59,37 +78,47 @@
 
 <section class="shelf" aria-labelledby="{uid}-title">
   <div class="shelf-head">
-    <h2 id="{uid}-title" class="shelf-title">{title}</h2>
+    <div class="flex min-w-0 items-center gap-4">
+      {#if avatar}
+        <div class="shelf-avatar" aria-hidden="true">{@render avatar()}</div>
+      {/if}
+      <div class="min-w-0">
+        {#if eyebrow}
+          <p class="shelf-eyebrow">{eyebrow}</p>
+        {/if}
+        <h2 id="{uid}-title" class="shelf-title">{title}</h2>
+      </div>
+    </div>
     <div class="flex items-center gap-3">
       {#if onall}
         <button type="button" class="show-all" onclick={onall}>
-          Show all<span class="sr-only"> {title}</span>
+          {allLabel}<span class="sr-only"> {title}</span>
         </button>
       {/if}
       {#if room.overflowing}
-      <div class="flex gap-2">
-        <IconButton
-          label="Scroll {title} back"
-          variant="raised"
-          aria-disabled={!room.back}
-          onclick={() => step(-1)}
-        >
-          <CaretLeftIcon size={16} weight="bold" aria-hidden="true" />
-        </IconButton>
-        <IconButton
-          label="Scroll {title} forward"
-          variant="raised"
-          aria-disabled={!room.forward}
-          onclick={() => step(1)}
-        >
-          <CaretRightIcon size={16} weight="bold" aria-hidden="true" />
-        </IconButton>
-      </div>
+        <div class="flex gap-2">
+          <IconButton
+            label="Scroll {title} back"
+            variant="raised"
+            aria-disabled={!room.back}
+            onclick={() => step(-1)}
+          >
+            <CaretLeftIcon size={16} weight="bold" aria-hidden="true" />
+          </IconButton>
+          <IconButton
+            label="Scroll {title} forward"
+            variant="raised"
+            aria-disabled={!room.forward}
+            onclick={() => step(1)}
+          >
+            <CaretRightIcon size={16} weight="bold" aria-hidden="true" />
+          </IconButton>
+        </div>
       {/if}
     </div>
   </div>
 
-  <ul class="shelf-row" {@attach watch}>
+  <ul class="shelf-row" data-layout={layout} {@attach watch}>
     {@render children()}
   </ul>
 </section>

@@ -36,7 +36,7 @@
   });
 </script>
 
-<main id="main" class="stage surface" tabindex="-1" data-view={view}>
+<main id="main" class="stage" tabindex="-1" data-view={view}>
   {#if view === 'home'}
     <!-- Home's header glow: the light the app is named after. -->
     <div class="beam" aria-hidden="true"></div>
@@ -47,7 +47,16 @@
     data-scroller
     onscroll={(event) => (fade = Math.min(1, event.currentTarget.scrollTop / FADE_PX))}
   >
-    <div>
+    <div class="page-column">
+      {#if tint.current}
+        <div
+          class="page-wash"
+          aria-hidden="true"
+          data-tone={tint.current.tone}
+          style:--glow={tint.current.glow}
+          style:--ground={tint.current.ground}
+        ></div>
+      {/if}
       {#if topbar}
         <div
           class="topbar"

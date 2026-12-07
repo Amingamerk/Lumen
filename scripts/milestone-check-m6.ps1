@@ -231,7 +231,7 @@ function Invoke-Milestone6 {
 
     $search = @{ error = '' }
     try {
-        Press-Named 'Search' 'Hyperlink'
+        Open-Search
         Select-Chip 'YouTube'
         Select-Chip 'Songs'
         Start-Sleep 2

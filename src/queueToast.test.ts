@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import { appStores, fakeBridge } from './lib/testing';
+import { appStores, fakeBridge, showSearch } from './lib/testing';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const toast = () => document.querySelector('.toast')?.textContent ?? '';
@@ -14,7 +14,7 @@ async function openResults() {
   bridge.remembered = { query: '', filter: 'all', kind: 'all' };
   render(App, { props: appStores(bridge) });
   await sidebar().findByRole('link', { name: /^night shift, playlist$/i });
-  await fireEvent.click(sidebar().getByRole('link', { name: 'Search' }));
+  await showSearch();
   await main().findByRole('region', { name: 'Songs' });
   return bridge;
 }

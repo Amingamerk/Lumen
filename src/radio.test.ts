@@ -5,7 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it, vi } from 'vitest';
 import App from './App.svelte';
 import { tauriBridge } from './lib/ipc';
-import { appStores, fakeBridge, playerState, queueSlice, tracks } from './lib/testing';
+import { appStores, fakeBridge, playerState, queueSlice, tracks, showSearch } from './lib/testing';
 
 vi.mock('@tauri-apps/api/core', async (original) => ({
   ...(await original<typeof import('@tauri-apps/api/core')>()),
@@ -28,7 +28,7 @@ async function openApp(bridge = fakeBridge()) {
 }
 
 async function go(name: 'Search' | 'Library') {
-  await fireEvent.click(sidebar().getByRole('link', { name }));
+  await (name === 'Search' ? showSearch() : fireEvent.click(sidebar().getByRole('link', { name })));
   await waitFor(() => expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(name));
 }
 

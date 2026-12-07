@@ -81,7 +81,7 @@
   }
 </script>
 
-<section class="player surface" aria-label="Player">
+<section class="player" aria-label="Player">
   <div class="flex min-w-0 items-center gap-3">
     {#if current}
       {@const track = current.track}

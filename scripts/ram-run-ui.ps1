@@ -121,7 +121,7 @@ function Send-AppKey($App, $Element, [int]$Key, [int]$ScanCode, [switch]$Extende
     if ($Char) { [void][Win]::PostMessage($web, 0x102, [IntPtr]$Char, [IntPtr]$down) }
     [void][Win]::PostMessage($web, 0x101, [IntPtr]$Key, [IntPtr]($down -bor 0xC0000000L))
 }
-# Types the query into the Search view's box and presses Enter. A posted Enter is sometimes lost, so it is sent
+# Types the query into the top bar's search box, which opens Search, and presses Enter. A posted Enter is sometimes lost, so it is sent
 # at most twice, 10 s apart, and only if no button matching -Result showed. Returns whether one did.
 function Submit-Search($App, [string]$Query, [string]$Result) {
     $box = Find-Element $App 'Search for songs' 'Edit'

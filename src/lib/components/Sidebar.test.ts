@@ -44,24 +44,23 @@ describe('Sidebar', () => {
     const { link } = open();
 
     expect(link('Home').getAttribute('aria-current')).toBe('page');
-    expect(link('Search').getAttribute('aria-current')).toBeNull();
     expect(link('Library').getAttribute('aria-current')).toBeNull();
   });
 
-  it('counts a hit page as Search being open', () => {
-    const { link } = open({ route: { view: 'hit', id: 'hit-1' } });
+  it('has no Search link, and marks nothing on Search or a page one of its hits opened', () => {
+    const { nav } = open({ route: { view: 'hit', id: 'hit-1' } });
 
-    expect(link('Search').getAttribute('aria-current')).toBe('page');
-    expect(link('Home').getAttribute('aria-current')).toBeNull();
+    expect(within(nav()).queryByRole('link', { name: 'Search' })).toBeNull();
+    expect(within(nav()).queryAllByRole('link', { current: 'page' })).toHaveLength(0);
   });
 
   it('navigates when a destination is clicked', async () => {
     const { onnavigate, link } = open();
 
-    await fireEvent.click(link('Search'));
     await fireEvent.click(link('Library'));
+    await fireEvent.click(link('Home'));
 
-    expect(onnavigate.mock.calls).toEqual([[{ view: 'search' }], [{ view: 'library' }]]);
+    expect(onnavigate.mock.calls).toEqual([[{ view: 'library' }], [{ view: 'home' }]]);
   });
 
   it('has no Settings link: the gear in the top bar opens it', () => {
@@ -84,6 +83,15 @@ describe('Sidebar', () => {
     await fireEvent.click(link('Chill, playlist from Spotify'));
 
     expect(onnavigate).toHaveBeenCalledWith({ view: 'playlist', id: 'chill' });
+  });
+
+  it('says under each name where it came from and how long it is', () => {
+    const { link } = open({
+      playlists: [summary('chill', 'Chill', 'spotify'), summary('night-shift', 'Night shift')],
+    });
+
+    expect(link('Chill, playlist from Spotify').textContent).toContain('Spotify · 2 tracks');
+    expect(link('Night shift, playlist').textContent).toContain('2 tracks');
   });
 
   it('marks the open playlist as the current page', () => {

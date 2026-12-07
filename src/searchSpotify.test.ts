@@ -12,9 +12,9 @@ import {
   searchView,
   spotifyPlayback,
   tracks,
+  showSearch,
 } from './lib/testing';
 
-const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
 const songs = () => within(main().getByRole('region', { name: 'Songs' }));
 const bar = () => within(screen.getByRole('region', { name: 'Player' }));
@@ -43,7 +43,7 @@ async function openSearch(
   prepare(bridge);
   render(App, { props: appStores(bridge) });
   await screen.findByRole('link', { name: 'Night shift, playlist' });
-  await fireEvent.click(sidebar().getByRole('link', { name: 'Search' }));
+  await showSearch();
   await main().findByRole('searchbox');
   return bridge;
 }

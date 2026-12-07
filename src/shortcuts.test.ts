@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import { appStores, fakeBridge, playerState } from './lib/testing';
+import { appStores, fakeBridge, playerState, showSearch } from './lib/testing';
 
 async function openApp(bridge = fakeBridge()) {
   bridge.accountStatus = 'connected';
@@ -37,7 +37,7 @@ describe('keyboard shortcuts', () => {
 
   it('pauses with Space after a row was clicked', async () => {
     const bridge = await openApp();
-    await fireEvent.click(screen.getByRole('link', { name: 'Search' }));
+    await showSearch();
     const play = await row();
 
     play.focus();
@@ -50,7 +50,7 @@ describe('keyboard shortcuts', () => {
 
   it('keeps the focus on a row activated from the keyboard', async () => {
     const bridge = await openApp();
-    await fireEvent.click(screen.getByRole('link', { name: 'Search' }));
+    await showSearch();
     const play = await row();
 
     play.focus();
@@ -63,7 +63,7 @@ describe('keyboard shortcuts', () => {
 
   it('lets a space be typed in the search box', async () => {
     const bridge = await openApp();
-    await fireEvent.click(screen.getByRole('link', { name: 'Search' }));
+    await showSearch();
     await waitFor(() => expect(searchbox()).toBeTruthy());
 
     searchbox().focus();
@@ -83,7 +83,7 @@ describe('keyboard shortcuts', () => {
 
   it('focuses the box with Ctrl+F when already on Search', async () => {
     await openApp();
-    await fireEvent.click(screen.getByRole('link', { name: 'Search' }));
+    await showSearch();
     await waitFor(() => expect(searchbox()).toBeTruthy());
     expect(document.activeElement).not.toBe(searchbox());
 

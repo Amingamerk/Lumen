@@ -480,13 +480,15 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
 
 The 2026-12 redesign is specified in [design/redesign.md](design/redesign.md); where it differs from the list below, it wins.
 
-- **Dark theme**, own accent color, rounded corners, subtle hover states.
-- **Shell**: the library panel (left), the main view and a right panel, 8 px apart over the player bar. The two
-  side panels are resizable (drag, or the arrow keys on their edge); Rust keeps their widths.
+- **Dark theme**, own accent color, rounded cards and rows, subtle hover states.
+- **Shell**: the library panel (left), the main view and a right panel over a full-width player bar, as one
+  continuous surface set apart by tone alone. The two side panels are resizable (drag, or the arrow keys on their
+  edge); Rust keeps their widths.
 - **Top bar** (sticky, in the main view): back and forward through the route history, which Rust keeps; the search
   field, which opens Search as soon as something is typed and submits on Enter; a gear for Settings. It fades in
   as the page scrolls, in the colour of the page's header.
-- **Left sidebar**: Home, Search, Library, list of playlists (with source badges). No account controls.
+- **Left sidebar**: Home, Library, New playlist, list of playlists (each with its source and track count). Search
+  is the top bar's field. No account controls.
 - **Main view**:
   - Home: horizontal rows of song and playlist cards (responsive grid), then the recommendation rows.
   - Search: source chips (All / YouTube / SoundCloud / Spotify) and type chips (All / Songs / Albums / Artists /
@@ -520,7 +522,7 @@ folder, never the user's own. It marks the sample songs as having no match, so t
 service about them; `--list --keep-list` reopens that library as the last run left it.
 
 In `src/`, `lib/components/ui/` holds the shared primitives every screen is built from (`Button`, `IconButton`,
-`Chip`, `Card`, `Shelf`, the track row blocks `TrackIndex`, `TrackTitle`, `PlayingBars` and `RowActions`,
+`Chip`, `Card`, `Shelf`, `SongShelf`, the track row blocks `TrackIndex`, `TrackTitle`, `PlayingBars` and `RowActions`,
 `ContextMenu` with `menu.svelte.ts`, and `Tooltip`). `AppShell`, `MainFrame` and `TopBar` are the shell; a page
 with a tinted header tells the top bar its colour through `lib/pageTint.svelte.ts`. The tokens and the styles of
 all of these are in `app.css`. `state/history.rs` keeps the back and forward history, and `library/panels.rs`

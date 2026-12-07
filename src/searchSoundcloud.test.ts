@@ -4,9 +4,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
 import type { SearchView, SourceFilter, TrackRow } from './lib/ipc';
-import { appStores, fakeBridge, searchView, soundcloudStatus, tracks } from './lib/testing';
+import { appStores, fakeBridge, searchView, soundcloudStatus, tracks, showSearch } from './lib/testing';
 
-const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
 const songs = () => within(main().getByRole('region', { name: 'Songs' }));
 const text = () => screen.getByRole('main').textContent?.replace(/\s+/g, ' ') ?? '';
@@ -34,7 +33,7 @@ async function openSearch(
   prepare(bridge);
   render(App, { props: appStores(bridge) });
   await screen.findByRole('link', { name: 'Night shift, playlist' });
-  await fireEvent.click(sidebar().getByRole('link', { name: 'Search' }));
+  await showSearch();
   await main().findByRole('searchbox');
   return bridge;
 }

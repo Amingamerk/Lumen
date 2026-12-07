@@ -159,7 +159,6 @@ function Invoke-Launch([int]$Run, [string]$Dir) {
         $m['5,000-row playlist open'] = (Measure-Once $app 30).TotalMB
 
         (Get-Range (Get-Slider $app '^Volume$')).SetValue(0)
-        Nav '^Search$'; Start-Sleep 1
         $found = Submit-Search $app $Query '^Play .+ by '
         if (-not $found) { throw 'search was not sent' }
         Start-Sleep 3

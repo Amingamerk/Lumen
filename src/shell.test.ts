@@ -3,7 +3,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import { appStores, fakeBridge } from './lib/testing';
+import { appStores, fakeBridge, showSearch } from './lib/testing';
 
 async function openApp(bridge = fakeBridge()) {
   bridge.accountStatus = 'connected';
@@ -21,7 +21,7 @@ const type = (value: string) => fireEvent.input(box(), { target: { value } });
 const button = (name: string) => screen.getByRole('button', { name });
 const off = (name: string) => button(name).getAttribute('aria-disabled') === 'true';
 const go = (name: 'Home' | 'Search' | 'Library') =>
-  fireEvent.click(sidebar().getByRole('link', { name }));
+  name === 'Search' ? showSearch() : fireEvent.click(sidebar().getByRole('link', { name }));
 
 describe('top bar', () => {
   it('is in the main view on every page', async () => {
@@ -123,7 +123,7 @@ describe('top bar', () => {
     await waitFor(() => expect(box().value).toBe('lamp'));
   });
 
-  it('takes the tint of a playlist header, and drops it on a plain page', async () => {
+  it('takes the tint of a playlist header, washes the page in it, and drops both on a plain page', async () => {
     const { container } = await openApp();
     const bar = () => container.querySelector('.topbar') as HTMLElement;
     expect(bar().getAttribute('data-tone')).toBeNull();
@@ -134,9 +134,12 @@ describe('top bar', () => {
     expect(bar().getAttribute('data-tone')).toBe(
       container.querySelector('.hero')?.getAttribute('data-tone'),
     );
+    const wash = () => container.querySelector('.page-wash');
+    expect(wash()?.getAttribute('data-tone')).toBe(bar().getAttribute('data-tone'));
 
     await go('Home');
     await waitFor(() => expect(bar().getAttribute('data-tone')).toBeNull());
+    expect(wash()).toBeNull();
   });
 });
 

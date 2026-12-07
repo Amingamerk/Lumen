@@ -129,7 +129,7 @@ function Invoke-Milestone7 {
     Log 'launched'
     Start-Sleep 5
     Open-Panels
-    Press-Named 'Search' 'Hyperlink'
+    Open-Search
     # Songs only for the YouTube Music search later; chosen while there is no query, so nothing is asked.
     Select-Chip 'Songs'
     Start-Sleep 1

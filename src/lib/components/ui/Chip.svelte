@@ -1,5 +1,5 @@
 <!--
-  A filter pill. With a `name` it is one radio of a group (put the group in a
+  A filter chip. With a `name` it is one radio of a group (put the group in a
   fieldset with a legend); without one it is a button that is pressed or not.
 -->
 <script lang="ts">
@@ -18,14 +18,14 @@
 </script>
 
 {#if name}
-  <label class="chip">
+  <label class="chip filter-chip">
     <input class="sr-only" type="radio" {name} {value} checked={selected} onchange={onselect} />
     {@render children()}
   </label>
 {:else}
   <button
     type="button"
-    class="chip"
+    class="chip filter-chip"
     aria-pressed={selected}
     onclick={(event) => {
       releasePointerFocus(event);

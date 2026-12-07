@@ -59,7 +59,7 @@ describe('playlist virtualization', () => {
       .querySelector<HTMLElement>('.playlist-nav');
     if (!scroller) throw new Error('The sidebar playlist scroller was not rendered');
     setViewport(scroller, playlistList, 160, () => 40 - scroller.scrollTop);
-    scroller.scrollTop = 200 * 40;
+    scroller.scrollTop = 200 * 52;
     await fireEvent.scroll(scroller);
 
     await waitFor(() => {

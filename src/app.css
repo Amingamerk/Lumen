@@ -3,10 +3,12 @@
 
 /*
  * Lumen: the logo's light in a dark room.
- * Night is the window, deck the panels on it, raise is hover, lit is pressed or
+ * One surface, no gaps or edges: the sidebar, the right panel and the player bar
+ * are night, the main view is one step up, deck. Raise is hover, lit is pressed or
  * selected, lume is the one accent. Iris, lume and ember are stops of the logo
  * gradient (violet, pink, orange); the gradient is for the logo and Home's glow.
- * Radius: panels 8px, cards and covers 6px, rows 4px, chips and pills round.
+ * Radius: only on content. Cards, covers, fields and filter chips 6px, rows 4px,
+ * buttons round. The regions of the window have square corners.
  * Spacing is Tailwind's 4px grid.
  */
 @theme static {
@@ -35,14 +37,13 @@
   --font-display:
     'Bricolage Grotesque Variable', 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
 
-  --radius-panel: 8px;
   --radius-card: 6px;
   --radius-row: 4px;
   --radius-chip: 999px;
 
   /* Type: page title, section title, card title, body, meta, table header. */
   --text-page: clamp(2rem, 6vw, 4.5rem);
-  --text-section: 22px;
+  --text-section: 28px;
   --text-card: 15px;
   --text-body: 14px;
   --text-meta: 13px;
@@ -124,9 +125,7 @@
       'player player';
     grid-template-columns: minmax(220px, var(--panel-left)) minmax(440px, 1fr);
     grid-template-rows: minmax(0, 1fr) 92px;
-    gap: 8px;
     height: 100dvh;
-    padding: 8px;
   }
 
   /* The right panel takes a third column. In a tight window the side panels give
@@ -162,23 +161,24 @@
     flex: 1;
   }
 
-  /* Sits in the gap beside its panel. */
+  /* A strip just inside the edge it moves, unseen until pointed at. It lies on the
+     side of the edge that has no scrollbar. */
   .resizer {
     position: absolute;
-    top: 8px;
-    bottom: 8px;
+    top: 0;
+    bottom: 0;
     z-index: 3;
-    width: 8px;
+    width: 6px;
     cursor: col-resize;
     touch-action: none;
   }
 
   .resizer[data-side='left'] {
-    right: -8px;
+    right: -6px;
   }
 
   .resizer[data-side='right'] {
-    left: -8px;
+    left: 0;
   }
 
   .resizer::after {
@@ -186,9 +186,8 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    left: 3px;
+    left: 0;
     width: 2px;
-    border-radius: 999px;
   }
 
   .resizer:hover::after,
@@ -202,12 +201,6 @@
 
   .resizer:focus-visible::after {
     background: var(--color-lume-hi);
-  }
-
-  /* A panel on the window. */
-  .surface {
-    border-radius: var(--radius-panel);
-    background-color: var(--color-deck);
   }
 
   .scroller {
@@ -238,13 +231,28 @@
     padding: 8px 10px 22px;
   }
 
-  .section-title {
-    margin: 20px 0 8px;
-    padding: 18px 12px 0;
+  .sidebar-rule {
+    flex-shrink: 0;
+    margin: 16px 12px;
     border-top: 1px solid var(--color-edge);
-    color: var(--color-ink-faint);
-    font-size: 13px;
+  }
+
+  .new-playlist {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 38px;
+    margin: 0 4px 12px;
+    border-radius: var(--radius-chip);
+    background: var(--color-raise);
+    color: var(--color-ink);
     font-weight: 600;
+  }
+
+  .new-playlist:hover {
+    background: var(--color-lit);
   }
 
   .nav-link {
@@ -282,7 +290,7 @@
      whole sidebar scrolls instead. */
   .playlist-nav {
     flex: 1 1 0;
-    min-height: 88px;
+    min-height: 104px;
   }
 
   /* One service connection, as the settings page lists them. */
@@ -373,6 +381,7 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
+    background: var(--color-deck);
   }
 
   .stage:focus-visible {
@@ -435,7 +444,6 @@
     z-index: -1;
     inset: 0;
     background: var(--color-deck);
-    box-shadow: 0 1px 0 var(--color-edge);
     opacity: var(--fade, 0);
   }
 
@@ -446,7 +454,7 @@
 
   .topbar-row {
     display: grid;
-    grid-template-columns: 1fr minmax(0, 30rem) 1fr;
+    grid-template-columns: auto minmax(0, 32rem) 1fr;
     align-items: center;
     gap: 16px;
     height: var(--topbar-height);
@@ -479,37 +487,46 @@
     line-clamp: 3;
   }
 
+  /* Holds the wash, which scrolls away with the page. */
+  .page-column {
+    position: relative;
+  }
+
   /*
-   * The head of a playlist or album, under a lamp in the cover's dominant colour.
-   * It bleeds to the edges of the main view and fades out before the track list.
+   * A page with a header colour washes it down from the top edge, behind the top
+   * bar and any notice, and fades into the background. No box around the header.
    */
+  .page-wash {
+    position: absolute;
+    z-index: -1;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 520px;
+    background:
+      radial-gradient(
+        64% 80% at 14% 0%,
+        color-mix(in oklab, var(--glow) 30%, transparent),
+        transparent 72%
+      ),
+      linear-gradient(
+        180deg,
+        color-mix(in oklab, var(--glow) 26%, transparent),
+        color-mix(in oklab, var(--ground) 42%, transparent) 55%,
+        transparent
+      );
+    pointer-events: none;
+  }
+
+  /* The head of a playlist or album. It bleeds to the edges of the main view. */
   .hero {
     position: relative;
     display: flex;
     align-items: flex-end;
     gap: 24px;
     margin-inline: calc(-1 * var(--page-pad));
-    padding: 2.5rem var(--page-pad) 1.5rem;
-    background:
-      radial-gradient(
-        64% 118% at 14% 0%,
-        color-mix(in oklab, var(--glow) 28%, transparent),
-        transparent 72%
-      ),
-      linear-gradient(
-        180deg,
-        color-mix(in oklab, var(--glow) 17%, transparent),
-        color-mix(in oklab, var(--ground) 34%, transparent) 55%,
-        transparent
-      );
+    padding: 1.25rem var(--page-pad) 1.5rem;
     container-type: inline-size;
-  }
-
-  /* A header that opens the page reaches the top edge, behind the top bar. A
-     notice above the page keeps its place instead. */
-  .page-body:not(:has(.alert)) .page > .hero:first-child {
-    margin-top: calc(-8px - var(--topbar-height));
-    padding-top: calc(var(--topbar-height) + 1.5rem);
   }
 
   /* The large cover at the head of a playlist or album. */
@@ -629,11 +646,23 @@
 
   .shelf-head {
     display: flex;
-    align-items: center;
+    align-items: flex-end;
     justify-content: space-between;
     gap: 16px;
-    min-height: 32px;
-    margin-bottom: 4px;
+    margin-bottom: 8px;
+  }
+
+  .shelf-avatar {
+    flex: none;
+    width: 48px;
+    height: 48px;
+    overflow: hidden;
+    border-radius: var(--radius-chip);
+  }
+
+  .shelf-eyebrow {
+    color: var(--color-ink-faint);
+    font-size: var(--text-meta);
   }
 
   .shelf-title {
@@ -694,6 +723,56 @@
     .shelf-row {
       --fit: 8;
     }
+  }
+
+  /* Songs as compact rows: four down, then across, a page of columns at a time. */
+  .shelf-row[data-layout='songs'] {
+    --fit: 1;
+    grid-template-rows: repeat(4, auto);
+    grid-auto-columns: calc((100% - (var(--fit) - 1) * 16px) / var(--fit));
+    column-gap: 16px;
+  }
+
+  @container (min-width: 480px) {
+    .shelf-row[data-layout='songs'] {
+      --fit: 2;
+    }
+  }
+
+  @container (min-width: 760px) {
+    .shelf-row[data-layout='songs'] {
+      --fit: 3;
+    }
+  }
+
+  .song-tile {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 6px 8px;
+    border-radius: var(--radius-row);
+    text-align: left;
+  }
+
+  .song-tile:hover {
+    background: var(--color-raise);
+  }
+
+  .song-tile:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .song-tile-art {
+    flex: none;
+    width: 48px;
+    height: 48px;
+    overflow: hidden;
+    border-radius: var(--radius-row);
+  }
+
+  .song-tile-text {
+    min-width: 0;
   }
 
   .card-grid {
@@ -818,14 +897,18 @@
   }
 
   .show-all {
-    color: var(--color-ink-faint);
-    font-size: 13px;
+    height: 32px;
+    padding-inline: 16px;
+    border-radius: var(--radius-chip);
+    box-shadow: inset 0 0 0 1px var(--color-lit);
+    color: var(--color-ink);
+    font-size: var(--text-meta);
     font-weight: 650;
+    white-space: nowrap;
   }
 
   .show-all:hover {
-    color: var(--color-ink);
-    text-decoration: underline;
+    background: var(--color-raise);
   }
 
   .step:hover {
@@ -878,7 +961,7 @@
     min-width: 0;
     height: 40px;
     padding-inline: 16px;
-    border-radius: 999px;
+    border-radius: var(--radius-card);
     background: var(--color-raise);
     box-shadow: inset 0 0 0 1px var(--color-edge);
     color: var(--color-ink-faint);
@@ -937,6 +1020,12 @@
   .chip:has(input:focus-visible) {
     outline: 2px solid var(--color-lume-hi);
     outline-offset: 2px;
+  }
+
+  /* A filter is a filled rounded rectangle; an action stays a pill. */
+  .filter-chip {
+    border-radius: var(--radius-card);
+    padding-inline: 14px;
   }
 
   /* Track list */
@@ -1230,7 +1319,7 @@
     max-width: 36rem;
     margin-bottom: 24px;
     padding: 12px 16px;
-    border-radius: var(--radius-panel);
+    border-radius: var(--radius-card);
     background: var(--color-lit);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-ember) 50%, transparent);
     overflow-wrap: anywhere;
@@ -1268,7 +1357,7 @@
     width: min(28rem, 100%);
     max-height: min(32rem, 100%);
     padding: 20px;
-    border-radius: var(--radius-panel);
+    border-radius: var(--radius-card);
     background: var(--color-deck);
     box-shadow:
       inset 0 0 0 1px var(--color-edge),
@@ -1323,7 +1412,7 @@
     max-width: min(36rem, calc(100vw - 32px));
     translate: -50% 0;
     padding: 10px 10px 10px 16px;
-    border-radius: var(--radius-panel);
+    border-radius: var(--radius-card);
     background: var(--color-lit);
     box-shadow:
       inset 0 0 0 1px color-mix(in srgb, var(--color-ember) 50%, transparent),
@@ -1354,6 +1443,7 @@
     gap: 12px;
     min-height: 0;
     padding: 16px 12px 12px;
+    background: var(--color-night);
     user-select: none;
   }
 
@@ -1375,9 +1465,7 @@
     }
 
     .queue-panel {
-      box-shadow:
-        inset 0 0 0 1px var(--color-edge),
-        0 0 48px rgb(4 3 9 / 0.7);
+      box-shadow: -1px 0 0 var(--color-edge);
     }
   }
 
