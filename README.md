@@ -66,7 +66,7 @@ Windows 10 or 11.
 - Rust (stable) with the MSVC toolchain (Visual Studio Build Tools, "Desktop development with C++")
 - Node.js 20.19 or newer and pnpm (the version is pinned in `package.json`)
 - Tauri CLI and the other [Tauri 2 prerequisites for Windows](https://tauri.app/start/prerequisites/) (WebView2 is built into Windows 11)
-- libmpv: `libmpv-2.dll` and its import library `mpv.lib` in `src-tauri/binaries/` (or the folder named by `LIBMPV_DIR`). The build copies the DLL next to the executable
+- libmpv: `libmpv-2.dll` and its import library `mpv.lib` in `src-tauri/binaries/` (or the folder named by `LIBMPV_DIR`). The build copies the DLL next to the executable, along with the Vulkan loader `vulkan-1.dll` that it imports
 - `yt-dlp.exe` and `deno.exe` (yt-dlp needs a JavaScript runtime for YouTube), used as Tauri sidecars in `src-tauri/binaries/`
 - Accounts for the services you want to use (YouTube Music, SoundCloud, Spotify). You log in inside Lumen; there are no API keys or developer apps to set up.
 
@@ -74,7 +74,7 @@ Session data is stored in Windows Credential Manager. Never commit it.
 
 ## Build
 
-Fetch the pinned libmpv, yt-dlp and Deno binaries before building. The command verifies
+Fetch the pinned libmpv, Vulkan loader, yt-dlp and Deno binaries before building. The command verifies
 every cached file too, so it is safe to run again.
 
 ```powershell

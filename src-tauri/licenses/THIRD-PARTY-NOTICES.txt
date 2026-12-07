@@ -15,6 +15,15 @@ libmpv (libmpv-2.dll)
   Lumen only calls libmpv-2.dll; replace the DLL in the install folder with
   your own build of the same libmpv to relink.
 
+Vulkan loader (vulkan-1.dll)
+  Licence: Apache 2.0, with MIT parts. Texts: COPYING.Apache-2.0.txt and
+  VulkanRT-License.txt in this folder.
+  Build: the unmodified x64 loader from LunarG's Vulkan Runtime 1.4.363.0,
+  https://vulkan.lunarg.com/sdk/home
+  Source: https://github.com/KhronosGroup/Vulkan-Loader
+  libmpv-2.dll needs it to load; Lumen plays audio only and draws nothing
+  with it.
+
 yt-dlp (yt-dlp.exe)
   Licence: the yt-dlp source is under The Unlicense (public domain), text:
   yt-dlp-LICENSE.txt. The official yt-dlp.exe bundled here also contains GPL
