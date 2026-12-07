@@ -14,7 +14,7 @@ use crate::audio::{
     RadioContext, RadioTicket, Refill, RefillTicket, TrackLookup, file_media,
 };
 use crate::catalog::{Catalog, SourceKind, SourceRef, Track, TrackRow, Unplayable};
-use crate::library::{Library, PlayLog, SavedQueue};
+use crate::library::{Library, PlayLog, QueueSnapshot, SavedQueue};
 use crate::queue::Repeat;
 #[cfg(test)]
 use crate::recs::LibraryRecommender;
@@ -113,7 +113,7 @@ impl PlayerHandle {
     }
 
     /// The queue state for persistence, read under one player lock.
-    pub(super) fn saved_queue_snapshot(&self) -> (u64, bool, Option<SavedQueue>) {
+    pub(super) fn saved_queue_snapshot(&self) -> (u64, bool, Option<QueueSnapshot>) {
         lock(&self.player).queue_persistence_snapshot()
     }
 

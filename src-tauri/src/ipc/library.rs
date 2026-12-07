@@ -14,7 +14,7 @@ use crate::audio::PlayerError;
 use crate::catalog::{Catalog, LONG_PLAYLIST_ID, SourceKind, Track, TrackSlice};
 use crate::library::{
     Backups, HOME_CARDS, HistoryChange, HistoryWriter, Library, LibraryError, LikeChange, Opened,
-    SavedQueue, SavedQueueWriter,
+    QueueSnapshot, SavedQueueWriter,
 };
 use crate::sources::youtube::SystemClock;
 
@@ -113,7 +113,7 @@ impl LibraryHandle {
     }
 
     /// Enqueues a saved queue snapshot without writing on the caller's thread.
-    fn save_queue(&self, saved: Option<SavedQueue>) {
+    fn save_queue(&self, saved: Option<QueueSnapshot>) {
         if let Some(writer) = &self.queue_writer {
             writer.save(saved);
         }
@@ -266,7 +266,7 @@ pub fn stop<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Adds a queue snapshot to the background writer, or clears it when empty.
-pub(super) fn save_queue<R: Runtime>(app: &AppHandle<R>, saved: Option<SavedQueue>) {
+pub(super) fn save_queue<R: Runtime>(app: &AppHandle<R>, saved: Option<QueueSnapshot>) {
     if let Some(handle) = app.try_state::<LibraryHandle>() {
         handle.save_queue(saved);
     }

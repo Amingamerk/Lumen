@@ -37,7 +37,7 @@ pub use likes::LikeChange;
 pub use listening::{LibrarySong, Listening, Play};
 pub use matches::{Match, MatchScores, SpotifyMeta, Waiting};
 pub use playlists::PlaylistSummary;
-pub use queue_writer::SavedQueueWriter;
+pub use queue_writer::{QueueSnapshot, SavedQueueWriter};
 pub use review::ReviewLimits;
 pub use saved_queue::SavedQueue;
 pub use soundcloud::{
