@@ -227,6 +227,9 @@ ordinary user's client and stay quiet.
   no search that worked between them, search alone is paused until Lumen is restarted, the Search view says so and
   playback goes on. Nothing is sent while the Spotify safety gate is stopped; a `429`, `401`, `403` or challenge
   stops that gate, so playback stops too. A search under way sends nothing more once the account changes.
+- **A changed Spotify web player is not retried.** A TOTP version the token endpoint no longer takes, or a
+  persisted query Pathfinder no longer knows, stops the import or lookup at that request and ends search until
+  Lumen is restarted, with one notice that Lumen needs an update. The sign-ins are kept.
 - **No bulk scraping, no downloading, no mass searching.** Matching 2,000 imported tracks runs as a slow
   background queue, not a burst.
 - **Play like a listener:** only the playing track streams, with no audio pre-fetch beyond mpv's small buffer.

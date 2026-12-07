@@ -47,6 +47,9 @@ pub enum ServiceError {
     /// more is searched for in this run.
     #[error("Spotify search is paused after repeated errors")]
     SearchPaused,
+    /// Spotify only: its web player no longer takes what Lumen sends.
+    #[error("Spotify changed how its web player works; Lumen needs an update")]
+    Changed,
 }
 
 impl From<Fault> for ServiceError {

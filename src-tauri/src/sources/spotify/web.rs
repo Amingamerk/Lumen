@@ -73,6 +73,8 @@ pub enum TokenError {
     Anonymous,
     /// Spotify wants a challenge solved first.
     Challenge,
+    /// Spotify no longer takes Lumen's TOTP version.
+    Rotated,
 }
 
 /// The identity headers every request carries.
@@ -160,6 +162,15 @@ struct TokenReply {
 }
 
 pub fn parse_token(body: &str) -> Result<AccessToken, TokenError> {
+    read_token(body).map_err(|error| {
+        // Looked at only when there is no usable token: it says why there is none.
+        let expired = serde_json::from_str::<Value>(body)
+            .is_ok_and(|reply| reply["totpVerExpired"] == "error");
+        if expired { TokenError::Rotated } else { error }
+    })
+}
+
+fn read_token(body: &str) -> Result<AccessToken, TokenError> {
     // The serde error is dropped on purpose: it can quote the token.
     let reply: TokenReply = serde_json::from_str(body).map_err(|_| TokenError::Unreadable)?;
     if reply.is_anonymous {
@@ -320,6 +331,7 @@ pub fn search_tracks(signed: &Signed<'_>, term: &str) -> Request {
 mod tests {
     use super::*;
     use crate::sources::spotify::session::fake::session;
+    use crate::sources::spotify::testing::TOTP_VERSION_EXPIRED;
 
     #[test]
     fn the_client_token_is_only_sent_to_granted_hosts() {
@@ -334,6 +346,19 @@ mod tests {
         assert!(!token.applies_to("http://api-partner.spotify.com/"));
         assert!(!token.applies_to("https://evilspotify.com/"));
         assert!(!token.applies_to("https://spotify.com.example.org/"));
+    }
+
+    #[test]
+    fn an_expired_totp_version_is_told_apart_from_a_dead_cookie() {
+        assert!(matches!(
+            parse_token(TOTP_VERSION_EXPIRED),
+            Err(TokenError::Rotated)
+        ));
+        // A warning is no refusal, and a token that works is used.
+        let warned = TOTP_VERSION_EXPIRED.replace(r#""error""#, r#""warning""#);
+        assert!(matches!(parse_token(&warned), Err(TokenError::Anonymous)));
+        let usable = TOTP_VERSION_EXPIRED.replace("true", "false");
+        assert!(parse_token(&usable).is_ok());
     }
 
     #[test]

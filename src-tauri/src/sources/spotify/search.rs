@@ -2,11 +2,12 @@
 //! query for each new search, after whatever of the web player's token flow is
 //! missing. It shares the stop of the Spotify safety gate with the web player:
 //! a 429, a refused sign-in or a challenge ends both. Unexpected answers in a
-//! row pause search alone. It never retries. It is handed the playback
-//! account's sign-in and reads nothing of the import's.
+//! row pause search alone, and a web player that has changed ends it at once.
+//! It never retries. It is handed the playback account's sign-in and reads
+//! nothing of the import's.
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -50,7 +51,9 @@ enum Step {
     /// No cookie and no access token: a refusal says nothing about the session,
     /// so it is a block.
     Open,
-    /// The cookie or the access token.
+    /// The access token, asked for with the cookie and the TOTP.
+    Token,
+    /// The access token.
     SignedIn,
 }
 
@@ -61,6 +64,8 @@ enum Failure {
     Unreached,
     Offline,
     Unexpected,
+    /// The TOTP version or the persisted query is no longer known.
+    Changed,
     /// Spotify stops: the web player too.
     Stop(StopReason),
     /// It may not be sent: stopped meanwhile, or no longer wanted.
@@ -73,13 +78,17 @@ impl From<TokenError> for Failure {
             TokenError::Unreadable => Self::Unexpected,
             TokenError::Anonymous => Self::Stop(StopReason::SessionRejected),
             TokenError::Challenge => Self::Stop(StopReason::Challenge),
+            TokenError::Rotated => Self::Changed,
         }
     }
 }
 
 impl From<PageError> for Failure {
-    fn from(_: PageError) -> Self {
-        Self::Unexpected
+    fn from(error: PageError) -> Self {
+        match error {
+            PageError::Unreadable => Self::Unexpected,
+            PageError::QueryRotated => Self::Changed,
+        }
     }
 }
 
@@ -124,6 +133,9 @@ pub struct SpotifySearch<T, C> {
     cache: Mutex<SearchCache<u64>>,
     /// Unexpected answers since the last search that worked, on any account.
     unexpected: AtomicU32,
+    /// The web player has changed: only a Lumen update helps, so nothing more
+    /// is searched for in this run.
+    changed: AtomicBool,
     /// Told that a search has just stopped Spotify, the web player's song too.
     stopped: Box<dyn Fn() + Send + Sync>,
 }
@@ -143,13 +155,14 @@ impl<T: Transport, C: GateClock> SpotifySearch<T, C> {
             turn: Default::default(),
             cache: Default::default(),
             unexpected: AtomicU32::new(0),
+            changed: AtomicBool::new(false),
             stopped: Box::new(stopped),
         }
     }
 
     /// What a recent search for `query` on this account found. While Spotify is
-    /// stopped nothing is shown either; while search alone is paused, only what
-    /// was found before still is.
+    /// stopped nothing is shown either; while search alone is paused or ended,
+    /// only what was found before still is.
     pub fn cached_results(
         &self,
         generation: u64,
@@ -160,13 +173,14 @@ impl<T: Transport, C: GateClock> SpotifySearch<T, C> {
         let mut cache = self.cache();
         cache.follow(generation);
         match cache.get(query, SearchKind::Songs, now) {
+            None if self.changed.load(Ordering::Relaxed) => Err(ServiceError::Changed),
             None if self.paused() => Err(ServiceError::SearchPaused),
             found => Ok(found),
         }
     }
 
     /// The songs matching `query`. Sends nothing if the query is blank, the
-    /// answer is cached, search is paused, Spotify is stopped or `wanted` says
+    /// answer is cached, search is paused or ended, Spotify is stopped or `wanted` says
     /// no once it is this search's turn, and nothing more once either of the
     /// last two happens.
     pub async fn search_results(
@@ -232,6 +246,11 @@ impl<T: Transport, C: GateClock> SpotifySearch<T, C> {
                 turn.tokens = Tokens::default();
                 Err(self.stop(why))
             }
+            Err(Failure::Changed) => {
+                turn.tokens = Tokens::default();
+                self.changed.store(true, Ordering::Relaxed);
+                Err(ServiceError::Changed)
+            }
             Err(Failure::Unexpected) => {
                 // The next search starts the token flow over.
                 turn.tokens = Tokens::default();
@@ -292,7 +311,7 @@ impl<T: Transport, C: GateClock> SpotifySearch<T, C> {
                 let server_secs = web::parse_server_time(&body).ok_or(Failure::Unexpected)?;
                 let local_secs = self.clock.wall_ms() / 1_000;
                 let token = web::token(session, version, local_secs, server_secs);
-                web::parse_token(&self.get(Step::SignedIn, token, wanted).await?)?
+                web::parse_token(&self.get(Step::Token, token, wanted).await?)?
             }
         };
         let access = tokens.access.insert(access);
@@ -378,7 +397,7 @@ fn read(
         }),
         401 | 403 => Failure::Stop(match step {
             Step::Open => StopReason::Challenge,
-            Step::SignedIn => StopReason::SessionRejected,
+            Step::Token | Step::SignedIn => StopReason::SessionRejected,
         }),
         // A redirect is never followed, but one to a login or a challenge page
         // says what the web player would be told.
@@ -386,6 +405,8 @@ fn read(
             .location
             .and_then(|to| navigation_stop(&Url::parse(asked).ok()?.join(&to).ok()?))
             .map_or(Failure::Unexpected, Failure::Stop),
+        400 if step == Step::Token => Failure::Changed,
+        _ if page::query_rotated(&reply.body) => Failure::Changed,
         _ => Failure::Unexpected,
     })
 }
@@ -427,7 +448,9 @@ mod tests {
     use super::*;
     use crate::catalog::{SourceKind, SourceRef};
     use crate::sources::spotify::page::fake;
-    use crate::sources::spotify::testing::{session, token_flow};
+    use crate::sources::spotify::testing::{
+        QUERY_NOT_FOUND, TOTP_REJECTED, TOTP_VERSION_EXPIRED, session, token_flow,
+    };
     use crate::sources::spotify::web_player::{MemoryGate, Paused};
     use crate::sources::youtube::testing::{FakeClock, FakeTransport};
 
@@ -816,15 +839,63 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn no_connection_says_so_and_a_changed_query_is_unexpected() {
+    async fn no_connection_says_so() {
         let rig = rig();
         rig.transport.answer(Err(TransportError::Connect));
-        assert_eq!(rig.ask("paper").await, Err(ServiceError::Offline));
 
-        rig.answer_token_flow();
-        rig.answer(200, r#"{"errors":[{"message":"PersistedQueryNotFound"}]}"#);
-        assert_eq!(rig.ask("paper").await, Err(ServiceError::Unexpected));
-        assert_eq!(rig.gate.paused(), None);
+        assert_eq!(rig.ask("paper").await, Err(ServiceError::Offline));
+    }
+
+    #[tokio::test]
+    async fn an_unknown_persisted_query_ends_search_at_once_and_not_playback() {
+        for status in [200, 400, 412] {
+            let rig = rig();
+            rig.answer_token_flow();
+            rig.answer(200, &found(vec![hit(1)]));
+            let kept = rig.ask("kept").await.unwrap();
+            rig.answer(status, QUERY_NOT_FOUND);
+
+            let outcome = rig.ask("paper").await;
+
+            assert_eq!(outcome, Err(ServiceError::Changed), "{status}");
+            // No retry, and nothing more is sent.
+            assert_eq!(rig.ask("paper").await, Err(ServiceError::Changed));
+            assert_eq!(rig.ask("tide").await, Err(ServiceError::Changed));
+            assert_eq!(rig.transport.sent(), 6);
+            assert_eq!(rig.ask("kept").await, Ok(kept));
+            assert_eq!(rig.gate.paused(), None);
+            assert_eq!(rig.stops(), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rejected_totp_version_ends_search_at_once() {
+        for (status, body) in [(400, TOTP_REJECTED), (200, TOTP_VERSION_EXPIRED)] {
+            let rig = rig();
+            rig.answer_some_of_the_flow(2);
+            rig.answer(status, body);
+
+            let outcome = rig.ask("paper").await;
+
+            assert_eq!(outcome, Err(ServiceError::Changed), "{status}");
+            assert_eq!(rig.ask("tide").await, Err(ServiceError::Changed));
+            assert_eq!(rig.transport.sent(), 3);
+            assert_eq!(rig.gate.paused(), None);
+            assert_eq!(rig.stops(), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_400_from_any_other_request_stays_unexpected() {
+        for before in [0, 1, 3, 4] {
+            let rig = rig();
+            rig.answer_some_of_the_flow(before);
+            rig.answer(400, "");
+
+            let outcome = rig.ask("paper").await;
+
+            assert_eq!(outcome, Err(ServiceError::Unexpected), "{before}");
+        }
     }
 
     /// One search that gets the token flow and then an answer nobody can read.

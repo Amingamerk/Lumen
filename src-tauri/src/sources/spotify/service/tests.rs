@@ -7,6 +7,9 @@ use crate::secrets::ChunkedSecret;
 use crate::secrets::fake::MemoryStore;
 use crate::sources::spotify::page::fake::{item, page};
 use crate::sources::spotify::session::fake::session;
+use crate::sources::spotify::testing::{
+    CHANGED, QUERY_NOT_FOUND, TOTP_REJECTED, TOTP_VERSION_EXPIRED,
+};
 use crate::sources::youtube::testing::{FakeClock, FakeTransport, TempDir};
 use crate::sources::youtube::{Response, TransportError};
 
@@ -518,21 +521,69 @@ fn a_login_that_cannot_be_saved_can_still_be_reported() {
     assert!(!f.spotify.fail_login(attempt, "late"));
 }
 
+fn changed() -> ImportState {
+    ImportState::Stopped {
+        message: CHANGED.to_owned(),
+    }
+}
+
 #[tokio::test]
-async fn a_refused_token_request_says_lumen_needs_an_update() {
+async fn a_rejected_totp_version_stops_at_once_and_keeps_the_sign_in() {
+    for (status, body) in [(400, TOTP_REJECTED), (200, TOTP_VERSION_EXPIRED)] {
+        let f = fixture();
+        f.log_in();
+        f.ok(web_page());
+        f.ok(SERVER_TIME);
+        f.reply(status, body);
+
+        f.spotify.run().await;
+
+        assert_eq!(f.state(), changed(), "{status}");
+        assert_eq!(f.http.sent(), 3);
+        assert!(f.stored_secret().contains(COOKIE));
+        assert!(!f.spotify.needs_login());
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_persisted_query_stops_at_once() {
+    for status in [200, 400, 412] {
+        let f = fixture();
+        f.log_in();
+        f.token_flow();
+        f.reply(status, QUERY_NOT_FOUND);
+
+        f.spotify.run().await;
+
+        assert_eq!(f.state(), changed(), "{status}");
+        assert_eq!(f.http.sent(), 5);
+    }
+}
+
+#[tokio::test]
+async fn the_pause_after_repeated_tries_does_not_hide_that_spotify_changed() {
     let f = fixture();
     f.log_in();
-    f.ok(web_page());
-    f.ok(SERVER_TIME);
-    f.reply(400, "");
+    for attempt in 1..=3 {
+        f.token_flow();
+        f.reply(412, QUERY_NOT_FOUND);
+        f.spotify.run().await;
+        assert_eq!(f.state(), changed(), "attempt {attempt}");
+    }
+    assert!(f.spotify.paused());
+}
+
+#[tokio::test]
+async fn the_same_status_without_an_unknown_query_stays_unexpected() {
+    let f = fixture();
+    f.log_in();
+    f.token_flow();
+    f.reply(412, r#"{"errors":[{"message":"other"}]}"#);
 
     f.spotify.run().await;
 
-    let ImportState::Stopped { message } = f.state() else {
-        panic!("{:?}", f.state());
-    };
-    assert!(message.contains("needs an update"), "{message}");
-    assert!(!f.spotify.needs_login());
+    let message = "Spotify did not answer as expected".to_owned();
+    assert_eq!(f.state(), ImportState::Stopped { message });
 }
 
 #[tokio::test]

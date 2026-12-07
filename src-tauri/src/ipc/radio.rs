@@ -224,8 +224,8 @@ fn soundcloud_why(error: SourceError) -> &'static str {
         ServiceError::Unexpected => "SoundCloud gave an unexpected answer",
         ServiceError::NoClientId => "Lumen could not read SoundCloud's web player",
         ServiceError::Unsaved => "Lumen could not save the SoundCloud sign-in",
-        // Spotify's search alone.
-        ServiceError::SearchPaused => "SoundCloud cannot do that",
+        // Spotify's alone.
+        ServiceError::SearchPaused | ServiceError::Changed => "SoundCloud cannot do that",
     }
 }
 

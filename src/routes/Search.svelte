@@ -163,12 +163,15 @@
   });
 
   const SETTINGS_SAYS = 'Settings says why.';
+  const SPOTIFY_CHANGED = 'Spotify changed how its web player works; Lumen needs an update';
 
   /** What one service's trouble adds to a page that shows the other's answer. */
   function trouble(service: string, status: SearchStatus, silent: boolean): string | null {
     if (status === 'loading') return `Searching ${service}…`;
     if (status === 'offline') return `Could not reach ${service}.`;
     if (status === 'unexpected') return `${service} gave an unexpected answer.`;
+    // Only Spotify's web player is reported as changed.
+    if (status === 'changed') return `${SPOTIFY_CHANGED}.`;
     if (status === 'paused') {
       return `${service} search is paused after repeated errors. Restart Lumen to search again.`;
     }
@@ -377,6 +380,10 @@
       <!-- Only Spotify search stands still like this. -->
       <EmptyState Icon={MagnifyingGlassIcon} title="Spotify search is paused">
         It gave an unexpected answer three times. Songs still play. Restart Lumen to search again.
+      </EmptyState>
+    {:else if results?.status === 'changed'}
+      <EmptyState Icon={MagnifyingGlassIcon} title={SPOTIFY_CHANGED}>
+        Spotify search is off until then.
       </EmptyState>
     {/if}
     {#each notes as note (note)}

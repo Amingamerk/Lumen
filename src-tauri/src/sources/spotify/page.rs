@@ -25,15 +25,26 @@ pub enum PageError {
     QueryRotated,
 }
 
+fn names_rotation(reply: &Value) -> bool {
+    reply["errors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|error| error["message"] == "PersistedQueryNotFound")
+}
+
+/// Whether a reply's body says Spotify no longer knows the persisted query,
+/// whatever status it came with.
+pub(super) fn query_rotated(body: &str) -> bool {
+    serde_json::from_str::<Value>(body).is_ok_and(|reply| names_rotation(&reply))
+}
+
 /// A Pathfinder reply, unless it reports errors.
 pub(super) fn reply(body: &str) -> Result<Value, PageError> {
     let reply: Value = serde_json::from_str(body).map_err(|_| PageError::Unreadable)?;
-    if let Some(errors) = reply["errors"].as_array().filter(|e| !e.is_empty()) {
+    if reply["errors"].as_array().is_some_and(|e| !e.is_empty()) {
         // Server messages can echo the request, so only their kind is kept.
-        let rotated = errors
-            .iter()
-            .any(|error| error["message"] == "PersistedQueryNotFound");
-        return Err(if rotated {
+        return Err(if names_rotation(&reply) {
             PageError::QueryRotated
         } else {
             PageError::Unreadable
@@ -160,6 +171,7 @@ mod tests {
     use super::fake::*;
     use super::*;
     use crate::catalog::{SourceKind, SourceRef};
+    use crate::sources::spotify::testing::QUERY_NOT_FOUND;
 
     #[test]
     fn reads_a_song_with_its_spotify_ref_album_and_cover() {
@@ -204,8 +216,10 @@ mod tests {
 
     #[test]
     fn a_rotated_query_and_an_unreadable_reply_are_told_apart() {
-        let rotated = r#"{"errors":[{"message":"PersistedQueryNotFound"}]}"#;
-        assert_eq!(parse(rotated), Err(PageError::QueryRotated));
+        assert_eq!(parse(QUERY_NOT_FOUND), Err(PageError::QueryRotated));
+        assert!(query_rotated(QUERY_NOT_FOUND));
+        assert!(!query_rotated(r#"{"errors":[{"message":"other"}]}"#));
+        assert!(!query_rotated("PersistedQueryNotFound"));
         for body in ["<html>", "{}", r#"{"errors":[{"message":"other"}]}"#] {
             assert_eq!(parse(body), Err(PageError::Unreadable), "{body}");
         }

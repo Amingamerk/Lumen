@@ -38,6 +38,19 @@ pub(crate) mod testing {
 
     pub use super::session::fake::session;
 
+    /// The token endpoint's 400 for a TOTP version it no longer takes, as
+    /// publicly reported.
+    pub const TOTP_REJECTED: &str = r#"{"error":{"code":400,"message":"Unauthorized request",
+        "extra":{"_notes":"Usage of this endpoint is not permitted under the Spotify Developer Terms and Developer Policy, and applicable law"}}}"#;
+    /// A token reply that marks the TOTP version as expired and grants nothing.
+    pub const TOTP_VERSION_EXPIRED: &str = r#"{"clientId":"abc","accessToken":"FAKE-ANONYMOUS",
+        "accessTokenExpirationTimestampMs":1,"isAnonymous":true,"totpVerExpired":"error"}"#;
+    /// Pathfinder's answer to a persisted query hash it no longer knows.
+    pub const QUERY_NOT_FOUND: &str = r#"{"errors":[{"message":"PersistedQueryNotFound",
+        "extensions":{"code":"PERSISTED_QUERY_NOT_FOUND"}}]}"#;
+    /// What the user is told about either.
+    pub const CHANGED: &str = "Spotify changed how its web player works; Lumen needs an update";
+
     /// The four replies of the token flow, with tokens good for an hour.
     pub fn token_flow(now_ms: u64) -> [String; 4] {
         let config = STANDARD.encode(r#"{"clientVersion":"1.2.3.fake"}"#);
