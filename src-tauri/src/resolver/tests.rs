@@ -918,3 +918,26 @@ async fn a_stream_from_the_cache_runs_nothing_and_reports_nothing() {
     assert_eq!(f.runs(), 1);
     assert_eq!(f.ytdlp.reports.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn a_yt_dlp_that_cannot_start_points_at_the_antivirus() {
+    for error in [ResolveError::MissingYtDlp, ResolveError::Spawn] {
+        let text = error.to_string().to_lowercase();
+        for hint in ["antivirus", "quarantined", "blocked", "yt-dlp.exe"] {
+            assert!(text.contains(hint), "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_yt_dlp_that_cannot_start_is_classified_as_before() {
+    let missing = ResolveError::MissingYtDlp;
+    assert!(!missing.worth_retrying());
+    assert!(!missing.is_about_the_song());
+    assert!(matches!(missing.verdict(), Verdict::Failure));
+
+    let spawn = ResolveError::Spawn;
+    assert!(spawn.worth_retrying());
+    assert!(spawn.is_about_the_song());
+    assert!(matches!(spawn.verdict(), Verdict::Neutral));
+}
