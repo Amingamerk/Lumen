@@ -5,6 +5,7 @@ import type {
   AppSnapshot,
   Bridge,
   Candidate,
+  DisconnectFailure,
   HistoryChanged,
   LibrarySummary,
   LikesChanged,
@@ -321,6 +322,11 @@ export function fakeBridge({ announce = true } = {}) {
     },
     signIn: () => command('signIn'),
     disconnect: () => command('disconnect'),
+    disconnectAllResult: [] as DisconnectFailure[],
+    async disconnectAllServices(): Promise<DisconnectFailure[]> {
+      await command('disconnectAllServices');
+      return bridge.disconnectAllResult;
+    },
     async onAccountChanged(handler: (status: AccountStatus) => void) {
       bridge.calls.push('onAccountChanged');
       accountHandlers.add(handler);

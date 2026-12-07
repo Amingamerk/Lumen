@@ -92,10 +92,17 @@ pub async fn disconnect<R: Runtime>(
     app: AppHandle<R>,
     handle: State<'_, AccountHandle>,
 ) -> Result<(), IpcError> {
+    disconnect_account(&app, handle.inner()).await
+}
+
+pub(super) async fn disconnect_account<R: Runtime>(
+    app: &AppHandle<R>,
+    handle: &AccountHandle,
+) -> Result<(), IpcError> {
     // This also cancels the open window's attempt, so it cannot save again.
-    let cleared = handle.youtube.disconnect(|status| announce(&app, status));
+    let cleared = handle.youtube.disconnect(|status| announce(app, status));
     // The window goes even if clearing failed: it can no longer sign in.
-    close_login(&app)?;
+    close_login(app)?;
     Ok(cleared?)
 }
 

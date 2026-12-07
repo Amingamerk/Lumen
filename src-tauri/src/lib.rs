@@ -187,6 +187,7 @@ fn build_and_run(
             ipc::account::get_account_status,
             ipc::account::sign_in,
             ipc::account::disconnect,
+            ipc::disconnect_all::disconnect_all_services,
             ipc::youtube::get_youtube_status,
             ipc::youtube::resume_youtube,
             ipc::ytdlp_update::get_ytdlp_auto_update,

@@ -133,6 +133,7 @@ const invokeCases: InvokeCase[] = [
   ['getAccountStatus', 'getAccountStatus', [], 'get_account_status', undefined, 'connected'],
   ['signIn', 'signIn', [], 'sign_in', undefined],
   ['disconnect', 'disconnect', [], 'disconnect', undefined],
+  ['disconnectAllServices', 'disconnectAllServices', [], 'disconnect_all_services', undefined, []],
   ['getYoutubeStatus', 'getYoutubeStatus', [], 'get_youtube_status', undefined, { revision: 1 }],
   ['resumeYoutube', 'resumeYoutube', [], 'resume_youtube', undefined],
   ['getAboutInfo', 'getAboutInfo', [], 'get_about_info', undefined, { lumenVersion: '0.1.0' }],

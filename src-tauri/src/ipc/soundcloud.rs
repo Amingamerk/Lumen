@@ -164,11 +164,18 @@ pub async fn disconnect_soundcloud<R: Runtime>(
     app: AppHandle<R>,
     handle: State<'_, SoundCloudHandle>,
 ) -> Result<(), IpcError> {
+    disconnect_account(&app, handle.inner()).await
+}
+
+pub(super) async fn disconnect_account<R: Runtime>(
+    app: &AppHandle<R>,
+    handle: &SoundCloudHandle,
+) -> Result<(), IpcError> {
     // This also cancels the open window's attempt, so it cannot save again.
     let cleared = handle.service.disconnect();
-    search::account_changed(&app, Service::SoundCloud);
+    search::account_changed(app, Service::SoundCloud);
     // The window goes even if clearing failed: it can no longer sign in.
-    close_login(&app)?;
+    close_login(app)?;
     Ok(cleared?)
 }
 

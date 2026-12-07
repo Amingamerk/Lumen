@@ -1,5 +1,5 @@
 import { setFailure } from '../errors';
-import type { AccountStatus, Bridge } from '../ipc';
+import type { AccountStatus, Bridge, DisconnectFailure } from '../ipc';
 
 /** Whether YouTube Music is connected, as Rust reports it. */
 export class AccountStore {
@@ -38,6 +38,10 @@ export class AccountStore {
 
   disconnect(): Promise<void> {
     return this.#send(() => this.#bridge.disconnect());
+  }
+
+  disconnectAllServices(): Promise<DisconnectFailure[]> {
+    return this.#bridge.disconnectAllServices();
   }
 
   async #send(command: () => Promise<void>): Promise<void> {
