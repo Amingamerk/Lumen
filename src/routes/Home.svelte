@@ -3,7 +3,7 @@
   import { onMount } from 'svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';
   import PlaylistCard from '../lib/components/PlaylistCard.svelte';
-  import Shelf from '../lib/components/Shelf.svelte';
+  import Shelf from '../lib/components/ui/Shelf.svelte';
   import TrackCard from '../lib/components/TrackCard.svelte';
   import type {
     AccountStatus,
@@ -120,7 +120,7 @@
       </EmptyState>
     {/if}
   {:else if home}
-    <div class="mt-9 flex flex-col gap-8">
+    <div class="mt-8 flex flex-col gap-6">
       {#each songShelves as { title, cards, list, part } (title)}
         {#if cards.length}
           <Shelf {title} onall={() => onshowall(part)}>

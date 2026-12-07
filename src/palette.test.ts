@@ -99,31 +99,23 @@ describe('palette', () => {
       expect(ruleBody(pattern)).toMatch(/outline:\s*2px solid var\(--color-lume-hi\);/);
     }
 
-    const navActiveStops = colorMixStops(
-      ruleBody(/\.nav-link\[aria-current='page'\]\s*\{([^}]*)\}/),
-    );
-    expect(navActiveStops.length).toBeGreaterThanOrEqual(2);
-    const deck = hexToRgb(token('deck'));
-    const navRendered = navActiveStops.map(({ name, alpha }) =>
-      compositeOver(hexToRgb(token(name)), alpha, deck),
+    // The current place is selected, not tinted: lume stays on its icon only.
+    expect(ruleBody(/\.nav-link\[aria-current='page'\]\s*\{([^}]*)\}/)).toMatch(
+      /background:\s*var\(--color-lit\);/,
     );
 
     const beamStops = colorMixStops(ruleBody(/(?:^|\n)\s*\.beam\s*\{([^}]*)\}/));
-    const stage = hexToRgb(token('stage'));
+    const deck = hexToRgb(token('deck'));
     const beamRendered = beamStops.map(({ name, alpha }) =>
-      compositeOver(hexToRgb(token(name)), alpha, stage),
+      compositeOver(hexToRgb(token(name)), alpha, deck),
     );
 
     const focusRing = hexToRgb(token('lume-hi'));
-    const activeIcon = hexToRgb(token('lume'));
     const ink = hexToRgb(token('ink'));
 
-    for (const bg of [...navRendered, ...beamRendered]) {
+    for (const bg of beamRendered) {
       expect(contrastRgb(focusRing, bg)).toBeGreaterThanOrEqual(3);
       expect(contrastRgb(ink, bg)).toBeGreaterThanOrEqual(4.5);
-    }
-    for (const bg of navRendered) {
-      expect(contrastRgb(activeIcon, bg)).toBeGreaterThanOrEqual(3);
     }
   });
 

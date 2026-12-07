@@ -30,19 +30,19 @@ describe('AppStore', () => {
     expect(bridge.requested).toEqual([{ view: 'library' }]);
     expect(store.navigation?.route).toEqual({ view: 'home' });
 
-    bridge.emit({ route: { view: 'library' }, queueOpen: false, revision: 1 });
+    bridge.emit({ route: { view: 'library' }, queueOpen: false, canGoBack: false, canGoForward: false, revision: 1 });
 
     expect(store.navigation?.route).toEqual({ view: 'library' });
   });
 
   it('ignores a snapshot that is older than an event it already has', async () => {
     const bridge = fakeBridge();
-    bridge.beforeSnapshot = () => bridge.emit({ route: { view: 'search' }, queueOpen: false, revision: 4 });
+    bridge.beforeSnapshot = () => bridge.emit({ route: { view: 'search' }, queueOpen: false, canGoBack: false, canGoForward: false, revision: 4 });
     const store = new AppStore(bridge);
 
     await store.connect();
 
-    expect(store.navigation).toEqual({ route: { view: 'search' }, queueOpen: false, revision: 4 });
+    expect(store.navigation).toEqual({ route: { view: 'search' }, queueOpen: false, canGoBack: false, canGoForward: false, revision: 4 });
   });
 
   it('keeps the message when Rust cannot be reached, and clears it on success', async () => {
@@ -80,5 +80,25 @@ describe('AppStore', () => {
     disconnect();
 
     expect(bridge.listeners).toBe(0);
+  });
+});
+
+describe('AppStore history', () => {
+  it('asks Rust to go back or forward only when there is somewhere to go', async () => {
+    const bridge = fakeBridge();
+    const store = new AppStore(bridge);
+    await store.connect();
+
+    await store.back();
+    await store.forward();
+    expect(bridge.commands).toEqual([]);
+
+    await store.navigate({ view: 'library' });
+    await store.back();
+    expect(store.navigation?.route).toEqual({ view: 'home' });
+    await store.forward();
+
+    expect(store.navigation?.route).toEqual({ view: 'library' });
+    expect(bridge.commands).toEqual([['goBack'], ['goForward']]);
   });
 });

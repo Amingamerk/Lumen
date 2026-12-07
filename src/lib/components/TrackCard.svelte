@@ -2,6 +2,7 @@
   import type { TrackRow } from '../ipc';
   import { UNPLAYABLE } from '../format';
   import CoverArt from './CoverArt.svelte';
+  import Card from './ui/Card.svelte';
   import UnmatchedLabel from './UnmatchedLabel.svelte';
   import { usePlayback } from '../playback';
 
@@ -17,31 +18,22 @@
   const waiting = $derived(track.unmatched === true && !connected());
 </script>
 
-{#snippet face()}
-  <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} size={300} />
-  <span class="card-title">{track.title}</span>
-  <span class="card-meta">
+<Card
+  title={track.title}
+  label="Play {track.title}, {artists}"
+  {onplay}
+  off={waiting || !!track.unplayable}
+  data-unmatched={waiting || undefined}
+  data-unplayable={track.unplayable}
+>
+  {#snippet cover()}
+    <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} size={300} />
+  {/snippet}
+  {#snippet subtitle()}
     <span class="min-w-0 truncate">
       {#if waiting}<UnmatchedLabel /> ·
       {:else if track.unplayable}<span class="font-semibold">{UNPLAYABLE[track.unplayable]}</span> ·
       {/if}{artists}
     </span>
-  </span>
-{/snippet}
-
-{#if waiting || track.unplayable}
-  <!-- Switched off, like a table row: nothing to press. -->
-  <div class="card card-off w-full text-left" title={track.title} data-unmatched={waiting || undefined} data-unplayable={track.unplayable}>
-    {@render face()}
-  </div>
-{:else}
-  <button
-    type="button"
-    class="card w-full text-left"
-    title={track.title}
-    aria-label="Play {track.title}, {artists}"
-    onclick={onplay}
-  >
-    {@render face()}
-  </button>
-{/if}
+  {/snippet}
+</Card>

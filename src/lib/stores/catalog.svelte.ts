@@ -18,6 +18,10 @@ export class CatalogStore {
   /** Home's recommendation rows, as they were when this visit began. */
   recs = $state.raw<HomeRecs | null>(null);
   search = $state.raw<SearchView | null>(null);
+  /** What is typed in the search field during this visit. Rust remembers what was submitted. */
+  typed = $state.raw<string | null>(null);
+  /** The source chip chosen during this visit. */
+  chosenFilter = $state.raw<SourceFilter | null>(null);
   /** The page the last opened search hit has, as Rust answered. */
   hitPage = $state.raw<HitPage | null>(null);
   /** Why the last request to Rust failed, if it did. */
@@ -99,6 +103,24 @@ export class CatalogStore {
       () => this.#bridge.getSearch(),
       (view) => this.#applySearch(view),
     );
+  }
+
+  /** The source chip on show. */
+  get filter(): SourceFilter {
+    return this.chosenFilter ?? this.search?.filter ?? 'all';
+  }
+
+  /** Submits what the search field holds, under the chip on show. */
+  async submitDraft(): Promise<void> {
+    // Without the search Rust remembers, its chip would be overridden with All.
+    if (!this.search) await this.openSearch();
+    await this.submitSearch(this.typed ?? this.search?.query ?? '', this.filter);
+  }
+
+  /** A visit to Search is over: the field and the chips follow Rust again. */
+  forgetDraft(): void {
+    this.typed = null;
+    this.chosenFilter = null;
   }
 
   submitSearch(query: string, filter: SourceFilter): Promise<void> {

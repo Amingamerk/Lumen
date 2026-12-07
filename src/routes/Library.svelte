@@ -70,7 +70,7 @@
   <fieldset class="mt-8 flex flex-wrap gap-2">
     <legend class="sr-only">Show</legend>
     {#each parts as { value, label } (value)}
-      <label class="chip">
+      <label class="chip filter-chip">
         <input
           class="sr-only"
           type="radio"

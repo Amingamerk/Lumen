@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it, vi } from 'vitest';
 import App from './App.svelte';
 import type { SearchStatus, SourceFilter } from './lib/ipc';
-import { appStores, fakeBridge, searchView, serviceStatus, tracks } from './lib/testing';
+import { appStores, fakeBridge, searchView, serviceStatus, tracks, showSearch } from './lib/testing';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
@@ -20,7 +20,15 @@ async function openApp(bridge = fakeBridge()) {
 }
 
 async function go(name: 'Home' | 'Search' | 'Library' | 'Settings') {
-  await fireEvent.click(sidebar().getByRole('link', { name }));
+  // Search and Settings are in the top bar; the rest are in the sidebar.
+  if (name === 'Search') await showSearch();
+  else {
+    await fireEvent.click(
+      name === 'Settings'
+        ? screen.getByRole('button', { name })
+        : sidebar().getByRole('link', { name }),
+    );
+  }
   await waitFor(() => expect(pageTitle()).toBe(name));
 }
 
@@ -52,7 +60,8 @@ describe('Home', () => {
   it('puts a lazy local cover on a card', async () => {
     await openApp(listener());
 
-    const card = within(await shelf('Recently played')).getByRole('button', { name: /harbor/i });
+    const press = within(await shelf('Recently played')).getByRole('button', { name: /harbor/i });
+    const card = press.closest('.card') as HTMLElement;
 
     expect(card.querySelector('img')?.getAttribute('loading')).toBe('lazy');
     expect(card.querySelector('img')?.getAttribute('src')).toContain('art/300/t1');
@@ -517,7 +526,7 @@ describe('catalog views', () => {
 });
 
 describe('Settings', () => {
-  it('opens from the sidebar through Rust with its sections', async () => {
+  it('opens from the top bar through Rust with its sections', async () => {
     const { bridge } = await openApp();
 
     await go('Settings');

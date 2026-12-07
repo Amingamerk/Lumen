@@ -59,13 +59,13 @@ describe('playlist virtualization', () => {
       .querySelector<HTMLElement>('.playlist-nav');
     if (!scroller) throw new Error('The sidebar playlist scroller was not rendered');
     setViewport(scroller, playlistList, 160, () => 40 - scroller.scrollTop);
-    scroller.scrollTop = 200 * 40;
+    scroller.scrollTop = 200 * 52;
     await fireEvent.scroll(scroller);
 
     await waitFor(() => {
       const target = within(playlistList).getByRole('link', { name: 'Playlist 200, playlist' });
-      expect(target.parentElement?.getAttribute('aria-posinset')).toBe('200');
-      expect(target.parentElement?.getAttribute('aria-setsize')).toBe('500');
+      expect(target.closest('li')?.getAttribute('aria-posinset')).toBe('200');
+      expect(target.closest('li')?.getAttribute('aria-setsize')).toBe('500');
     });
     expect(within(playlistList).queryByRole('link', { name: 'Playlist 1, playlist' })).toBeNull();
     expect(playlistList.children.length).toBeLessThan(30);
@@ -95,7 +95,7 @@ describe('playlist virtualization', () => {
       const playlistList = await main().findByRole('list', { name: 'Playlists' });
       expect(playlistList.children.length).toBeLessThan(80);
       const first = within(playlistList).getByRole('link', { name: /^Playlist 1,/ });
-      const firstRow = first.parentElement;
+      const firstRow = first.closest('li');
       expect(firstRow?.getAttribute('aria-posinset')).toBe('1');
       expect(firstRow?.getAttribute('aria-setsize')).toBe('500');
       expect(within(playlistList).queryByRole('link', { name: /^Playlist 500,/ })).toBeNull();
@@ -130,8 +130,8 @@ describe('playlist virtualization', () => {
 
       await waitFor(() => {
         const target = within(playlistList).getByRole('link', { name: /^Playlist 200,/ });
-        expect(target.parentElement?.getAttribute('aria-posinset')).toBe('200');
-        expect(target.parentElement?.getAttribute('aria-setsize')).toBe('500');
+        expect(target.closest('li')?.getAttribute('aria-posinset')).toBe('200');
+        expect(target.closest('li')?.getAttribute('aria-setsize')).toBe('500');
       });
       expect(within(playlistList).queryByRole('link', { name: /^Playlist 1,/ })).toBeNull();
       expect(playlistList.children.length).toBeLessThan(80);

@@ -4,7 +4,7 @@ const SEEK_MS = 5000;
 const VOLUME_STEP = 5;
 
 export type Shortcut =
-  | { action: 'toggle' | 'next' | 'previous' | 'focus-search' | 'swallow' }
+  | { action: 'toggle' | 'next' | 'previous' | 'focus-search' | 'back' | 'forward' | 'swallow' }
   | { action: 'seek'; deltaMs: number }
   | { action: 'volume'; delta: number };
 
@@ -30,10 +30,15 @@ function usesArrows(target: Element): boolean {
 /** What a key press asks for. The caller prevents the default of any answer. */
 export function shortcutFor(event: KeyboardEvent): Shortcut | null {
   const { key, ctrlKey: ctrl, shiftKey: shift, repeat } = event;
-  // AltGr arrives as Ctrl+Alt, so Alt always means someone else's key.
-  if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey) return null;
+  if (event.defaultPrevented || event.isComposing || event.metaKey) return null;
   // A dialog owns the keyboard: Space presses its button, nothing else is global.
   if (document.querySelector('[aria-modal="true"]')) return null;
+  // Alt+Left and Alt+Right walk the route history. AltGr arrives as Ctrl+Alt, so
+  // any other Alt combination means someone else's key.
+  if (event.altKey) {
+    if (ctrl || shift || (key !== 'ArrowLeft' && key !== 'ArrowRight')) return null;
+    return { action: repeat ? 'swallow' : key === 'ArrowLeft' ? 'back' : 'forward' };
+  }
   const target = event.target instanceof Element ? event.target : document.body;
   const once = (action: 'toggle' | 'next' | 'previous'): Shortcut => ({
     action: repeat ? 'swallow' : action,

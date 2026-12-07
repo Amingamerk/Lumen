@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import { appStores, fakeBridge } from './lib/testing';
+import { appStores, fakeBridge, showSearch } from './lib/testing';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
@@ -57,7 +57,7 @@ describe('adding songs', () => {
     bridge.accountStatus = 'connected';
     bridge.remembered = { query: '', filter: 'all', kind: 'all' };
     await openApp(bridge);
-    await fireEvent.click(sidebar().getByRole('link', { name: 'Search' }));
+    await showSearch();
     await main().findByRole('region', { name: 'Songs' });
     return bridge;
   }

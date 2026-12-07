@@ -140,7 +140,7 @@ describe('the SoundCloud import', () => {
     const link = await sidebar().findByRole('link', {
       name: 'Night shift, playlist from SoundCloud',
     });
-    expect(within(link).getByTitle('SoundCloud')).toBeTruthy();
+    expect(link.textContent).toContain('SoundCloud · ');
     await fireEvent.click(link);
 
     expect(await main().findByText('Playlist from SoundCloud')).toBeTruthy();

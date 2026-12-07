@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import { appStores, fakeBridge, playerState } from './lib/testing';
+import { appStores, fakeBridge, playerState, showSearch } from './lib/testing';
 
 async function openApp(bridge = fakeBridge()) {
   bridge.accountStatus = 'connected';
@@ -37,7 +37,7 @@ describe('keyboard shortcuts', () => {
 
   it('pauses with Space after a row was clicked', async () => {
     const bridge = await openApp();
-    await fireEvent.click(screen.getByRole('link', { name: 'Search' }));
+    await showSearch();
     const play = await row();
 
     play.focus();
@@ -50,7 +50,7 @@ describe('keyboard shortcuts', () => {
 
   it('keeps the focus on a row activated from the keyboard', async () => {
     const bridge = await openApp();
-    await fireEvent.click(screen.getByRole('link', { name: 'Search' }));
+    await showSearch();
     const play = await row();
 
     play.focus();
@@ -63,7 +63,7 @@ describe('keyboard shortcuts', () => {
 
   it('lets a space be typed in the search box', async () => {
     const bridge = await openApp();
-    await fireEvent.click(screen.getByRole('link', { name: 'Search' }));
+    await showSearch();
     await waitFor(() => expect(searchbox()).toBeTruthy());
 
     searchbox().focus();
@@ -83,7 +83,7 @@ describe('keyboard shortcuts', () => {
 
   it('focuses the box with Ctrl+F when already on Search', async () => {
     await openApp();
-    await fireEvent.click(screen.getByRole('link', { name: 'Search' }));
+    await showSearch();
     await waitFor(() => expect(searchbox()).toBeTruthy());
     expect(document.activeElement).not.toBe(searchbox());
 
@@ -92,16 +92,40 @@ describe('keyboard shortcuts', () => {
     await waitFor(() => expect(document.activeElement).toBe(searchbox()));
   });
 
-  it('does not focus the box on a later, ordinary visit', async () => {
-    await openApp();
-    await press('f', { ctrlKey: true });
-    await waitFor(() => expect(document.activeElement).toBe(searchbox()));
+  it('walks the route history with Alt and the arrows, and the mouse side buttons', async () => {
+    const bridge = await openApp();
 
-    await fireEvent.click(screen.getByRole('link', { name: 'Home' }));
-    await fireEvent.click(screen.getByRole('link', { name: 'Search' }));
-    await waitFor(() => expect(searchbox()).toBeTruthy());
+    // Nowhere to go yet: the press is kept from the page and Rust is not asked.
+    expect(await press('ArrowLeft', { altKey: true })).toBe(true);
+    expect(bridge.commands).toEqual([]);
 
-    expect(document.activeElement).not.toBe(searchbox());
+    await fireEvent.click(screen.getByRole('link', { name: 'Library' }));
+    await press('ArrowLeft', { altKey: true });
+    await waitFor(() => expect(main().getByRole('heading', { level: 1 }).textContent).toBe('Home'));
+    await press('ArrowRight', { altKey: true });
+    await waitFor(() =>
+      expect(main().getByRole('heading', { level: 1 }).textContent).toBe('Library'),
+    );
+    await fireEvent.mouseUp(document.body, { button: 3 });
+    await waitFor(() => expect(main().getByRole('heading', { level: 1 }).textContent).toBe('Home'));
+    await fireEvent.mouseUp(document.body, { button: 4 });
+
+    expect(bridge.commands).toEqual([['goBack'], ['goForward'], ['goBack'], ['goForward']]);
+  });
+
+  it('keeps the page behind a dialog when a mouse side button is pressed', async () => {
+    const bridge = await openApp();
+    await fireEvent.click(screen.getByRole('link', { name: 'Library' }));
+    const dialog = document.createElement('div');
+    dialog.setAttribute('aria-modal', 'true');
+    document.body.append(dialog);
+    try {
+      await fireEvent.mouseUp(document.body, { button: 3 });
+      expect(bridge.commands).toEqual([]);
+      expect(main().getByRole('heading', { level: 1 }).textContent).toBe('Library');
+    } finally {
+      dialog.remove();
+    }
   });
 
   it('skips, seeks and changes the volume', async () => {

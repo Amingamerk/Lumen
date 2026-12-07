@@ -294,6 +294,11 @@ function Get-Descendants($Element) {
     $Element.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
 }
 function Press-Player([string]$Name) { Press-Named $Name 'Button' (Get-Named 'Player' 'Group') }
+# Opens the Search page with an empty field: typing in the top bar's box opens it.
+function Open-Search {
+    $box = Get-Pattern (Get-Named 'Search for songs' 'Edit') 'Value'
+    $box.SetValue(' '); $box.SetValue('')
+}
 
 # ---- What the app shows ----
 # What the player bar says, or nothing while it is being redrawn.
@@ -460,7 +465,7 @@ function Initialize-Playlist([int]$Count = $SongCount, [string]$Source) {
     $queue = Get-Named 'Queue' 'Button' (Get-Named 'Player' 'Group')
     (Get-Pattern $queue 'ExpandCollapse').Expand()
     $null = Get-Named 'Queue' 'Group'
-    Press-Named 'Search' 'Hyperlink'
+    Open-Search
     # Chosen while there is no query, so nothing is asked.
     if ($Source) { (Get-Pattern (Get-Named $Source 'RadioButton') 'SelectionItem').Select() }
     (Get-Pattern (Get-Named 'Songs' 'RadioButton') 'SelectionItem').Select()

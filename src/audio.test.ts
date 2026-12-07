@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
 import type { PlayerState } from './lib/ipc';
-import { appStores, fakeBridge, playerState } from './lib/testing';
+import { appStores, fakeBridge, playerState, showSearch } from './lib/testing';
 
 async function openApp(bridge = fakeBridge()) {
   render(App, { props: appStores(bridge) });
@@ -95,7 +95,7 @@ describe('real audio in the player bar', () => {
   it('shows only the current track in the queue panel', async () => {
     const bridge = await openApp();
     bridge.emitPlayer(fileState());
-    bridge.emit({ route: { view: 'home' }, queueOpen: true, revision: 1 });
+    bridge.emit({ route: { view: 'home' }, queueOpen: true, canGoBack: false, canGoForward: false, revision: 1 });
 
     const panel = within(await screen.findByRole('complementary', { name: 'Queue' }));
 
@@ -150,7 +150,7 @@ describe('the notice', () => {
     bridge.emitPlayer(fileState());
     await bar().findByText('tone');
     bridge.failCommands = 'sample track, cannot be played';
-    await fireEvent.click(screen.getByRole('link', { name: 'Search' }));
+    await showSearch();
 
     await fireEvent.click(
       await screen.findByRole('button', { name: 'Play Harbor Lights by Mira Sol, Juno Park' }),

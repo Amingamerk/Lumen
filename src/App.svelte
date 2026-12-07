@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import AppShell from './lib/components/AppShell.svelte';
   import ErrorBanner from './lib/components/ErrorBanner.svelte';
   import MainFrame from './lib/components/MainFrame.svelte';
   import PlayerBar from './lib/components/PlayerBar.svelte';
@@ -7,6 +8,7 @@
   import QueuePanel from './lib/components/QueuePanel.svelte';
   import Sidebar from './lib/components/Sidebar.svelte';
   import Toast from './lib/components/Toast.svelte';
+  import TopBar from './lib/components/TopBar.svelte';
   import UpdateNotice from './lib/components/UpdateNotice.svelte';
   import { shortcutFor } from './lib/shortcuts';
   import Home from './routes/Home.svelte';
@@ -34,6 +36,7 @@
   import { LogsStore } from './lib/stores/logs.svelte';
   import { UpdatesStore } from './lib/stores/updates.svelte';
   import { ReleaseStore } from './lib/stores/release.svelte';
+  import { PanelsStore } from './lib/stores/panels.svelte';
   import { providePlayback, provideSwitchedOff } from './lib/playback';
   import { provideRadio } from './lib/radio';
   import { tauriBridge } from './lib/ipc';
@@ -56,6 +59,7 @@
     backups = new BackupsStore(tauriBridge),
     logs = new LogsStore(tauriBridge),
     release = new ReleaseStore(tauriBridge),
+    panels = new PanelsStore(tauriBridge),
   }: AppProps = $props();
 
   // With it, songs still waiting for a match can be played.
@@ -84,6 +88,7 @@
     logs,
     about,
     release,
+    panels,
   ]);
 
   /** Sessions that are over, each with its own login. Never the Spotify import. */
@@ -126,8 +131,42 @@
   /** Where every service is connected; prompts elsewhere send the user here. */
   const openSettings = () => void store.navigate({ view: 'settings' });
 
-  /** Set by Ctrl+F until the search box has taken the focus. */
-  let searchFocusWanted = $state(false);
+  let searchbar = $state<TopBar>();
+  /** Search and the page one of its hits opened are one visit. */
+  const searching = $derived(route?.view === 'search' || route?.view === 'hit');
+
+  // The search field is on every page, so what a visit typed is dropped when it ends.
+  $effect(() => {
+    const view = route?.view;
+    untrack(() => {
+      if (view && !searching) catalog.forgetDraft();
+    });
+  });
+
+  function openSearch() {
+    if (route?.view !== 'search') void store.navigate({ view: 'search' });
+  }
+
+  /** Typing in the search field opens Search from wherever the user is. */
+  function type(value: string) {
+    catalog.typed = value;
+    if (value) openSearch();
+  }
+
+  function search() {
+    // Elsewhere an empty field only opens Search, and leaves its last results.
+    if (searching || catalog.typed) void catalog.submitDraft();
+    openSearch();
+  }
+
+  /** The side buttons of a mouse walk the route history too. */
+  function onmouseup(event: MouseEvent) {
+    if (event.button !== 3 && event.button !== 4) return;
+    event.preventDefault();
+    // A dialog keeps the page behind it where it is, as the keyboard shortcuts do.
+    if (document.querySelector('[aria-modal="true"]')) return;
+    void (event.button === 3 ? store.back() : store.forward());
+  }
 
   function onkeydown(event: KeyboardEvent) {
     const shortcut = shortcutFor(event);
@@ -150,8 +189,14 @@
         void player.changeVolume(shortcut.delta);
         break;
       case 'focus-search':
-        searchFocusWanted = true;
-        if (route?.view !== 'search') void store.navigate({ view: 'search' });
+        searchbar?.focusSearch();
+        openSearch();
+        break;
+      case 'back':
+        void store.back();
+        break;
+      case 'forward':
+        void store.forward();
         break;
     }
   }
@@ -170,6 +215,7 @@
       spotifyAccount.connect(),
       soundcloudImport.connect(),
       release.connect(),
+      panels.connect(),
       backups.connect({ say: (message) => player.say(message), warn: (message) => player.warn(message) }),
     ];
     return () => {
@@ -178,19 +224,36 @@
   });
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} {onmouseup} />
 
 <a class="skip-link" href="#main">Skip to content</a>
 
-<div class="shell" data-queue={queueOpen ? 'open' : undefined}>
+{#snippet sidebar()}
   <Sidebar
     playlists={playlists.playlists}
     {route}
     onnavigate={(next) => store.navigate(next)}
     oncreate={(name) => void createAndOpen(name)}
   />
+{/snippet}
 
+{#snippet mainView()}
   <MainFrame view={route?.view} {pageKey}>
+    {#snippet topbar()}
+      <TopBar
+        bind:this={searchbar}
+        canGoBack={store.navigation?.canGoBack ?? false}
+        canGoForward={store.navigation?.canGoForward ?? false}
+        onback={() => void store.back()}
+        onforward={() => void store.forward()}
+        query={catalog.typed ?? (searching ? (catalog.search?.query ?? '') : '')}
+        ontype={type}
+        onsubmit={search}
+        inSettings={route?.view === 'settings'}
+        onsettings={openSettings}
+      />
+    {/snippet}
+
     <ErrorBanner
       sources={failable}
       {expired}
@@ -238,8 +301,6 @@
         onplay={(trackId) => void player.playSearchResult(trackId)}
         onqueue={queueTrack}
         onopen={(hit) => void store.navigate({ view: 'hit', id: hit.id })}
-        focusWanted={searchFocusWanted}
-        onfocused={() => (searchFocusWanted = false)}
       />
     {:else if route?.view === 'library'}
       <Library
@@ -276,13 +337,23 @@
       />
     {/if}
   </MainFrame>
+{/snippet}
 
-  {#if queueOpen}
-    <QueuePanel {player} {queue} onclose={() => void store.toggleQueue()} />
-  {/if}
+{#snippet queuePanel()}
+  <QueuePanel {player} {queue} onclose={() => void store.toggleQueue()} />
+{/snippet}
 
+{#snippet playerBar()}
   <PlayerBar {player} {library} {queueOpen} ontogglequeue={() => void store.toggleQueue()} />
-</div>
+{/snippet}
+
+<AppShell
+  {panels}
+  left={sidebar}
+  main={mainView}
+  right={queueOpen ? queuePanel : undefined}
+  player={playerBar}
+/>
 
 {#if playlists.picking}
   <PlaylistPicker

@@ -6,8 +6,7 @@ import { appStores, fakeBridge, serviceStatus } from './lib/testing';
 
 /** The account controls live only on the settings page. */
 async function openSettings() {
-  const nav = within(screen.getByRole('navigation', { name: 'Main' }));
-  await fireEvent.click(await nav.findByRole('link', { name: 'Settings' }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Settings' }));
 }
 
 const control = () => screen.findByRole('region', { name: 'YouTube Music' });

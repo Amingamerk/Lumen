@@ -1,14 +1,12 @@
 <script lang="ts">
   import BooksIcon from 'phosphor-svelte/lib/BooksIcon';
-  import GearSixIcon from 'phosphor-svelte/lib/GearSixIcon';
   import HouseIcon from 'phosphor-svelte/lib/HouseIcon';
-  import MagnifyingGlassIcon from 'phosphor-svelte/lib/MagnifyingGlassIcon';
   import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
   import { tick } from 'svelte';
+  import { countLabel } from '../format';
   import type { PlaylistSummary, Route } from '../ipc';
+  import { SOURCE_NAMES } from '../sources';
   import BrandMark from './BrandMark.svelte';
-  import { SOURCE_BADGES, SOURCE_NAMES } from '../sources';
-  import SourceBadge from './SourceBadge.svelte';
   import VirtualRows from './VirtualRows.svelte';
 
   interface Props {
@@ -24,9 +22,7 @@
 
   const destinations = [
     { view: 'home', label: 'Home', Icon: HouseIcon },
-    { view: 'search', label: 'Search', Icon: MagnifyingGlassIcon },
     { view: 'library', label: 'Library', Icon: BooksIcon },
-    { view: 'settings', label: 'Settings', Icon: GearSixIcon },
   ] as const;
 
   const activePlaylistIndex = $derived.by(() => {
@@ -70,14 +66,14 @@
   }
 </script>
 
-<nav class="sidebar surface scroller" aria-label="Main">
+<nav class="sidebar scroller" aria-label="Main">
   <div class="brand">
     <BrandMark />
   </div>
 
   <ul class="flex flex-col gap-1">
     {#each destinations as { view, label, Icon }, order (view)}
-      {@const current = route?.view === view || (view === 'search' && route?.view === 'hit')}
+      {@const current = route?.view === view}
       <li class="rise" style:--order={order}>
         <a
           class="nav-link h-11 gap-3 text-[15px] font-semibold"
@@ -93,34 +89,35 @@
     {/each}
   </ul>
 
-  <h2 id="playlists-title" class="section-title">Playlists</h2>
+  <div class="sidebar-rule"></div>
+  <h2 id="playlists-title" class="sr-only">Playlists</h2>
+  {#if naming}
+    <form class="mb-3 shrink-0 px-1 py-0.5" onsubmit={finishNaming}>
+      <input
+        bind:this={box}
+        bind:value={name}
+        class="picker-name w-full"
+        type="text"
+        name="new-playlist"
+        aria-label="Name of the new playlist"
+        placeholder="Name, then Enter"
+        autocomplete="off"
+        spellcheck="false"
+        onkeydown={(event) => event.key === 'Escape' && cancelNaming()}
+        onblur={() => !name.trim() && cancelNaming()}
+      />
+    </form>
+  {:else}
+    <button bind:this={createButton} type="button" class="new-playlist" onclick={startNaming}>
+      <PlusIcon size={16} weight="bold" aria-hidden="true" />
+      New playlist
+    </button>
+  {/if}
   <div bind:this={playlistNav} class="scroller playlist-nav" data-scroller>
-    {#if naming}
-      <form class="px-1 py-1" onsubmit={finishNaming}>
-        <input
-          bind:this={box}
-          bind:value={name}
-          class="picker-name w-full"
-          type="text"
-          name="new-playlist"
-          aria-label="Name of the new playlist"
-          placeholder="Name, then Enter"
-          autocomplete="off"
-          spellcheck="false"
-          onkeydown={(event) => event.key === 'Escape' && cancelNaming()}
-          onblur={() => !name.trim() && cancelNaming()}
-        />
-      </form>
-    {:else}
-      <button bind:this={createButton} type="button" class="nav-link h-10 w-full gap-3" onclick={startNaming}>
-        <PlusIcon size={18} aria-hidden="true" />
-        New playlist
-      </button>
-    {/if}
     {#if playlists?.length}
       <VirtualRows
         items={playlists}
-        rowHeight={40}
+        rowHeight={52}
         scrollToIndex={activePlaylistIndex}
         labelledby="playlists-title"
         key={(playlist) => playlist.id}
@@ -129,7 +126,7 @@
       >
         {#snippet row(playlist)}
           <a
-            class="nav-link h-10 justify-between gap-3"
+            class="nav-link h-13 flex-col !items-stretch justify-center"
             href="#playlist/{playlist.id}"
             draggable="false"
             title={playlist.name}
@@ -139,10 +136,14 @@
             aria-current={route?.view === 'playlist' && route.id === playlist.id ? 'page' : undefined}
             onclick={(event) => open(event, { view: 'playlist', id: playlist.id })}
           >
-            <span class="min-w-0 truncate">{playlist.name}</span>
-            {#if playlist.importedFrom}
-              <SourceBadge source={playlist.importedFrom} badge={SOURCE_BADGES[playlist.importedFrom]} />
-            {/if}
+            <span class="text-ink truncate font-semibold">{playlist.name}</span>
+            <span class="text-ink-faint truncate text-[13px]">
+              {playlist.importedFrom ? `${SOURCE_NAMES[playlist.importedFrom]} · ` : ''}{countLabel(
+                playlist.trackCount,
+                'track',
+                'tracks',
+              )}
+            </span>
           </a>
         {/snippet}
       </VirtualRows>

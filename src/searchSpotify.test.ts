@@ -12,9 +12,9 @@ import {
   searchView,
   spotifyPlayback,
   tracks,
+  showSearch,
 } from './lib/testing';
 
-const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
 const songs = () => within(main().getByRole('region', { name: 'Songs' }));
 const bar = () => within(screen.getByRole('region', { name: 'Player' }));
@@ -43,7 +43,7 @@ async function openSearch(
   prepare(bridge);
   render(App, { props: appStores(bridge) });
   await screen.findByRole('link', { name: 'Night shift, playlist' });
-  await fireEvent.click(sidebar().getByRole('link', { name: 'Search' }));
+  await showSearch();
   await main().findByRole('searchbox');
   return bridge;
 }
@@ -96,7 +96,7 @@ describe('Spotify search', () => {
     const current = { key: 1, track: spot('Rain'), autoplay: false, alone: false };
 
     bridge.emitPlayer(playerState({ current, upcoming: 1 }));
-    bridge.emit({ route: { view: 'search' }, queueOpen: true, revision: 9 });
+    bridge.emit({ route: { view: 'search' }, queueOpen: true, canGoBack: false, canGoForward: false, revision: 9 });
 
     expect(await bar().findByRole('button', { name: 'Start radio from Rain' })).toBeTruthy();
     const panel = within(await screen.findByRole('complementary', { name: 'Queue' }));

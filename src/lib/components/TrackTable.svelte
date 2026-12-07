@@ -19,6 +19,7 @@
   import RadioButton from './RadioButton.svelte';
   import UnmatchedLabel from './UnmatchedLabel.svelte';
   import SourceBadge from './SourceBadge.svelte';
+  import TrackTitle from './ui/TrackTitle.svelte';
 
   interface Props {
     tracks: TrackWindow;
@@ -78,7 +79,10 @@
       const { top } = scroller.getBoundingClientRect();
       scrolled = top - list.getBoundingClientRect().top;
       viewport = scroller.clientHeight;
-      stuck = head !== undefined && head.getBoundingClientRect().top - top < 1;
+      // The column names stick below the top bar, as far down as their `top` says.
+      stuck =
+        head !== undefined &&
+        head.getBoundingClientRect().top - top < (parseFloat(getComputedStyle(head).top) || 0) + 1;
     };
     scroller.addEventListener('scroll', measure, { passive: true });
     // Also measures once as soon as it starts watching.
@@ -129,16 +133,13 @@
           {@const playable = !waiting && !track.unplayable}
           {@const choosable = playable ? playableSources(track, connected()) : []}
           <span class="min-w-0" role="cell">
-            <span class="block truncate text-[15px] font-semibold" title={track.title}>
-              {track.title}
-            </span>
-            <span class="text-ink-faint block truncate text-[13px]" title={artists}>
+            <TrackTitle title={track.title} metaTitle={artists}>
               {#if waiting}<UnmatchedLabel /> ·
               {:else if track.unplayable}<span class="font-semibold"
                   >{UNPLAYABLE[track.unplayable]}</span
                 > ·
               {/if}{artists}
-            </span>
+            </TrackTitle>
             {#if playable}
               <!-- Lies over the whole row. -->
               <button

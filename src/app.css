@@ -3,9 +3,13 @@
 
 /*
  * Lumen: the logo's light in a dark room.
- * Night is the window, deck and stage are the surfaces on it, lume is the one accent.
- * Iris, lume and ember are stops of the logo gradient (violet, pink, orange).
- * Radius scale: frames 18px, rows and covers 12px, badges 6px, transport buttons round.
+ * One surface, no gaps or edges: the sidebar, the right panel and the player bar
+ * are night, the main view is one step up, deck. Raise is hover, lit is pressed or
+ * selected, lume is the one accent. Iris, lume and ember are stops of the logo
+ * gradient (violet, pink, orange); the gradient is for the logo and Home's glow.
+ * Radius: only on content. Cards, covers, fields and filter chips 6px, rows 4px,
+ * buttons round. The regions of the window have square corners.
+ * Spacing is Tailwind's 4px grid.
  */
 @theme static {
   --color-night: #0e0d12;
@@ -33,14 +37,31 @@
   --font-display:
     'Bricolage Grotesque Variable', 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
 
-  --radius-frame: 18px;
-  --radius-row: 12px;
-  --radius-chip: 6px;
+  --radius-card: 6px;
+  --radius-row: 4px;
+  --radius-chip: 999px;
 
+  /* Type: page title, section title, card title, body, meta, table header. */
+  --text-page: clamp(2rem, 6vw, 4.5rem);
+  --text-section: 28px;
+  --text-card: 15px;
+  --text-body: 14px;
+  --text-meta: 13px;
+  --text-table: 12px;
+
+  /* Motion, for hover and for panels. Used only where motion is welcome. */
   --ease-glide: cubic-bezier(0.2, 0.75, 0.2, 1);
+  --duration-hover: 150ms;
+  --duration-panel: 200ms;
 }
 
 @layer base {
+  :root {
+    --topbar-height: 64px;
+    /* The side padding of a page; headers and column names bleed across it. */
+    --page-pad: 24px;
+  }
+
   html {
     color-scheme: dark;
   }
@@ -55,7 +76,7 @@
     overflow: hidden;
     background: var(--color-night);
     color: var(--color-ink);
-    font-size: 14px;
+    font-size: var(--text-body);
     line-height: 1.45;
     -webkit-font-smoothing: antialiased;
     -webkit-tap-highlight-color: transparent;
@@ -102,31 +123,84 @@
     grid-template-areas:
       'sidebar stage'
       'player player';
-    grid-template-columns: 264px minmax(0, 1fr);
+    grid-template-columns: minmax(220px, var(--panel-left)) minmax(440px, 1fr);
     grid-template-rows: minmax(0, 1fr) 92px;
-    gap: 8px;
     height: 100dvh;
-    padding: 8px;
   }
 
-  /* The queue takes a third column. */
-  .shell[data-queue='open'] {
+  /* The right panel takes a third column. In a tight window the side panels give
+     way before the main view does. */
+  .shell[data-right='open'] {
     grid-template-areas:
       'sidebar stage queue'
       'player player player';
-    grid-template-columns: 264px minmax(0, 1fr) 320px;
+    grid-template-columns:
+      minmax(220px, var(--panel-left)) minmax(440px, 1fr)
+      minmax(280px, var(--panel-right));
   }
 
-  /* A raised plane: faint grain, light falling from above, a hairline edge. */
-  .surface {
-    border-radius: var(--radius-frame);
-    background-color: var(--color-deck);
-    background-image:
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .86 0 0 0 0 .84 0 0 0 0 1 0 0 0 .075 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E"),
-      linear-gradient(180deg, rgb(226 220 255 / 0.04), transparent 240px);
-    box-shadow:
-      inset 0 0 0 1px var(--color-edge),
-      inset 0 1px 0 rgb(232 228 255 / 0.07);
+  .shell-left,
+  .shell-right {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .shell-left {
+    grid-area: sidebar;
+  }
+
+  .shell-right {
+    grid-area: queue;
+  }
+
+  .shell-left > :first-child,
+  .shell-right > :first-child {
+    flex: 1;
+  }
+
+  /* A strip just inside the edge it moves, unseen until pointed at. It lies on the
+     side of the edge that has no scrollbar. */
+  .resizer {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 3;
+    width: 6px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  .resizer[data-side='left'] {
+    right: -6px;
+  }
+
+  .resizer[data-side='right'] {
+    left: 0;
+  }
+
+  .resizer::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 2px;
+  }
+
+  .resizer:hover::after,
+  .resizer:active::after {
+    background: var(--color-lit);
+  }
+
+  .resizer:focus-visible {
+    outline: none;
+  }
+
+  .resizer:focus-visible::after {
+    background: var(--color-lume-hi);
   }
 
   .scroller {
@@ -143,7 +217,6 @@
 
   /* Sidebar */
   .sidebar {
-    grid-area: sidebar;
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -158,13 +231,28 @@
     padding: 8px 10px 22px;
   }
 
-  .section-title {
-    margin: 20px 0 8px;
-    padding: 18px 12px 0;
+  .sidebar-rule {
+    flex-shrink: 0;
+    margin: 16px 12px;
     border-top: 1px solid var(--color-edge);
-    color: var(--color-ink-faint);
-    font-size: 13px;
+  }
+
+  .new-playlist {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 38px;
+    margin: 0 4px 12px;
+    border-radius: var(--radius-chip);
+    background: var(--color-raise);
+    color: var(--color-ink);
     font-weight: 600;
+  }
+
+  .new-playlist:hover {
+    background: var(--color-lit);
   }
 
   .nav-link {
@@ -189,10 +277,8 @@
     background: var(--color-lit);
   }
 
-  /* The current place is lit from the left. */
   .nav-link[aria-current='page'] {
-    background: linear-gradient(90deg, color-mix(in srgb, var(--color-lume) 20%, transparent), color-mix(in srgb, var(--color-iris) 5%, transparent));
-    box-shadow: inset 3px 0 0 var(--color-lume);
+    background: var(--color-lit);
     color: var(--color-ink);
   }
 
@@ -204,7 +290,7 @@
      whole sidebar scrolls instead. */
   .playlist-nav {
     flex: 1 1 0;
-    min-height: 88px;
+    min-height: 104px;
   }
 
   /* One service connection, as the settings page lists them. */
@@ -246,7 +332,7 @@
   /* A block the user has to wait out or end stands apart. */
   .gate-notice[data-blocked] {
     padding: 10px 12px;
-    border-radius: var(--radius-row);
+    border-radius: var(--radius-card);
     background: var(--color-raise);
     box-shadow: inset 3px 0 0 var(--color-ember);
   }
@@ -279,7 +365,7 @@
   .badge {
     flex: none;
     padding: 1px 6px;
-    border-radius: var(--radius-chip);
+    border-radius: var(--radius-row);
     background: color-mix(in oklab, var(--source) 13%, transparent);
     color: var(--source);
     font-size: 11px;
@@ -292,8 +378,10 @@
     grid-area: stage;
     position: relative;
     isolation: isolate;
+    min-width: 0;
+    min-height: 0;
     overflow: hidden;
-    background-color: var(--color-stage);
+    background: var(--color-deck);
   }
 
   .stage:focus-visible {
@@ -336,22 +424,51 @@
     translate: -50% 0;
   }
 
-  .stage[data-view='search'] .beam {
-    translate: 22vw 0;
+  .main-scroller {
+    height: 100%;
+    /* What the keyboard scrolls to stops below the top bar. */
+    scroll-padding-top: var(--topbar-height);
   }
 
-  .stage[data-view='library'] .beam {
-    translate: 40vw 0;
+  /* Stays at the top while the page scrolls under it, and fades in. */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    isolation: isolate;
   }
 
-  /* A playlist is lit by its own cover instead: see .hero. */
-  .stage[data-view='playlist'] .beam {
-    opacity: 0;
+  .topbar::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    background: var(--color-deck);
+    opacity: var(--fade, 0);
+  }
+
+  /* The colour of the page's header: see lib/pageTint.svelte.ts. */
+  .topbar[data-tone]::before {
+    background: color-mix(in oklab, var(--ground) 80%, var(--color-deck));
+  }
+
+  .topbar-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 32rem) 1fr;
+    align-items: center;
+    gap: 16px;
+    height: var(--topbar-height);
+    padding-inline: 16px;
+    user-select: none;
+  }
+
+  .page-body {
+    padding: 8px var(--page-pad) 40px;
   }
 
   .page-title {
     font-family: var(--font-display);
-    font-size: clamp(2.75rem, 6vw, 4.5rem);
+    font-size: var(--text-page);
     font-weight: 740;
     letter-spacing: -0.035em;
     line-height: 1;
@@ -370,48 +487,53 @@
     line-clamp: 3;
   }
 
-  /*
-   * The head of a playlist or album, under a lamp in the cover's dominant colour.
-   * It bleeds to the edges of the stage and fades out before the track list.
-   */
-  .hero {
+  /* Holds the wash, which scrolls away with the page. */
+  .page-column {
     position: relative;
-    display: flex;
-    align-items: flex-end;
-    gap: 28px;
-    margin-inline: -2.5rem;
-    padding: 3.5rem 2.5rem 1.75rem;
+  }
+
+  /*
+   * A page with a header colour washes it down from the top edge, behind the top
+   * bar and any notice, and fades into the background. No box around the header.
+   */
+  .page-wash {
+    position: absolute;
+    z-index: -1;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 520px;
     background:
       radial-gradient(
-        64% 118% at 14% 0%,
-        color-mix(in oklab, var(--glow) 28%, transparent),
+        64% 80% at 14% 0%,
+        color-mix(in oklab, var(--glow) 30%, transparent),
         transparent 72%
       ),
       linear-gradient(
         180deg,
-        color-mix(in oklab, var(--glow) 17%, transparent),
-        color-mix(in oklab, var(--ground) 34%, transparent) 55%,
+        color-mix(in oklab, var(--glow) 26%, transparent),
+        color-mix(in oklab, var(--ground) 42%, transparent) 55%,
         transparent
       );
-    container-type: inline-size;
+    pointer-events: none;
   }
 
-  /* The filament, as on every other view. */
-  .hero::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 2.5rem;
-    width: 300px;
-    height: 2px;
-    background: linear-gradient(90deg, transparent, var(--glow), transparent);
+  /* The head of a playlist or album. It bleeds to the edges of the main view. */
+  .hero {
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    gap: 24px;
+    margin-inline: calc(-1 * var(--page-pad));
+    padding: 1.25rem var(--page-pad) 1.5rem;
+    container-type: inline-size;
   }
 
   /* The large cover at the head of a playlist or album. */
   .cover {
     flex: none;
     width: clamp(160px, 25cqi, 224px);
-    border-radius: var(--radius-row);
+    border-radius: var(--radius-card);
     box-shadow: 0 24px 48px -24px rgb(4 3 9 / 0.9);
   }
 
@@ -430,7 +552,7 @@
     aspect-ratio: 1;
     overflow: hidden;
     padding: 9%;
-    border-radius: var(--radius-row);
+    border-radius: var(--radius-card);
     background:
       radial-gradient(
         circle at var(--x) var(--y),
@@ -524,25 +646,37 @@
 
   .shelf-head {
     display: flex;
-    align-items: center;
+    align-items: flex-end;
     justify-content: space-between;
     gap: 16px;
-    min-height: 32px;
-    margin-bottom: 4px;
+    margin-bottom: 8px;
+  }
+
+  .shelf-avatar {
+    flex: none;
+    width: 48px;
+    height: 48px;
+    overflow: hidden;
+    border-radius: var(--radius-chip);
+  }
+
+  .shelf-eyebrow {
+    color: var(--color-ink-faint);
+    font-size: var(--text-meta);
   }
 
   .shelf-title {
     min-width: 0;
     font-family: var(--font-display);
-    font-size: 22px;
-    font-weight: 680;
+    font-size: var(--text-section);
+    font-weight: 700;
     letter-spacing: -0.02em;
     line-height: 1.2;
     text-wrap: balance;
   }
 
   /*
-   * Only whole cards: the container picks how many fit. A card pads 10px, so rows
+   * Only whole cards: the container picks how many fit. A card pads 8px, so rows
    * and grids hang out by that much to line the covers up with their heading.
    */
   .shelf-row {
@@ -550,7 +684,7 @@
     display: grid;
     grid-auto-columns: calc(100% / var(--fit));
     grid-auto-flow: column;
-    margin-inline: -10px;
+    margin-inline: -8px;
     overflow: auto hidden;
     overscroll-behavior-x: contain;
     scroll-snap-type: x mandatory;
@@ -591,11 +725,61 @@
     }
   }
 
+  /* Songs as compact rows: four down, then across, a page of columns at a time. */
+  .shelf-row[data-layout='songs'] {
+    --fit: 1;
+    grid-template-rows: repeat(4, auto);
+    grid-auto-columns: calc((100% - (var(--fit) - 1) * 16px) / var(--fit));
+    column-gap: 16px;
+  }
+
+  @container (min-width: 480px) {
+    .shelf-row[data-layout='songs'] {
+      --fit: 2;
+    }
+  }
+
+  @container (min-width: 760px) {
+    .shelf-row[data-layout='songs'] {
+      --fit: 3;
+    }
+  }
+
+  .song-tile {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 6px 8px;
+    border-radius: var(--radius-row);
+    text-align: left;
+  }
+
+  .song-tile:hover {
+    background: var(--color-raise);
+  }
+
+  .song-tile:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .song-tile-art {
+    flex: none;
+    width: 48px;
+    height: 48px;
+    overflow: hidden;
+    border-radius: var(--radius-row);
+  }
+
+  .song-tile-text {
+    min-width: 0;
+  }
+
   .card-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
     row-gap: 8px;
-    margin-inline: -10px;
+    margin-inline: -8px;
   }
 
   .playlist-grid-viewport {
@@ -603,24 +787,74 @@
   }
 
   .card {
+    position: relative;
+    isolation: isolate;
     display: flex;
     flex-direction: column;
-    padding: 10px;
-    border-radius: var(--radius-frame);
+    padding: 8px;
+    border-radius: var(--radius-card);
     user-select: none;
-  }
-
-  /* Inside a scrolling row an outer ring would be clipped. */
-  .card:focus-visible {
-    outline-offset: -2px;
   }
 
   .card:hover {
     background: var(--color-raise);
   }
 
-  .card:active {
+  .card:has(.card-hit:active) {
     background: var(--color-lit);
+  }
+
+  .card-cover {
+    position: relative;
+  }
+
+  .card[data-round] .art {
+    border-radius: 999px;
+  }
+
+  /* The card's own press, over all of it. */
+  .card-hit {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    cursor: pointer;
+  }
+
+  /* Inside a scrolling row an outer ring would be clipped. */
+  .card-hit:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .card-play {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 999px;
+    background: var(--color-lume);
+    color: var(--color-night);
+    box-shadow: 0 8px 16px rgb(4 3 9 / 0.5);
+    cursor: pointer;
+    opacity: 0;
+    translate: 0 8px;
+  }
+
+  .card-play:hover {
+    background: var(--color-lume-hi);
+  }
+
+  .card-play[data-sign] {
+    pointer-events: none;
+  }
+
+  .card:hover .card-play,
+  .card:focus-within .card-play {
+    opacity: 1;
+    translate: 0 0;
   }
 
   /* A song that cannot be played reads as switched off, and does not react. */
@@ -634,9 +868,9 @@
 
   .card-title {
     overflow: hidden;
-    margin-top: 10px;
-    font-size: 15px;
-    font-weight: 650;
+    margin-top: 8px;
+    font-size: var(--text-card);
+    font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -648,7 +882,7 @@
     min-width: 0;
     margin-top: 3px;
     color: var(--color-ink-faint);
-    font-size: 13px;
+    font-size: var(--text-meta);
   }
 
   .step {
@@ -663,14 +897,18 @@
   }
 
   .show-all {
-    color: var(--color-ink-faint);
-    font-size: 13px;
+    height: 32px;
+    padding-inline: 16px;
+    border-radius: var(--radius-chip);
+    box-shadow: inset 0 0 0 1px var(--color-lit);
+    color: var(--color-ink);
+    font-size: var(--text-meta);
     font-weight: 650;
+    white-space: nowrap;
   }
 
   .show-all:hover {
-    color: var(--color-ink);
-    text-decoration: underline;
+    background: var(--color-raise);
   }
 
   .step:hover {
@@ -697,7 +935,7 @@
   .source-pill {
     height: 24px;
     padding-inline: 8px;
-    border-radius: var(--radius-chip);
+    border-radius: var(--radius-row);
     box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--source) 35%, transparent);
     color: var(--color-ink-soft);
     font-size: 11px;
@@ -715,22 +953,15 @@
     color: var(--source);
   }
 
-  .step[aria-disabled='true'] {
-    background: transparent;
-    color: var(--color-ink-faint);
-    cursor: default;
-    opacity: 0.5;
-  }
-
   /* Search */
   .search-field {
     display: flex;
     align-items: center;
-    gap: 10px;
-    max-width: 40rem;
-    height: 48px;
-    padding-inline: 18px;
-    border-radius: 999px;
+    gap: 8px;
+    min-width: 0;
+    height: 40px;
+    padding-inline: 16px;
+    border-radius: var(--radius-card);
     background: var(--color-raise);
     box-shadow: inset 0 0 0 1px var(--color-edge);
     color: var(--color-ink-faint);
@@ -752,7 +983,7 @@
     height: 100%;
     background: transparent;
     color: var(--color-ink);
-    font-size: 15px;
+    font-size: var(--text-body);
     outline: none;
   }
 
@@ -780,7 +1011,8 @@
     color: var(--color-ink);
   }
 
-  .chip:has(input:checked) {
+  .chip:has(input:checked),
+  .chip[aria-pressed='true'] {
     background: var(--color-lume-hi);
     color: var(--color-night);
   }
@@ -788,6 +1020,12 @@
   .chip:has(input:focus-visible) {
     outline: 2px solid var(--color-lume-hi);
     outline-offset: 2px;
+  }
+
+  /* A filter is a filled rounded rectangle; an action stays a pill. */
+  .filter-chip {
+    border-radius: var(--radius-card);
+    padding-inline: 14px;
   }
 
   /* Track list */
@@ -811,7 +1049,7 @@
   .row-play {
     position: absolute;
     inset: 0;
-    border-radius: var(--radius-chip);
+    border-radius: var(--radius-row);
     cursor: pointer;
   }
 
@@ -872,7 +1110,7 @@
     display: grid;
     place-items: center;
     min-height: 28px;
-    border-radius: var(--radius-chip);
+    border-radius: var(--radius-row);
     cursor: pointer;
   }
 
@@ -908,7 +1146,7 @@
     align-items: center;
     justify-content: center;
     padding: 0;
-    border-radius: var(--radius-chip);
+    border-radius: var(--radius-card);
   }
 
   /* Quick-play songs on the Top Result card: cover, title and length only. */
@@ -934,7 +1172,7 @@
   }
 
   .hit .art {
-    border-radius: var(--radius-chip);
+    border-radius: var(--radius-card);
   }
 
   .hit[data-kind='artist'] .art {
@@ -962,23 +1200,24 @@
   }
 
   /*
-   * The column names stay put while the rows pass under them. Until then the
-   * backdrop shows through; stuck, they sit on a bar across the whole stage.
+   * The column names stay put below the top bar while the rows pass under them.
+   * Until then the backdrop shows through; stuck, they sit on a bar across the
+   * whole main view.
    */
   .track-head {
     position: sticky;
-    top: 0;
-    z-index: 1;
-    margin-inline: -2.5rem;
-    padding-inline: 2.5rem;
+    top: var(--topbar-height);
+    z-index: 2;
+    margin-inline: calc(-1 * var(--page-pad));
+    padding-inline: var(--page-pad);
     color: var(--color-ink-faint);
-    font-size: 13px;
+    font-size: var(--text-table);
     font-weight: 600;
     user-select: none;
   }
 
   .track-head[data-stuck='true'] {
-    background: var(--color-stage);
+    background: var(--color-deck);
   }
 
   .track-head > .track-line {
@@ -1024,6 +1263,28 @@
     text-align: right;
   }
 
+  .track-title,
+  .track-meta {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .track-title {
+    font-size: var(--text-card);
+    font-weight: 600;
+  }
+
+  .track-title[data-playing] {
+    color: var(--color-lume);
+  }
+
+  .track-meta {
+    color: var(--color-ink-faint);
+    font-size: var(--text-meta);
+  }
+
   /* Stands in for a title that is still on its way. */
   .track-blank {
     display: block;
@@ -1046,7 +1307,7 @@
     width: 76px;
     height: 76px;
     border-radius: 999px;
-    background: radial-gradient(closest-side, color-mix(in srgb, var(--color-lume) 24%, transparent), color-mix(in srgb, var(--color-iris) 8%, transparent));
+    background: radial-gradient(closest-side, color-mix(in srgb, var(--color-lume) 24%, transparent), color-mix(in srgb, var(--color-lume) 8%, transparent));
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-lume-hi) 16%, transparent);
     color: var(--color-lume-hi);
   }
@@ -1058,7 +1319,7 @@
     max-width: 36rem;
     margin-bottom: 24px;
     padding: 12px 16px;
-    border-radius: var(--radius-row);
+    border-radius: var(--radius-card);
     background: var(--color-lit);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-ember) 50%, transparent);
     overflow-wrap: anywhere;
@@ -1096,7 +1357,7 @@
     width: min(28rem, 100%);
     max-height: min(32rem, 100%);
     padding: 20px;
-    border-radius: var(--radius-row);
+    border-radius: var(--radius-card);
     background: var(--color-deck);
     box-shadow:
       inset 0 0 0 1px var(--color-edge),
@@ -1151,7 +1412,7 @@
     max-width: min(36rem, calc(100vw - 32px));
     translate: -50% 0;
     padding: 10px 10px 10px 16px;
-    border-radius: var(--radius-row);
+    border-radius: var(--radius-card);
     background: var(--color-lit);
     box-shadow:
       inset 0 0 0 1px color-mix(in srgb, var(--color-ember) 50%, transparent),
@@ -1177,32 +1438,34 @@
 
   /* Queue panel */
   .queue-panel {
-    grid-area: queue;
     display: flex;
     flex-direction: column;
     gap: 12px;
     min-height: 0;
     padding: 16px 12px 12px;
+    background: var(--color-night);
     user-select: none;
   }
 
-  /* A narrow window has no room for three columns: the panel lies over the stage. */
+  /* A narrow window has no room for three columns: the panel lies over the main
+     view. */
   @media (max-width: 1099px) {
-    .shell[data-queue='open'] {
+    .shell[data-right='open'] {
       grid-template-areas:
         'sidebar stage'
         'player player';
-      grid-template-columns: 264px minmax(0, 1fr);
+      grid-template-columns: minmax(220px, var(--panel-left)) minmax(440px, 1fr);
+    }
+
+    .shell-right {
+      grid-area: stage;
+      justify-self: end;
+      z-index: 4;
+      width: min(var(--panel-right), 100%);
     }
 
     .queue-panel {
-      grid-area: stage;
-      justify-self: end;
-      z-index: 2;
-      width: 320px;
-      box-shadow:
-        inset 0 0 0 1px var(--color-edge),
-        0 0 48px rgb(4 3 9 / 0.7);
+      box-shadow: -1px 0 0 var(--color-edge);
     }
   }
 
@@ -1265,7 +1528,7 @@
     place-items: center;
     width: 32px;
     height: 32px;
-    border-radius: var(--radius-chip);
+    border-radius: var(--radius-row);
     color: var(--color-ink-faint);
     cursor: grab;
     touch-action: none;
@@ -1308,7 +1571,7 @@
     place-items: center;
     width: 56px;
     height: 56px;
-    border-radius: var(--radius-row);
+    border-radius: var(--radius-card);
     background: var(--color-raise);
     box-shadow: inset 0 0 0 1px var(--color-edge);
     color: var(--color-ink-faint);
@@ -1397,6 +1660,259 @@
     gap: 8px;
     color: var(--color-ink-faint);
   }
+
+  /* Primitives: lib/components/ui/ */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border-radius: 999px;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .btn-md {
+    height: 36px;
+    padding-inline: 20px;
+  }
+
+  .btn-sm {
+    height: 28px;
+    padding-inline: 12px;
+    font-size: var(--text-meta);
+  }
+
+  .btn-primary {
+    background: var(--color-lume);
+    color: var(--color-night);
+  }
+
+  .btn-primary:hover {
+    background: var(--color-lume-hi);
+  }
+
+  .btn-secondary {
+    background: var(--color-raise);
+    color: var(--color-ink);
+  }
+
+  .btn-secondary:hover {
+    background: var(--color-lit);
+  }
+
+  .btn-ghost {
+    color: var(--color-ink-soft);
+  }
+
+  .btn-ghost:hover {
+    background: var(--color-raise);
+    color: var(--color-ink);
+  }
+
+  .btn:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+
+  .icon-btn {
+    display: grid;
+    flex: none;
+    place-items: center;
+    border-radius: 999px;
+    color: var(--color-ink-soft);
+    cursor: pointer;
+  }
+
+  .icon-btn-sm {
+    width: 28px;
+    height: 28px;
+  }
+
+  .icon-btn-md {
+    width: 32px;
+    height: 32px;
+  }
+
+  .icon-btn-lg {
+    width: 48px;
+    height: 48px;
+  }
+
+  .icon-btn:hover {
+    color: var(--color-ink);
+  }
+
+  .icon-btn-raised {
+    background: var(--color-raise);
+    color: var(--color-ink);
+  }
+
+  .icon-btn-raised:hover {
+    background: var(--color-lit);
+  }
+
+  .icon-btn-accent {
+    background: var(--color-lume);
+    color: var(--color-night);
+  }
+
+  .icon-btn-accent:hover {
+    background: var(--color-lume-hi);
+    color: var(--color-night);
+  }
+
+  .icon-btn[aria-pressed='true'] {
+    color: var(--color-lume-hi);
+  }
+
+  .icon-btn[aria-current='page'] {
+    background: var(--color-lit);
+    color: var(--color-lume);
+  }
+
+  .icon-btn:disabled,
+  .icon-btn[aria-disabled='true'] {
+    cursor: default;
+    opacity: 0.45;
+  }
+
+  .icon-btn-raised[aria-disabled='true']:hover {
+    background: var(--color-raise);
+  }
+
+  .tooltip-anchor {
+    display: inline-flex;
+  }
+
+  /* Both are popovers, so the browser's own popover box is taken off. */
+  .tooltip,
+  .context-menu {
+    position: fixed;
+    inset: auto;
+    z-index: 5;
+    margin: 0;
+    border: 0;
+    color: var(--color-ink);
+    box-shadow:
+      inset 0 0 0 1px var(--color-edge),
+      0 12px 32px color-mix(in srgb, var(--color-night) 70%, transparent);
+  }
+
+  .tooltip {
+    padding: 6px 10px;
+    border-radius: var(--radius-row);
+    background: var(--color-lit);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+
+  .context-menu {
+    min-width: 200px;
+    max-width: 280px;
+    padding: 4px;
+    border-radius: var(--radius-card);
+    background: var(--color-raise);
+    user-select: none;
+  }
+
+  .context-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    height: 36px;
+    padding-inline: 10px;
+    border-radius: var(--radius-row);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .context-item:hover,
+  .context-item:focus-visible {
+    background: var(--color-lit);
+  }
+
+  .context-item:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .context-item:disabled {
+    background: transparent;
+    cursor: default;
+    opacity: 0.45;
+  }
+
+  .context-separator {
+    height: 1px;
+    margin: 4px 8px;
+    background: var(--color-edge);
+  }
+
+  /* The `#` cell of a row marked `data-track-row`. */
+  .track-index {
+    display: flex;
+    justify-content: flex-end;
+    color: var(--color-ink-faint);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .track-index-play {
+    display: none;
+    color: var(--color-ink);
+  }
+
+  [data-track-row]:is(:hover, :focus-within) .track-index[data-playable] > * {
+    display: none;
+  }
+
+  [data-track-row]:is(:hover, :focus-within) .track-index[data-playable] > .track-index-play {
+    display: inline-flex;
+  }
+
+  .bars {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 14px;
+    color: var(--color-lume);
+  }
+
+  .bars > span {
+    width: 3px;
+    height: 100%;
+    background: currentColor;
+    transform: scaleY(0.5);
+    transform-origin: bottom;
+  }
+
+  .bars > span:nth-child(2) {
+    transform: scaleY(0.9);
+  }
+
+  .bars > span:nth-child(3) {
+    transform: scaleY(0.7);
+  }
+
+  .row-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .row-actions > * {
+    opacity: 0;
+  }
+
+  [data-track-row]:is(:hover, :focus-within) .row-actions > *,
+  .row-actions > [aria-pressed='true'] {
+    opacity: 1;
+  }
 }
 
 /* One entrance when the window opens: the lamp comes on, then the room appears. */
@@ -1408,10 +1924,39 @@
   .nav-link,
   .card,
   .chip,
-  .step {
+  .step,
+  .btn,
+  .icon-btn,
+  .context-item {
     transition:
-      background-color 150ms var(--ease-glide),
-      color 150ms var(--ease-glide);
+      background-color var(--duration-hover) var(--ease-glide),
+      color var(--duration-hover) var(--ease-glide);
+  }
+
+  .card-play {
+    transition:
+      opacity var(--duration-panel) var(--ease-glide),
+      translate var(--duration-panel) var(--ease-glide),
+      background-color var(--duration-hover) var(--ease-glide);
+  }
+
+  .resizer::after,
+  .row-actions > * {
+    transition:
+      background-color var(--duration-hover) var(--ease-glide),
+      opacity var(--duration-hover) var(--ease-glide);
+  }
+
+  .bars:not([data-paused]) > span {
+    animation: bar 900ms ease-in-out infinite alternate;
+  }
+
+  .bars:not([data-paused]) > span:nth-child(2) {
+    animation-delay: -600ms;
+  }
+
+  .bars:not([data-paused]) > span:nth-child(3) {
+    animation-delay: -300ms;
   }
 
   .shelf-row {
@@ -1420,9 +1965,6 @@
 
   .beam {
     animation: ignite 900ms var(--ease-glide) backwards;
-    transition:
-      translate 640ms var(--ease-glide),
-      opacity 640ms var(--ease-glide);
   }
 
   .rise {
@@ -1450,5 +1992,15 @@
   from {
     opacity: 0;
     transform: translateY(8px);
+  }
+}
+
+@keyframes bar {
+  from {
+    transform: scaleY(0.25);
+  }
+
+  to {
+    transform: scaleY(1);
   }
 }

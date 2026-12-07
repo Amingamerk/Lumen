@@ -93,11 +93,11 @@ describe('the Spotify import', () => {
     render(App, { props: appStores(bridge) });
 
     const link = await sidebar().findByRole('link', { name: 'Night shift, playlist from Spotify' });
-    expect(within(link).getByTitle('Spotify')).toBeTruthy();
+    expect(link.textContent).toContain('Spotify · ');
     await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
 
     const card = await main().findByRole('link', { name: /^Night shift, playlist from Spotify,/ });
-    expect(within(card).getByTitle('Spotify')).toBeTruthy();
+    expect(within(card.parentElement as HTMLElement).getByTitle('Spotify')).toBeTruthy();
   });
 
   it('lists imported songs as not matched yet, with nothing that plays them', async () => {

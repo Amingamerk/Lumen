@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
 import type { HitPage, HitRow, SearchKind, SearchView, SourceFilter } from './lib/ipc';
-import { appStores, deferred, fakeBridge, searchView, tracks } from './lib/testing';
+import { appStores, deferred, fakeBridge, searchView, tracks, showSearch } from './lib/testing';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
@@ -59,7 +59,7 @@ async function openSearch() {
   bridge.pages = { a1: albumPage(), r1: albumPage({ hit: artist }) };
   render(App, { props: appStores(bridge) });
   await screen.findByRole('link', { name: 'Night shift, playlist' });
-  await fireEvent.click(sidebar().getByRole('link', { name: 'Search' }));
+  await showSearch();
   await screen.findByRole('region', { name: 'Top result' });
   return bridge;
 }
@@ -104,9 +104,7 @@ describe('Opening a search hit', () => {
     expect(names).toContain('playSearchResult');
     expect(names).toContain('queueTrack');
     expect(bridge.commands.find(([name]) => name === 'playSearchResult')?.[1]).toBe('t1');
-    expect(sidebar().getByRole('link', { name: 'Search' }).getAttribute('aria-current')).toBe(
-      'page',
-    );
+    expect(sidebar().queryAllByRole('link', { current: 'page' })).toHaveLength(0);
   });
 
   it("tints an album page with its cover's colour once the picture has loaded", async () => {

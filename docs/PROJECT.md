@@ -480,8 +480,15 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
 
 The 2026-12 redesign is specified in [design/redesign.md](design/redesign.md); where it differs from the list below, it wins.
 
-- **Dark theme**, own accent color, rounded corners, subtle hover states.
-- **Left sidebar**: Home, Search, Library, Settings, list of playlists (with source badges). No account controls.
+- **Dark theme**, own accent color, rounded cards and rows, subtle hover states.
+- **Shell**: the library panel (left), the main view and a right panel over a full-width player bar, as one
+  continuous surface set apart by tone alone. The two side panels are resizable (drag, or the arrow keys on their
+  edge); Rust keeps their widths.
+- **Top bar** (sticky, in the main view): back and forward through the route history, which Rust keeps; the search
+  field, which opens Search as soon as something is typed and submits on Enter; a gear for Settings. It fades in
+  as the page scrolls, in the colour of the page's header.
+- **Left sidebar**: Home, Library, New playlist, list of playlists (each with its source and track count). Search
+  is the top bar's field. No account controls.
 - **Main view**:
   - Home: horizontal rows of song and playlist cards (responsive grid), then the recommendation rows.
   - Search: source chips (All / YouTube / SoundCloud / Spotify) and type chips (All / Songs / Albums / Artists /
@@ -499,7 +506,8 @@ The 2026-12 redesign is specified in [design/redesign.md](design/redesign.md); w
 - **Queue panel** (right side, toggle) with drag-to-reorder.
 - Small **source badge** (YT / SC / SP) on each track.
 - Keyboard: Space play/pause, Ctrl+F search, Ctrl+Left/Right prev/next, Shift+Left/Right seek 5 s back or
-  forward, Ctrl+Up/Down volume. Media keys work globally.
+  forward, Ctrl+Up/Down volume, Alt+Left/Right (or the mouse's side buttons) back and forward. Media keys work
+  globally.
 - Mini-player mode later.
 
 ## 6. Project structure
@@ -512,6 +520,13 @@ app itself starts with an empty catalog. `library/` keeps Tracks, likes, history
 `ipc/playlists.rs` run every database command on a blocking thread, and `--list` opens its library in the temp
 folder, never the user's own. It marks the sample songs as having no match, so the matching queue asks no
 service about them; `--list --keep-list` reopens that library as the last run left it.
+
+In `src/`, `lib/components/ui/` holds the shared primitives every screen is built from (`Button`, `IconButton`,
+`Chip`, `Card`, `Shelf`, `SongShelf`, the track row blocks `TrackIndex`, `TrackTitle`, `PlayingBars` and `RowActions`,
+`ContextMenu` with `menu.svelte.ts`, and `Tooltip`). `AppShell`, `MainFrame` and `TopBar` are the shell; a page
+with a tinted header tells the top bar its colour through `lib/pageTint.svelte.ts`. The tokens and the styles of
+all of these are in `app.css`. `state/history.rs` keeps the back and forward history, and `library/panels.rs`
+the panel widths.
 
 `art/` serves artwork. The webview asks for `lumen://art/<64 or 300>/<track id>` (on Windows WebView2 reaches
 it as `http://lumen.localhost/art/...`, which the CSP's `img-src` allows) and never sees a remote address: a Track

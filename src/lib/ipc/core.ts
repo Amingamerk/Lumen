@@ -187,7 +187,16 @@ export type Route =
 export interface NavigationState {
   route: Route;
   queueOpen: boolean;
+  /** Whether there is an earlier place to go back to. */
+  canGoBack: boolean;
+  canGoForward: boolean;
   revision: number;
+}
+
+/** How wide the side panels are, in CSS pixels. Mirrors src-tauri/src/library/panels.rs. */
+export interface PanelWidths {
+  left: number;
+  right: number;
 }
 
 export interface AppSnapshot {
@@ -470,6 +479,12 @@ export interface DisconnectFailure {
 export interface Bridge {
   getAppState(): Promise<AppSnapshot>;
   navigate(route: Route): Promise<void>;
+  // Rust keeps the route history; the new route arrives as a navigation event.
+  goBack(): Promise<void>;
+  goForward(): Promise<void>;
+  getPanelWidths(): Promise<PanelWidths>;
+  /** Answers with the widths Rust kept, brought inside each panel's range. */
+  setPanelWidths(widths: PanelWidths): Promise<PanelWidths>;
   getHome(): Promise<HomeView>;
   /** Builds the recommendation rows from what the library holds. Sends nothing to a service. */
   getHomeRecs(): Promise<HomeRecs>;
@@ -689,6 +704,10 @@ const SEARCH_CHANGED = 'search-changed';
 export const tauriBridge: Bridge = {
   getAppState: () => invoke<AppSnapshot>('get_app_state'),
   navigate: (route) => invoke('navigate', { route }),
+  goBack: () => invoke('go_back'),
+  goForward: () => invoke('go_forward'),
+  getPanelWidths: () => invoke<PanelWidths>('get_panel_widths'),
+  setPanelWidths: (widths) => invoke<PanelWidths>('set_panel_widths', { widths }),
   getHome: () => invoke<HomeView>('get_home'),
   getHomeRecs: () => invoke<HomeRecs>('get_home_recs'),
   getSearch: () => invoke<SearchView>('get_search'),

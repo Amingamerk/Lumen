@@ -4,11 +4,10 @@ import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
 import type { HitRow, TrackRow } from './lib/ipc';
-import { appStores, fakeBridge, searchView, tracks } from './lib/testing';
+import { appStores, fakeBridge, searchView, tracks, showSearch } from './lib/testing';
 
 const main = () => within(screen.getByRole('main'));
 const section = (name: string) => within(main().getByRole('region', { name }));
-const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 
 const ROW = 64;
 const VIEWPORT = 10 * ROW;
@@ -44,7 +43,7 @@ async function openSearch(count = 500) {
   bridge.remembered = { query: 'ada', filter: 'all', kind: 'all' };
   render(App, { props: appStores(bridge) });
   await screen.findByRole('link', { name: 'Night shift, playlist' });
-  await fireEvent.click(sidebar().getByRole('link', { name: 'Search' }));
+  await showSearch();
   await screen.findByRole('region', { name: 'Songs' });
   return bridge;
 }

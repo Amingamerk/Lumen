@@ -6,6 +6,7 @@ import type { BackupsStore } from './stores/backups.svelte';
 import type { CatalogStore } from './stores/catalog.svelte';
 import type { LibraryStore } from './stores/library.svelte';
 import type { LogsStore } from './stores/logs.svelte';
+import type { PanelsStore } from './stores/panels.svelte';
 import type { PlayerStore } from './stores/player.svelte';
 import type { PlaylistsStore } from './stores/playlists.svelte';
 import type { QueueStore } from './stores/queue.svelte';
@@ -35,6 +36,7 @@ export interface AppProps {
   backups?: BackupsStore;
   logs?: LogsStore;
   release?: ReleaseStore;
+  panels?: PanelsStore;
 }
 
 export function createAppActions(
