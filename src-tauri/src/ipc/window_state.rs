@@ -5,6 +5,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use tauri::Monitor;
 use tauri::PhysicalPosition;
 use tauri::PhysicalSize;
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow, Window, WindowEvent};
@@ -78,10 +79,70 @@ impl Rect {
 enum RestorePlan {
     Saved(Geometry),
     DefaultCentered,
+    CenteredOn(Rect),
 }
 
-fn restore_plan(saved: Option<Geometry>, monitors: &[Rect]) -> RestorePlan {
+/// Names the monitor a test run opens on, so it leaves the primary screen alone.
+const TEST_SCREEN_VAR: &str = "LUMEN_TEST_SCREEN";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Launch {
+    Normal,
+    /// `--list`: a secondary monitor until a place has been saved.
+    List,
+    /// `LUMEN_TEST_SCREEN=secondary`: always a secondary monitor, nothing saved.
+    TestScreen,
+}
+
+impl Launch {
+    fn new(list: bool, test_screen: Option<&str>) -> Self {
+        if test_screen.is_some_and(|value| value.eq_ignore_ascii_case("secondary")) {
+            Self::TestScreen
+        } else if list {
+            Self::List
+        } else {
+            Self::Normal
+        }
+    }
+
+    fn saves_geometry(self) -> bool {
+        self != Self::TestScreen
+    }
+}
+
+/// The outer position that centers a window on a monitor, which may lie at
+/// negative coordinates or be smaller than the window.
+fn centered_on(monitor: Rect, width: u32, height: u32) -> (i32, i32) {
+    let axis = |start: i32, space: u32, length: u32| {
+        let offset = (i64::from(space) - i64::from(length)) / 2;
+        let position = i64::from(start) + offset;
+        position.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    };
+    (
+        axis(monitor.x, monitor.width, width),
+        axis(monitor.y, monitor.height, height),
+    )
+}
+
+fn restore_plan(
+    launch: Launch,
+    saved: Option<Geometry>,
+    monitors: &[Rect],
+    primary: Option<Rect>,
+) -> RestorePlan {
+    let wants_secondary = match launch {
+        Launch::Normal => false,
+        Launch::List => saved.is_none(),
+        Launch::TestScreen => true,
+    };
+    if wants_secondary
+        && let Some(primary) = primary
+        && let Some(secondary) = monitors.iter().find(|monitor| **monitor != primary)
+    {
+        return RestorePlan::CenteredOn(*secondary);
+    }
     saved
+        .filter(|_| launch != Launch::TestScreen)
         .filter(|geometry| {
             geometry.is_valid()
                 && monitors
@@ -217,7 +278,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Restores the hidden main window, starts its settings writer, then shows it.
-pub fn restore_and_start<R: Runtime>(app: &AppHandle<R>) -> Result<(), tauri::Error> {
+pub fn restore_and_start<R: Runtime>(app: &AppHandle<R>, list: bool) -> Result<(), tauri::Error> {
     let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
         return Ok(());
     };
@@ -237,20 +298,18 @@ pub fn restore_and_start<R: Runtime>(app: &AppHandle<R>) -> Result<(), tauri::Er
     let monitors = window
         .available_monitors()
         .unwrap_or_default()
-        .into_iter()
-        .map(|monitor| {
-            let position = monitor.position();
-            let size = monitor.size();
-            Rect {
-                x: position.x,
-                y: position.y,
-                width: size.width,
-                height: size.height,
-            }
-        })
+        .iter()
+        .map(monitor_rect)
         .collect::<Vec<_>>();
+    let primary = window
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|monitor| monitor_rect(&monitor));
+    let test_screen = std::env::var(TEST_SCREEN_VAR).ok();
+    let launch = Launch::new(list, test_screen.as_deref());
 
-    let restored = match restore_plan(saved, &monitors) {
+    let restored = match restore_plan(launch, saved, &monitors, primary) {
         RestorePlan::Saved(geometry) => {
             if let Err(error) = window.set_size(PhysicalSize::new(geometry.width, geometry.height))
             {
@@ -270,17 +329,19 @@ pub fn restore_and_start<R: Runtime>(app: &AppHandle<R>) -> Result<(), tauri::Er
             if let Err(error) = window.center() {
                 tracing::warn!("could not center the default window: {error}");
             }
-            snapshot_webview(&window).map(|snapshot| Geometry {
-                x: snapshot.rect.x,
-                y: snapshot.rect.y,
-                width: snapshot.rect.width,
-                height: snapshot.rect.height,
-                maximized: false,
-            })
+            unmaximized_geometry(&window)
+        }
+        RestorePlan::CenteredOn(monitor) => {
+            // Twice: a monitor with another scale resizes the window on arrival.
+            for _ in 0..2 {
+                center_on(&window, monitor);
+            }
+            unmaximized_geometry(&window)
         }
     };
 
-    if let (Some(library), Some(initial)) = (library, restored)
+    if launch.saves_geometry()
+        && let (Some(library), Some(initial)) = (library, restored)
         && let Some(commands) = start_writer(library)
     {
         app.manage(WindowStateWriter {
@@ -290,6 +351,37 @@ pub fn restore_and_start<R: Runtime>(app: &AppHandle<R>) -> Result<(), tauri::Er
     }
 
     window.show()
+}
+
+fn monitor_rect(monitor: &Monitor) -> Rect {
+    let position = monitor.position();
+    let size = monitor.size();
+    Rect {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+    }
+}
+
+fn center_on<R: Runtime>(window: &WebviewWindow<R>, monitor: Rect) {
+    let result = window.outer_size().and_then(|size| {
+        let (x, y) = centered_on(monitor, size.width, size.height);
+        window.set_position(PhysicalPosition::new(x, y))
+    });
+    if let Err(error) = result {
+        tracing::warn!("could not center the window on the test monitor: {error}");
+    }
+}
+
+fn unmaximized_geometry<R: Runtime>(window: &WebviewWindow<R>) -> Option<Geometry> {
+    snapshot_webview(window).map(|snapshot| Geometry {
+        x: snapshot.rect.x,
+        y: snapshot.rect.y,
+        width: snapshot.rect.width,
+        height: snapshot.rect.height,
+        maximized: false,
+    })
 }
 
 fn start_writer(library: std::sync::Arc<Library>) -> Option<Sender<Command>> {
@@ -425,8 +517,8 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Debouncer, Geometry, GeometryTracker, Rect, RestorePlan, WindowSnapshot, parse,
-        restore_plan, serialize,
+        Debouncer, Geometry, GeometryTracker, Launch, Rect, RestorePlan, WindowSnapshot,
+        centered_on, parse, restore_plan, serialize,
     };
     use std::time::Duration;
 
@@ -470,7 +562,7 @@ mod tests {
         };
 
         assert_eq!(
-            restore_plan(Some(saved), &[monitor]),
+            restore_plan(Launch::Normal, Some(saved), &[monitor], Some(monitor)),
             RestorePlan::DefaultCentered
         );
     }
@@ -522,6 +614,116 @@ mod tests {
         assert_eq!(
             parse(r#"{"x":0,"y":0,"width":0,"height":720,"maximized":false}"#),
             None
+        );
+    }
+
+    const PRIMARY: Rect = Rect {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    const LEFT: Rect = Rect {
+        x: -1920,
+        y: 3,
+        width: 1920,
+        height: 1080,
+    };
+    const RIGHT: Rect = Rect {
+        x: 1920,
+        y: 0,
+        width: 2560,
+        height: 1440,
+    };
+
+    #[test]
+    fn a_list_run_without_saved_geometry_opens_on_a_secondary_monitor_left_of_the_primary() {
+        assert_eq!(
+            restore_plan(Launch::List, None, &[PRIMARY, LEFT], Some(PRIMARY)),
+            RestorePlan::CenteredOn(LEFT)
+        );
+        assert_eq!(centered_on(LEFT, 1200, 800), (-1560, 143));
+    }
+
+    #[test]
+    fn a_secondary_monitor_right_of_the_primary_is_used_even_when_listed_first() {
+        assert_eq!(
+            restore_plan(Launch::List, None, &[RIGHT, PRIMARY], Some(PRIMARY)),
+            RestorePlan::CenteredOn(RIGHT)
+        );
+        assert_eq!(centered_on(RIGHT, 1200, 800), (2600, 320));
+    }
+
+    #[test]
+    fn a_window_larger_than_the_monitor_overhangs_both_sides_without_underflow() {
+        assert_eq!(centered_on(LEFT, 2020, 1180), (-1970, -47));
+    }
+
+    #[test]
+    fn one_monitor_or_an_unknown_primary_falls_back_to_the_default_centered_window() {
+        for launch in [Launch::List, Launch::TestScreen] {
+            assert_eq!(
+                restore_plan(launch, None, &[PRIMARY], Some(PRIMARY)),
+                RestorePlan::DefaultCentered
+            );
+            assert_eq!(
+                restore_plan(launch, None, &[PRIMARY, LEFT], None),
+                RestorePlan::DefaultCentered
+            );
+        }
+    }
+
+    #[test]
+    fn a_list_run_with_saved_geometry_restores_it() {
+        let saved = geometry(100, 150, 1000, 700, false);
+        assert_eq!(
+            restore_plan(Launch::List, Some(saved), &[PRIMARY, LEFT], Some(PRIMARY)),
+            RestorePlan::Saved(saved)
+        );
+    }
+
+    #[test]
+    fn the_test_screen_override_ignores_saved_geometry_and_never_saves() {
+        let saved = geometry(100, 150, 1000, 700, true);
+        assert_eq!(
+            restore_plan(
+                Launch::TestScreen,
+                Some(saved),
+                &[PRIMARY, LEFT],
+                Some(PRIMARY)
+            ),
+            RestorePlan::CenteredOn(LEFT)
+        );
+        assert_eq!(
+            restore_plan(Launch::TestScreen, Some(saved), &[PRIMARY], Some(PRIMARY)),
+            RestorePlan::DefaultCentered
+        );
+        assert!(!Launch::TestScreen.saves_geometry());
+        assert!(Launch::List.saves_geometry());
+        assert!(Launch::Normal.saves_geometry());
+    }
+
+    #[test]
+    fn the_environment_variable_selects_the_test_screen_in_any_case() {
+        assert_eq!(Launch::new(false, Some("secondary")), Launch::TestScreen);
+        assert_eq!(Launch::new(true, Some("SeCoNdArY")), Launch::TestScreen);
+        assert_eq!(Launch::new(true, Some("primary")), Launch::List);
+        assert_eq!(Launch::new(true, None), Launch::List);
+        assert_eq!(Launch::new(false, Some("")), Launch::Normal);
+        assert_eq!(Launch::new(false, None), Launch::Normal);
+    }
+
+    #[test]
+    fn a_normal_launch_is_unchanged_with_a_second_monitor() {
+        let saved = geometry(100, 150, 1000, 700, false);
+        let monitors = [PRIMARY, LEFT];
+        assert_eq!(
+            restore_plan(Launch::Normal, None, &monitors, Some(PRIMARY)),
+            RestorePlan::DefaultCentered
+        );
+        assert_eq!(
+            restore_plan(Launch::Normal, Some(saved), &monitors, Some(PRIMARY)),
+            RestorePlan::Saved(saved)
         );
     }
 }

@@ -40,7 +40,12 @@ function Get-Hwnd([int]$ProcessId, [string]$Class = 'Tauri Window', [string]$Tit
 }
 function Start-App([Parameter(Mandatory)][string]$Exe, [string[]]$Arguments = @()) {
     if (Get-Process lumen -ErrorAction SilentlyContinue) { throw 'lumen already running' }
-    $p = if ($Arguments) { Start-Process $Exe -ArgumentList $Arguments -PassThru } else { Start-Process $Exe -PassThru }
+    # The app inherits this, so it opens off the primary screen. A caller's own value wins.
+    $screen = $env:LUMEN_TEST_SCREEN
+    try {
+        if (-not $screen) { $env:LUMEN_TEST_SCREEN = 'secondary' }
+        $p = if ($Arguments) { Start-Process $Exe -ArgumentList $Arguments -PassThru } else { Start-Process $Exe -PassThru }
+    } finally { $env:LUMEN_TEST_SCREEN = $screen }
     $deadline = (Get-Date).AddSeconds(15)
     while (-not ($h = Get-Hwnd $p.Id)) { if ((Get-Date) -gt $deadline) { throw 'no window' }; Start-Sleep -Milliseconds 200 }
     [pscustomobject]@{ Id = $p.Id; Hwnd = $h; Process = $p }

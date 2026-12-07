@@ -601,6 +601,13 @@ try {
         Add-Type -AssemblyName System.Windows.Forms
         $front = [System.Windows.Forms.Form]::new()
         $front.Text = 'Media key check'
+        $other = [System.Windows.Forms.Screen]::AllScreens | Where-Object { -not $_.Primary } | Select-Object -First 1
+        if ($other) {
+            $front.StartPosition = 'Manual'
+            $area = $other.WorkingArea
+            $front.Location = [System.Drawing.Point]::new(
+                $area.X + [int](($area.Width - $front.Width) / 2), $area.Y + [int](($area.Height - $front.Height) / 2))
+        }
         function Send-Key([int]$Code) {
             if (-not [MediaKey]::Press($Code)) { throw 'SendInput was refused' }
             # That window has to handle the key for it to go on.
