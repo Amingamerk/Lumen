@@ -48,13 +48,17 @@ pub const REUSE_MS: u64 = 600_000;
 pub enum ResolveError {
     #[error("this song has no valid video id")]
     BadVideo,
-    #[error("yt-dlp is missing from Lumen's folder")]
+    #[error(
+        "yt-dlp.exe is missing from Lumen's folder. Antivirus software may have quarantined or blocked it"
+    )]
     MissingYtDlp,
     #[error("Deno is missing from Lumen's folder")]
     MissingDeno,
     #[error("the temporary sign-in file could not be written")]
     CookieFile,
-    #[error("yt-dlp could not be started")]
+    #[error(
+        "yt-dlp.exe could not be started. Antivirus software may have quarantined or blocked it"
+    )]
     Spawn,
     #[error("YouTube Music took too long to answer")]
     TimedOut,
