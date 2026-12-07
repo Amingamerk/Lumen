@@ -81,6 +81,19 @@
     about,
   ]);
 
+  /** Sessions that are over, each with its own login. Never the Spotify import. */
+  const expired = $derived([
+    ...(account.status === 'expired'
+      ? [{ service: 'YouTube Music' as const, onlogin: () => void account.signIn() }]
+      : []),
+    ...(soundcloud.status?.account === 'expired'
+      ? [{ service: 'SoundCloud' as const, onlogin: () => void soundcloud.logIn() }]
+      : []),
+    ...(spotifyAccount.status?.connected && spotifyAccount.status.paused?.kind === 'login'
+      ? [{ service: 'Spotify playback' as const, onlogin: () => void spotifyAccount.logIn() }]
+      : []),
+  ]);
+
   /** All of them, so no older error takes the place of a closed one. */
   function clearErrors() {
     for (const source of failable) source.error = null;
@@ -172,7 +185,12 @@
   />
 
   <MainFrame view={route?.view} {pageKey}>
-    <ErrorBanner sources={failable} loaded={store.navigation !== null} ondismiss={clearErrors} />
+    <ErrorBanner
+      sources={failable}
+      {expired}
+      loaded={store.navigation !== null}
+      ondismiss={clearErrors}
+    />
 
     {#if route?.view === 'home'}
       <Home

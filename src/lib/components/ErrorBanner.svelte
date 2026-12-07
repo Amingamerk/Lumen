@@ -1,4 +1,7 @@
-<!-- The newest failure any store reports, until it is closed or over. -->
+<!--
+  Services that need a new login, until Rust says they have one, then the newest
+  failure any store reports, until it is closed or over.
+-->
 <script lang="ts">
   import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircleIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
@@ -10,14 +13,21 @@
     failedAt: number;
   }
 
+  /** A service whose session is over, and what opens its login window. */
+  interface Expired {
+    service: 'YouTube Music' | 'SoundCloud' | 'Spotify playback';
+    onlogin: () => void;
+  }
+
   interface Props {
     sources: Source[];
+    expired?: Expired[];
     /** Whether the app has loaded. If it has not, only a restart tries again. */
     loaded: boolean;
     ondismiss: () => void;
   }
 
-  let { sources, loaded, ondismiss }: Props = $props();
+  let { sources, expired = [], loaded, ondismiss }: Props = $props();
 
   /** The most recently failed source stays at the top, even for repeated messages. */
   const failed = $derived(
@@ -28,6 +38,29 @@
 
   const message = $derived(failed[0]?.error);
 </script>
+
+<!-- Always there, so a notice that appears is announced. -->
+<div aria-live="polite">
+  {#each expired as { service, onlogin } (service)}
+    <div class="alert">
+      <div class="alert-message items-center">
+        <WarningCircleIcon size={20} weight="fill" aria-hidden="true" />
+        <p class="flex-1">{service} needs a new login.</p>
+      </div>
+      <button
+        type="button"
+        class="chip shrink-0"
+        aria-label="Log in again to {service}"
+        onclick={(event) => {
+          releasePointerFocus(event);
+          onlogin();
+        }}
+      >
+        Log in again
+      </button>
+    </div>
+  {/each}
+</div>
 
 {#if message}
   <div class="alert">

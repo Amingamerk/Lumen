@@ -129,6 +129,10 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
 // The commands are `async` because building a window or reading cookies in a
 // synchronous command deadlocks on Windows (wry#583).
 
+fn needs_relogin(status: &PlaybackStatus) -> bool {
+    status.connected && status.paused == Some(Paused::Login)
+}
+
 #[tauri::command]
 pub async fn get_spotify_playback(
     handle: State<'_, SpotifyPlaybackHandle>,
@@ -136,15 +140,22 @@ pub async fn get_spotify_playback(
     Ok(handle.account.status())
 }
 
-/// Opens the login window, or focuses the one already open. The outcome arrives
-/// as events. Does nothing while an account is connected.
+/// Opens the login window, or focuses the one already open. Replaces an
+/// account paused because Spotify needs a fresh login.
 #[tauri::command]
 pub async fn connect_spotify_playback<R: Runtime>(
     app: AppHandle<R>,
     handle: State<'_, SpotifyPlaybackHandle>,
 ) -> Result<(), IpcError> {
     let _turn = handle.turn.lock().await;
-    if handle.account.status().connected {
+    let status = handle.account.status();
+    if needs_relogin(&status) {
+        // Release the profile before `begin_login` removes it. This account is
+        // separate from Spotify import and never changes the import session.
+        spotify_player::leave(&app);
+        spotify_player::shutdown(&app).await;
+        close_login(&app)?;
+    } else if status.connected {
         return Ok(());
     }
     if let Some(window) = app.get_webview_window(LOGIN_WINDOW) {
@@ -311,6 +322,28 @@ mod tests {
                 "spotify-playback-profile-list"
             )
         );
+    }
+
+    #[test]
+    fn only_a_connected_login_pause_replaces_the_playback_account_login() {
+        let paused_login = PlaybackStatus {
+            revision: 1,
+            connected: true,
+            problem: None,
+            paused: Some(Paused::Login),
+        };
+        let connected = PlaybackStatus {
+            paused: None,
+            ..paused_login.clone()
+        };
+        let disconnected = PlaybackStatus {
+            connected: false,
+            ..paused_login.clone()
+        };
+
+        assert!(needs_relogin(&paused_login));
+        assert!(!needs_relogin(&connected));
+        assert!(!needs_relogin(&disconnected));
     }
 
     #[test]
