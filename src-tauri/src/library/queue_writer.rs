@@ -5,12 +5,28 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use super::{Library, SavedQueue};
+use super::{Library, LibraryError, SavedQueue};
+use crate::catalog::Track;
 
 const PATIENCE: Duration = Duration::from_secs(2);
 
+/// The saved queue as the player hands it over.
+#[derive(Debug, Clone)]
+pub struct QueueSnapshot {
+    pub queue: SavedQueue,
+    /// The current song, when it plays by itself: it is kept first, and the
+    /// queue names it by the id the library holds it under.
+    pub alone: Option<Track>,
+}
+
+impl From<SavedQueue> for QueueSnapshot {
+    fn from(queue: SavedQueue) -> Self {
+        Self { queue, alone: None }
+    }
+}
+
 enum Job {
-    Save(Option<SavedQueue>),
+    Save(Option<Box<QueueSnapshot>>),
     Stop,
 }
 
@@ -29,8 +45,8 @@ impl SavedQueueWriter {
             .spawn(move || {
                 while let Ok(job) = queue.recv() {
                     match job {
-                        Job::Save(Some(saved)) => {
-                            if let Err(error) = library.save_queue(&saved) {
+                        Job::Save(Some(snapshot)) => {
+                            if let Err(error) = write(&library, *snapshot) {
                                 tracing::warn!("could not save the queue: {error}");
                             }
                         }
@@ -50,12 +66,12 @@ impl SavedQueueWriter {
     }
 
     /// Adds the latest snapshot to the write line. `None` clears an empty queue.
-    pub fn save(&self, saved: Option<SavedQueue>) {
+    pub fn save(&self, saved: Option<QueueSnapshot>) {
         let _ = self
             .jobs
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .send(Job::Save(saved));
+            .send(Job::Save(saved.map(Box::new)));
     }
 
     /// Writes what is in line, then stops the worker. Whether it ended in time.
@@ -84,6 +100,14 @@ impl SavedQueueWriter {
     }
 }
 
+fn write(library: &Library, snapshot: QueueSnapshot) -> Result<(), LibraryError> {
+    let QueueSnapshot { mut queue, alone } = snapshot;
+    if let Some(track) = alone {
+        queue.current = library.keep(&track)?;
+    }
+    library.save_queue(&queue)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,7 +128,7 @@ mod tests {
             position_ms: 12_345,
         };
 
-        writer.save(Some(saved.clone()));
+        writer.save(Some(saved.clone().into()));
         assert!(writer.finish());
 
         assert_eq!(library.saved_queue().unwrap(), Some(saved));
@@ -129,5 +153,33 @@ mod tests {
         assert!(writer.finish());
 
         assert_eq!(library.saved_queue().unwrap(), None);
+    }
+
+    #[test]
+    fn a_song_playing_by_itself_is_saved_under_the_id_the_library_holds() {
+        let (library, _) = memory();
+        let new = song(1);
+        let held = song(2);
+        library.keep(&held).unwrap();
+        let mut seen_again = held.clone();
+        seen_again.id = song(3).id;
+        let library = Arc::new(library);
+
+        for (track, expected) in [(new.clone(), new.id), (seen_again, held.id)] {
+            let writer = SavedQueueWriter::start(Arc::clone(&library)).unwrap();
+            let queue = SavedQueue {
+                history: vec![],
+                current: track.id,
+                upcoming: vec![],
+                position_ms: 7_000,
+            };
+            writer.save(Some(QueueSnapshot {
+                queue,
+                alone: Some(track),
+            }));
+            assert!(writer.finish());
+
+            assert_eq!(library.saved_queue().unwrap().unwrap().current, expected);
+        }
     }
 }

@@ -41,8 +41,23 @@ pub async fn play_search_result<R: Runtime>(
         let (player, library) = (player.inner().clone(), library.inner().clone());
         return blocking(move || play_on_spotify(&player, library.library()?, &app, &track)).await;
     }
-    let (source, row) = lock(&state).search_pick(track_id)?;
-    play_stream(&app, &player, source, row)
+    let (source, row, track) = {
+        let state = lock(&state);
+        let (source, row) = state.search_pick(track_id)?;
+        (source, row, state.known_track(track_id))
+    };
+    play_stream(&app, &player, source, row)?;
+    // Kept as the results show it, picture included, so a restart can bring it
+    // back. Off the way of the playback, which a failure here leaves alone.
+    let library = library.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let (Some(track), Ok(library)) = (track, library.library())
+            && let Err(error) = library.keep(&track)
+        {
+            tracing::warn!("could not keep the song that plays: {error}");
+        }
+    });
+    Ok(())
 }
 
 /// Keeps a search hit that only Spotify plays, and plays it as a Queue of its

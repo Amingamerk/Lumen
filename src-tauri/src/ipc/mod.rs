@@ -20,6 +20,7 @@ pub mod player;
 pub mod playlists;
 pub mod radio;
 mod recovery;
+pub mod release;
 pub mod review;
 pub mod search;
 pub mod soundcloud;
@@ -79,6 +80,8 @@ pub enum IpcError {
     Logs(#[from] std::io::Error),
     #[error("the licences folder could not be opened: {0}")]
     Licenses(String),
+    #[error("the release page could not be opened: {0}")]
+    ReleasePage(String),
 }
 
 /// The webview receives the message as a plain string.

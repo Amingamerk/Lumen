@@ -204,6 +204,11 @@ export interface AboutInfo {
   licensesAvailable: boolean;
 }
 
+/** A release newer than the running app. Mirrors src-tauri/src/release. */
+export interface AvailableUpdate {
+  version: string;
+}
+
 // Playback. Mirrors src-tauri/src/audio/state.rs.
 
 export type PlaybackStatus =
@@ -585,6 +590,13 @@ export interface Bridge {
   getYtdlpAutoUpdate(): Promise<boolean>;
   /** Turns that on or off. Answers with the switch as Rust kept it. */
   setYtdlpAutoUpdate(enabled: boolean): Promise<boolean>;
+
+  /** The newer release found before anyone listened, else `null`. */
+  getAvailableUpdate(): Promise<AvailableUpdate | null>;
+  /** Rust found a newer release. */
+  onUpdateAvailable(handler: (update: AvailableUpdate) => void): Promise<() => void>;
+  /** Opens that release's page in the default browser. */
+  openReleasePage(): Promise<void>;
 
   /** Copies the library now. Answers with the file name of the copy. */
   backUpLibrary(): Promise<string>;

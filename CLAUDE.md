@@ -76,6 +76,7 @@ lumen/
 │  │  ├─ library/        SQLite (rusqlite), migrations, likes, playlists, streams, matches, radio, home, spotify gate
 │  │  ├─ matching/       Spotify -> YouTube Music / SoundCloud scoring and background matching queue
 │  │  ├─ recs/           recommendation engine (taste, radio, home rows)
+│  │  ├─ release/        daily check for a newer Lumen release on GitHub
 │  │  ├─ art/            thumbnail download, resize, disk cache
 │  │  ├─ media/          souvlaki media keys, SMTC identity
 │  │  └─ logging/        rotating log file (tracing), scrubber for secrets
@@ -87,7 +88,7 @@ lumen/
 ├─ spikes/               Milestone 0 and #79 spike records
 ├─ scripts/              binary fetcher, RAM measurement (ram-run, measure-ram), milestone checks
 ├─ docs/                 PROJECT.md (spec), CONTEXT.md (glossary), ram-baseline.md, adr/, agents/
-└─ .github/              CI, PR and issue templates
+└─ .github/              CI, release workflow, PR and issue templates
 ```
 
 Keep `docs/PROJECT.md` section 6 in step with this layout.

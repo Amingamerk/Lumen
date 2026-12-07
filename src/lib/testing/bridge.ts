@@ -1,6 +1,7 @@
 // Fake Bridge implementation for testing
 import type {
   AccountStatus,
+  AvailableUpdate,
   AboutInfo,
   AppSnapshot,
   Bridge,
@@ -71,6 +72,7 @@ export function fakeBridge({ announce = true } = {}) {
   const positionHandlers = new Set<(position: PlayerPosition) => void>();
   const adSkippedHandlers = new Set<() => void>();
   const backupFailedHandlers = new Set<(reason: string) => void>();
+  const updateHandlers = new Set<(update: AvailableUpdate) => void>();
   let revision = 0;
   let current: Route = { view: 'home' };
   let searchRevision = 0;
@@ -383,10 +385,27 @@ export function fakeBridge({ announce = true } = {}) {
     emitBackupFailed(reason: string) {
       for (const handler of backupFailedHandlers) handler(reason);
     },
+    /** What `getAvailableUpdate` answers. */
+    availableUpdate: null as AvailableUpdate | null,
+    async getAvailableUpdate(): Promise<AvailableUpdate | null> {
+      bridge.calls.push('getAvailableUpdate');
+      return bridge.availableUpdate;
+    },
+    async onUpdateAvailable(handler: (update: AvailableUpdate) => void) {
+      bridge.calls.push('onUpdateAvailable');
+      updateHandlers.add(handler);
+      return () => {
+        updateHandlers.delete(handler);
+      };
+    },
+    emitUpdateAvailable(update: AvailableUpdate) {
+      for (const handler of updateHandlers) handler(update);
+    },
+    openReleasePage: () => command('openReleasePage'),
     /** What `getYtdlpAutoUpdate` answers. */
     ytdlpAutoUpdate: true,
     aboutInfo: {
-      lumenVersion: '0.1.0',
+      lumenVersion: '1.0.0',
       ytdlpVersion: '2026.11.23',
       ytdlpSource: 'bundled',
       ytdlpUpdateRejected: false,
