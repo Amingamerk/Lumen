@@ -2,6 +2,7 @@
   import type { TrackRow } from '../ipc';
   import { UNPLAYABLE } from '../format';
   import CoverArt from './CoverArt.svelte';
+  import UnmatchedLabel from './UnmatchedLabel.svelte';
   import { usePlayback } from '../playback';
 
   interface Props {
@@ -21,7 +22,7 @@
   <span class="card-title">{track.title}</span>
   <span class="card-meta">
     <span class="min-w-0 truncate">
-      {#if waiting}<span class="font-semibold">Not matched yet</span> ·
+      {#if waiting}<UnmatchedLabel /> ·
       {:else if track.unplayable}<span class="font-semibold">{UNPLAYABLE[track.unplayable]}</span> ·
       {/if}{artists}
     </span>

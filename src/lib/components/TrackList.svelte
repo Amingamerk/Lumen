@@ -8,6 +8,7 @@
   import { spotifyOnly } from '../sources';
   import { usePlayback } from '../playback';
   import CoverArt from './CoverArt.svelte';
+  import UnmatchedLabel from './UnmatchedLabel.svelte';
   import LikeButton from './LikeButton.svelte';
   import QueueButtons from './QueueButtons.svelte';
   import RadioButton from './RadioButton.svelte';
@@ -56,7 +57,7 @@
     <div class="min-w-0" data-unmatched={waiting || undefined} data-unplayable={track.unplayable}>
       <p class="track-title truncate text-[15px] font-semibold" title={track.title}>{track.title}</p>
       <p class="track-meta text-ink-faint truncate text-[13px]">
-        {#if waiting}<span class="font-semibold">Not matched yet</span> ·
+        {#if waiting}<UnmatchedLabel /> ·
         {:else if track.unplayable}<span class="font-semibold">{UNPLAYABLE[track.unplayable]}</span> ·
         {/if}{[artists, track.album, track.durationMs > 0 ? formatDuration(track.durationMs) : ''].filter(Boolean).join(' · ')}
       </p>

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { tracks } from '../testing';
+import WithSwitch from '../testing/WithSwitch.svelte';
 import TrackList from './TrackList.svelte';
 
 describe('TrackList', () => {
@@ -76,5 +77,19 @@ describe('TrackList', () => {
 
     expect(screen.queryByRole('button')).toBeNull();
     expect(container.querySelector('[data-unmatched]')?.textContent).toContain('Not matched yet');
+  });
+
+  it.each([
+    [true, 'Spotify playback is off'],
+    [false, 'Not matched yet'],
+  ])('says why a song with no match is greyed out, switched off: %s', (off, label) => {
+    const [row] = tracks();
+    const { container } = render(WithSwitch, {
+      props: { off, component: TrackList, props: { tracks: [{ ...row, unmatched: true }], labelledby: 'heading', onplay: () => {} } },
+    });
+
+    const song = container.querySelector('[data-unmatched]');
+    expect(song?.textContent).toContain(label);
+    expect(song?.querySelector('[title^="Turn it on in Settings"]') !== null).toBe(off);
   });
 });
