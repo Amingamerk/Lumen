@@ -87,7 +87,7 @@ lumen/
 │  └─ routes/            Home, Search, Library, Playlist, HitPage
 ├─ spikes/               Milestone 0 and #79 spike records
 ├─ scripts/              binary fetcher, RAM measurement (ram-run, measure-ram), milestone checks
-├─ docs/                 PROJECT.md (spec), CONTEXT.md (glossary), ram-baseline.md, adr/, agents/
+├─ docs/                 PROJECT.md (spec), CONTEXT.md (glossary), ram-baseline.md, design/, adr/, agents/
 └─ .github/              CI, release workflow, PR and issue templates
 ```
 
