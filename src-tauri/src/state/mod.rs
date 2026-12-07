@@ -1,10 +1,12 @@
 //! Navigation, search and catalog state. Rust owns it; the UI mirrors it
 //! through IPC.
 
+mod history;
 mod page;
 mod route;
 mod search;
 
+pub use history::Step;
 pub use page::PageAsk;
 pub use route::{Route, wants_kept_list, wants_list};
 pub use search::{Cached, Service, Submitted, Ticket};
@@ -21,6 +23,7 @@ use crate::catalog::{
 };
 use crate::sources::youtube::{GateError, Parsed, ServiceError, search_key};
 
+use history::{History, Visit};
 use page::{FAILURES, OpenedPage};
 use search::{SERVICES, SearchState, Share, combined, in_turns};
 
@@ -32,6 +35,9 @@ pub struct NavigationState {
     pub route: Route,
     /// Whether the queue panel is showing.
     pub queue_open: bool,
+    /// Whether there is an earlier place to go back to.
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
     pub revision: u64,
 }
 
@@ -60,6 +66,8 @@ fn unknown_collection(id: &str) -> StateError {
 #[derive(Debug)]
 pub struct AppState {
     navigation: NavigationState,
+    /// Where back and forward lead.
+    history: History,
     /// Shared with the player, which has a lock of its own.
     catalog: Arc<Catalog>,
     search: SearchState,
@@ -105,8 +113,11 @@ impl AppState {
             navigation: NavigationState {
                 route: Route::from_args(args),
                 queue_open: false,
+                can_go_back: false,
+                can_go_forward: false,
                 revision: 0,
             },
+            history: History::default(),
             catalog,
             search: SearchState::default(),
             opened: None,
@@ -129,33 +140,81 @@ impl AppState {
         {
             return Err(unknown_collection(id));
         }
+        // Taken first: opening a hit replaces the page that is on show.
+        let leaving = self.visit();
         if let Route::Hit { id } = &route {
             self.open_hit(*id)?;
         }
-        Ok(self.navigate_known(route))
+        Ok(self.leave_for(route, leaving))
     }
 
     /// Switches to a route that is already known to exist, such as a local
     /// playlist the library holds. `None` when it is already showing.
     pub fn navigate_known(&mut self, route: Route) -> Option<NavigationState> {
+        let leaving = self.visit();
+        self.leave_for(route, leaving)
+    }
+
+    /// The place on show, as the history keeps it.
+    fn visit(&self) -> Visit {
+        let route = self.navigation.route.clone();
+        let hit = match &route {
+            Route::Hit { id } => self
+                .opened
+                .as_ref()
+                .filter(|page| page.hit.id == *id)
+                .map(|page| page.hit.clone()),
+            _ => None,
+        };
+        Visit { route, hit }
+    }
+
+    fn leave_for(&mut self, route: Route, leaving: Visit) -> Option<NavigationState> {
         if route == self.navigation.route {
             return None;
         }
+        self.history.record(leaving);
+        Some(self.show(route))
+    }
+
+    fn show(&mut self, route: Route) -> NavigationState {
         self.navigation = NavigationState {
             route,
             queue_open: self.navigation.queue_open,
+            can_go_back: self.history.can_go_back(),
+            can_go_forward: self.history.can_go_forward(),
             revision: self.navigation.revision + 1,
         };
-        Some(self.navigation.clone())
+        self.navigation.clone()
     }
 
-    /// Moves to the Library if the playlist `id` is showing, as it has just
-    /// been removed.
-    pub fn leave_playlist(&mut self, id: &str) -> Option<NavigationState> {
-        match &self.navigation.route {
-            Route::Playlist { id: showing } if showing == id => self.navigate_known(Route::Library),
-            _ => None,
+    /// Goes one place back or forward. `None` when there is none that way.
+    pub fn step(&mut self, way: Step) -> Option<NavigationState> {
+        let leaving = self.visit();
+        let next = self.history.step(way, leaving)?;
+        if let Some(hit) = next.hit {
+            self.open_page(hit);
         }
+        Some(self.show(next.route))
+    }
+
+    /// Forgets the playlist `id`, which has just been removed, and moves to the
+    /// Library if it is showing. `None` when nothing the UI sees has changed.
+    pub fn leave_playlist(&mut self, id: &str) -> Option<NavigationState> {
+        let showing = matches!(
+            &self.navigation.route,
+            Route::Playlist { id: shown } if shown == id
+        );
+        let route = if showing {
+            Route::Library
+        } else {
+            self.navigation.route.clone()
+        };
+        self.history.forget_playlist(id, &route);
+        let changed = showing
+            || self.navigation.can_go_back != self.history.can_go_back()
+            || self.navigation.can_go_forward != self.history.can_go_forward();
+        changed.then(|| self.show(route))
     }
 
     /// Shows or hides the queue panel.
@@ -233,17 +292,28 @@ impl AppState {
             .openable_hit(id)
             .cloned()
             .ok_or(StateError::NoPage { id })?;
+        self.open_page(hit);
+        Ok(())
+    }
+
+    fn open_page(&mut self, hit: Hit) {
+        if self
+            .opened
+            .as_ref()
+            .is_some_and(|page| page.hit.id == hit.id)
+        {
+            return;
+        }
         let status = self
             .failures
             .iter()
-            .find(|(failed, _)| *failed == id)
+            .find(|(failed, _)| *failed == hit.id)
             .map_or(PageStatus::Loading, |(_, status)| *status);
         self.opened = Some(OpenedPage {
             hit,
             status,
             tracks: Vec::new(),
         });
-        Ok(())
     }
 
     /// What the page of the hit `id` needs: its songs if they are held, or the
@@ -762,6 +832,8 @@ mod tests {
             Some(NavigationState {
                 route: Route::Search,
                 queue_open: false,
+                can_go_back: true,
+                can_go_forward: false,
                 revision: 1
             })
         );
@@ -770,6 +842,8 @@ mod tests {
             Some(NavigationState {
                 route: Route::Library,
                 queue_open: false,
+                can_go_back: true,
+                can_go_forward: false,
                 revision: 2
             })
         );
@@ -966,7 +1040,13 @@ mod tests {
 
         assert_eq!(
             wire,
-            json!({ "navigation": { "route": { "view": "home" }, "queueOpen": false, "revision": 0 } })
+            json!({ "navigation": {
+                "route": { "view": "home" },
+                "queueOpen": false,
+                "canGoBack": false,
+                "canGoForward": false,
+                "revision": 0
+            } })
         );
     }
 }
