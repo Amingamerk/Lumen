@@ -6,7 +6,7 @@ use std::pin::Pin;
 use serde::Serialize;
 use tauri::{AppHandle, Runtime, State};
 
-use super::{account, soundcloud, spotify, spotify_playback};
+use super::{IpcError, account, soundcloud, spotify, spotify_playback};
 
 #[derive(Debug, Eq, PartialEq, Serialize)]
 pub struct DisconnectFailure {
@@ -24,7 +24,7 @@ pub async fn disconnect_all_services<R: Runtime>(
     soundcloud_handle: State<'_, soundcloud::SoundCloudHandle>,
     spotify_import_handle: State<'_, spotify::SpotifyHandle>,
     spotify_playback_handle: State<'_, spotify_playback::SpotifyPlaybackHandle>,
-) -> Vec<DisconnectFailure> {
+) -> Result<Vec<DisconnectFailure>, IpcError> {
     let actions: [(&str, DisconnectAction<'_>); 4] = [
         (
             "YouTube Music",
@@ -68,7 +68,8 @@ pub async fn disconnect_all_services<R: Runtime>(
         ),
     ];
 
-    run_disconnects(actions).await
+    // Tauri needs a Result from an async command that borrows state.
+    Ok(run_disconnects(actions).await)
 }
 
 async fn run_disconnects<'a>(
@@ -118,7 +119,7 @@ mod tests {
             (
                 "Spotify import",
                 Box::new(|| {
-                    spotify_import_calls.set(spotify_import_calls.get() + 1);
+                    spotify_import_calls.fetch_add(1, Ordering::Relaxed);
                     Box::pin(async { Err("library unavailable".to_owned()) })
                         as DisconnectFuture<'_>
                 }),
@@ -126,7 +127,7 @@ mod tests {
             (
                 "Spotify playback",
                 Box::new(|| {
-                    spotify_playback_calls.set(spotify_playback_calls.get() + 1);
+                    spotify_playback_calls.fetch_add(1, Ordering::Relaxed);
                     Box::pin(async { Err("profile is in use".to_owned()) }) as DisconnectFuture<'_>
                 }),
             ),
@@ -134,10 +135,10 @@ mod tests {
 
         let failures = run_disconnects(actions).await;
 
-        assert_eq!(youtube_calls.get(), 1);
-        assert_eq!(soundcloud_calls.get(), 1);
-        assert_eq!(spotify_import_calls.get(), 1);
-        assert_eq!(spotify_playback_calls.get(), 1);
+        assert_eq!(youtube_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(soundcloud_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(spotify_import_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(spotify_playback_calls.load(Ordering::Relaxed), 1);
         assert_eq!(
             failures,
             [
