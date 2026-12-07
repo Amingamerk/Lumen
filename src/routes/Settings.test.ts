@@ -214,7 +214,7 @@ describe('Settings', () => {
     const { bridge } = open();
     const about = screen.getByRole('region', { name: 'About' });
 
-    expect(await within(about).findByText('Lumen 0.1.0')).toBeTruthy();
+    expect(await within(about).findByText('Lumen 1.0.0')).toBeTruthy();
     expect(within(about).getByText('yt-dlp 2026.11.23 (bundled)')).toBeTruthy();
     expect(within(about).getByText('Deno v2.9.8')).toBeTruthy();
     expect(within(about).queryByText(/rejected/i)).toBeNull();
@@ -229,7 +229,7 @@ describe('Settings', () => {
     open(bridge);
     const about = screen.getByRole('region', { name: 'About' });
 
-    expect(await within(about).findByText('Lumen 0.1.0')).toBeTruthy();
+    expect(await within(about).findByText('Lumen 1.0.0')).toBeTruthy();
     expect(within(about).queryByRole('button', { name: 'Open licences folder' })).toBeNull();
   });
 
