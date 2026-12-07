@@ -6,6 +6,9 @@ mod runtime;
 
 pub use commands::*;
 pub use handle::{Pending, PlayerHandle};
+#[cfg(test)]
+pub(super) use runtime::PANIC_NOTICE;
+pub(super) use runtime::report_playback_failure;
 pub use runtime::{start, stop};
 
 use crate::audio::{Engine, Player};

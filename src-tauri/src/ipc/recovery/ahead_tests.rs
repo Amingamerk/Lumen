@@ -46,7 +46,7 @@ pub(super) struct Rig<R = FakeResolver> {
     pub(super) engine: FakeEngine,
     pub(super) player: Mutex<AppPlayer>,
     sink: RecordingSink,
-    wake: Arc<Notify>,
+    pub(super) wake: Arc<Notify>,
     /// Fetches for the current song that the watcher started.
     fetches: Mutex<VecDeque<Fetch>>,
 }
