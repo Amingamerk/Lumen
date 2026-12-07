@@ -7,6 +7,7 @@
   import QueuePanel from './lib/components/QueuePanel.svelte';
   import Sidebar from './lib/components/Sidebar.svelte';
   import Toast from './lib/components/Toast.svelte';
+  import UpdateNotice from './lib/components/UpdateNotice.svelte';
   import { shortcutFor } from './lib/shortcuts';
   import Home from './routes/Home.svelte';
   import Library from './routes/Library.svelte';
@@ -32,7 +33,8 @@
   import { SoundcloudImportStore } from './lib/stores/soundcloudImport.svelte';
   import { LogsStore } from './lib/stores/logs.svelte';
   import { UpdatesStore } from './lib/stores/updates.svelte';
-  import { providePlayback } from './lib/playback';
+  import { ReleaseStore } from './lib/stores/release.svelte';
+  import { providePlayback, provideSwitchedOff } from './lib/playback';
   import { provideRadio } from './lib/radio';
   import { tauriBridge } from './lib/ipc';
 
@@ -53,10 +55,12 @@
     updates = new UpdatesStore(tauriBridge),
     backups = new BackupsStore(tauriBridge),
     logs = new LogsStore(tauriBridge),
+    release = new ReleaseStore(tauriBridge),
   }: AppProps = $props();
 
   // With it, songs still waiting for a match can be played.
-  providePlayback(() => spotifyAccount.status?.connected ?? false);
+  providePlayback(() => spotifyAccount.playable);
+  provideSwitchedOff(() => spotifyAccount.webPlayback === false);
   provideRadio((trackId) => void player.startRadio(trackId));
 
   const route = $derived(store.navigation?.route);
@@ -79,6 +83,7 @@
     updates,
     logs,
     about,
+    release,
   ]);
 
   /** Sessions that are over, each with its own login. Never the Spotify import. */
@@ -164,6 +169,7 @@
       spotify.connect(),
       spotifyAccount.connect(),
       soundcloudImport.connect(),
+      release.connect(),
       backups.connect({ say: (message) => player.say(message), warn: (message) => player.warn(message) }),
     ];
     return () => {
@@ -191,6 +197,13 @@
       loaded={store.navigation !== null}
       ondismiss={clearErrors}
     />
+    {#if release.update}
+      <UpdateNotice
+        version={release.update.version}
+        onview={() => void release.view()}
+        ondismiss={() => release.dismiss()}
+      />
+    {/if}
 
     {#if route?.view === 'home'}
       <Home

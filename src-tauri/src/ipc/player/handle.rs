@@ -14,7 +14,7 @@ use crate::audio::{
     RadioContext, RadioTicket, Refill, RefillTicket, TrackLookup, file_media,
 };
 use crate::catalog::{Catalog, SourceKind, SourceRef, Track, TrackRow, Unplayable};
-use crate::library::{Library, PlayLog, SavedQueue};
+use crate::library::{Library, PlayLog, QueueSnapshot, SavedQueue};
 use crate::queue::Repeat;
 #[cfg(test)]
 use crate::recs::LibraryRecommender;
@@ -113,7 +113,7 @@ impl PlayerHandle {
     }
 
     /// The queue state for persistence, read under one player lock.
-    pub(super) fn saved_queue_snapshot(&self) -> (u64, bool, Option<SavedQueue>) {
+    pub(super) fn saved_queue_snapshot(&self) -> (u64, bool, Option<QueueSnapshot>) {
         lock(&self.player).queue_persistence_snapshot()
     }
 
@@ -141,6 +141,8 @@ pub(super) struct LibraryTracks {
     web_ready: Box<dyn Fn() -> bool + Send + Sync>,
     /// Whether the playback account is connected.
     web_connected: Box<dyn Fn() -> bool + Send + Sync>,
+    /// Whether the user has turned web playback off.
+    web_off: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
 impl LibraryTracks {
@@ -153,7 +155,13 @@ impl LibraryTracks {
             library,
             web_ready,
             web_connected,
+            web_off: Box::new(|| false),
         }
+    }
+
+    pub(super) fn with_web_off(mut self, web_off: Box<dyn Fn() -> bool + Send + Sync>) -> Self {
+        self.web_off = web_off;
+        self
     }
 }
 
@@ -188,6 +196,10 @@ impl TrackLookup for LibraryTracks {
     fn web_connected(&self) -> bool {
         (self.web_connected)()
     }
+
+    fn web_off(&self) -> bool {
+        (self.web_off)()
+    }
 }
 
 /// A song waiting for its stream. It outlives the command that chose it.
@@ -221,6 +233,22 @@ impl PlayerHandle {
         command(self, sink, |p| {
             p.play_list_from(tracks, start, source).map(Some)
         })
+    }
+
+    /// Whether the user has turned web playback off.
+    pub fn web_off(&self) -> bool {
+        lock(&self.player).web_off()
+    }
+
+    /// Runs `act` while the player can load nothing.
+    pub(in crate::ipc) fn between_loads<T>(&self, act: impl FnOnce() -> T) -> T {
+        let _player = lock(&self.player);
+        act()
+    }
+
+    #[cfg(test)]
+    pub(in crate::ipc) fn is_held(&self) -> bool {
+        self.player.try_lock().is_err()
     }
 
     /// Plays the Spotify version of a library song by itself and announces it.

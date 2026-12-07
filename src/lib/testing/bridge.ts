@@ -1,6 +1,7 @@
 // Fake Bridge implementation for testing
 import type {
   AccountStatus,
+  AvailableUpdate,
   AboutInfo,
   AppSnapshot,
   Bridge,
@@ -71,6 +72,7 @@ export function fakeBridge({ announce = true } = {}) {
   const positionHandlers = new Set<(position: PlayerPosition) => void>();
   const adSkippedHandlers = new Set<() => void>();
   const backupFailedHandlers = new Set<(reason: string) => void>();
+  const updateHandlers = new Set<(update: AvailableUpdate) => void>();
   let revision = 0;
   let current: Route = { view: 'home' };
   let searchRevision = 0;
@@ -80,6 +82,7 @@ export function fakeBridge({ announce = true } = {}) {
   const youtubeHandlers = new Set<(status: ServiceStatus) => void>();
   const soundcloudHandlers = new Set<(status: SoundcloudStatus) => void>();
   const spotifyPlaybackHandlers = new Set<(status: SpotifyPlayback) => void>();
+  const webPlaybackHandlers = new Set<(enabled: boolean) => void>();
   const likesHandlers = new Set<(change: LikesChanged) => void>();
   const historyHandlers = new Set<(change: HistoryChanged) => void>();
   const playlistHandlers = new Set<(change: PlaylistsChanged) => void>();
@@ -382,10 +385,27 @@ export function fakeBridge({ announce = true } = {}) {
     emitBackupFailed(reason: string) {
       for (const handler of backupFailedHandlers) handler(reason);
     },
+    /** What `getAvailableUpdate` answers. */
+    availableUpdate: null as AvailableUpdate | null,
+    async getAvailableUpdate(): Promise<AvailableUpdate | null> {
+      bridge.calls.push('getAvailableUpdate');
+      return bridge.availableUpdate;
+    },
+    async onUpdateAvailable(handler: (update: AvailableUpdate) => void) {
+      bridge.calls.push('onUpdateAvailable');
+      updateHandlers.add(handler);
+      return () => {
+        updateHandlers.delete(handler);
+      };
+    },
+    emitUpdateAvailable(update: AvailableUpdate) {
+      for (const handler of updateHandlers) handler(update);
+    },
+    openReleasePage: () => command('openReleasePage'),
     /** What `getYtdlpAutoUpdate` answers. */
     ytdlpAutoUpdate: true,
     aboutInfo: {
-      lumenVersion: '0.1.0',
+      lumenVersion: '1.0.0',
       ytdlpVersion: '2026.11.23',
       ytdlpSource: 'bundled',
       ytdlpUpdateRejected: false,
@@ -431,6 +451,25 @@ export function fakeBridge({ announce = true } = {}) {
     async getSpotifyPlayback(): Promise<SpotifyPlayback> {
       bridge.calls.push('getSpotifyPlayback');
       return bridge.spotifyPlayback;
+    },
+    /** What `getSpotifyWebPlayback` answers. */
+    spotifyWebPlayback: true,
+    async getSpotifyWebPlayback(): Promise<boolean> {
+      bridge.calls.push('getSpotifyWebPlayback');
+      return bridge.spotifyWebPlayback;
+    },
+    async setSpotifyWebPlayback(enabled: boolean): Promise<boolean> {
+      await command('setSpotifyWebPlayback', enabled);
+      bridge.spotifyWebPlayback = enabled;
+      for (const handler of webPlaybackHandlers) handler(enabled);
+      return enabled;
+    },
+    async onSpotifyWebPlaybackChanged(handler: (enabled: boolean) => void) {
+      bridge.calls.push('onSpotifyWebPlaybackChanged');
+      webPlaybackHandlers.add(handler);
+      return () => {
+        webPlaybackHandlers.delete(handler);
+      };
     },
     connectSpotifyPlayback: () => command('connectSpotifyPlayback'),
     disconnectSpotifyPlayback: () => command('disconnectSpotifyPlayback'),

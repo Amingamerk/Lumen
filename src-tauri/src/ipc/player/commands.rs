@@ -8,7 +8,7 @@ use super::super::playback::{play_stream, resolve_in_background};
 use super::super::{EventSink, IpcError, SharedState, lock};
 use super::AppPlayer;
 use super::handle::{PlayerHandle, command};
-use crate::audio::{Placement, PlayerState, QueueSlice};
+use crate::audio::{Placement, PlayerError, PlayerState, QueueSlice};
 use crate::catalog::{SourceKind, Track};
 use crate::library::Library;
 
@@ -41,18 +41,36 @@ pub async fn play_search_result<R: Runtime>(
         let (player, library) = (player.inner().clone(), library.inner().clone());
         return blocking(move || play_on_spotify(&player, library.library()?, &app, &track)).await;
     }
-    let (source, row) = lock(&state).search_pick(track_id)?;
-    play_stream(&app, &player, source, row)
+    let (source, row, track) = {
+        let state = lock(&state);
+        let (source, row) = state.search_pick(track_id)?;
+        (source, row, state.known_track(track_id))
+    };
+    play_stream(&app, &player, source, row)?;
+    // Kept as the results show it, picture included, so a restart can bring it
+    // back. Off the way of the playback, which a failure here leaves alone.
+    let library = library.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let (Some(track), Ok(library)) = (track, library.library())
+            && let Err(error) = library.keep(&track)
+        {
+            tracing::warn!("could not keep the song that plays: {error}");
+        }
+    });
+    Ok(())
 }
 
 /// Keeps a search hit that only Spotify plays, and plays it as a Queue of its
-/// own in the web player.
+/// own in the web player. With web playback off nothing changes.
 fn play_on_spotify(
     player: &PlayerHandle,
     library: &Library,
     sink: &impl EventSink,
     track: &Track,
 ) -> Result<(), IpcError> {
+    if player.web_off() {
+        return Err(PlayerError::WebPlaybackOff.into());
+    }
     let kept = library.keep(track)?;
     player.play_list(sink, vec![kept], 0, Some(SourceKind::Spotify))
 }
@@ -388,6 +406,33 @@ mod tests {
             }]
         );
         assert_eq!(sink.states.borrow().len(), 1);
+    }
+    #[test]
+    fn with_web_playback_off_a_spotify_hit_is_refused_and_the_queue_stays() {
+        let library = Arc::new(memory().0);
+        let engine = FakeEngine::default();
+        let handle = PlayerHandle::with_tracks(
+            Arc::new(Catalog::empty()),
+            Box::new(engine.clone()),
+            Box::new(
+                LibraryTracks::new(Arc::clone(&library), Box::new(|| false), Box::new(|| false))
+                    .with_web_off(Box::new(|| true)),
+            ),
+        );
+        let sink = RecordingSink::default();
+        let mut hit = FakeTracks::track(1);
+        hit.sources = vec![SourceRef {
+            kind: SourceKind::Spotify,
+            id: "4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+        }];
+
+        let refused = play_on_spotify(&handle, &library, &sink, &hit).unwrap_err();
+
+        assert_eq!(refused.to_string(), "Spotify playback is off in Settings");
+        assert!(engine.fake().loads.is_empty());
+        assert!(handle.state().current.is_none());
+        assert!(sink.states.borrow().is_empty());
+        assert_eq!(library.track(hit.id).unwrap(), None);
     }
     #[test]
     fn player_payloads_serialize_for_the_ui() {

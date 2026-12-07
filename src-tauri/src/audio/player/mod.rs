@@ -75,6 +75,8 @@ pub enum PlayerError {
     SpotifyPaused,
     #[error("that song is not on Spotify")]
     NotOnSpotify,
+    #[error("Spotify playback is off in Settings")]
+    WebPlaybackOff,
     #[error("Spotify's player cannot start a song now")]
     WebUnavailable,
 }

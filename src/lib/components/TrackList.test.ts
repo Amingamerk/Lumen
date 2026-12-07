@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { tracks } from '../testing';
+import WithSwitch from '../testing/WithSwitch.svelte';
 import TrackList from './TrackList.svelte';
 
 describe('TrackList', () => {
@@ -63,5 +64,32 @@ describe('TrackList', () => {
     render(TrackList, { tracks: tracks().slice(0, 1), labelledby: 'heading', onplay: () => {} });
 
     expect(screen.queryByRole('button', { name: /to the queue$/ })).toBeNull();
+  });
+
+  it('greys out a song with no match while the Spotify account cannot play it', () => {
+    const [row] = tracks();
+    const { container } = render(TrackList, {
+      tracks: [{ ...row, unmatched: true }],
+      labelledby: 'heading',
+      onplay: () => {},
+      onqueue: () => {},
+    });
+
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(container.querySelector('[data-unmatched]')?.textContent).toContain('Not matched yet');
+  });
+
+  it.each([
+    [true, 'Spotify playback is off'],
+    [false, 'Not matched yet'],
+  ])('says why a song with no match is greyed out, switched off: %s', (off, label) => {
+    const [row] = tracks();
+    const { container } = render(WithSwitch, {
+      props: { off, component: TrackList, props: { tracks: [{ ...row, unmatched: true }], labelledby: 'heading', onplay: () => {} } },
+    });
+
+    const song = container.querySelector('[data-unmatched]');
+    expect(song?.textContent).toContain(label);
+    expect(song?.querySelector('[title^="Turn it on in Settings"]') !== null).toBe(off);
   });
 });

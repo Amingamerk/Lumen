@@ -28,6 +28,9 @@ closed. The owner was told and decided **go** on 2026-11-29.
 - **Which source plays** (since 2026-12-01): a song with a Match plays from it, YouTube Music before
   SoundCloud. The web player takes a song with nothing else to play from, and a song the user asks to hear from
   Spotify, by its badge on a row or in the player bar.
+- **Switch** (since 2026-12-07, issue #323): web-player playback is on by default and Settings can turn it off.
+  Off, the playback window never opens and songs play from their Match only; turning it off closes the window at
+  once. Live search on the playback account stays, because it opens no player window.
 - **Lumen never plays ads** (owner's hard rule for the whole app, same day). In the Spotify window an ad is
   muted at once and skipped. This raises the ban risk, which is why playback uses a separate account the owner
   can lose; if that account is banned, Spotify tracks fall back to matching.

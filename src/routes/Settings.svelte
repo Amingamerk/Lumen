@@ -95,6 +95,8 @@
       {#if spotifyAccount.status}
         <SpotifyPlaybackControl
           status={spotifyAccount.status}
+          webPlayback={spotifyAccount.webPlayback}
+          onwebplayback={(enabled) => spotifyAccount.setWebPlayback(enabled)}
           onconnect={() => void spotifyAccount.logIn()}
           ondisconnect={() => void spotifyAccount.disconnect()}
         />

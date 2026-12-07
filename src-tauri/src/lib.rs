@@ -11,6 +11,7 @@ mod matching;
 mod media;
 mod queue;
 mod recs;
+mod release;
 mod resolver;
 mod secrets;
 mod shell;
@@ -123,6 +124,7 @@ fn build_and_run(
                 ipc::ytdlp_update::start(app.handle());
                 stages.mark(Failure::Player, ipc::player::start(app.handle(), play_file))?;
                 ipc::radio::start(app.handle());
+                ipc::release::start(app.handle(), list);
                 // Last: it follows the player, and needs the window.
                 ipc::media::start(app.handle());
                 ipc::window_state::restore_and_start(app.handle(), list)?;
@@ -130,6 +132,8 @@ fn build_and_run(
             }
         })
         .invoke_handler(tauri::generate_handler![
+            ipc::release::get_available_update,
+            ipc::release::open_release_page,
             ipc::about::get_about_info,
             ipc::about::open_licenses_folder,
             ipc::diagnostics::get_diagnostics,
@@ -194,6 +198,8 @@ fn build_and_run(
             ipc::youtube::resume_youtube,
             ipc::ytdlp_update::get_ytdlp_auto_update,
             ipc::ytdlp_update::set_ytdlp_auto_update,
+            ipc::spotify_player::get_spotify_web_playback,
+            ipc::spotify_player::set_spotify_web_playback,
             ipc::spotify::get_spotify_import,
             ipc::spotify::import_from_spotify,
             ipc::spotify::cancel_spotify_import,

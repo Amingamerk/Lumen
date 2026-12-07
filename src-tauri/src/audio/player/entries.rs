@@ -35,6 +35,11 @@ pub trait TrackLookup: Send + Sync {
         false
     }
 
+    /// Whether the user has turned web playback off.
+    fn web_off(&self) -> bool {
+        false
+    }
+
     /// What `track` is streamed from as usual, if a service will stream it.
     /// Spotify's own song never is.
     fn stream_source(&self, track: &Track) -> Option<SourceRef> {
@@ -141,18 +146,33 @@ impl<E: Engine> Player<E> {
     }
 
     /// A snapshot for the background queue writer: queue edits, playing state,
-    /// and the current position. It does not read or write the library.
-    pub fn queue_persistence_snapshot(&self) -> (u64, bool, Option<crate::library::SavedQueue>) {
+    /// and the current position. It does not write the library.
+    pub fn queue_persistence_snapshot(&self) -> (u64, bool, Option<crate::library::QueueSnapshot>) {
+        let saved = self.saved_queue().map(|queue| {
+            // A song playing by itself may be new to the library.
+            let alone = match self.queue.current() {
+                Some(_) => None,
+                None => self.current_track(),
+            };
+            crate::library::QueueSnapshot { queue, alone }
+        });
         (
             self.queue.revision(),
-            self.playing && self.phase == Phase::Open && self.queue.current().is_some(),
-            self.saved_queue(),
+            self.playing && self.phase == Phase::Open && saved.is_some(),
+            saved,
         )
     }
 
-    /// The current saved queue, if one is active.
+    /// What a new launch should put back: the Queue around its current song, or
+    /// the song playing by itself. A local file cannot be kept.
     pub fn saved_queue(&self) -> Option<crate::library::SavedQueue> {
-        let current = self.queue.current()?.track;
+        let current = match self.queue.current() {
+            Some(entry) => entry.track,
+            None => {
+                let id = self.direct.as_ref()?.row.id;
+                (self.current_track().is_some() || self.find(id).is_some()).then_some(id)?
+            }
+        };
         Some(crate::library::SavedQueue {
             history: self
                 .queue
@@ -390,6 +410,12 @@ impl<E: Engine> Player<E> {
             }
             let message = match &track {
                 Some(track) if barred.is_some() => barred_message(&track.title, barred),
+                Some(track) if self.tracks.web_off() && self.tracks.web_media(track).is_some() => {
+                    format!(
+                        "Spotify playback is off in Settings, so “{}” cannot play.",
+                        track.title
+                    )
+                }
                 Some(track) if waiting => format!("“{}” is not matched yet.", track.title),
                 Some(track) if self.web_paused(track) => {
                     format!("Spotify playback is paused for “{}”.", track.title)

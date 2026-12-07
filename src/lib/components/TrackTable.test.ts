@@ -1,6 +1,7 @@
-import { fireEvent, render, within } from '@testing-library/svelte';
+import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { trackSlice } from '../testing';
+import WithSwitch from '../testing/WithSwitch.svelte';
 import { TrackWindow } from '../stores/trackWindow.svelte';
 import TrackTable from './TrackTable.svelte';
 
@@ -64,5 +65,26 @@ describe('TrackTable', () => {
     expect(await within(scroller).findByText('Track 100')).toBeTruthy();
     expect(asked).toEqual([0, 50]);
     expect(rows().length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    [true, 'Spotify playback is off'],
+    [false, 'Not matched yet'],
+  ])('says why a song with no match is greyed out, switched off: %s', async (off, label) => {
+    const tracks = new TrackWindow(async (offset, limit) => {
+      const slice = trackSlice(offset, limit, 1);
+      return { ...slice, tracks: slice.tracks.map((row) => ({ ...row, unmatched: true })) };
+    }, 1);
+    const scroller = document.createElement('div');
+    scroller.setAttribute('data-scroller', '');
+    document.body.append(scroller);
+    render(WithSwitch, {
+      target: scroller,
+      props: { off, component: TrackTable, props: { tracks, labelledby: 'heading', onplay: () => {} } },
+    });
+
+    await waitFor(() => expect(scroller.querySelector('[data-unmatched]')?.textContent).toContain(label));
+    expect(scroller.querySelector('[title^="Turn it on in Settings"]') !== null).toBe(off);
+    scroller.remove();
   });
 });

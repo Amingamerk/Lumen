@@ -133,11 +133,14 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
         handle.restore_volume(&library);
         let sink = app.clone();
         let account = app.clone();
-        lock(&handle.player).set_tracks(Box::new(LibraryTracks::new(
+        let switch = app.clone();
+        let tracks = LibraryTracks::new(
             Arc::clone(&library),
             Box::new(move || spotify_player::ready(&sink)),
             Box::new(move || spotify_player::connected(&account)),
-        )));
+        )
+        .with_web_off(Box::new(move || spotify_player::switched_off(&switch)));
+        lock(&handle.player).set_tracks(Box::new(tracks));
         match library.saved_queue() {
             Ok(Some(saved)) => restored = handle.restore_queue(saved),
             Ok(None) => {}

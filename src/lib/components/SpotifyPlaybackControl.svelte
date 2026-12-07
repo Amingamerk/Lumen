@@ -7,11 +7,14 @@
 
   interface Props {
     status: SpotifyPlayback;
+    /** The web player switch; `null` while it is not known. */
+    webPlayback: boolean | null;
+    onwebplayback: (enabled: boolean) => Promise<void>;
     onconnect: () => void;
     ondisconnect: () => void;
   }
 
-  let { status, onconnect, ondisconnect }: Props = $props();
+  let { status, webPlayback, onwebplayback, onconnect, ondisconnect }: Props = $props();
   const titleId = $props.id();
   let asking = $state(false);
 
@@ -50,6 +53,30 @@
   {#if pause}
     <p class="account-note" aria-live="polite">{pause}</p>
   {/if}
+  <div class="mt-2.5 flex items-start justify-between gap-3">
+    <div>
+      <p id="{titleId}-switch">Play Spotify songs through Spotify's web player</p>
+      <p id="{titleId}-detail" class="account-note">
+        It uses the separate playback account, which Spotify may ban. Off, songs play from their
+        YouTube Music or SoundCloud match only.
+      </p>
+    </div>
+    <input
+      type="checkbox"
+      role="switch"
+      class="setting-switch"
+      aria-labelledby="{titleId}-switch"
+      aria-describedby="{titleId}-detail"
+      checked={webPlayback ?? true}
+      disabled={webPlayback === null}
+      onchange={async (event) => {
+        const toggle = event.currentTarget;
+        await onwebplayback(toggle.checked);
+        // A refused change leaves the store as it was; the box follows it.
+        toggle.checked = webPlayback ?? true;
+      }}
+    />
+  </div>
   <div class="mt-2.5 flex flex-wrap gap-1.5">
     {#if status.connected}
       {#if status.paused?.kind === 'login'}

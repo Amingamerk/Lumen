@@ -13,6 +13,7 @@ import { YoutubeStore } from '../lib/stores/youtube.svelte';
 import Settings from './Settings.svelte';
 
 function open(bridge = fakeBridge()) {
+  bridge.spotifyPlayback = spotifyPlayback({ connected: true });
   const account = new AccountStore(bridge);
   const youtube = new YoutubeStore(bridge);
   const soundcloud = new SoundcloudStore(bridge);
@@ -196,6 +197,45 @@ describe('Settings', () => {
     expect((toggle as HTMLInputElement).checked).toBe(true);
   });
 
+  it('turns Spotify web playback off and on beside the playback account', async () => {
+    const { bridge, accounts, spotifyAccount } = open();
+    const playback = within(accounts).getByRole('region', { name: 'Spotify playback' });
+    const toggle = within(playback).getByRole<HTMLInputElement>('switch', {
+      name: "Play Spotify songs through Spotify's web player",
+    });
+    // Not known until Rust has answered.
+    expect(toggle.disabled).toBe(true);
+    await spotifyAccount.connect();
+    await waitFor(() => expect(toggle.disabled).toBe(false));
+    expect(toggle.checked).toBe(true);
+    expect(spotifyAccount.playable).toBe(true);
+
+    await fireEvent.click(toggle);
+    expect(bridge.commands).toEqual([['setSpotifyWebPlayback', false]]);
+    await waitFor(() => expect(spotifyAccount.playable).toBe(false));
+    expect(toggle.checked).toBe(false);
+
+    await fireEvent.click(toggle);
+    await waitFor(() => expect(spotifyAccount.playable).toBe(true));
+    expect(toggle.checked).toBe(true);
+  });
+
+  it('turns the Spotify web playback switch back when Rust refuses the change', async () => {
+    const { bridge, accounts, spotifyAccount } = open();
+    await spotifyAccount.connect();
+    const toggle = within(accounts).getByRole<HTMLInputElement>('switch', {
+      name: "Play Spotify songs through Spotify's web player",
+    });
+    await waitFor(() => expect(toggle.disabled).toBe(false));
+    bridge.failCommands = 'the library is not open';
+
+    await fireEvent.click(toggle);
+
+    await waitFor(() => expect(spotifyAccount.error).toBe('the library is not open'));
+    expect(spotifyAccount.webPlayback).toBe(true);
+    expect(toggle.checked).toBe(true);
+  });
+
   it('backs the library up and opens the backups folder through Rust', async () => {
     const { bridge, said } = open();
     const region = screen.getByRole('region', { name: 'Library backups' });
@@ -214,7 +254,7 @@ describe('Settings', () => {
     const { bridge } = open();
     const about = screen.getByRole('region', { name: 'About' });
 
-    expect(await within(about).findByText('Lumen 0.1.0')).toBeTruthy();
+    expect(await within(about).findByText('Lumen 1.0.0')).toBeTruthy();
     expect(within(about).getByText('yt-dlp 2026.11.23 (bundled)')).toBeTruthy();
     expect(within(about).getByText('Deno v2.9.8')).toBeTruthy();
     expect(within(about).queryByText(/rejected/i)).toBeNull();
@@ -229,7 +269,7 @@ describe('Settings', () => {
     open(bridge);
     const about = screen.getByRole('region', { name: 'About' });
 
-    expect(await within(about).findByText('Lumen 0.1.0')).toBeTruthy();
+    expect(await within(about).findByText('Lumen 1.0.0')).toBeTruthy();
     expect(within(about).queryByRole('button', { name: 'Open licences folder' })).toBeNull();
   });
 

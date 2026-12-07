@@ -12,3 +12,15 @@ export function providePlayback(connected: () => boolean): void {
 export function usePlayback(): () => boolean {
   return getContext<(() => boolean) | undefined>(KEY) ?? (() => false);
 }
+
+const OFF_KEY = Symbol('spotify web playback off');
+
+/** Whether the user has turned web playback off, as Rust says. */
+export function provideSwitchedOff(off: () => boolean): void {
+  setContext(OFF_KEY, off);
+}
+
+/** Not off where nothing provides it. */
+export function useSwitchedOff(): () => boolean {
+  return getContext<(() => boolean) | undefined>(OFF_KEY) ?? (() => false);
+}
