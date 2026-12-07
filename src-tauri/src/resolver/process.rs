@@ -6,10 +6,11 @@ use std::future::Future;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::sync::{OwnedRwLockWriteGuard, RwLock};
 
 use super::ResolveError;
 use super::args::ENVIRONMENT;
@@ -62,6 +63,8 @@ pub struct Sidecars {
     /// Where to look, in order, each with the suffix file names carry there.
     places: Vec<(PathBuf, &'static str)>,
     running: Mutex<Running>,
+    /// Held for writing while an earlier update is being taken up.
+    choosing: Arc<RwLock<()>>,
 }
 
 #[derive(Default)]
@@ -92,7 +95,7 @@ impl Sidecars {
         ));
         Self {
             places,
-            running: Mutex::default(),
+            ..Self::default()
         }
     }
 
@@ -104,8 +107,25 @@ impl Sidecars {
             .or_else(|| self.find("yt-dlp"))
     }
 
-    /// Whether the resolver currently chooses to run the updated copy.
-    pub fn uses_updated(&self) -> bool {
+    /// Makes whoever needs the chosen yt-dlp wait until the guard is dropped.
+    /// `None` if the choice is being read or held already.
+    pub fn hold(&self) -> Option<OwnedRwLockWriteGuard<()>> {
+        Arc::clone(&self.choosing).try_write_owned().ok()
+    }
+
+    /// Returns once no one holds the choice of copy.
+    async fn chosen(&self) {
+        drop(self.choosing.read().await);
+    }
+
+    /// Whether the resolver chooses to run the updated copy, once it has
+    /// chosen.
+    pub async fn chosen_is_updated(&self) -> bool {
+        self.chosen().await;
+        self.uses_updated()
+    }
+
+    fn uses_updated(&self) -> bool {
         let preferred = self.running().preferred.clone();
         preferred.is_some_and(|path| self.program().as_ref() == Some(&path))
     }
@@ -195,6 +215,7 @@ impl YtDlp for Sidecars {
     }
 
     async fn run(&self, args: Vec<OsString>) -> Result<ProcessOutput, ResolveError> {
+        self.chosen().await;
         let program = self.program().ok_or(ResolveError::MissingYtDlp)?;
         let preferred = self.running().preferred.as_ref() == Some(&program);
         match self.execute(&program, args.clone(), TIMEOUT, true).await {
@@ -417,7 +438,7 @@ mod tests {
     fn sidecars_in(dir: &Path) -> Sidecars {
         Sidecars {
             places: vec![(dir.to_owned(), ".exe")],
-            running: Mutex::default(),
+            ..Sidecars::default()
         }
     }
 
@@ -431,6 +452,40 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         panic!("{what} did not happen within {PATIENCE:?}");
+    }
+
+    #[tokio::test]
+    async fn a_run_waits_for_the_earlier_update_to_be_taken_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let updated = dir.path().join("updated.exe");
+        std::fs::copy(cmd(), &updated).unwrap();
+        std::fs::copy(cmd(), dir.path().join("yt-dlp.exe")).unwrap();
+        let sidecars = sidecars_in(dir.path());
+        let hold = sidecars.hold();
+        let mut run = std::pin::pin!(sidecars.run(args(&["/c", "exit 0"])));
+        let mut choice = std::pin::pin!(sidecars.chosen_is_updated());
+
+        let early = tokio::time::timeout(Duration::from_millis(200), run.as_mut()).await;
+        assert!(early.is_err(), "ran before the copy was chosen");
+        let early = tokio::time::timeout(Duration::from_millis(50), choice.as_mut()).await;
+        assert!(early.is_err(), "answered before the copy was chosen");
+
+        sidecars.prefer(Some(updated.clone()));
+        drop(hold);
+
+        assert_eq!(run.await.unwrap().ran, Some(updated));
+        assert!(choice.await);
+    }
+
+    #[tokio::test]
+    async fn nothing_waits_when_no_update_is_being_taken_up() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(cmd(), dir.path().join("yt-dlp.exe")).unwrap();
+        let sidecars = sidecars_in(dir.path());
+
+        let run = sidecars.run(args(&["/c", "exit 0"]));
+        assert!(tokio::time::timeout(PATIENCE, run).await.unwrap().is_ok());
+        assert!(!sidecars.chosen_is_updated().await);
     }
 
     #[tokio::test]
@@ -668,7 +723,7 @@ mod tests {
         for suffix in [".exe", "-x86_64-pc-windows-msvc.exe"] {
             let sidecars = Sidecars {
                 places: vec![(dir.path().to_owned(), suffix)],
-                running: Mutex::default(),
+                ..Sidecars::default()
             };
             assert_eq!(sidecars.deno(), Err(ResolveError::MissingYtDlp));
             let ytdlp = dir.path().join(format!("yt-dlp{suffix}"));

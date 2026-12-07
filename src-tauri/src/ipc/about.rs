@@ -68,7 +68,7 @@ pub async fn get_about_info<R: Runtime>(
         .ok()
         .map(|dir| dir.join(super::ytdlp_update::FOLDER));
     let resource_dir = app.path().resource_dir().ok();
-    let resolver_prefers_updated = resolver.youtube.ytdlp().uses_updated();
+    let resolver_prefers_updated = resolver.youtube.ytdlp().chosen_is_updated().await;
     let lumen_version = app.package_info().version.to_string();
     tauri::async_runtime::spawn_blocking(move || {
         make_info(
