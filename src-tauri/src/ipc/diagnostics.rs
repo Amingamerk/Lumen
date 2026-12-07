@@ -193,7 +193,7 @@ pub async fn get_diagnostics<R: Runtime>(
         .app_local_data_dir()
         .ok()
         .map(|dir| dir.join(super::ytdlp_update::FOLDER));
-    let resolver_prefers_updated = resolver.youtube.ytdlp().uses_updated();
+    let resolver_prefers_updated = resolver.youtube.ytdlp().chosen_is_updated().await;
     let lumen_version = app.package_info().version.to_string();
     let youtube = Arc::clone(account.youtube());
     let soundcloud = soundcloud.shared();
