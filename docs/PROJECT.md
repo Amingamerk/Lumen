@@ -478,6 +478,8 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
 
 ## 5. UI layout (Spotify / YouTube Music style)
 
+The 2026-12 redesign is specified in [design/redesign.md](design/redesign.md); where it differs from the list below, it wins.
+
 - **Dark theme**, own accent color, rounded corners, subtle hover states.
 - **Left sidebar**: Home, Search, Library, Settings, list of playlists (with source badges). No account controls.
 - **Main view**:
@@ -502,7 +504,7 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
 
 ## 6. Project structure
 
-The layout is summarized in [CLAUDE.md](../CLAUDE.md) under "Repo layout". Rust code lives in `src-tauri/src/` (`main.rs` entrypoint, `lib.rs` Tauri setup and command/protocol registration, `shell.rs` for safe Windows shell executable paths, `guard.rs` for keeping a long-running loop alive across a panic in one of its steps, `state/` for navigation/search/catalog state, `secrets.rs` for chunked Credential Manager storage via `keyring-core`, `startup.rs` for the message box shown when Lumen cannot start, `release/` for the daily check for a newer Lumen release, with its commands in `ipc/release.rs`), split into `ipc/`, `catalog/`, `audio/`, `queue/`, `sources/`, `resolver/`, `library/`, `matching/`, `recs/`, `art/` and `media/` and `logging/` (the log file). The Svelte 5 app lives in `src/` (`routes/`: `Home`, `Search`, `Library`, `Playlist`, `HitPage`; `lib/stores/` mirroring Rust events; `lib/components/` including `Sidebar`, `PlayerBar`, `TrackList`, `TrackTable`, `PlaylistCard`, `TrackCard`, `Shelf`, `QueuePanel`, `HitList`, `ReviewMatches`). Spikes live in `spikes/`, developer scripts in `scripts/`, and docs in `docs/`. `catalog/` holds the domain
+The layout is summarized in [CLAUDE.md](../CLAUDE.md) under "Repo layout". Rust code lives in `src-tauri/src/` (`main.rs` entrypoint, `lib.rs` Tauri setup and command/protocol registration, `shell.rs` for safe Windows shell executable paths, `guard.rs` for keeping a long-running loop alive across a panic in one of its steps, `state/` for navigation/search/catalog state, `secrets.rs` for chunked Credential Manager storage via `keyring-core`, `startup.rs` for the message box shown when Lumen cannot start, `release/` for the daily check for a newer Lumen release, with its commands in `ipc/release.rs`), split into `ipc/`, `catalog/`, `audio/`, `queue/`, `sources/`, `resolver/`, `library/`, `matching/`, `recs/`, `art/` and `media/` and `logging/` (the log file). The Svelte 5 app lives in `src/` (`routes/`: `Home`, `Search`, `Library`, `Playlist`, `HitPage`; `lib/stores/` mirroring Rust events; `lib/components/` including `Sidebar`, `PlayerBar`, `TrackList`, `TrackTable`, `PlaylistCard`, `TrackCard`, `Shelf`, `QueuePanel`, `HitList`, `ReviewMatches`). Spikes live in `spikes/`, developer scripts in `scripts/`, and docs in `docs/` (the redesign spec in `docs/design/`). `catalog/` holds the domain
 shapes, the views built from them, search and Track slices; its static fixtures (sample playlists and albums,
 and a generated 5,000-Track playlist) are used by tests and, through `--list`, to fill a throwaway library. The
 app itself starts with an empty catalog. `library/` keeps Tracks, likes, history (`listening.rs`), Home data (`home.rs`), local playlists
