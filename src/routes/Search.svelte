@@ -1,9 +1,11 @@
 <script lang="ts">
   import MagnifyingGlassIcon from 'phosphor-svelte/lib/MagnifyingGlassIcon';
   import { onMount } from 'svelte';
+  import ConnectNoticeDialog from '../lib/components/ConnectNoticeDialog.svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';
   import GateNotice from '../lib/components/GateNotice.svelte';
   import SearchResults from '../lib/components/SearchResults.svelte';
+  import { releasePointerFocus } from '../lib/focus';
   import { countLabel, formatClock } from '../lib/format';
   import type {
     AccountStatus,
@@ -153,6 +155,36 @@
       !others.includes('noResults'),
   );
 
+  type Service = 'youtube' | 'soundcloud' | 'spotify-playback';
+
+  /** The service the page offers to connect for the first time, if any. */
+  const offered = $derived.by((): Service | null => {
+    if (soundcloudBlock) return soundcloudBlock === 'disconnected' ? 'soundcloud' : null;
+    if (spotifyBlock) return spotifyBlock === 'disconnected' ? 'spotify-playback' : null;
+    return youtubeFills && youtubeBlock === 'disconnected' ? 'youtube' : null;
+  });
+  /** Whose notice is open. */
+  let asking = $state.raw<Service | null>(null);
+
+  // A notice whose offer left the page does not come back with it.
+  $effect(() => {
+    if (asking !== offered) asking = null;
+  });
+
+  function ask(service: Service) {
+    return (event: MouseEvent) => {
+      releasePointerFocus(event);
+      asking = service;
+    };
+  }
+
+  function connect(service: Service) {
+    asking = null;
+    if (service === 'youtube') onsignin();
+    else if (service === 'soundcloud') onsoundcloudlogin();
+    else onspotifyconnect();
+  }
+
   /** The service whose answer the one status is. */
   const speaker = $derived.by(() => {
     if (results?.youtube === results?.status) return 'YouTube Music';
@@ -233,7 +265,7 @@
   }
 </script>
 
-{#snippet action(label: string, run: () => void)}
+{#snippet action(label: string, run: (event: MouseEvent) => void)}
   <button type="button" class="chip mt-4" onclick={run}>{label}</button>
 {/snippet}
 
@@ -302,7 +334,7 @@
       <EmptyState Icon={MagnifyingGlassIcon} title="Connect SoundCloud to search it">
         Sign in with email, Google, Apple or Facebook.
         <br />
-        {@render action('Connect', onsoundcloudlogin)}
+        {@render action('Connect', ask('soundcloud'))}
       </EmptyState>
     {:else if soundcloudBlock === 'expired'}
       <EmptyState Icon={MagnifyingGlassIcon} title="Your SoundCloud session expired">
@@ -323,7 +355,7 @@
       <EmptyState Icon={MagnifyingGlassIcon} title="Connect Spotify playback to search it">
         Use a separate free Spotify account, never your main one.
         <br />
-        {@render action('Connect', onspotifyconnect)}
+        {@render action('Connect', ask('spotify-playback'))}
       </EmptyState>
     {:else if spotifyBlock === 'paused'}
       <EmptyState Icon={MagnifyingGlassIcon} title="Spotify search is paused">
@@ -337,7 +369,7 @@
       <EmptyState Icon={MagnifyingGlassIcon} title="Sign in to search YouTube Music">
         Lumen searches with your own account.
         <br />
-        {@render action('Sign in', onsignin)}
+        {@render action('Sign in', ask('youtube'))}
       </EmptyState>
     {:else if youtubeFills && youtubeBlock === 'expired'}
       <EmptyState Icon={MagnifyingGlassIcon} title="Your session expired">
@@ -393,5 +425,14 @@
 
   {#if found}
     <SearchResults found={found} {library} {playlists} {onplay} {onqueue} {onopen} />
+  {/if}
+
+  {#if asking && asking === offered}
+    {@const service = asking}
+    <ConnectNoticeDialog
+      {service}
+      onconfirm={() => connect(service)}
+      oncancel={() => (asking = null)}
+    />
   {/if}
 </div>

@@ -390,9 +390,27 @@ describe('Search', () => {
     expect(main().queryByRole('region')).toBeNull();
 
     await fireEvent.click(main().getByRole('button', { name: action }));
+    // Only a first connection is asked about.
+    if (account === 'disconnected') {
+      expect(bridge.commands).toEqual([]);
+      await fireEvent.click(screen.getByRole('button', { name: 'Continue to YouTube Music' }));
+    }
 
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(bridge.commands).toEqual([['signIn']]);
     expect(bridge.searches).toEqual([]);
+  });
+
+  it('signs nothing in when the notice is cancelled', async () => {
+    const bridge = fakeBridge();
+    bridge.accountStatus = 'disconnected';
+    await openSearch(bridge);
+
+    await fireEvent.click(await main().findByRole('button', { name: 'Sign in' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(bridge.commands).toEqual([]);
   });
 
   it('shows a cool-down in place of the results, with no button', async () => {

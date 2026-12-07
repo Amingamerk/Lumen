@@ -34,6 +34,7 @@ describe('SoundcloudControl', () => {
     expect(within(box).queryByRole('button', { name: 'Check again' })).toBeNull();
 
     await fireEvent.click(within(box).getByRole('button', { name: 'Connect' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Continue to SoundCloud' }));
     expect(onlogin).toHaveBeenCalledTimes(1);
   });
 
@@ -88,5 +89,28 @@ describe('SoundcloudControl', () => {
 
     await fireEvent.click(within(box).getByRole('button', { name: 'Resume' }));
     expect(onresume).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing when the notice is cancelled or escaped', async () => {
+    const { onlogin, box } = open(status());
+
+    await fireEvent.click(within(box).getByRole('button', { name: 'Connect' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await fireEvent.click(within(box).getByRole('button', { name: 'Connect' }));
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    expect(onlogin).not.toHaveBeenCalled();
+  });
+
+  it('logs an expired account in without the notice', async () => {
+    const { onlogin, box } = open(status({ account: 'expired' }));
+
+    await fireEvent.click(within(box).getByRole('button', { name: 'Log in again' }));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onlogin).toHaveBeenCalledOnce();
   });
 });

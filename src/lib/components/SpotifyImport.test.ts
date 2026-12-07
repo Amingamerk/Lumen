@@ -33,6 +33,7 @@ describe('SpotifyImport', () => {
     expect(screen.getByRole('button', { name: 'Import from Spotify' })).toBeTruthy();
 
     await fireEvent.click(screen.getByRole('button', { name: 'Import from Spotify' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Continue to Spotify' }));
     expect(bridge.commands).toEqual([['importFromSpotify']]);
   });
 
@@ -164,5 +165,28 @@ describe('SpotifyImport', () => {
     );
 
     expect(await screen.findByText('2 of 3 matched')).toBeTruthy();
+  });
+
+  it('sends nothing when the notice is cancelled or escaped', async () => {
+    const { bridge } = open(spotifyImport({ state: 'idle' }));
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Import from Spotify' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Import from Spotify' }));
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(bridge.commands).toEqual([]);
+  });
+
+  it('imports with a kept sign-in without the notice', async () => {
+    const { bridge } = open(
+      spotifyImport({ state: 'done', imported: 0, read: 1, total: 1, playlists: null, signInKept: true }),
+    );
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Import from Spotify' }));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(bridge.commands).toEqual([['importFromSpotify']]);
   });
 });

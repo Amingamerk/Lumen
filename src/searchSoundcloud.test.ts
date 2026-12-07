@@ -99,9 +99,43 @@ describe('SoundCloud search', () => {
     expect(await heading(title)).toBeTruthy();
 
     await fireEvent.click(main().getByRole('button', { name: action }));
+    // Only a first connection is asked about.
+    if (account === 'disconnected') {
+      expect(bridge.commands).toEqual([]);
+      await fireEvent.click(screen.getByRole('button', { name: 'Continue to SoundCloud' }));
+    }
 
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(bridge.commands).toEqual([['connectSoundcloud']]);
     expect(bridge.searches).toEqual([]);
+  });
+
+  it('connects nothing when the notice is cancelled', async () => {
+    const bridge = await openSearch('soundcloud', nothing('blocked'), (bridge) => {
+      bridge.soundcloud = soundcloudStatus();
+    });
+
+    await fireEvent.click(await main().findByRole('button', { name: 'Connect' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(bridge.commands).toEqual([]);
+  });
+
+  it('closes the notice when the account changes under it', async () => {
+    const bridge = await openSearch('soundcloud', nothing('blocked'), (bridge) => {
+      bridge.soundcloud = soundcloudStatus();
+    });
+    await fireEvent.click(await main().findByRole('button', { name: 'Connect' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    bridge.emitSoundcloud(soundcloudStatus({ revision: 9, account: 'expired' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    bridge.emitSoundcloud(soundcloudStatus({ revision: 10 }));
+    await main().findByRole('button', { name: 'Connect' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(bridge.commands).toEqual([]);
   });
 
   it('shows a SoundCloud pause with Resume', async () => {

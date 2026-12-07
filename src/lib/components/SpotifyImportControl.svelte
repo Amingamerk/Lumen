@@ -1,7 +1,9 @@
 <!-- Where the Spotify import stands, and the buttons that start, resume or cancel it. -->
 <script lang="ts">
+  import { releasePointerFocus } from '../focus';
   import { formatNumber } from '../format';
   import type { SpotifyStore } from '../stores/spotify.svelte';
+  import ConnectNoticeDialog from './ConnectNoticeDialog.svelte';
 
   interface Props {
     spotify: SpotifyStore;
@@ -11,6 +13,11 @@
 
   const status = $derived(spotify.status);
   const matching = $derived(spotify.matching);
+  /** A first sign-in, with nothing of an earlier one left to go on with. */
+  const fresh = $derived(
+    (status?.state === 'idle' || status?.state === 'done') && !status.signInKept,
+  );
+  let asking = $state(false);
 
   /** What the button that goes on says, if there is one in this state. */
   const START = {
@@ -66,7 +73,20 @@
 
   <div class="mt-3 flex flex-wrap gap-2">
     {#if start}
-      <button type="button" class="chip" onclick={() => void spotify.start()}>{start}</button>
+      <button
+        type="button"
+        class="chip"
+        onclick={(event) => {
+          if (fresh) {
+            releasePointerFocus(event);
+            asking = true;
+          } else {
+            void spotify.start();
+          }
+        }}
+      >
+        {start}
+      </button>
     {/if}
     {#if status.signInKept}
       <!-- No import is left to cancel, only the sign-in to forget. -->
@@ -95,4 +115,15 @@
       </button>
     {/if}
   {/if}
+{/if}
+
+{#if asking && fresh}
+  <ConnectNoticeDialog
+    service="spotify-import"
+    onconfirm={() => {
+      asking = false;
+      void spotify.start();
+    }}
+    oncancel={() => (asking = false)}
+  />
 {/if}

@@ -13,7 +13,7 @@ If Lumen cannot start, it shows a message box that says why and where its log is
 
 ## Connect your services
 
-Open **Settings → Accounts**. Each service is connected by logging in to its own website in a Lumen window. Lumen keeps the login in Windows Credential Manager, never in a file, and uses no API keys.
+Open **Settings → Accounts**. Each service is connected by logging in to its own website in a Lumen window. Lumen keeps the login in Windows Credential Manager, never in a file, and uses no API keys. Before a first connection Lumen says what it means and waits for you to continue.
 
 - **YouTube Music**: click **Sign in** and sign in with your Google account. YouTube Music is where Lumen plays most songs from, including matched Spotify songs.
 - **SoundCloud**: click **Connect** and sign in with email, Google, Apple or Facebook. Your SoundCloud likes can be imported into the library.

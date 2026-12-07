@@ -1,5 +1,7 @@
 <script lang="ts">
+  import ConnectNoticeDialog from './ConnectNoticeDialog.svelte';
   import DisconnectButton from './DisconnectButton.svelte';
+  import { releasePointerFocus } from '../focus';
   import type { AccountStatus, SoundcloudStatus } from '../ipc';
   import GateNotice from './GateNotice.svelte';
 
@@ -13,6 +15,7 @@
 
   let { status, onlogin, ondisconnect, oncheck, onresume }: Props = $props();
   const titleId = $props.id();
+  let asking = $state(false);
 
   const WORDS: Record<AccountStatus, string> = {
     connected: 'Connected',
@@ -50,7 +53,18 @@
   <GateNotice service="SoundCloud" gate={status.gate} check={undefined} {onresume} />
   <div class="mt-2.5 flex flex-wrap gap-1.5">
     {#if !connected}
-      <button type="button" class="chip" onclick={onlogin}>
+      <button
+        type="button"
+        class="chip"
+        onclick={(event) => {
+          if (status.account === 'disconnected') {
+            releasePointerFocus(event);
+            asking = true;
+          } else {
+            onlogin();
+          }
+        }}
+      >
         {status.account === 'expired' ? 'Log in again' : 'Connect'}
       </button>
     {:else if mayCheck}
@@ -62,4 +76,14 @@
       {/key}
     {/if}
   </div>
+  {#if asking && status.account === 'disconnected'}
+    <ConnectNoticeDialog
+      service="soundcloud"
+      onconfirm={() => {
+        asking = false;
+        onlogin();
+      }}
+      oncancel={() => (asking = false)}
+    />
+  {/if}
 </section>
