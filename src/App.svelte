@@ -163,6 +163,8 @@
   function onmouseup(event: MouseEvent) {
     if (event.button !== 3 && event.button !== 4) return;
     event.preventDefault();
+    // A dialog keeps the page behind it where it is, as the keyboard shortcuts do.
+    if (document.querySelector('[aria-modal="true"]')) return;
     void (event.button === 3 ? store.back() : store.forward());
   }
 

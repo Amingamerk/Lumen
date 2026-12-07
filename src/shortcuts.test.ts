@@ -113,6 +113,21 @@ describe('keyboard shortcuts', () => {
     expect(bridge.commands).toEqual([['goBack'], ['goForward'], ['goBack'], ['goForward']]);
   });
 
+  it('keeps the page behind a dialog when a mouse side button is pressed', async () => {
+    const bridge = await openApp();
+    await fireEvent.click(screen.getByRole('link', { name: 'Library' }));
+    const dialog = document.createElement('div');
+    dialog.setAttribute('aria-modal', 'true');
+    document.body.append(dialog);
+    try {
+      await fireEvent.mouseUp(document.body, { button: 3 });
+      expect(bridge.commands).toEqual([]);
+      expect(main().getByRole('heading', { level: 1 }).textContent).toBe('Library');
+    } finally {
+      dialog.remove();
+    }
+  });
+
   it('skips, seeks and changes the volume', async () => {
     const bridge = await openApp();
 

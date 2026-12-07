@@ -1,6 +1,6 @@
 <!--
-  The window: the library panel, the main view and the right panel side by side,
-  8 px apart, over the player bar. The two side panels can be resized.
+  The window: the library panel, the main view and the right panel side by side
+  on one seamless surface, over the player bar. The two side panels can be resized.
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
