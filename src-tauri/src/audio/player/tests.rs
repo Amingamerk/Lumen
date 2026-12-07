@@ -947,3 +947,79 @@ fn a_failed_resolve_says_why_and_can_be_asked_for_again() {
     assert_eq!(player.toggle_play(), None);
     assert!(engine.fake().loads.is_empty());
 }
+
+/// A search hit playing by itself, 7 seconds in. The library knows tracks 1 to
+/// `count`.
+fn playing_alone(count: u128, n: u128) -> (Player<FakeEngine>, FakeEngine) {
+    let engine = FakeEngine::default();
+    let observed = engine.clone();
+    let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
+    player.set_tracks(Box::new(crate::audio::FakeTracks::of(count)));
+    play_alone(&mut player, n);
+    observed.fake().position = secs(7);
+    (player, observed)
+}
+
+fn play_alone(player: &mut Player<FakeEngine>, n: u128) {
+    let track = crate::audio::FakeTracks::track(n);
+    let (key, _) = player.begin_stream(track.sources[0].clone(), TrackRow::from(&track));
+    player.finish_stream(key, Ok(stream())).unwrap();
+    player.on_engine_event(EngineEvent::Loaded).unwrap();
+}
+
+fn alone(n: u128, position_ms: u64) -> crate::library::SavedQueue {
+    crate::library::SavedQueue {
+        history: vec![],
+        current: Uuid::from_u128(n),
+        upcoming: vec![],
+        position_ms,
+    }
+}
+
+#[test]
+fn a_direct_play_is_saved_as_the_current_song_with_its_position() {
+    let (player, _) = playing_alone(1, 1);
+
+    assert_eq!(player.saved_queue(), Some(alone(1, 7_000)));
+    let (_, playing, saved) = player.queue_persistence_snapshot();
+    assert!(playing, "the position is saved while it plays");
+    assert!(saved.is_some());
+}
+
+#[test]
+fn a_direct_play_after_a_restored_queue_replaces_it() {
+    let engine = FakeEngine::default();
+    let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
+    player.set_tracks(Box::new(crate::audio::FakeTracks::of(3)));
+    player.restore_queue(alone(1, 12_345)).unwrap();
+
+    play_alone(&mut player, 2);
+
+    assert_eq!(player.saved_queue(), Some(alone(2, 0)));
+}
+
+#[test]
+fn a_restored_direct_play_waits_paused_for_play() {
+    let (before, _) = playing_alone(1, 1);
+    let saved = before.saved_queue().unwrap();
+    let engine = FakeEngine::default();
+    let observed = engine.clone();
+    let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
+    player.set_tracks(Box::new(crate::audio::FakeTracks::of(1)));
+
+    let state = player.restore_queue(saved).unwrap();
+
+    assert_eq!(
+        (state.status, track_of(&state), state.position_ms),
+        (PlaybackStatus::Paused, 1, 7_000)
+    );
+    assert!(player.due_fetch().is_none());
+    assert!(observed.fake().loads.is_empty());
+}
+
+#[test]
+fn nothing_current_saves_no_queue() {
+    let (player, _) = idle();
+
+    assert_eq!(player.saved_queue(), None);
+}
