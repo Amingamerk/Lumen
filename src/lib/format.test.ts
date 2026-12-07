@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   countLabel,
+  formatClock,
+  formatDateTime,
   formatDuration,
   formatNumber,
   formatTotalDuration,
@@ -59,4 +61,19 @@ describe('hitLine', () => {
   ] as const)('writes %j as %s', (hit, line) => {
     expect(hitLine({ ...hit, by: [...hit.by] })).toBe(line);
   });
+});
+
+describe('formatClock and formatDateTime', () => {
+  const ms = new Date(2026, 10, 30, 14, 5).getTime();
+  const time = { hour: '2-digit', minute: '2-digit' } as const;
+  const date = { dateStyle: 'medium', timeStyle: 'short' } as const;
+
+  // English, Danish, Arabic and Japanese. `undefined` is the system's own.
+  it.each([undefined, 'en-US', 'en-GB', 'da-DK', 'ar-EG', 'ja-JP'])(
+    'writes a time as %s does',
+    (locale) => {
+      expect(formatClock(ms, locale)).toBe(new Intl.DateTimeFormat(locale, time).format(ms));
+      expect(formatDateTime(ms, locale)).toBe(new Intl.DateTimeFormat(locale, date).format(ms));
+    },
+  );
 });

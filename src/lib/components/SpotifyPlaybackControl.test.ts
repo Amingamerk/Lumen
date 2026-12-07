@@ -52,7 +52,10 @@ describe('SpotifyPlaybackControl', () => {
       problem: null,
       paused: { kind: 'until', untilMs },
     });
-    const time = new Date(untilMs).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    // The page's text has its spaces folded, and some locales use special ones.
+    const time = new Date(untilMs)
+      .toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+      .replace(/\s+/g, ' ');
 
     expect(within(box).getByText(`Spotify playback paused until ${time}`)).toBeTruthy();
   });

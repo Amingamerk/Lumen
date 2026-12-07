@@ -117,7 +117,10 @@ describe('spotify playback account', () => {
       spotifyPlayback({ revision: 2, connected: true, paused: { kind: 'until', untilMs } }),
     );
 
-    await waitFor(() => expect(text(region)).toContain('Spotify playback paused until 14:05'));
+    const time = new Date(untilMs)
+      .toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+      .replace(/\s+/g, ' ');
+    await waitFor(() => expect(text(region)).toContain(`Spotify playback paused until ${time}`));
     expect(word(region)).toBe('Connected');
 
     bridge.emitSpotifyPlayback(spotifyPlayback({ revision: 3, connected: true }));

@@ -1,5 +1,6 @@
 <script lang="ts">
   import DisconnectButton from './DisconnectButton.svelte';
+  import { formatClock } from '../format';
   import type { SpotifyPlayback } from '../ipc';
 
   interface Props {
@@ -11,14 +12,11 @@
   let { status, onconnect, ondisconnect }: Props = $props();
   const titleId = $props.id();
 
-  const clock = (ms: number) =>
-    new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-
   const pause = $derived.by(() => {
     const paused = status.connected ? status.paused : null;
     switch (paused?.kind) {
       case 'until':
-        return `Spotify playback paused until ${clock(paused.untilMs)}`;
+        return `Spotify playback paused until ${formatClock(paused.untilMs)}`;
       case 'login':
         return 'Spotify playback is paused. Disconnect and connect again to use it.';
       case 'history':

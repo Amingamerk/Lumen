@@ -8,6 +8,16 @@ export const UNPLAYABLE: Record<Unplayable, string> = {
   gone: 'No longer on SoundCloud',
 };
 
+/** A time of day, as the system writes it. */
+export function formatClock(ms: number, locale?: string): string {
+  return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(ms);
+}
+
+/** A date and time of day, as the system writes them. */
+export function formatDateTime(ms: number, locale?: string): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(ms);
+}
+
 /** A track length as `3:21`, or `1:02:03` from an hour up. */
 export function formatDuration(ms: number): string {
   const total = Math.floor(ms / 1000);
@@ -19,6 +29,7 @@ export function formatDuration(ms: number): string {
     : `${minutes}:${seconds}`;
 }
 
+// English, as the words around the numbers are.
 const numbers = new Intl.NumberFormat('en');
 
 export function formatNumber(value: number): string {

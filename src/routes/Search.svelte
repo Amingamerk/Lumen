@@ -4,7 +4,7 @@
   import EmptyState from '../lib/components/EmptyState.svelte';
   import GateNotice from '../lib/components/GateNotice.svelte';
   import SearchResults from '../lib/components/SearchResults.svelte';
-  import { countLabel } from '../lib/format';
+  import { countLabel, formatClock } from '../lib/format';
   import type {
     AccountStatus,
     HitRow,
@@ -121,15 +121,12 @@
     return spotifyPlayback.paused ? 'paused' : null;
   });
 
-  const clock = (ms: number) =>
-    new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-
   /** Why Spotify search stands still. The pause is playback's too. */
   const spotifyPause = $derived.by(() => {
     const paused = spotifyPlayback?.paused;
     switch (paused?.kind) {
       case 'until':
-        return `It starts again at ${clock(paused.untilMs)}.`;
+        return `It starts again at ${formatClock(paused.untilMs)}.`;
       case 'login':
         return 'Disconnect and connect again under Spotify playback in Settings.';
       case 'history':
