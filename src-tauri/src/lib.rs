@@ -125,7 +125,7 @@ fn build_and_run(
                 ipc::radio::start(app.handle());
                 // Last: it follows the player, and needs the window.
                 ipc::media::start(app.handle());
-                ipc::window_state::restore_and_start(app.handle())?;
+                ipc::window_state::restore_and_start(app.handle(), list)?;
                 Ok(())
             }
         })
