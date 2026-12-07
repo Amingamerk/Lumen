@@ -280,6 +280,11 @@ mod tests {
         fn playing(&self) -> Option<bool> {
             self.overlay.backend().playback.map(|p| p.playing)
         }
+
+        fn position_s(&self) -> Option<u32> {
+            let playback = self.overlay.backend().playback;
+            playback.map(|p| p.position_ms / 1_000)
+        }
     }
 
     #[test]
@@ -337,6 +342,20 @@ mod tests {
         let states = rig.sink.states.borrow();
         assert_eq!(states.last().unwrap().position_ms / 1_000, 60);
         assert_eq!(states.last().unwrap().status, PlaybackStatus::Playing);
+        // The bar stays where it was dropped.
+        assert_eq!(rig.position_s(), Some(60));
+    }
+
+    #[test]
+    fn a_seek_while_paused_moves_the_bar_and_stays_paused() {
+        let mut rig = Rig::samples();
+        rig.play();
+        rig.press(Key::Pause);
+
+        rig.press(Key::Seek(Duration::from_secs(60)));
+
+        assert_eq!(rig.position_s(), Some(60));
+        assert_eq!(rig.playing(), Some(false));
     }
 
     #[test]
