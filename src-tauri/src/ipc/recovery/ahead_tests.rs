@@ -717,16 +717,16 @@ type SlowRead = (Uuid, mpsc::Receiver<()>);
 /// A library that notes which thread reads each Track, and can be slow about
 /// one of them.
 #[derive(Clone)]
-struct SlowLibrary {
+pub(super) struct SlowLibrary {
     tracks: FakeTracks,
     reads: Arc<Mutex<Vec<(Uuid, ThreadId)>>>,
-    slow: Arc<Mutex<Option<SlowRead>>>,
+    pub(super) slow: Arc<Mutex<Option<SlowRead>>>,
     /// Nobody released it in time.
     waited_out: Arc<AtomicBool>,
 }
 
 impl SlowLibrary {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             tracks: FakeTracks::of(9),
             reads: Arc::default(),

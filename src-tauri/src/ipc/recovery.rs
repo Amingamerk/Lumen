@@ -216,12 +216,14 @@ enum Turn {
 }
 
 /// What is left to do after a step of the watcher has panicked, each part on
-/// its own so that a panic in one leaves the rest done: the resolves ahead are
-/// given up, so that they start afresh, and the player is shown as failed, once,
-/// as after a panic in the event loop.
+/// its own so that a panic in one leaves the rest done: the lookup and the
+/// resolves ahead are given up, so that they start afresh, and the player is
+/// shown as failed, once, as after a panic in the event loop.
 fn recover(player: &Mutex<AppPlayer>, sink: &impl EventSink) {
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        lock(player).stop_ahead();
+        let mut player = lock(player);
+        player.drop_lookup();
+        player.stop_ahead();
     }));
     let _ = report_playback_failure(player, sink);
 }

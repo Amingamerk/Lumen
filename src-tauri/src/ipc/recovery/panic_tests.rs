@@ -1,13 +1,17 @@
 //! A panic in a look of the watcher: it is caught, the player is shown as failed
 //! once, and the loop handles the next change. Nothing here contacts YouTube.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
+
+use uuid::Uuid;
 
 use super::super::player::PANIC_NOTICE;
 use super::super::tests::RecordingSink;
-use super::ahead_tests::rig;
+use super::ahead_tests::{SlowLibrary, rig, rig_with};
 use super::*;
 use crate::audio::FakeTracks;
+use crate::resolver::testing::FakeResolver;
 
 /// How often the UI was told that playback stopped after an error.
 fn notices(sink: &RecordingSink) -> usize {
@@ -61,6 +65,61 @@ async fn a_panicking_look_is_caught_and_reported_once_and_the_next_change_is_han
             "the next change was handled"
         );
         assert_eq!(notices(&sink), 1, "the failure is still told once");
+    };
+    tokio::select! {
+        () = watcher => panic!("the watcher ended"),
+        () = script => {}
+    }
+}
+
+#[tokio::test]
+async fn a_panic_while_a_lookup_is_out_does_not_stop_later_lookups() {
+    let library = SlowLibrary::new();
+    let (release, slow) = mpsc::channel();
+    *library.slow.lock().unwrap() = Some((Uuid::from_u128(3), slow));
+    let rig = rig_with(library, |_, _| FakeResolver::default());
+    rig.answer_all();
+    let sink = RecordingSink::default();
+    let falls_over = AtomicBool::new(false);
+    let started = Mutex::new(Vec::new());
+    let services = Services {
+        youtube: &rig.youtube,
+        soundcloud: &rig.soundcloud,
+    };
+    let watcher = look_after(
+        &rig.player,
+        services,
+        &rig.resolver,
+        &sink,
+        &rig.wake,
+        |request| {
+            if falls_over.swap(false, Ordering::SeqCst) {
+                panic!("the start of a fetch fell over");
+            }
+            started.lock().unwrap().push(request);
+        },
+        |_| {},
+    );
+    let script = async {
+        rig.act(|p| p.play_list(FakeTracks::ids(3), 0).unwrap())
+            .await;
+        assert!(lock(&rig.player).looking_up(), "a lookup is out");
+
+        falls_over.store(true, Ordering::SeqCst);
+        rig.act(|p| p.play_list(FakeTracks::ids(3), 0).unwrap())
+            .await;
+        assert_eq!(notices(&sink), 1, "the look fell over");
+        // The read that was dropped ends, and nobody takes its answer.
+        release.send(()).unwrap();
+
+        rig.act(|p| p.play_list(FakeTracks::ids(3), 0).unwrap())
+            .await;
+        let request = started.lock().unwrap().pop();
+        let request = request.expect("the current song asks for its stream");
+        fetch(&rig.player, &rig.resolver, &sink, request).await;
+        rig.open().await;
+
+        assert_eq!(rig.asked(), ["v1", "v2", "v3"]);
     };
     tokio::select! {
         () = watcher => panic!("the watcher ended"),

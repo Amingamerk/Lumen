@@ -98,6 +98,7 @@ impl Page for FakePage {
     }
 
     async fn mute(&mut self, muted: bool) -> Result<(), PageError> {
+        self.falls_over("mute");
         let mut window = self.0.lock().unwrap();
         window.calls.push(format!("mute {muted}"));
         if window.refuses_mute {
@@ -1312,4 +1313,30 @@ async fn a_panic_while_a_load_opens_the_page_is_caught_and_reported_once() {
 #[tokio::test]
 async fn a_panic_while_the_page_is_read_is_caught_and_reported_once() {
     a_step_that_panics_is_caught_and_the_loop_goes_on("read").await;
+}
+
+#[tokio::test]
+async fn a_panic_while_a_load_mutes_the_last_song_fails_the_new_one() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.look(shown(ID, true, 0)).await;
+    assert!(!rig.muted());
+    rig.events();
+    rig.page.0.lock().unwrap().falls_over_in = Some("mute");
+    rig.engine.load(&spotify(NEXT), Duration::ZERO).unwrap();
+
+    // As `run` does with a command.
+    let step = guard::caught(rig.driver.take_commands()).await;
+    assert!(step.is_err());
+    rig.driver.recover().await;
+
+    let told = rig.events.lock().unwrap().clone();
+    let [(generation, EngineEvent::Failed)] = told[..] else {
+        panic!("one failure, not {told:?}");
+    };
+    assert!(
+        rig.driver.handle().is_current(generation),
+        "the new load is the one that failed"
+    );
+    assert!(!rig.open());
 }
