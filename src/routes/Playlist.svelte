@@ -10,6 +10,7 @@
   import EmptyState from '../lib/components/EmptyState.svelte';
   import TrackTable from '../lib/components/TrackTable.svelte';
   import { countLabel, formatTotalDuration } from '../lib/format';
+  import { usePageTint } from '../lib/pageTint.svelte';
   import type { LibraryStore } from '../lib/stores/library.svelte';
   import type { QueuePlacement } from '../lib/ipc';
   import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
@@ -30,6 +31,7 @@
   const playlist = $derived(playlists.find(id));
   const headerTint = new HeaderTint((trackId) => library.artworkColor(trackId));
   const tint = $derived(headerTint.of(playlist?.coverTrack ?? null));
+  usePageTint(() => (playlist ? { tone: placeholderArt(playlist.name).tone, ...tint } : null));
   const nextTracks = successiveWindows();
   /** A new window whenever the playlist's name or entries change. */
   const tracks = $derived.by(() => {

@@ -98,7 +98,7 @@ describe('start radio', () => {
     bridge.answerQueue = (offset, limit) => queueSlice(offset, limit, 2);
     await openApp(bridge);
     bridge.emitPlayer(playerState({ upcoming: 2 }));
-    bridge.emit({ route: { view: 'home' }, queueOpen: true, revision: 1 });
+    bridge.emit({ route: { view: 'home' }, queueOpen: true, canGoBack: false, canGoForward: false, revision: 1 });
     const panel = within(await screen.findByRole('complementary', { name: 'Queue' }));
 
     await fireEvent.click(await panel.findByRole('button', { name: radio('Track 2') }));

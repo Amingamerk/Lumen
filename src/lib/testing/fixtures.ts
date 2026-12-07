@@ -113,7 +113,13 @@ export function queueSlice(
 
 export function snapshot(): AppSnapshot {
   return {
-    navigation: { route: { view: 'home' }, queueOpen: false, revision: 0 },
+    navigation: {
+      route: { view: 'home' },
+      queueOpen: false,
+      canGoBack: false,
+      canGoForward: false,
+      revision: 0,
+    },
   };
 }
 

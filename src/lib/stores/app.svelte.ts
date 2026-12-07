@@ -32,6 +32,16 @@ export class AppStore {
     return this.#send(() => this.#bridge.navigate(route));
   }
 
+  back(): Promise<void> {
+    return this.navigation?.canGoBack ? this.#send(() => this.#bridge.goBack()) : Promise.resolve();
+  }
+
+  forward(): Promise<void> {
+    return this.navigation?.canGoForward
+      ? this.#send(() => this.#bridge.goForward())
+      : Promise.resolve();
+  }
+
   toggleQueue(): Promise<void> {
     return this.#send(() => this.#bridge.toggleQueue());
   }

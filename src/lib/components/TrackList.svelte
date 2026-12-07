@@ -13,6 +13,7 @@
   import QueueButtons from './QueueButtons.svelte';
   import RadioButton from './RadioButton.svelte';
   import SourceBadge from './SourceBadge.svelte';
+  import TrackTitle from './ui/TrackTitle.svelte';
   import VirtualRows from './VirtualRows.svelte';
 
   interface Props {
@@ -55,12 +56,11 @@
       <CoverArt title={track.album ?? track.title} trackId={track.hasArt ? track.id : null} />
     </div>
     <div class="min-w-0" data-unmatched={waiting || undefined} data-unplayable={track.unplayable}>
-      <p class="track-title truncate text-[15px] font-semibold" title={track.title}>{track.title}</p>
-      <p class="track-meta text-ink-faint truncate text-[13px]">
+      <TrackTitle title={track.title}>
         {#if waiting}<UnmatchedLabel /> ·
         {:else if track.unplayable}<span class="font-semibold">{UNPLAYABLE[track.unplayable]}</span> ·
         {/if}{[artists, track.album, track.durationMs > 0 ? formatDuration(track.durationMs) : ''].filter(Boolean).join(' · ')}
-      </p>
+      </TrackTitle>
     </div>
     <div class="track-sources flex justify-end gap-1">
       {#each track.sources as tag (tag.source)}

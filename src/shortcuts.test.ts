@@ -92,16 +92,25 @@ describe('keyboard shortcuts', () => {
     await waitFor(() => expect(document.activeElement).toBe(searchbox()));
   });
 
-  it('does not focus the box on a later, ordinary visit', async () => {
-    await openApp();
-    await press('f', { ctrlKey: true });
-    await waitFor(() => expect(document.activeElement).toBe(searchbox()));
+  it('walks the route history with Alt and the arrows, and the mouse side buttons', async () => {
+    const bridge = await openApp();
 
-    await fireEvent.click(screen.getByRole('link', { name: 'Home' }));
-    await fireEvent.click(screen.getByRole('link', { name: 'Search' }));
-    await waitFor(() => expect(searchbox()).toBeTruthy());
+    // Nowhere to go yet: the press is kept from the page and Rust is not asked.
+    expect(await press('ArrowLeft', { altKey: true })).toBe(true);
+    expect(bridge.commands).toEqual([]);
 
-    expect(document.activeElement).not.toBe(searchbox());
+    await fireEvent.click(screen.getByRole('link', { name: 'Library' }));
+    await press('ArrowLeft', { altKey: true });
+    await waitFor(() => expect(main().getByRole('heading', { level: 1 }).textContent).toBe('Home'));
+    await press('ArrowRight', { altKey: true });
+    await waitFor(() =>
+      expect(main().getByRole('heading', { level: 1 }).textContent).toBe('Library'),
+    );
+    await fireEvent.mouseUp(document.body, { button: 3 });
+    await waitFor(() => expect(main().getByRole('heading', { level: 1 }).textContent).toBe('Home'));
+    await fireEvent.mouseUp(document.body, { button: 4 });
+
+    expect(bridge.commands).toEqual([['goBack'], ['goForward'], ['goBack'], ['goForward']]);
   });
 
   it('skips, seeks and changes the volume', async () => {

@@ -96,7 +96,7 @@ describe('Spotify search', () => {
     const current = { key: 1, track: spot('Rain'), autoplay: false, alone: false };
 
     bridge.emitPlayer(playerState({ current, upcoming: 1 }));
-    bridge.emit({ route: { view: 'search' }, queueOpen: true, revision: 9 });
+    bridge.emit({ route: { view: 'search' }, queueOpen: true, canGoBack: false, canGoForward: false, revision: 9 });
 
     expect(await bar().findByRole('button', { name: 'Start radio from Rain' })).toBeTruthy();
     const panel = within(await screen.findByRole('complementary', { name: 'Queue' }));

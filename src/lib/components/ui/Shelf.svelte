@@ -3,6 +3,7 @@
   import CaretLeftIcon from 'phosphor-svelte/lib/CaretLeftIcon';
   import CaretRightIcon from 'phosphor-svelte/lib/CaretRightIcon';
   import type { Snippet } from 'svelte';
+  import IconButton from './IconButton.svelte';
 
   interface Props {
     title: string;
@@ -67,24 +68,22 @@
       {/if}
       {#if room.overflowing}
       <div class="flex gap-2">
-        <button
-          type="button"
-          class="step"
-          aria-label="Scroll {title} back"
+        <IconButton
+          label="Scroll {title} back"
+          variant="raised"
           aria-disabled={!room.back}
           onclick={() => step(-1)}
         >
           <CaretLeftIcon size={16} weight="bold" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          class="step"
-          aria-label="Scroll {title} forward"
+        </IconButton>
+        <IconButton
+          label="Scroll {title} forward"
+          variant="raised"
           aria-disabled={!room.forward}
           onclick={() => step(1)}
         >
           <CaretRightIcon size={16} weight="bold" aria-hidden="true" />
-        </button>
+        </IconButton>
       </div>
       {/if}
     </div>

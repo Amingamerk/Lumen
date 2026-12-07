@@ -8,6 +8,7 @@
   import EmptyState from '../lib/components/EmptyState.svelte';
   import TrackList from '../lib/components/TrackList.svelte';
   import { countLabel, hitLabel } from '../lib/format';
+  import { usePageTint } from '../lib/pageTint.svelte';
   import type { QueuePlacement } from '../lib/ipc';
   import type { CatalogStore } from '../lib/stores/catalog.svelte';
   import type { LibraryStore } from '../lib/stores/library.svelte';
@@ -48,6 +49,7 @@
   const cover = $derived(page?.hit.hasArt ? page.hit.id : null);
   const headerTint = new HeaderTint((trackId) => library.artworkColor(trackId));
   const tint = $derived(lit ? headerTint.of(cover) : null);
+  usePageTint(() => (page && lit ? { tone: placeholderArt(page.hit.title).tone, ...tint } : null));
 
   const line = $derived(
     page ? [...page.hit.by, page.hit.detail].filter(Boolean).join(' · ') : '',

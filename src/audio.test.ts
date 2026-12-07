@@ -95,7 +95,7 @@ describe('real audio in the player bar', () => {
   it('shows only the current track in the queue panel', async () => {
     const bridge = await openApp();
     bridge.emitPlayer(fileState());
-    bridge.emit({ route: { view: 'home' }, queueOpen: true, revision: 1 });
+    bridge.emit({ route: { view: 'home' }, queueOpen: true, canGoBack: false, canGoForward: false, revision: 1 });
 
     const panel = within(await screen.findByRole('complementary', { name: 'Queue' }));
 

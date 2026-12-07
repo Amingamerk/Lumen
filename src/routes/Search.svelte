@@ -5,6 +5,7 @@
   import EmptyState from '../lib/components/EmptyState.svelte';
   import GateNotice from '../lib/components/GateNotice.svelte';
   import SearchResults from '../lib/components/SearchResults.svelte';
+  import Chip from '../lib/components/ui/Chip.svelte';
   import { releasePointerFocus } from '../lib/focus';
   import { countLabel, formatClock } from '../lib/format';
   import type {
@@ -46,9 +47,6 @@
     onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
     /** Opens the page of an album, artist or playlist. */
     onopen: (hit: HitRow) => void;
-    /** Ctrl+F asked for the search box. */
-    focusWanted: boolean;
-    onfocused: () => void;
   }
 
   let {
@@ -68,11 +66,7 @@
     onplay,
     onqueue,
     onopen,
-    focusWanted,
-    onfocused,
   }: Props = $props();
-
-  let box = $state<HTMLInputElement>();
 
   const chips: { value: SourceFilter; label: string }[] = [
     { value: 'all', label: 'All' },
@@ -89,13 +83,11 @@
     { value: 'playlists', label: 'Playlists' },
   ];
 
-  /** What is typed and chosen during this visit. Rust remembers what was submitted. */
-  let typed = $state.raw<string | null>(null);
-  let chosen = $state.raw<SourceFilter | null>(null);
+  /** The type chip chosen during this visit. Rust remembers what was submitted. */
   let chosenKind = $state.raw<SearchKind | null>(null);
   const results = $derived(catalog.search);
-  const query = $derived(typed ?? results?.query ?? '');
-  const filter = $derived(chosen ?? results?.filter ?? 'all');
+  // The top bar's field holds the query; the chips submit under the one chosen.
+  const filter = $derived(catalog.filter);
   const kind = $derived(chosenKind ?? results?.kind ?? 'all');
   /** Whether this search would ask YouTube Music. */
   const asksYoutube = $derived(results?.filter === 'all' || results?.filter === 'youtube');
@@ -242,20 +234,8 @@
     }
   });
 
-  $effect(() => {
-    if (!focusWanted || !box) return;
-    box.focus();
-    box.select();
-    onfocused();
-  });
-
-  function submit(event: SubmitEvent) {
-    event.preventDefault();
-    void catalog.submitSearch(query, filter);
-  }
-
   function choose(next: SourceFilter) {
-    chosen = next;
+    catalog.chosenFilter = next;
     void catalog.setSearchFilter(next);
   }
 
@@ -272,59 +252,25 @@
 <div class="page">
   <h1 class="page-title">Search</h1>
 
-  <form class="mt-8" role="search" onsubmit={submit}>
-    <div class="search-field">
-      <MagnifyingGlassIcon size={20} aria-hidden="true" />
-      <input
-        bind:this={box}
-        type="search"
-        name="query"
-        aria-label="Search for songs"
-        placeholder="Search for songs, then press Enter…"
-        autocomplete="off"
-        spellcheck="false"
-        enterkeyhint="search"
-        value={query}
-        oninput={(event) => (typed = event.currentTarget.value)}
-      />
-    </div>
+  <fieldset class="mt-6 flex flex-wrap gap-2">
+    <legend class="sr-only">Source</legend>
+    {#each chips as { value, label } (value)}
+      <Chip name="source" {value} selected={filter === value} onselect={() => choose(value)}>
+        <span translate={value === 'all' ? undefined : 'no'}>{label}</span>
+      </Chip>
+    {/each}
+  </fieldset>
 
-    <fieldset class="mt-4 flex flex-wrap gap-2">
-      <legend class="sr-only">Source</legend>
-      {#each chips as { value, label } (value)}
-        <label class="chip">
-          <input
-            class="sr-only"
-            type="radio"
-            name="source"
-            {value}
-            checked={filter === value}
-            onchange={() => choose(value)}
-          />
-          <span translate={value === 'all' ? undefined : 'no'}>{label}</span>
-        </label>
+  {#if typedSearch}
+    <fieldset class="mt-3 flex flex-wrap gap-2">
+      <legend class="sr-only">Type</legend>
+      {#each kinds as { value, label } (value)}
+        <Chip name="type" {value} selected={kind === value} onselect={() => chooseKind(value)}>
+          <span>{label}</span>
+        </Chip>
       {/each}
     </fieldset>
-
-    {#if typedSearch}
-      <fieldset class="mt-3 flex flex-wrap gap-2">
-        <legend class="sr-only">Type</legend>
-        {#each kinds as { value, label } (value)}
-          <label class="chip">
-            <input
-              class="sr-only"
-              type="radio"
-              name="type"
-              {value}
-              checked={kind === value}
-              onchange={() => chooseKind(value)}
-            />
-            <span>{label}</span>
-          </label>
-        {/each}
-      </fieldset>
-    {/if}
-  </form>
+  {/if}
 
   <p class="sr-only" role="status">{summary}</p>
 

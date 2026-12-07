@@ -16,7 +16,7 @@ const moves = (bridge: ReturnType<typeof fakeBridge>) =>
   bridge.commands.filter(([name]) => name === 'moveQueueEntry');
 
 function openQueue(bridge: ReturnType<typeof fakeBridge>, revision = 1) {
-  bridge.emit({ route: { view: 'home' }, queueOpen: true, revision });
+  bridge.emit({ route: { view: 'home' }, queueOpen: true, canGoBack: false, canGoForward: false, revision });
 }
 
 /** The app with the panel open on `total` upcoming entries. */
@@ -52,7 +52,7 @@ describe('queue panel', () => {
     openQueue(bridge);
     await screen.findByRole('complementary', { name: 'Queue' });
     expect(button.getAttribute('aria-expanded')).toBe('true');
-    expect(document.querySelector('.shell')?.getAttribute('data-queue')).toBe('open');
+    expect(document.querySelector('.shell')?.getAttribute('data-right')).toBe('open');
 
     await fireEvent.click(panel().getByRole('button', { name: 'Close queue' }));
     expect(bridge.commands).toEqual([['toggleQueue'], ['toggleQueue']]);

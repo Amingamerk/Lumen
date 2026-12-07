@@ -23,8 +23,8 @@
     if (!element) return;
 
     const measure = () => {
-      // card-grid extends 10px on either side to align its cards with the section.
-      const width = element.clientWidth + 20;
+      // card-grid extends 8px on either side to align its covers with the section.
+      const width = element.clientWidth + 16;
       const nextColumns = Math.max(
         1,
         Math.floor((width + COLUMN_GAP) / (MIN_CARD_WIDTH + COLUMN_GAP)),

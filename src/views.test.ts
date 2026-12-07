@@ -20,7 +20,12 @@ async function openApp(bridge = fakeBridge()) {
 }
 
 async function go(name: 'Home' | 'Search' | 'Library' | 'Settings') {
-  await fireEvent.click(sidebar().getByRole('link', { name }));
+  // Settings is the gear in the top bar; the rest are in the sidebar.
+  await fireEvent.click(
+    name === 'Settings'
+      ? screen.getByRole('button', { name })
+      : sidebar().getByRole('link', { name }),
+  );
   await waitFor(() => expect(pageTitle()).toBe(name));
 }
 
@@ -52,7 +57,8 @@ describe('Home', () => {
   it('puts a lazy local cover on a card', async () => {
     await openApp(listener());
 
-    const card = within(await shelf('Recently played')).getByRole('button', { name: /harbor/i });
+    const press = within(await shelf('Recently played')).getByRole('button', { name: /harbor/i });
+    const card = press.closest('.card') as HTMLElement;
 
     expect(card.querySelector('img')?.getAttribute('loading')).toBe('lazy');
     expect(card.querySelector('img')?.getAttribute('src')).toContain('art/300/t1');
@@ -517,7 +523,7 @@ describe('catalog views', () => {
 });
 
 describe('Settings', () => {
-  it('opens from the sidebar through Rust with its sections', async () => {
+  it('opens from the top bar through Rust with its sections', async () => {
     const { bridge } = await openApp();
 
     await go('Settings');

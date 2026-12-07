@@ -35,7 +35,7 @@
       <h2 id="search-top" class="shelf-title mb-3">Top result</h2>
       <div class="@container">
         <div class="grid gap-6 @3xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-          <div class="bg-deck relative flex items-center gap-5 rounded-[18px] p-5">
+          <div class="bg-raise/40 relative flex items-center gap-5 rounded-panel p-5">
             <div class="size-24 shrink-0 {top.best.kind === 'artist' ? '[&_.art]:rounded-full' : ''}">
               <CoverArt title={top.best.title} trackId={top.best.hasArt ? top.best.id : null} />
             </div>
@@ -52,7 +52,7 @@
               <!-- Lies over the whole card. -->
               <button
                 type="button"
-                class="row-play !rounded-[18px]"
+                class="row-play !rounded-panel"
                 aria-label="Open {top.best.title}"
                 onclick={(event) => {
                   releasePointerFocus(event);

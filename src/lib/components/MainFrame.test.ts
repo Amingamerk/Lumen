@@ -1,7 +1,8 @@
-import { render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen } from '@testing-library/svelte';
 import { createRawSnippet } from 'svelte';
 import { describe, expect, it } from 'vitest';
 import type { Route } from '../ipc';
+import { snippet } from '../testing/snippet';
 import MainFrame from './MainFrame.svelte';
 
 function body(text = 'Page body') {
@@ -48,9 +49,51 @@ describe('MainFrame', () => {
 
     await rerender({ view: 'library', pageKey: 'library', children: body() });
 
-    const second = scroller(container);
-    expect(second).not.toBe(first);
-    expect(second.scrollTop).toBe(0);
+    // The scroller stays, with the top bar in it; only the page is new.
+    expect(scroller(container)).toBe(first);
+    expect(first.scrollTop).toBe(0);
     expect(screen.getByText('Page body')).toBeTruthy();
+  });
+
+  const withBar = () =>
+    render(MainFrame, {
+      view: 'home',
+      pageKey: 'home',
+      topbar: snippet('<p>Bar</p>'),
+      children: body(),
+    });
+
+  it('holds the top bar inside the scroller and keeps it across pages', async () => {
+    const { container, rerender } = withBar();
+    const bar = screen.getByText('Bar');
+    expect(scroller(container).contains(bar)).toBe(true);
+
+    await rerender({ view: 'library', pageKey: 'library', children: body() });
+
+    expect(screen.getByText('Bar')).toBe(bar);
+  });
+
+  it('fades the bar in as the page scrolls', async () => {
+    const { container } = withBar();
+    const fade = () =>
+      (container.querySelector('.topbar') as HTMLElement).style.getPropertyValue('--fade');
+    expect(fade()).toBe('0');
+
+    scroller(container).scrollTop = 60;
+    await fireEvent.scroll(scroller(container));
+    expect(fade()).toBe('0.5');
+
+    scroller(container).scrollTop = 900;
+    await fireEvent.scroll(scroller(container));
+    expect(fade()).toBe('1');
+  });
+
+  it('glows only on Home', async () => {
+    const { container, rerender } = open('home');
+    expect(container.querySelector('.beam')).toBeTruthy();
+
+    await rerender({ view: 'library', pageKey: 'library', children: body() });
+
+    expect(container.querySelector('.beam')).toBeNull();
   });
 });
