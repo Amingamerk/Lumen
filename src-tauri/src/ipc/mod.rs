@@ -8,6 +8,7 @@ pub mod art;
 pub mod backups;
 #[cfg(debug_assertions)]
 mod break_url;
+pub mod diagnostics;
 pub mod disconnect_all;
 pub mod home;
 pub mod library;

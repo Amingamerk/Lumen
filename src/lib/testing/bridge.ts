@@ -396,6 +396,12 @@ export function fakeBridge({ announce = true } = {}) {
       bridge.calls.push('getAboutInfo');
       return bridge.aboutInfo;
     },
+    /** What `getDiagnostics` answers. */
+    diagnostics: 'Lumen diagnostics',
+    async getDiagnostics(): Promise<string> {
+      await command('getDiagnostics');
+      return bridge.diagnostics;
+    },
     openLicensesFolder: () => command('openLicensesFolder'),
     async getYtdlpAutoUpdate(): Promise<boolean> {
       bridge.calls.push('getYtdlpAutoUpdate');

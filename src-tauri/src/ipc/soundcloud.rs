@@ -65,6 +65,12 @@ pub struct SoundCloudHandle {
     opening: Mutex<()>,
 }
 
+impl SoundCloudHandle {
+    pub(super) fn status(&self) -> Status {
+        self.service.status()
+    }
+}
+
 /// Where the session of this run is stored.
 fn credential_service(list: bool) -> &'static str {
     if list {

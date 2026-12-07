@@ -577,6 +577,8 @@ export interface Bridge {
 
   /** The versions Lumen uses and whether bundled licence notices are available. */
   getAboutInfo(): Promise<AboutInfo>;
+  /** A plain-text report for bug reports: versions, service states and the log's end. */
+  getDiagnostics(): Promise<string>;
   /** Shows the bundled third-party licences folder in Explorer. */
   openLicensesFolder(): Promise<void>;
   /** Whether Rust keeps the bundled yt-dlp current from its GitHub releases. */

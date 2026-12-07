@@ -63,6 +63,10 @@ pub struct SpotifyPlaybackHandle {
 }
 
 impl SpotifyPlaybackHandle {
+    pub(super) fn status(&self) -> PlaybackStatus {
+        self.account.status()
+    }
+
     /// Whether songs may play on the account now: it is connected, and no sign-in
     /// or sign-out is changing it.
     pub fn usable(&self) -> bool {
