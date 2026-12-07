@@ -131,8 +131,25 @@ describe('Spotify search', () => {
     expect(text()).toContain('separate free Spotify account, never your main one');
 
     await fireEvent.click(main().getByRole('button', { name: 'Connect' }));
+    const go = screen.getByRole('button', { name: 'Continue to Spotify' }) as HTMLButtonElement;
+    expect(go.disabled).toBe(true);
+    await fireEvent.click(screen.getByRole('checkbox'));
+    await fireEvent.click(go);
 
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(bridge.commands).toEqual([['connectSpotifyPlayback']]);
+  });
+
+  it('connects nothing when the notice is escaped', async () => {
+    const bridge = await openSearch('spotify', nothing('idle'), (bridge) => {
+      bridge.spotifyPlayback = spotifyPlayback();
+    });
+
+    await fireEvent.click(await main().findByRole('button', { name: 'Connect' }));
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(bridge.commands).toEqual([]);
   });
 
   it.each([
@@ -156,6 +173,7 @@ describe('Spotify search', () => {
     expect(await heading('Spotify search is paused')).toBeTruthy();
     expect(text()).toContain('Log in again to search Spotify.');
     await fireEvent.click(main().getByRole('button', { name: 'Log in again' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(bridge.commands).toEqual([['connectSpotifyPlayback']]);
   });
 
