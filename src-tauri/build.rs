@@ -6,16 +6,19 @@ fn main() {
     tauri_build::build()
 }
 
-/// Links libmpv and puts its DLL beside the app and the test binaries.
+/// Links libmpv and puts its DLL, and the Vulkan loader it imports, beside the
+/// app and the test binaries.
 fn libmpv() {
     println!("cargo:rerun-if-env-changed=LIBMPV_DIR");
     let dir = env::var_os("LIBMPV_DIR").map_or_else(
         || required_var("CARGO_MANIFEST_DIR").join("binaries"),
         PathBuf::from,
     );
-    let dll = dir.join("libmpv-2.dll");
+    let dlls = ["libmpv-2.dll", "vulkan-1.dll"];
     println!("cargo:rustc-link-search=native={}", dir.display());
-    println!("cargo:rerun-if-changed={}", dll.display());
+    for dll in dlls {
+        println!("cargo:rerun-if-changed={}", dir.join(dll).display());
+    }
     println!("cargo:rerun-if-changed={}", dir.join("mpv.lib").display());
     // Loaded on first use, not at launch: `run` checks for the DLL first, so a
     // missing one is a message box, not a system error before `main`.
@@ -30,14 +33,17 @@ fn libmpv() {
         .and_then(|build| build.parent())
         .expect("OUT_DIR lies below a build directory");
     for folder in [profile.to_path_buf(), profile.join("deps")] {
-        let copied =
-            fs::create_dir_all(&folder).and_then(|()| fs::copy(&dll, folder.join("libmpv-2.dll")));
-        if let Err(error) = copied {
-            panic!(
-                "cannot copy {} to {}: {error}. Run scripts/fetch-pinned-binaries.ps1 first",
-                dll.display(),
-                folder.display()
-            );
+        for name in dlls {
+            let dll = dir.join(name);
+            let copied =
+                fs::create_dir_all(&folder).and_then(|()| fs::copy(&dll, folder.join(name)));
+            if let Err(error) = copied {
+                panic!(
+                    "cannot copy {} to {}: {error}. Run scripts/fetch-pinned-binaries.ps1 first",
+                    dll.display(),
+                    folder.display()
+                );
+            }
         }
     }
 }

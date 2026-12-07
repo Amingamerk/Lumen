@@ -1,10 +1,11 @@
 <#
 .SYNOPSIS
-Fetches the pinned libmpv, yt-dlp and Deno binaries into src-tauri/binaries and verifies them.
+Fetches the pinned libmpv, Vulkan loader, yt-dlp and Deno binaries into src-tauri/binaries and verifies them.
 
 .DESCRIPTION
 Reads scripts/pinned-binaries.json, downloads each artifact that is missing, checks its SHA-256
-(also for files already present, such as a CI cache restore), unpacks deno.exe, extracts
+(also for files already present, such as a CI cache restore), unpacks deno.exe and the x64
+vulkan-1.dll (libmpv-2.dll imports it, and not every machine has one), extracts
 libmpv-2.dll with the tar.exe that ships with Windows and generates mpv.lib from the DLL exports.
 A second run downloads nothing. A hash mismatch deletes the bad file and every file derived from
 it, then fails.
@@ -25,7 +26,7 @@ $ErrorActionPreference = 'Stop'
 # Files produced from the artifacts; removed whenever an artifact fails its hash check.
 $script:DerivedFiles = @(
     'libmpv-2.dll', 'libmpv.dll.a', 'mpv.def', 'mpv.exp', 'mpv.lib', 'include',
-    'deno-x86_64-pc-windows-msvc.exe', 'deno-unpack', '.pinned-hashes.json'
+    'deno-x86_64-pc-windows-msvc.exe', 'deno-unpack', 'vulkan-1.dll', 'vulkan-unpack', '.pinned-hashes.json'
 )
 
 function Get-Sha256([string]$Path) {
@@ -109,6 +110,7 @@ function Sync-PinnedArtifacts([string]$Manifest, [string]$Dir, [switch]$Verify) 
     if (-not $Verify) {
         if ($names -contains 'deno') { Expand-PinnedDeno $Dir }
         if ($names -contains 'libmpv') { Expand-PinnedLibmpv $Dir }
+        if ($names -contains 'vulkan-loader') { Expand-PinnedVulkanLoader $Dir }
         Write-PinnedStamp $Dir $artifacts
     }
 }
@@ -120,6 +122,19 @@ function Expand-PinnedDeno([string]$Dir) {
     try {
         Expand-Archive -LiteralPath (Join-Path $Dir 'deno.zip') -DestinationPath $unpack -Force
         Copy-Item -LiteralPath (Join-Path $unpack 'deno.exe') -Destination $exe -Force
+    } finally { Remove-Item -LiteralPath $unpack -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+function Expand-PinnedVulkanLoader([string]$Dir) {
+    $dll = Join-Path $Dir 'vulkan-1.dll'
+    if (Test-Path -LiteralPath $dll) { return }
+    $unpack = Join-Path $Dir 'vulkan-unpack'
+    try {
+        Expand-Archive -LiteralPath (Join-Path $Dir 'vulkan-runtime.zip') -DestinationPath $unpack -Force
+        # One versioned top folder, with an x64 and an x86 build inside.
+        $found = Get-Item -Path (Join-Path $unpack '*/x64/vulkan-1.dll') | Select-Object -First 1
+        if (-not $found) { throw 'No x64/vulkan-1.dll in the Vulkan runtime archive.' }
+        Copy-Item -LiteralPath $found.FullName -Destination $dll -Force
     } finally { Remove-Item -LiteralPath $unpack -Recurse -Force -ErrorAction SilentlyContinue }
 }
 

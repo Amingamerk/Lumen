@@ -46,6 +46,7 @@
     "externalBin": ["binaries/yt-dlp", "binaries/deno"],
     "resources": {
       "binaries/libmpv-2.dll": "libmpv-2.dll",
+      "binaries/vulkan-1.dll": "vulkan-1.dll",
       "licenses/*": "licenses/"
     },
     "icon": ["icons/icon.ico", "icons/icon.png"],
