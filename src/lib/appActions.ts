@@ -1,8 +1,11 @@
 import type { QueuePlacement } from './ipc';
+import type { AboutStore } from './stores/about.svelte';
 import type { AccountStore } from './stores/account.svelte';
 import type { AppStore } from './stores/app.svelte';
+import type { BackupsStore } from './stores/backups.svelte';
 import type { CatalogStore } from './stores/catalog.svelte';
 import type { LibraryStore } from './stores/library.svelte';
+import type { LogsStore } from './stores/logs.svelte';
 import type { PlayerStore } from './stores/player.svelte';
 import type { PlaylistsStore } from './stores/playlists.svelte';
 import type { QueueStore } from './stores/queue.svelte';
@@ -14,6 +17,7 @@ import type { UpdatesStore } from './stores/updates.svelte';
 import type { YoutubeStore } from './stores/youtube.svelte';
 
 export interface AppProps {
+  about?: AboutStore;
   store?: AppStore;
   catalog?: CatalogStore;
   library?: LibraryStore;
@@ -27,6 +31,8 @@ export interface AppProps {
   spotifyAccount?: SpotifyPlaybackStore;
   soundcloudImport?: SoundcloudImportStore;
   updates?: UpdatesStore;
+  backups?: BackupsStore;
+  logs?: LogsStore;
 }
 
 export function createAppActions(

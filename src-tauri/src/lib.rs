@@ -3,17 +3,22 @@
 mod art;
 mod audio;
 mod catalog;
+mod guard;
 mod ipc;
 mod library;
+mod logging;
 mod matching;
 mod media;
 mod queue;
 mod recs;
 mod resolver;
 mod secrets;
+mod shell;
 mod sources;
+mod startup;
 mod state;
 
+use startup::Failure;
 use tauri::{Manager, RunEvent, WindowEvent};
 
 /// Builds the app and runs its event loop until the last window closes.
@@ -26,16 +31,52 @@ pub fn run() -> Result<(), tauri::Error> {
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
     let list = state::wants_list(&args);
+    let context = tauri::generate_context!();
+    // First, so that a failure while starting is written down: release builds
+    // have no console.
+    let logs = logging::start(&context.config().identifier, list);
+    if let Err(error) = ipc::media::identify(&context.config().identifier) {
+        tracing::warn!("no app identity: {error}");
+    }
+    let identifier = context.config().identifier.clone();
+    let stages = startup::Stages::default();
+    let result = match startup::require_libmpv(startup::load_libmpv) {
+        Ok(()) => build_and_run(context, args, &logs, &stages)
+            .map_err(|error| (startup::classify(&error, &stages), error)),
+        Err(failure) => Err((
+            failure,
+            tauri::Error::Anyhow(anyhow::anyhow!("libmpv-2.dll could not be loaded")),
+        )),
+    };
+    if let Err((failure, error)) = &result {
+        logging::start_failed(error);
+        // Written down before the box waits on the user, who may end Lumen there.
+        logs.flush();
+        // A `--list` run is scripted: a box would wait for nobody.
+        if !list {
+            startup::show(&startup::message(*failure, &identifier));
+        }
+    }
+    logs.flush();
+    result.map_err(|(_, error)| error)
+}
+
+fn build_and_run(
+    context: tauri::Context<tauri::Wry>,
+    args: Vec<String>,
+    logs: &logging::Logs,
+    stages: &startup::Stages,
+) -> Result<(), tauri::Error> {
+    let list = state::wants_list(&args);
     let keep = state::wants_kept_list(&args);
     let play_file = audio::play_file_arg(std::env::args_os().skip(1));
-    let context = tauri::generate_context!();
-    ipc::media::identify(&context.config().identifier);
     tauri::Builder::default()
         // First, so a second launch exits before it sets anything up.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             ipc::focus_main_window(app);
         }))
         .on_window_event(|window, event| {
+            ipc::window_state::on_window_event(window, event);
             // Without the main window the login window would keep Lumen alive.
             if window.label() == ipc::MAIN_WINDOW && matches!(event, WindowEvent::Destroyed) {
                 // If this fails, the user can still close it by hand.
@@ -54,29 +95,44 @@ pub fn run() -> Result<(), tauri::Error> {
                 responder.respond(ipc::art::serve(&app, &webview, &path).await);
             });
         })
+        .manage(logs.clone())
         .manage(ipc::SharedState::new(state::AppState::without_samples(
             args,
         )))
-        .setup(move |app| {
-            ipc::art::start(app.handle())?;
-            ipc::youtube::start(app.handle())?;
-            ipc::library::start(app.handle(), list, keep)?;
-            ipc::spotify::start(app.handle(), list)?;
-            ipc::spotify_playback::start(app.handle(), list)?;
-            ipc::spotify_player::start(app.handle());
-            ipc::soundcloud::start(app.handle(), list)?;
-            ipc::matching::start(app.handle());
-            app.manage(ipc::review::ReviewHandle::default());
-            ipc::playback::start(app.handle())?;
-            // After the resolver, whose yt-dlp it keeps current.
-            ipc::ytdlp_update::start(app.handle());
-            ipc::player::start(app.handle(), play_file)?;
-            ipc::radio::start(app.handle());
-            // Last: it follows the player, and needs the window.
-            ipc::media::start(app.handle());
-            Ok(())
+        .setup({
+            let stages = stages.clone();
+            move |app| {
+                // The single-instance plugin has run by now: a second launch has
+                // already exited, so the log's files may rotate.
+                logging::rotate_from_now(app.handle());
+                tracing::info!("Lumen {} started", env!("CARGO_PKG_VERSION"));
+                stages.mark(Failure::Folders, ipc::art::start(app.handle()))?;
+                stages.mark(Failure::Folders, ipc::youtube::start(app.handle()))?;
+                stages.mark(
+                    Failure::Folders,
+                    ipc::library::start(app.handle(), list, keep),
+                )?;
+                ipc::spotify::start(app.handle(), list)?;
+                ipc::spotify_playback::start(app.handle(), list)?;
+                ipc::spotify_player::start(app.handle());
+                ipc::soundcloud::start(app.handle(), list)?;
+                ipc::matching::start(app.handle());
+                app.manage(ipc::review::ReviewHandle::default());
+                ipc::playback::start(app.handle())?;
+                // After the resolver, whose yt-dlp it keeps current.
+                ipc::ytdlp_update::start(app.handle());
+                stages.mark(Failure::Player, ipc::player::start(app.handle(), play_file))?;
+                ipc::radio::start(app.handle());
+                // Last: it follows the player, and needs the window.
+                ipc::media::start(app.handle());
+                ipc::window_state::restore_and_start(app.handle(), list)?;
+                Ok(())
+            }
         })
         .invoke_handler(tauri::generate_handler![
+            ipc::about::get_about_info,
+            ipc::about::open_licenses_folder,
+            ipc::diagnostics::get_diagnostics,
             ipc::get_app_state,
             ipc::art::get_artwork_color,
             ipc::navigate,
@@ -113,6 +169,9 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::player::clear_queue,
             ipc::radio::start_radio,
             ipc::library::get_library_summary,
+            ipc::backups::back_up_library,
+            ipc::backups::open_backups_folder,
+            ipc::backups::take_backup_problem,
             ipc::library::like_track,
             ipc::library::unlike_track,
             ipc::library::get_liked_ids,
@@ -130,6 +189,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::account::get_account_status,
             ipc::account::sign_in,
             ipc::account::disconnect,
+            ipc::disconnect_all::disconnect_all_services,
             ipc::youtube::get_youtube_status,
             ipc::youtube::resume_youtube,
             ipc::ytdlp_update::get_ytdlp_auto_update,
@@ -159,6 +219,7 @@ pub fn run() -> Result<(), tauri::Error> {
             ipc::review::replace_match,
             ipc::review::keep_spotify_match,
             ipc::review::play_spotify_match,
+            logging::open_logs_folder,
         ])
         .build(context)?
         .run(|app, event| {
@@ -168,6 +229,8 @@ pub fn run() -> Result<(), tauri::Error> {
                 ipc::spotify_player::stop(app);
                 ipc::player::stop(app);
                 ipc::library::stop(app);
+                // Last, so what the others report on the way out is written.
+                logging::stop(app);
             }
         });
     Ok(())

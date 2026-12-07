@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub use github::GitHub;
-pub use record::bundled_version;
 use record::{Installed, Record, checksum_for, is_newer, sha256_of};
+pub use record::{bundled_deno_version, bundled_version};
 
 use crate::sources::youtube::GateClock;
 
@@ -32,6 +32,109 @@ pub const SUMS_ASSET: &str = "SHA2-256SUMS";
 /// times before it gives up until the next check.
 const SWAP_EVERY: Duration = Duration::from_secs(30);
 const SWAP_TRIES: u32 = 120;
+/// Resolves in a row that fail because of the updated yt-dlp itself, after
+/// which the bundled copy takes over.
+pub const FALLBACK_AFTER: u32 = 3;
+
+/// The selected yt-dlp copy, as reported by the resolver.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InstalledVersion {
+    pub version: String,
+    pub updated: bool,
+    pub rejected: bool,
+}
+
+/// The release `take_up` will select only when it is newer and its file still
+/// matches the checksum recorded when it was installed.
+fn selected_update(record: &Record, program: &Path, bundled: &str) -> Option<Installed> {
+    record.installed.clone().filter(|installed| {
+        is_newer(&installed.version, bundled)
+            && sha256_of(program).is_ok_and(|hash| hash == installed.sha256)
+    })
+}
+
+/// Reads the updater's record using the same integrity check as `take_up`, but
+/// only reports the updated copy when the resolver currently prefers it.
+pub fn version_in_use(
+    dir: Option<&Path>,
+    bundled: &str,
+    resolver_prefers_updated: bool,
+) -> InstalledVersion {
+    let Some(dir) = dir else {
+        return InstalledVersion {
+            version: bundled.to_owned(),
+            updated: false,
+            rejected: false,
+        };
+    };
+    let record = Record::load(&dir.join(RECORD));
+    let installed = resolver_prefers_updated
+        .then(|| selected_update(&record, &dir.join(PROGRAM), bundled))
+        .flatten();
+    match installed {
+        Some(installed) => InstalledVersion {
+            version: installed.version,
+            updated: true,
+            rejected: false,
+        },
+        None => InstalledVersion {
+            version: bundled.to_owned(),
+            updated: false,
+            rejected: record
+                .rejected
+                .as_deref()
+                .is_some_and(|rejected| is_newer(rejected, bundled)),
+        },
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn write_test_record(
+    dir: &Path,
+    installed: Option<(&str, &str)>,
+    rejected: Option<&str>,
+) {
+    let record = Record {
+        installed: installed.map(|(version, sha256)| Installed {
+            version: version.to_owned(),
+            sha256: sha256.to_owned(),
+        }),
+        rejected: rejected.map(str::to_owned),
+        ..Default::default()
+    };
+    record.save(&dir.join(RECORD)).unwrap();
+}
+
+#[cfg(test)]
+pub(crate) fn sha256_for_test(path: &Path) -> String {
+    sha256_of(path).unwrap()
+}
+
+/// Gives up the updated copy in `dir` for good: its release is kept as
+/// rejected, so the next start runs the bundled copy and only a newer release
+/// is installed. The file goes first, so that even if the record cannot be
+/// saved, the next start finds a copy that does not match it and cleans up in
+/// [`Updater::take_up`]. Nothing is retried within the session; a failure is
+/// shown in a development build, as a fixed text.
+pub fn retire(dir: &Path) {
+    let path = dir.join(RECORD);
+    let mut record = Record::load(&path);
+    let Some(installed) = record.installed.take() else {
+        return;
+    };
+    let removed = std::fs::remove_file(dir.join(PROGRAM));
+    if record
+        .rejected
+        .as_deref()
+        .is_none_or(|rejected| is_newer(&installed.version, rejected))
+    {
+        record.rejected = Some(installed.version);
+    }
+    let saved = record.save(&path);
+    if removed.is_err() || saved.is_err() {
+        tracing::warn!("yt-dlp update: the updated copy could not be fully retired");
+    }
+}
 
 /// A release of yt-dlp, as GitHub lists it.
 #[derive(Debug, Clone, PartialEq)]
@@ -150,21 +253,17 @@ impl<S: ReleaseSource, B: Binaries, C: GateClock> Updater<S, B, C> {
         let _ = std::fs::remove_file(self.staged());
         let path = self.record_path();
         let mut record = Record::load(&path);
-        let Some(installed) = record.installed.clone() else {
-            self.binaries.prefer(None);
-            return None;
-        };
         let program = self.program();
-        let sound = is_newer(&installed.version, &self.bundled)
-            && sha256_of(&program).is_ok_and(|hash| hash == installed.sha256);
-        if sound {
+        if let Some(installed) = selected_update(&record, &program, &self.bundled) {
             self.binaries.prefer(Some(program));
             return Some(installed.version);
         }
         self.binaries.prefer(None);
-        let _ = std::fs::remove_file(&program);
-        record.installed = None;
-        let _ = record.save(&path);
+        if record.installed.is_some() {
+            let _ = std::fs::remove_file(&program);
+            record.installed = None;
+            let _ = record.save(&path);
+        }
         None
     }
 
@@ -176,6 +275,7 @@ impl<S: ReleaseSource, B: Binaries, C: GateClock> Updater<S, B, C> {
         }
         let path = self.record_path();
         let mut record = Record::load(&path);
+        let loaded_rejection = record.rejected.clone();
         let now = self.clock.wall_ms();
         if !record.due(now) {
             return Outcome::NotDue;
@@ -204,6 +304,9 @@ impl<S: ReleaseSource, B: Binaries, C: GateClock> Updater<S, B, C> {
             Outcome::Failed(_) => {}
             _ => record.succeeded(),
         }
+        // A copy may have been retired while this check ran.
+        let saved = Record::load(&path);
+        record.adopt_rejection(loaded_rejection.as_deref(), saved.rejected);
         let _ = record.save(&path);
         outcome
     }
@@ -214,12 +317,18 @@ impl<S: ReleaseSource, B: Binaries, C: GateClock> Updater<S, B, C> {
             Err(error) => return Outcome::Failed(error),
         };
         let program = self.program();
-        let current = match &record.installed {
+        let mut current = match &record.installed {
             Some(installed) if program.is_file() && is_newer(&installed.version, &self.bundled) => {
                 installed.version.clone()
             }
             _ => self.bundled.clone(),
         };
+        // A release that was installed and failed is not tried again.
+        if let Some(rejected) = record.rejected.as_deref()
+            && is_newer(rejected, &current)
+        {
+            current = rejected.to_owned();
+        }
         if !is_newer(&release.version, &current) {
             return Outcome::UpToDate;
         }
@@ -239,6 +348,7 @@ impl<S: ReleaseSource, B: Binaries, C: GateClock> Updater<S, B, C> {
             Ok(()) => {
                 let version = installed.version.clone();
                 record.installed = Some(installed);
+                record.rejected = None;
                 Outcome::Updated(version)
             }
             // A checked copy kept for the next check, which reuses it.

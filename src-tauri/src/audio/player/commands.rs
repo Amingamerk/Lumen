@@ -16,6 +16,7 @@ impl<E: Engine> Player<E> {
             radio: 0,
             refills: Refills::default(),
             playing: false,
+            restored_position: None,
             volume: DEFAULT_VOLUME,
             revision: 0,
             reported_second: 0,
@@ -154,6 +155,7 @@ impl<E: Engine> Player<E> {
     /// Shows a song as loading while its stream is resolved: what played before
     /// is let go of, and the Queue is emptied. The key names this attempt.
     pub fn begin_stream(&mut self, source: SourceRef, row: TrackRow) -> (u32, PlayerState) {
+        self.restored_position = None;
         self.drop_radio();
         let key = self.queue.clear();
         self.skipped = None;
@@ -251,6 +253,10 @@ impl<E: Engine> Player<E> {
 
     /// After the end or a failure, playing starts the media over.
     pub fn toggle_play(&mut self) -> Option<PlayerState> {
+        if let Some(position) = self.restored_position.take() {
+            self.start_entry_at(position);
+            return Some(self.commit());
+        }
         // A stream that never arrived has nothing to play: it is asked for again.
         let unresolved = self.direct.as_ref().is_some_and(|d| d.media.is_none());
         let failed = matches!(self.phase, Phase::Failed(_));
@@ -299,8 +305,10 @@ impl<E: Engine> Player<E> {
 
     pub fn previous_track(&mut self) -> Option<PlayerState> {
         self.queue.current()?;
-        // On the first entry there is nowhere back to go, so it restarts.
-        let early = self.engine.position() <= RESTART_THRESHOLD;
+        // A restored queue has not loaded its stream into the engine yet.
+        // Use the visible position so Previous restarts it instead of going back.
+        let restored = self.restored_position.is_some();
+        let early = self.position() <= RESTART_THRESHOLD;
         let moved = early && self.queue.retreat();
         // A search that goes on is still part of the skips that led to it.
         if moved || !self.awaiting_match() {
@@ -318,7 +326,7 @@ impl<E: Engine> Player<E> {
             self.watch_from_now();
         } else if self.awaiting_match() {
             // It is on its way already: nothing is asked a second time.
-        } else if early || self.direct.as_ref().is_some_and(|d| d.media.is_none()) {
+        } else if early || restored || self.direct.as_ref().is_some_and(|d| d.media.is_none()) {
             self.start_entry();
         } else if self.on_web() || !self.restart_on_web() {
             self.play_current();
@@ -338,6 +346,14 @@ impl<E: Engine> Player<E> {
         let wanted = Duration::from_millis(u64::try_from(position_ms).unwrap_or(0));
         if self.phase == Phase::Broken {
             return self.seek_without_stream(wanted).then(|| self.commit());
+        }
+        if self.restored_position.is_some() {
+            let target = wanted.min(self.duration());
+            if target == self.position() {
+                return None;
+            }
+            self.restored_position = Some(target);
+            return Some(self.commit());
         }
         let target = wanted.min(self.engine.duration());
         let unchanged = if self.phase == Phase::Ended {
@@ -513,5 +529,21 @@ impl<E: Engine> Player<E> {
                 Some(PlayerEvent::Changed(self.commit()))
             }
         }
+    }
+
+    /// A panic in the event loop leaves playback in an unknown state: it is
+    /// shown as failed, so the next play starts it again. Whatever recovery
+    /// or the resolves ahead had planned is let go of, so a result that
+    /// lands later cannot load over the notice.
+    pub fn record_playback_failure(&mut self, message: &str) -> PlayerState {
+        self.stop_engine();
+        self.end_skips();
+        self.skipped = None;
+        self.set_playing(false);
+        self.phase = Phase::Failed(message.to_owned());
+        if let Some(direct) = &mut self.direct {
+            direct.recovery.let_go();
+        }
+        self.commit()
     }
 }

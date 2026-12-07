@@ -25,7 +25,7 @@ use jar::CookieJarFile;
 pub use jar::default_dir as jar_dir;
 #[cfg(test)]
 pub use process::ProcessOutput;
-pub use process::{Sidecars, YtDlp};
+pub use process::{Health, Sidecars, YtDlp};
 pub use soundcloud::SoundCloudResolver;
 use stream::MAX_WAIT_MS;
 pub use stream::StreamInfo;
@@ -48,16 +48,22 @@ pub const REUSE_MS: u64 = 600_000;
 pub enum ResolveError {
     #[error("this song has no valid video id")]
     BadVideo,
-    #[error("yt-dlp is missing from Lumen's folder")]
+    #[error(
+        "yt-dlp.exe is missing from Lumen's folder. Antivirus software may have quarantined or blocked it"
+    )]
     MissingYtDlp,
     #[error("Deno is missing from Lumen's folder")]
     MissingDeno,
     #[error("the temporary sign-in file could not be written")]
     CookieFile,
-    #[error("yt-dlp could not be started")]
+    #[error(
+        "yt-dlp.exe could not be started. Antivirus software may have quarantined or blocked it"
+    )]
     Spawn,
     #[error("YouTube Music took too long to answer")]
     TimedOut,
+    #[error("the network is down")]
+    Offline,
     #[error("Lumen is closing")]
     Closed,
     #[error("YouTube Music refused the session. Log in again")]
@@ -99,6 +105,7 @@ impl ResolveError {
                 Self::CookieFile
                     | Self::Spawn
                     | Self::TimedOut
+                    | Self::Offline
                     | Self::NoFormat
                     | Self::Failed
                     | Self::UnexpectedOutput
@@ -108,7 +115,8 @@ impl ResolveError {
     }
 
     /// Whether the song is the problem, so that the next one may do better. A
-    /// refusal, a block or a missing tool is not about the song.
+    /// refusal, a block, a missing tool or a down network is not about the
+    /// song.
     pub fn is_about_the_song(self) -> bool {
         match self {
             Self::SoundCloud(fault) => fault.is_about_the_song(),
@@ -121,13 +129,14 @@ impl ResolveError {
                     | Self::RateLimited
                     | Self::BotCheck
                     | Self::AccountChanged
+                    | Self::Offline
                     | Self::Service(_)
             ),
         }
     }
 
     /// What a run that ended this way means to the gate.
-    fn verdict(self) -> Verdict {
+    pub fn verdict(self) -> Verdict {
         match self {
             Self::AuthRejected => Verdict::Rejected,
             Self::RateLimited => Verdict::RateLimited { retry_after: None },
@@ -137,6 +146,7 @@ impl ResolveError {
             | Self::CookieFile
             | Self::Spawn
             | Self::Closed
+            | Self::Offline
             | Self::Unsupported => Verdict::Neutral,
             _ => Verdict::Failure,
         }
@@ -326,7 +336,16 @@ impl<Y: YtDlp, C: GateClock, S: SecretStore, T: Transport, G: GateClock>
             let args = ytdlp_args(&paths, &session.user_agent, url, CLIENTS);
             self.ytdlp.run(args).await?
         };
-        stream::read(&output, self.clock.wall_ms())
+        let stream = stream::read(&output, self.clock.wall_ms());
+        let ran = output.ran.as_deref();
+        match &stream {
+            Ok(_) => self.ytdlp.report(ran, Health::Worked),
+            Err(error) if stream::blames_ytdlp(&output, *error) => {
+                self.ytdlp.report(ran, Health::Broke);
+            }
+            Err(_) => {}
+        }
+        stream
     }
 
     /// Returns once the stream's URL works.

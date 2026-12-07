@@ -133,8 +133,11 @@ const invokeCases: InvokeCase[] = [
   ['getAccountStatus', 'getAccountStatus', [], 'get_account_status', undefined, 'connected'],
   ['signIn', 'signIn', [], 'sign_in', undefined],
   ['disconnect', 'disconnect', [], 'disconnect', undefined],
+  ['disconnectAllServices', 'disconnectAllServices', [], 'disconnect_all_services', undefined, []],
   ['getYoutubeStatus', 'getYoutubeStatus', [], 'get_youtube_status', undefined, { revision: 1 }],
   ['resumeYoutube', 'resumeYoutube', [], 'resume_youtube', undefined],
+  ['getAboutInfo', 'getAboutInfo', [], 'get_about_info', undefined, { lumenVersion: '0.1.0' }],
+  ['openLicensesFolder', 'openLicensesFolder', [], 'open_licenses_folder', undefined],
   ['getYtdlpAutoUpdate', 'getYtdlpAutoUpdate', [], 'get_ytdlp_auto_update', undefined, true],
   [
     'setYtdlpAutoUpdate',
@@ -144,6 +147,9 @@ const invokeCases: InvokeCase[] = [
     [{ enabled: false }],
     false,
   ],
+  ['backUpLibrary', 'backUpLibrary', [], 'back_up_library', undefined, 'library-1.db'],
+  ['openBackupsFolder', 'openBackupsFolder', [], 'open_backups_folder', undefined],
+  ['takeBackupProblem', 'takeBackupProblem', [], 'take_backup_problem', undefined, null],
   ['getSoundcloudStatus', 'getSoundcloudStatus', [], 'get_soundcloud_status', undefined, { revision: 1 }],
   ['connectSoundcloud', 'connectSoundcloud', [], 'connect_soundcloud', undefined],
   ['disconnectSoundcloud', 'disconnectSoundcloud', [], 'disconnect_soundcloud', undefined],
@@ -243,6 +249,7 @@ const eventCases: EventCase[] = [
   ['onSpotifyImportChanged', 'spotify-import-changed', { revision: 1 }],
   ['onSpotifyPlaybackChanged', 'spotify-playback-changed', { revision: 1 }],
   ['onMatchingChanged', 'matching-changed', { revision: 1 }],
+  ['onBackupFailed', 'library-backup-failed', 'the disk is full'],
 ];
 
 describe('tauriBridge event wrappers', () => {

@@ -9,7 +9,12 @@ const ID = '4uLU6hMCjMI75M1A2tKUQC';
 const OTHER = '7ouMYWpwJ422jRcDASZB7P';
 
 interface Player {
-  state(volume: number): { media: { paused: boolean } | null; epoch: number };
+  state(volume: number): {
+    media: { paused: boolean } | null;
+    epoch: number;
+    shown_position: number | null;
+    shown_duration: number | null;
+  };
   hear(id: string, title: string, epoch: number): void;
   skipAd(): string;
   leave(): void;
@@ -256,6 +261,79 @@ describe("the web player's own mute", () => {
 
     expect(player().skipAd()).toBe('ok');
     expect(skipped).toBe(1);
+  });
+
+  // What a page title may call an ad, by the language of the web player.
+  const adWords: [string, string][] = [
+    ['English', 'Advertisement'],
+    ['Danish', 'Reklame'],
+    ['Danish', 'Annonce'],
+    ['Swedish', 'Annons'],
+    ['German', 'Werbung'],
+    ['Dutch', 'Advertentie'],
+    ['French', 'Publicité'],
+    ['French, decomposed', 'Publicité'.normalize('NFD')],
+    ['Spanish', 'Anuncio'],
+    ['Portuguese', 'Anúncio'],
+    ['Italian', 'Pubblicità'],
+    ['Polish', 'Reklama'],
+    ['Finnish', 'Mainos'],
+    ['Turkish', 'Reklam'],
+    ['Greek', 'Διαφήμιση'],
+    ['Russian', 'РЕКЛАМА'],
+    ['Japanese', '広告'],
+    ['Simplified Chinese', '广告'],
+    ['Traditional Chinese', '廣告'],
+    ['Korean', '광고'],
+    ['Arabic', 'إعلان'],
+    ['Hebrew', 'פרסומת'],
+    ['Hindi', 'विज्ञापन'],
+    ['Thai', 'โฆษณา'],
+    ['Vietnamese', 'Quảng cáo'],
+    ['Indonesian', 'Iklan'],
+  ];
+
+  it.each(adWords)('mutes and skips an unnamed ad in %s: %s', async (_, word) => {
+    const element = heard();
+
+    unnamed('Spotify');
+    document.title = `Spotify – ${word}`;
+    await settled();
+
+    expect(element.muted).toBe(true);
+    say();
+    expect(element.muted).toBe(true);
+    expect(player().skipAd()).toBe('ok');
+    expect(skipped).toBe(1);
+  });
+
+  it.each(adWords)('mutes and skips an ad by its elements in %s: %s', async (_, word) => {
+    const element = heard();
+
+    document.title = word;
+    advertElement();
+    await settled();
+
+    expect(element.muted).toBe(true);
+    expect(player().skipAd()).toBe('ok');
+    expect(skipped).toBe(1);
+  });
+
+  it.each([
+    ['English', '1:05', '-2:00'],
+    ['Danish', '1.05', '−2.00'],
+    ['Arabic', '‏١:٠٥', '؜-٣:٠٥'],
+    ['Persian', '۱:۰۵', '‎−۳:۰۵'],
+  ])('reads the shown times as %s writes them', (language, position, left) => {
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      `<span data-testid="playback-position">${position}</span>
+       <span data-testid="playback-duration">${left}</span>`,
+    );
+
+    // The length is the position and what is left.
+    const rest = language === 'English' || language === 'Danish' ? 120 : 185;
+    expect(player().state(1)).toMatchObject({ shown_position: 65, shown_duration: 65 + rest });
   });
 
   it.each(['play', 'loadstart', 'emptied'])('mutes an element on %s', (name) => {

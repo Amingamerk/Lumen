@@ -1,9 +1,11 @@
 // Fake Bridge implementation for testing
 import type {
   AccountStatus,
+  AboutInfo,
   AppSnapshot,
   Bridge,
   Candidate,
+  DisconnectFailure,
   HistoryChanged,
   LibrarySummary,
   LikesChanged,
@@ -68,6 +70,7 @@ export function fakeBridge({ announce = true } = {}) {
   const playerHandlers = new Set<(state: PlayerState) => void>();
   const positionHandlers = new Set<(position: PlayerPosition) => void>();
   const adSkippedHandlers = new Set<() => void>();
+  const backupFailedHandlers = new Set<(reason: string) => void>();
   let revision = 0;
   let current: Route = { view: 'home' };
   let searchRevision = 0;
@@ -319,6 +322,11 @@ export function fakeBridge({ announce = true } = {}) {
     },
     signIn: () => command('signIn'),
     disconnect: () => command('disconnect'),
+    disconnectAllResult: [] as DisconnectFailure[],
+    async disconnectAllServices(): Promise<DisconnectFailure[]> {
+      await command('disconnectAllServices');
+      return bridge.disconnectAllResult;
+    },
     async onAccountChanged(handler: (status: AccountStatus) => void) {
       bridge.calls.push('onAccountChanged');
       accountHandlers.add(handler);
@@ -349,8 +357,52 @@ export function fakeBridge({ announce = true } = {}) {
       return status;
     },
     resumeYoutube: () => command('resumeYoutube'),
+    /** The file name `backUpLibrary` answers with. */
+    backupFile: 'library-20261204T101500Z.db',
+    /** What `takeBackupProblem` answers, once. */
+    backupProblem: null as string | null,
+    async backUpLibrary(): Promise<string> {
+      await command('backUpLibrary');
+      return bridge.backupFile;
+    },
+    openBackupsFolder: () => command('openBackupsFolder'),
+    async takeBackupProblem(): Promise<string | null> {
+      bridge.calls.push('takeBackupProblem');
+      const problem = bridge.backupProblem;
+      bridge.backupProblem = null;
+      return problem;
+    },
+    async onBackupFailed(handler: (reason: string) => void) {
+      bridge.calls.push('onBackupFailed');
+      backupFailedHandlers.add(handler);
+      return () => {
+        backupFailedHandlers.delete(handler);
+      };
+    },
+    emitBackupFailed(reason: string) {
+      for (const handler of backupFailedHandlers) handler(reason);
+    },
     /** What `getYtdlpAutoUpdate` answers. */
     ytdlpAutoUpdate: true,
+    aboutInfo: {
+      lumenVersion: '0.1.0',
+      ytdlpVersion: '2026.11.23',
+      ytdlpSource: 'bundled',
+      ytdlpUpdateRejected: false,
+      denoVersion: 'v2.9.8',
+      licensesAvailable: true,
+    } as AboutInfo,
+    async getAboutInfo(): Promise<AboutInfo> {
+      bridge.calls.push('getAboutInfo');
+      return bridge.aboutInfo;
+    },
+    /** What `getDiagnostics` answers. */
+    diagnostics: 'Lumen diagnostics',
+    async getDiagnostics(): Promise<string> {
+      await command('getDiagnostics');
+      return bridge.diagnostics;
+    },
+    openLicensesFolder: () => command('openLicensesFolder'),
     async getYtdlpAutoUpdate(): Promise<boolean> {
       bridge.calls.push('getYtdlpAutoUpdate');
       return bridge.ytdlpAutoUpdate;
@@ -360,6 +412,7 @@ export function fakeBridge({ announce = true } = {}) {
       bridge.ytdlpAutoUpdate = enabled;
       return enabled;
     },
+    openLogsFolder: () => command('openLogsFolder'),
     async onYoutubeStatusChanged(handler: (status: ServiceStatus) => void) {
       bridge.calls.push('onYoutubeStatusChanged');
       youtubeHandlers.add(handler);

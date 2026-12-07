@@ -17,6 +17,8 @@
   import type { AppProps } from './lib/appActions';
   import { createAppActions } from './lib/appActions';
   import { AppStore } from './lib/stores/app.svelte';
+  import { AboutStore } from './lib/stores/about.svelte';
+  import { BackupsStore } from './lib/stores/backups.svelte';
   import { CatalogStore } from './lib/stores/catalog.svelte';
   import { LibraryStore } from './lib/stores/library.svelte';
   import { PlayerStore } from './lib/stores/player.svelte';
@@ -28,12 +30,14 @@
   import { SpotifyStore } from './lib/stores/spotify.svelte';
   import { SpotifyPlaybackStore } from './lib/stores/spotifyPlayback.svelte';
   import { SoundcloudImportStore } from './lib/stores/soundcloudImport.svelte';
+  import { LogsStore } from './lib/stores/logs.svelte';
   import { UpdatesStore } from './lib/stores/updates.svelte';
   import { providePlayback } from './lib/playback';
   import { provideRadio } from './lib/radio';
   import { tauriBridge } from './lib/ipc';
 
   let {
+    about = new AboutStore(tauriBridge),
     store = new AppStore(tauriBridge),
     catalog = new CatalogStore(tauriBridge),
     library = new LibraryStore(tauriBridge),
@@ -47,6 +51,8 @@
     spotifyAccount = new SpotifyPlaybackStore(tauriBridge),
     soundcloudImport = new SoundcloudImportStore(tauriBridge),
     updates = new UpdatesStore(tauriBridge),
+    backups = new BackupsStore(tauriBridge),
+    logs = new LogsStore(tauriBridge),
   }: AppProps = $props();
 
   // With it, songs still waiting for a match can be played.
@@ -71,6 +77,21 @@
     soundcloud,
     spotifyAccount,
     updates,
+    logs,
+    about,
+  ]);
+
+  /** Sessions that are over, each with its own login. Never the Spotify import. */
+  const expired = $derived([
+    ...(account.status === 'expired'
+      ? [{ service: 'YouTube Music' as const, onlogin: () => void account.signIn() }]
+      : []),
+    ...(soundcloud.status?.account === 'expired'
+      ? [{ service: 'SoundCloud' as const, onlogin: () => void soundcloud.logIn() }]
+      : []),
+    ...(spotifyAccount.status?.connected && spotifyAccount.status.paused?.kind === 'login'
+      ? [{ service: 'Spotify playback' as const, onlogin: () => void spotifyAccount.logIn() }]
+      : []),
   ]);
 
   /** All of them, so no older error takes the place of a closed one. */
@@ -143,6 +164,7 @@
       spotify.connect(),
       spotifyAccount.connect(),
       soundcloudImport.connect(),
+      backups.connect({ say: (message) => player.say(message), warn: (message) => player.warn(message) }),
     ];
     return () => {
       for (const connection of connections) void connection.then((disconnect) => disconnect());
@@ -163,12 +185,22 @@
   />
 
   <MainFrame view={route?.view} {pageKey}>
-    <ErrorBanner sources={failable} loaded={store.navigation !== null} ondismiss={clearErrors} />
+    <ErrorBanner
+      sources={failable}
+      {expired}
+      loaded={store.navigation !== null}
+      ondismiss={clearErrors}
+    />
 
     {#if route?.view === 'home'}
       <Home
         {catalog}
         {library}
+        account={account.status}
+        soundcloud={soundcloud.status}
+        spotify={spotify.status}
+        spotifyPlayback={spotifyAccount.status}
+        onsettings={openSettings}
         onopen={openPlaylist}
         onshowall={(part) => {
           library.part = part;
@@ -207,7 +239,7 @@
           onsettings={openSettings}
         />
     {:else if route?.view === 'settings'}
-      <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} {updates} />
+      <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} {updates} {backups} {logs} {about} />
     {:else if route?.view === 'playlist'}
       {@const id = route.id}
       <Playlist

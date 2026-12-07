@@ -12,7 +12,10 @@ use super::player::PlayerHandle;
 use super::{EventSink, IpcError, SharedState, lock, spotify_player};
 use crate::audio::PlayerError;
 use crate::catalog::{Catalog, LONG_PLAYLIST_ID, SourceKind, Track, TrackSlice};
-use crate::library::{HOME_CARDS, HistoryChange, HistoryWriter, Library, LibraryError, LikeChange};
+use crate::library::{
+    Backups, HOME_CARDS, HistoryChange, HistoryWriter, Library, LibraryError, LikeChange, Opened,
+    SavedQueue, SavedQueueWriter,
+};
 use crate::sources::youtube::SystemClock;
 
 /// Events sent to the UI. Mirrored in `src/lib/ipc.ts`.
@@ -62,14 +65,25 @@ pub struct LibrarySummary {
 pub struct LibraryHandle {
     library: Result<Arc<Library>, String>,
     writer: Option<Arc<HistoryWriter>>,
+    queue_writer: Option<Arc<SavedQueueWriter>>,
     revision: Arc<AtomicU64>,
 }
 
 impl LibraryHandle {
+    #[cfg(test)]
     pub fn available(library: Arc<Library>, writer: Option<Arc<HistoryWriter>>) -> Self {
+        Self::with_writers(library, writer, None)
+    }
+
+    fn with_writers(
+        library: Arc<Library>,
+        writer: Option<Arc<HistoryWriter>>,
+        queue_writer: Option<Arc<SavedQueueWriter>>,
+    ) -> Self {
         Self {
             library: Ok(library),
             writer,
+            queue_writer,
             revision: Arc::new(AtomicU64::new(0)),
         }
     }
@@ -78,6 +92,7 @@ impl LibraryHandle {
         Self {
             library: Err(problem),
             writer: None,
+            queue_writer: None,
             revision: Arc::new(AtomicU64::new(0)),
         }
     }
@@ -95,6 +110,19 @@ impl LibraryHandle {
     /// The revision of the newest library event sent so far.
     pub(super) fn current_revision(&self) -> u64 {
         self.revision.load(Ordering::SeqCst)
+    }
+
+    /// Enqueues a saved queue snapshot without writing on the caller's thread.
+    fn save_queue(&self, saved: Option<SavedQueue>) {
+        if let Some(writer) = &self.queue_writer {
+            writer.save(saved);
+        }
+    }
+
+    fn finish_queue_writer(&self) -> bool {
+        self.queue_writer
+            .as_ref()
+            .is_none_or(|writer| writer.finish())
     }
 
     pub fn summary(&self) -> LibrarySummary {
@@ -129,19 +157,38 @@ fn library_path(list: bool, data_dir: &Path, temp_dir: &Path) -> PathBuf {
 /// Opens the library for this run. A `--list` run starts from an empty
 /// throwaway library holding the sample long playlist, unless it is told to
 /// `keep` the one an earlier run left.
+#[cfg(test)]
 fn open_library(
     list: bool,
     keep: bool,
     data_dir: &Path,
     temp_dir: &Path,
 ) -> Result<Library, LibraryError> {
+    open_library_with(list, keep, data_dir, temp_dir, None).map(|opened| opened.library)
+}
+
+/// [`open_library`], copying a file that needs a schema step to `backups` first.
+fn open_library_with(
+    list: bool,
+    keep: bool,
+    data_dir: &Path,
+    temp_dir: &Path,
+    backups: Option<&Backups>,
+) -> Result<Opened, LibraryError> {
     let path = library_path(list, data_dir, temp_dir);
     let fresh = list && !(keep && path.exists());
     if fresh {
         // An earlier run's leftovers: a missing folder is as good as an empty one.
         let _ = std::fs::remove_dir_all(temp_dir.join(THROWAWAY_FOLDER));
     }
-    let library = Library::open(&path, SystemClock::default())?;
+    let opened = match backups {
+        Some(backups) => Library::open_backed_up(&path, SystemClock::default(), backups)?,
+        None => Opened {
+            library: Library::open(&path, SystemClock::default())?,
+            backup_problem: None,
+        },
+    };
+    let library = &opened.library;
     if fresh {
         let samples = Catalog::default();
         let tracks: Vec<Track> = samples
@@ -157,16 +204,25 @@ fn open_library(
         // The samples are made up, so nobody is asked what plays them.
         library.give_up_all_matching()?;
     }
-    Ok(library)
+    Ok(opened)
 }
 
 /// Opens the library and starts writing history to it. A file that cannot be
 /// used is reported through the commands and left as it is.
 pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool, keep: bool) -> anyhow::Result<()> {
     let data_dir = app.path().app_local_data_dir()?;
-    let handle = match open_library(list, keep, &data_dir, &std::env::temp_dir()) {
-        Ok(library) => {
-            let library = Arc::new(library);
+    let backups = super::backups::folder_for(list, &data_dir);
+    let mut backup_problem = None;
+    let handle = match open_library_with(
+        list,
+        keep,
+        &data_dir,
+        &std::env::temp_dir(),
+        backups.as_ref(),
+    ) {
+        Ok(opened) => {
+            backup_problem = opened.backup_problem;
+            let library = Arc::new(opened.library);
             let sink = app.clone();
             let writer = HistoryWriter::start(Arc::clone(&library), move |change| {
                 let handle = sink.state::<LibraryHandle>();
@@ -174,23 +230,45 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool, keep: bool) -> anyhow::
                 let _ = announce_history(&handle, change, &sink);
             });
             match writer {
-                Ok(writer) => LibraryHandle::available(library, Some(Arc::new(writer))),
+                Ok(writer) => {
+                    let queue_writer = SavedQueueWriter::start(Arc::clone(&library))
+                        .map(Arc::new)
+                        .map_err(|error| {
+                            tracing::warn!("could not start the saved queue writer: {error}");
+                        })
+                        .ok();
+                    LibraryHandle::with_writers(library, Some(Arc::new(writer)), queue_writer)
+                }
                 Err(error) => LibraryHandle::unavailable(error.to_string()),
             }
         }
         Err(error) => LibraryHandle::unavailable(error.to_string()),
     };
     app.manage(handle);
+    super::backups::start(app, backups, backup_problem);
     Ok(())
 }
 
 /// Writes the plays still waiting, so none is lost when the app closes.
 pub fn stop<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(handle) = app.try_state::<LibraryHandle>()
-        && let Some(writer) = &handle.writer
-        && !writer.finish()
-    {
-        eprintln!("lumen: the history writer did not finish in time; a play may be missing");
+    if let Some(handle) = app.try_state::<LibraryHandle>() {
+        if !handle.finish_queue_writer() {
+            tracing::warn!(
+                "the saved queue writer did not finish in time; the latest queue may be missing"
+            );
+        }
+        if let Some(writer) = &handle.writer
+            && !writer.finish()
+        {
+            tracing::warn!("the history writer did not finish in time; a play may be missing");
+        }
+    }
+}
+
+/// Adds a queue snapshot to the background writer, or clears it when empty.
+pub(super) fn save_queue<R: Runtime>(app: &AppHandle<R>, saved: Option<SavedQueue>) {
+    if let Some(handle) = app.try_state::<LibraryHandle>() {
+        handle.save_queue(saved);
     }
 }
 

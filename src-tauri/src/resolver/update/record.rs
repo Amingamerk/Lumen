@@ -26,6 +26,10 @@ pub struct Record {
     /// The updated copy in place, if any.
     #[serde(default)]
     pub installed: Option<Installed>,
+    /// The newest release that was installed and then failed to resolve. It is
+    /// not installed again; only a newer one is.
+    #[serde(default)]
+    pub rejected: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,6 +80,27 @@ impl Record {
     }
 }
 
+impl Record {
+    /// Takes up a rejection saved by another writer since this record was
+    /// loaded, where `loaded` is the rejection it was loaded with. An
+    /// installed copy that is not newer than the rejection is dropped.
+    pub fn adopt_rejection(&mut self, loaded: Option<&str>, saved: Option<String>) {
+        if let Some(saved) = saved.filter(|saved| Some(saved.as_str()) != loaded)
+            && self
+                .rejected
+                .as_deref()
+                .is_none_or(|ours| is_newer(&saved, ours))
+        {
+            self.rejected = Some(saved);
+        }
+        if let (Some(installed), Some(rejected)) = (&self.installed, &self.rejected)
+            && !is_newer(&installed.version, rejected)
+        {
+            self.installed = None;
+        }
+    }
+}
+
 /// A yt-dlp version: `2026.11.23`, maybe with a fourth part. Only digits and
 /// dots, so it is safe in a path or an address.
 pub fn parse_version(text: &str) -> Option<Vec<u32>> {
@@ -123,8 +148,8 @@ pub fn sha256_of(path: &Path) -> io::Result<String> {
         .collect())
 }
 
-/// The version of the yt-dlp the app ships, from the pinned manifest.
-pub fn bundled_version() -> String {
+/// The version of a bundled binary, from the pinned manifest.
+fn bundled_binary_version(name: &str) -> String {
     #[derive(Deserialize)]
     struct Manifest {
         artifacts: Vec<Artifact>,
@@ -140,8 +165,18 @@ pub fn bundled_version() -> String {
             manifest
                 .artifacts
                 .into_iter()
-                .find(|artifact| artifact.name == "yt-dlp")
+                .find(|artifact| artifact.name == name)
         })
         .map(|artifact| artifact.version)
         .unwrap_or_default()
+}
+
+/// The version of the yt-dlp the app ships, from the pinned manifest.
+pub fn bundled_version() -> String {
+    bundled_binary_version("yt-dlp")
+}
+
+/// The bundled Deno version, known from the pinned manifest without starting it.
+pub fn bundled_deno_version() -> String {
+    bundled_binary_version("deno")
 }

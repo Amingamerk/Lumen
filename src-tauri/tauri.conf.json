@@ -16,6 +16,7 @@
         "title": "Lumen",
         "width": 1200,
         "height": 800,
+        "visible": false,
         "minWidth": 880,
         "minHeight": 560,
         "theme": "Dark",
@@ -39,9 +40,22 @@
     }
   },
   "bundle": {
-    "active": false,
+    "active": true,
+    "targets": ["nsis"],
+    "shortDescription": "Lightweight music player for YouTube Music, SoundCloud and Spotify",
     "externalBin": ["binaries/yt-dlp", "binaries/deno"],
-    "resources": { "binaries/libmpv-2.dll": "libmpv-2.dll" },
-    "icon": ["icons/icon.ico", "icons/icon.png"]
+    "resources": {
+      "binaries/libmpv-2.dll": "libmpv-2.dll",
+      "binaries/vulkan-1.dll": "vulkan-1.dll",
+      "licenses/*": "licenses/"
+    },
+    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false
+      }
+    }
   }
 }

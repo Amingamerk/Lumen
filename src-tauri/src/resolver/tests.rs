@@ -48,6 +48,8 @@ struct Fake {
     /// Runs in progress now, and the most there were at once.
     alive: AtomicUsize,
     most_alive: AtomicUsize,
+    /// What the resolver told about each run.
+    reports: Mutex<Vec<(Option<PathBuf>, Health)>>,
 }
 
 /// Counts one run for as long as its future lives.
@@ -79,7 +81,15 @@ impl YtDlp for Arc<Fake> {
             success: self.success,
             stdout: self.stdout.clone().into_bytes(),
             stderr: self.stderr.clone().into_bytes(),
+            ran: Some("yt-dlp.exe".into()),
         })
+    }
+
+    fn report(&self, ran: Option<&Path>, health: Health) {
+        self.reports
+            .lock()
+            .unwrap()
+            .push((ran.map(Path::to_owned), health));
     }
 
     fn shut_down(&self) {}
@@ -228,6 +238,7 @@ fn debug_output_never_shows_the_url_or_a_header() {
         success: true,
         stdout: answer(STREAM, None).into_bytes(),
         stderr: Vec::new(),
+        ran: None,
     };
     let info = stream::read(&output, NOW_S * 1_000).unwrap();
 
@@ -449,6 +460,48 @@ async fn failures_become_fixed_categories_that_quote_nothing() {
             "ERROR: MARKER https://rr1.googlevideo.com/?ip=MARKER-IP",
             Failed,
         ),
+        // The network is down or the route to it is: nothing reached YouTube,
+        // so the song told nothing.
+        (
+            "ERROR: [youtube] x: Unable to download webpage: <urlopen error [Errno -2] Name or service not known>",
+            Offline,
+        ),
+        (
+            "ERROR: [youtube] x: Failed to establish a new connection: [Errno 8] nodename nor servname provided, or not known",
+            Offline,
+        ),
+        (
+            "ERROR: [youtube] x: Unable to download API page: getaddrinfo failed",
+            Offline,
+        ),
+        (
+            "ERROR: [youtube] x: Unable to download webpage: <urlopen error [WinError 11001] No such host is known>",
+            Offline,
+        ),
+        (
+            "ERROR: [youtube] x: New connection failed: [Errno -3] Temporary failure in name resolution",
+            Offline,
+        ),
+        (
+            "ERROR: [youtube] x: Failed to establish a new connection: [Errno 111] Connection refused",
+            Offline,
+        ),
+        (
+            "ERROR: [youtube] x: Failed to parse header 'Date': [WinError 10054] An existing connection was forcibly closed by the remote host",
+            Offline,
+        ),
+        (
+            "ERROR: [youtube] x: Failed to download mhtml: Read timed out. (read timeout=20)",
+            Offline,
+        ),
+        (
+            "ERROR: [youtube] x: Failed to establish a new connection: [Errno 101] Network is unreachable",
+            Offline,
+        ),
+        (
+            "ERROR: [youtube] x: New connection failed: [Errno 113] No route to host",
+            Offline,
+        ),
         // Warning signs end a run even though yt-dlp carried on.
         (
             "WARNING: The provided YouTube account cookies are no longer valid.",
@@ -507,6 +560,33 @@ async fn unavailable_songs_never_pause_but_three_failures_do() {
 }
 
 #[tokio::test]
+async fn a_network_failure_is_neutral_and_keeps_its_song() {
+    let offline = fixture(failing(
+        "ERROR: [youtube] x: Unable to download webpage: <urlopen error [Errno -2] Name or service not known>",
+    ));
+
+    for _ in 0..4 {
+        let error = offline.resolve().await.err().unwrap();
+        assert_eq!(error, ResolveError::Offline);
+        assert!(!error.is_about_the_song());
+        assert!(error.worth_retrying());
+    }
+
+    assert_eq!(offline.youtube.status().gate, GateView::Ready);
+}
+
+#[tokio::test]
+async fn a_network_error_mixed_into_a_song_error_is_the_song_error() {
+    let mixed = fixture(failing(
+        "ERROR: [youtube] x: timed out\nERROR: [youtube] x: Video unavailable",
+    ));
+
+    let error = mixed.resolve().await.err().unwrap();
+
+    assert_eq!(error, ResolveError::Unavailable);
+}
+
+#[tokio::test]
 async fn each_serious_answer_gets_the_gates_reaction() {
     let limited = fixture(failing("ERROR: x: HTTP Error 429: Too Many Requests"));
     let rejected = fixture(failing(
@@ -544,7 +624,7 @@ fn a_new_resolver_and_a_shutdown_sweep_leftover_jars() {
 #[test]
 fn only_answers_that_could_change_are_worth_asking_again() {
     use ResolveError::*;
-    for error in [TimedOut, Failed, NoFormat, UnexpectedOutput, Spawn] {
+    for error in [TimedOut, Failed, NoFormat, UnexpectedOutput, Spawn, Offline] {
         assert!(error.worth_retrying(), "{error}");
     }
     for error in [
@@ -750,4 +830,114 @@ async fn a_kept_url_on_another_host_is_not_loaded() {
 
     assert_eq!(f.runs(), 1);
     assert!(matches!(media, Media::Stream { url, .. } if url == STREAM));
+}
+
+/// What the resolver reported about a run whose output was `ytdlp`'s.
+async fn reported(ytdlp: Fake) -> Vec<Health> {
+    let f = fixture(ytdlp);
+    let _ = f.resolve().await;
+    let reports = f.ytdlp.reports.lock().unwrap();
+    reports.iter().map(|(_, health)| *health).collect()
+}
+
+#[tokio::test]
+async fn a_run_that_gave_a_stream_is_reported_as_working() {
+    assert_eq!(
+        reported(printing(answer(STREAM, None))).await,
+        [Health::Worked]
+    );
+}
+
+#[tokio::test]
+async fn a_report_names_the_program_that_ran() {
+    let f = fixture(printing(answer(STREAM, None)));
+    f.resolve().await.unwrap();
+
+    let reports = f.ytdlp.reports.lock().unwrap();
+    assert_eq!(reports[0].0.as_deref(), Some(Path::new("yt-dlp.exe")));
+}
+
+#[tokio::test]
+async fn failures_with_positive_evidence_against_yt_dlp_are_reported_as_broken() {
+    for ytdlp in [
+        failing(""),
+        failing(
+            "Traceback (most recent call last):
+  boom",
+        ),
+        failing(
+            "WARNING: HTTP Error 403: Forbidden. Retrying
+Traceback (most recent call last):",
+        ),
+        failing("ERROR: [youtube] x: Unable to extract yt initial data; please report this issue"),
+        failing("ERROR: Unsupported URL: https://music.youtube.com/x"),
+        failing("ERROR: [youtube] x: Signature extraction failed: boom"),
+        failing("ERROR: [jsc:deno] Solving JS challenges using deno failed"),
+        failing("ERROR: [youtube] x: n challenge solving failed"),
+        failing(
+            "WARNING: [youtube] n challenge solving failed: boom
+ERROR: x: Requested format is not available.",
+        ),
+        printing("not json".into()),
+    ] {
+        assert_eq!(reported(ytdlp).await, [Health::Broke]);
+    }
+}
+
+#[tokio::test]
+async fn failures_without_positive_evidence_are_not_reported() {
+    for line in [
+        "ERROR: something new",
+        "ERROR: x: Requested format is not available.",
+        "ERROR: [youtube] x: The uploader has not made this video available in your country",
+        "ERROR: [youtube] x: This video is available to Music Premium members only",
+        "ERROR: [youtube] x: This content isn't available, try again later.",
+        "ERROR: [youtube] x: This video requires payment to watch",
+        "ERROR: [youtube] x: This live event will begin in 2 hours",
+        "ERROR: [youtube] x: Join this channel to get access to members-only content",
+        "ERROR: [youtube] x: This video is DRM protected",
+        "ERROR: x: HTTP Error 403: Forbidden",
+        "ERROR: [youtube] x: Unable to download webpage: <urlopen error [Errno 11001] getaddrinfo failed>",
+        "ERROR: [youtube] x: Unable to download API page: The read operation timed out",
+        "ERROR: [youtube] x: Unable to download API page: HTTP Error 401: Unauthorized",
+        "ERROR: [youtube] x: Sign in to view this video",
+        "ERROR: x: Sign in to confirm you're not a bot.",
+        "ERROR: x: HTTP Error 429: Too Many Requests",
+        "ERROR: x: Video unavailable",
+    ] {
+        assert_eq!(reported(failing(line)).await, [], "{line}");
+    }
+}
+
+#[tokio::test]
+async fn a_stream_from_the_cache_runs_nothing_and_reports_nothing() {
+    let f = fixture(printing(answer(STREAM, None)));
+    f.resolve().await.unwrap();
+    f.resolve().await.unwrap();
+
+    assert_eq!(f.runs(), 1);
+    assert_eq!(f.ytdlp.reports.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_yt_dlp_that_cannot_start_points_at_the_antivirus() {
+    for error in [ResolveError::MissingYtDlp, ResolveError::Spawn] {
+        let text = error.to_string().to_lowercase();
+        for hint in ["antivirus", "quarantined", "blocked", "yt-dlp.exe"] {
+            assert!(text.contains(hint), "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_yt_dlp_that_cannot_start_is_classified_as_before() {
+    let missing = ResolveError::MissingYtDlp;
+    assert!(!missing.worth_retrying());
+    assert!(!missing.is_about_the_song());
+    assert!(matches!(missing.verdict(), Verdict::Failure));
+
+    let spawn = ResolveError::Spawn;
+    assert!(spawn.worth_retrying());
+    assert!(spawn.is_about_the_song());
+    assert!(matches!(spawn.verdict(), Verdict::Neutral));
 }

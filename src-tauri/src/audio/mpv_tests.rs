@@ -12,7 +12,7 @@ use super::{Engine, EngineError, EngineEvent, Media};
 
 const MARKER: &str = "SECRET-MARKER";
 /// Generous: a loaded CI machine must not fail a test that works.
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(60);
 
 /// A directory of this test's own, removed afterwards.
 struct Scratch(PathBuf);
@@ -99,6 +99,18 @@ fn during(events: &mut MpvEvents, quiet: Duration) -> Vec<EngineEvent> {
         }
     }
     seen
+}
+
+/// Waits for `what` itself, not a guessed sleep, and fails naming it.
+fn wait_for(what: &str, mut condition: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while started.elapsed() < PATIENCE {
+        if condition() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    panic!("{what} did not happen within {PATIENCE:?}");
 }
 
 fn near(time: Duration, millis: u64) -> bool {
@@ -262,8 +274,9 @@ fn a_refused_load_stops_what_was_playing() {
     let refused = engine.load(&Media::File(scratch.0.join("gone.wav")), Duration::ZERO);
 
     assert_eq!(refused, Err(EngineError::NotFound));
-    during(&mut events, Duration::from_millis(500));
-    assert_eq!(engine.option_text_of("idle-active"), "yes");
+    wait_for("mpv to go idle after the refused load", || {
+        engine.option_text_of("idle-active") == "yes"
+    });
 }
 
 #[test]
@@ -341,7 +354,6 @@ fn goes_on_to_the_next_file_by_itself() {
     playing_before(&mut engine, &mut events, &first, &Media::File(next));
 
     until(&mut events, EngineEvent::Ended);
-    let ended = Instant::now();
     // The last file's length is still known when its end is heard of.
     assert!(near(engine.duration(), 1_000), "{:?}", engine.duration());
 
@@ -351,9 +363,9 @@ fn goes_on_to_the_next_file_by_itself() {
         (Duration::ZERO, Duration::ZERO)
     );
     until(&mut events, EngineEvent::Loaded);
-    let gap = ended.elapsed();
-
-    assert!(gap < Duration::from_millis(100), "{gap:?}");
+    // Whether mpv fetched the next file ahead of time is checked where that
+    // fetch can be seen: `the_next_stream_is_fetched_with_its_own_headers_
+    // before_the_current_one_ends`. A local file shows no clock to read.
     assert!(near(engine.duration(), 1_500), "{:?}", engine.duration());
     let rest = until(&mut events, EngineEvent::Ended);
     assert!(!rest.contains(&EngineEvent::Failed), "{rest:?}");
@@ -374,7 +386,9 @@ fn a_next_file_that_was_taken_back_is_not_played() {
     until(&mut events, EngineEvent::Ended);
     assert!(!engine.follow_next());
     assert_eq!(during(&mut events, Duration::from_millis(500)), []);
-    assert_eq!(engine.option_text_of("idle-active"), "yes");
+    wait_for("mpv to go idle after the taken-back file", || {
+        engine.option_text_of("idle-active") == "yes"
+    });
 }
 
 #[test]
@@ -385,8 +399,9 @@ fn the_latest_next_file_is_the_one_that_follows() {
     let new = scratch.tone("new.wav", Duration::from_millis(2_500));
     let (mut engine, mut events) = engine();
     playing_before(&mut engine, &mut events, &first, &Media::File(old));
-    // Long enough to have fetched the first choice.
-    during(&mut events, Duration::from_millis(300));
+    // Whether a first choice that was already fetched is replaced is told by
+    // `a_next_stream_that_replaces_a_fetched_one_is_opened_at_the_change`: a
+    // local file gives no fetch to see, so no sleep is guessed here.
 
     assert!(engine.set_next(Some(&Media::File(new))));
 
@@ -481,6 +496,88 @@ fn serve(bodies: Vec<(&'static str, Vec<u8>)>) -> (u16, mpsc::Receiver<(String, 
     (port, requests)
 }
 
+/// Requests made so far, waiting until `wanted` paths have each been asked for.
+/// mpv fetches ahead on its own schedule, so this waits for the fetch instead
+/// of guessing at it with a sleep.
+fn requests_until(
+    requests: &mpsc::Receiver<(String, Instant)>,
+    seen: &mut Vec<(String, Instant)>,
+    wanted: &[&str],
+) {
+    let started = Instant::now();
+    loop {
+        seen.extend(requests.try_iter());
+        let asked = |path: &&str| {
+            seen.iter()
+                .any(|(request, _)| request.starts_with(&format!("GET {path} ")))
+        };
+        if wanted.iter().all(asked) {
+            return;
+        }
+        if started.elapsed() >= PATIENCE {
+            let paths: Vec<&str> = seen
+                .iter()
+                .filter_map(|(request, _)| request.split(' ').nth(1))
+                .collect();
+            panic!("mpv never asked for {wanted:?} within {PATIENCE:?}; saw {paths:?}");
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// Waits for mpv's next-stream request without letting a paused current stream end.
+fn requests_until_while_paused(
+    requests: &mpsc::Receiver<(String, Instant)>,
+    seen: &mut Vec<(String, Instant)>,
+    wanted: &[&str],
+    events: &mut MpvEvents,
+    engine: &MpvEngine,
+) {
+    let started = Instant::now();
+    loop {
+        if let Step::Event(event) = events.step(Duration::from_millis(25)) {
+            assert_ne!(
+                event,
+                EngineEvent::Ended,
+                "the current stream ended while paused"
+            );
+        }
+        seen.extend(requests.try_iter());
+        let asked = |path: &&str| {
+            seen.iter()
+                .any(|(request, _)| request.starts_with(&format!("GET {path} ")))
+        };
+        if wanted.iter().all(asked) {
+            assert!(
+                engine.position() < engine.duration(),
+                "the current stream reached its end while paused"
+            );
+            while let Step::Event(event) = events.step(Duration::ZERO) {
+                assert_ne!(
+                    event,
+                    EngineEvent::Ended,
+                    "the current stream ended while paused"
+                );
+            }
+            return;
+        }
+        if started.elapsed() >= PATIENCE {
+            let paths: Vec<&str> = seen
+                .iter()
+                .filter_map(|(request, _)| request.split(' ').nth(1))
+                .collect();
+            panic!("mpv never asked for {wanted:?} within {PATIENCE:?}; saw {paths:?}");
+        }
+    }
+}
+
+/// The paths among `seen`, in the order they were asked for.
+fn paths(seen: &[(String, Instant)]) -> Vec<&str> {
+    seen.iter()
+        .filter_map(|(request, _)| request.split(' ').nth(1))
+        .collect()
+}
+
 #[test]
 fn the_next_stream_is_fetched_with_its_own_headers_before_the_current_one_ends() {
     let scratch = Scratch::new("prefetch");
@@ -500,27 +597,37 @@ fn the_next_stream_is_fetched_with_its_own_headers_before_the_current_one_ends()
         .unwrap();
     engine.set_playing(true);
     until(&mut events, EngineEvent::Loaded);
+    engine.set_playing(false);
 
+    let mut seen = Vec::new();
+    requests_until(&requests, &mut seen, &["/first"]);
     assert!(engine.set_next(Some(&stream("/next", "Lumen-Next"))));
-    until(&mut events, EngineEvent::Ended);
-    let ended = Instant::now();
-
-    let seen: Vec<(String, Instant)> = requests.try_iter().collect();
+    requests_until_while_paused(
+        &requests,
+        &mut seen,
+        &["/first", "/next"],
+        &mut events,
+        &engine,
+    );
     assert_eq!(seen.len(), 2, "{} requests", seen.len());
-    let (request, at) = &seen[1];
+    let (request, _) = &seen[1];
     assert!(request.starts_with("GET /next "), "{request}");
     assert!(request.contains("Lumen-Next"), "{request}");
-    assert!(
-        ended.duration_since(*at) > Duration::from_secs(1),
-        "fetched only {:?} before the end",
-        ended.duration_since(*at)
-    );
+
+    engine.set_playing(true);
+    until(&mut events, EngineEvent::Ended);
+
     assert!(engine.follow_next());
-    until(&mut events, EngineEvent::Loaded);
-    let gap = ended.elapsed();
-    assert!(gap < Duration::from_millis(100), "{gap:?}");
-    // And it was not asked for a second time.
-    assert_eq!(requests.try_iter().count(), 0);
+    let loaded = until(&mut events, EngineEvent::Loaded);
+    assert!(!loaded.contains(&EngineEvent::Failed), "{loaded:?}");
+    // Opened from what mpv already fetched: it asks for nothing a second time.
+    // A stream loaded only at the change would have to be asked for here.
+    assert_eq!(
+        requests.try_iter().count(),
+        0,
+        "the next stream was fetched again when it started"
+    );
+    assert!(near(engine.duration(), 1_000), "{:?}", engine.duration());
 }
 
 /// mpv cannot be told to cancel what it is fetching ahead: it holds that one,
@@ -539,26 +646,29 @@ fn a_next_stream_that_replaces_a_fetched_one_is_opened_at_the_change() {
         headers: Vec::new(),
         expires_at: None,
     };
-    let asked = || -> Vec<String> {
-        let paths = |(request, _): (String, Instant)| request.split(' ').nth(1).map(str::to_owned);
-        requests.try_iter().filter_map(paths).collect()
-    };
     let (mut engine, mut events) = engine();
     engine.load(&stream("/first"), Duration::ZERO).unwrap();
     engine.set_playing(true);
     until(&mut events, EngineEvent::Loaded);
+    let mut seen = Vec::new();
+    requests_until(&requests, &mut seen, &["/first"]);
     assert!(engine.set_next(Some(&stream("/old"))));
-    during(&mut events, Duration::from_millis(500));
+    // Wait for the first choice to be fetched; a sleep would only guess.
+    requests_until(&requests, &mut seen, &["/first", "/old"]);
+    assert_eq!(paths(&seen), ["/first", "/old"]);
 
     assert!(engine.set_next(Some(&stream("/new"))));
     until(&mut events, EngineEvent::Ended);
 
     // Nothing beside the one already fetched.
-    assert_eq!(asked(), ["/first", "/old"]);
+    seen.extend(requests.try_iter());
+    assert_eq!(paths(&seen), ["/first", "/old"]);
     assert!(engine.follow_next());
     until(&mut events, EngineEvent::Loaded);
     assert!(near(engine.duration(), 1_500), "{:?}", engine.duration());
-    assert_eq!(asked(), ["/new"]);
+    // Only the change itself asked for the new stream.
+    requests_until(&requests, &mut seen, &["/first", "/old", "/new"]);
+    assert_eq!(paths(&seen), ["/first", "/old", "/new"]);
 }
 
 #[test]

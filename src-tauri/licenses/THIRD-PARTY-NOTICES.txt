@@ -1,0 +1,40 @@
+Lumen third-party notices
+=========================
+
+Lumen ships with the programs below. Each keeps its own licence.
+
+libmpv (libmpv-2.dll)
+  Licence: LGPL v2.1 or later (mpv), with FFmpeg linked statically under
+  LGPL v3. Texts: COPYING.LGPLv2.1.txt, COPYING.LGPLv3.txt and
+  COPYING.GPLv3.txt in this folder.
+  Build: the unmodified LGPL libmpv build of mpv commit 1eab28e7b5 (2026-11-26)
+  from https://github.com/zhongfly/mpv-winbuild, mirrored at
+  https://github.com/Amingamerk/Lumen/releases/tag/deps-libmpv-20261126
+  Source: https://github.com/mpv-player/mpv/commit/1eab28e7b5 and
+  https://github.com/FFmpeg/FFmpeg
+  Lumen only calls libmpv-2.dll; replace the DLL in the install folder with
+  your own build of the same libmpv to relink.
+
+Vulkan loader (vulkan-1.dll)
+  Licence: Apache 2.0, with MIT parts. Texts: COPYING.Apache-2.0.txt and
+  VulkanRT-License.txt in this folder.
+  Build: the unmodified x64 loader from LunarG's Vulkan Runtime 1.4.363.0,
+  https://vulkan.lunarg.com/sdk/home
+  Source: https://github.com/KhronosGroup/Vulkan-Loader
+  libmpv-2.dll needs it to load; Lumen plays audio only and draws nothing
+  with it.
+
+yt-dlp (yt-dlp.exe)
+  Licence: the yt-dlp source is under The Unlicense (public domain), text:
+  yt-dlp-LICENSE.txt. The official yt-dlp.exe bundled here also contains GPL
+  components, so the executable as a combined work is GPL v3 or later, text:
+  COPYING.GPLv3.txt in this folder.
+  Lumen runs it as a separate sidecar process and does not link to it.
+  Source: https://github.com/yt-dlp/yt-dlp
+  Pinned release: https://github.com/yt-dlp/yt-dlp/releases/tag/2026.11.23
+  The bundled build also contains Python and other libraries under their own
+  licences; see the yt-dlp release notes for the list.
+
+Deno (deno.exe)
+  Licence: MIT. Text: deno-LICENSE.txt.
+  Source: https://github.com/denoland/deno

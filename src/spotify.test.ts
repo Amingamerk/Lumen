@@ -44,6 +44,7 @@ describe('the Spotify import', () => {
     const bridge = await openImport();
 
     await fireEvent.click(button('Import from Spotify'));
+    await fireEvent.click(screen.getByRole('button', { name: 'Continue to Spotify' }));
 
     expect(bridge.commands).toEqual([['importFromSpotify']]);
     expect(main().getByText('Nothing imported yet')).toBeTruthy();

@@ -229,6 +229,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_disk_is_counted_on_first_use_and_only_once() {
+        let dir = tempfile::tempdir().unwrap();
+        // Counting the folder removes a write that never finished.
+        let unfinished = dir.path().join("a.tmp");
+        std::fs::write(&unfinished, b"half").unwrap();
+
+        let handle = ArtHandle::new(dir.path().to_path_buf());
+        assert!(unfinished.exists(), "making the handle read the folder");
+
+        let counted = async || {
+            let cache = handle.cache().await.unwrap();
+            assert!(!unfinished.exists(), "handed out before the count ended");
+            cache
+        };
+        let (first, second) = tokio::join!(counted(), counted());
+        assert!(std::ptr::eq(first, second));
+    }
+
+    #[tokio::test]
     async fn a_known_track_gets_a_jpeg() {
         let host = Host::default();
         let (_dir, cache) = cache(&host);

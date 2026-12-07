@@ -29,5 +29,20 @@ Test-Case 'mpv export parsing keeps only exports once' {
     $exports = @(Get-MpvExports @('  1    0 00001000 mpv_create', '  2    1 00001020 mpv_create', 'noise mpv_get_time_us extra'))
     Assert (($exports -join ',') -eq 'mpv_create,mpv_get_time_us') 'exports were not parsed'
 }
+Test-Case 'the vulkan loader archive yields the x64 vulkan-1.dll' {
+    $d = New-TestDir; try {
+        $root = Join-Path $d 'zip/VulkanRT-X64-1-Components'
+        foreach ($arch in 'x64', 'x86') { New-Item -ItemType Directory -Force "$root/$arch" | Out-Null; [IO.File]::WriteAllText("$root/$arch/vulkan-1.dll", $arch) }
+        $zip = Join-Path $d 'source.zip'; Compress-Archive -Path $root -DestinationPath $zip
+        $manifest = Join-Path $d 'manifest.json'
+        @{ artifacts = @(@{ name = 'vulkan-loader'; version = '1'; url = ([uri]$zip).AbsoluteUri; sha256 = (Get-FileHash $zip -Algorithm SHA256).Hash; file = 'vulkan-runtime.zip' }) } | ConvertTo-Json -Depth 4 | Set-Content $manifest
+        $dest = Join-Path $d 'out'; & $PSScriptRoot/fetch-pinned-binaries.ps1 -ManifestPath $manifest -DestDir $dest
+        Assert ([IO.File]::ReadAllText("$dest/vulkan-1.dll") -eq 'x64') 'x64 loader missing'
+        Assert (-not (Test-Path "$dest/vulkan-unpack")) 'unpack folder left behind'
+        [IO.File]::WriteAllText("$dest/vulkan-runtime.zip", 'tampered')
+        Assert-Throws { & $PSScriptRoot/fetch-pinned-binaries.ps1 -ManifestPath $manifest -DestDir $dest -VerifyOnly }
+        Assert (-not (Test-Path "$dest/vulkan-1.dll")) 'derived loader survived'
+    } finally { Remove-Item $d -Recurse -Force }
+}
 Write-Host "$script:passed passed, $script:failed failed"
 if ($script:failed -gt 0) { exit 1 }

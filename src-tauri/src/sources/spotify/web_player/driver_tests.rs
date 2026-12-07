@@ -37,14 +37,30 @@ struct Window {
     on_save: Option<Box<dyn FnOnce() + Send>>,
     /// Runs while a button is pressed, as if the UI thread stalled there.
     on_press: Option<Box<dyn FnOnce() + Send>>,
+    /// The call that panics the next time it is made, as if the window fell
+    /// over in it.
+    falls_over_in: Option<&'static str>,
 }
 
 /// A page the test shows what it likes on.
 #[derive(Clone, Default)]
 struct FakePage(Arc<Mutex<Window>>);
 
+impl FakePage {
+    /// Panics if `call` is the one the window falls over in. The lock is let go
+    /// of first, so the window can still be read afterwards.
+    fn falls_over(&self, call: &str) {
+        let fell = {
+            let mut window = self.0.lock().unwrap();
+            window.falls_over_in.take_if(|name| *name == call).is_some()
+        };
+        assert!(!fell, "the window fell over in {call}");
+    }
+}
+
 impl Page for FakePage {
     async fn open(&mut self, track: &str) -> Result<(), PageError> {
+        self.falls_over("open");
         let mut window = self.0.lock().unwrap();
         window.calls.push(format!("open {track}"));
         if window.refuses_open {
@@ -59,6 +75,7 @@ impl Page for FakePage {
     }
 
     async fn read(&mut self, volume: u8) -> Option<Reading> {
+        self.falls_over("read");
         let mut window = self.0.lock().unwrap();
         window.volumes.push(volume);
         window.reading.clone().filter(|_| window.open)
@@ -81,6 +98,7 @@ impl Page for FakePage {
     }
 
     async fn mute(&mut self, muted: bool) -> Result<(), PageError> {
+        self.falls_over("mute");
         let mut window = self.0.lock().unwrap();
         window.calls.push(format!("mute {muted}"));
         if window.refuses_mute {
@@ -1207,4 +1225,118 @@ async fn a_fall_back_that_cannot_be_counted_still_tells_the_player() {
 
     assert!(!rig.open());
     assert_eq!(rig.events(), [EngineEvent::Failed]);
+}
+
+/// Waits, for as long as a test may, until `done` holds.
+async fn until(mut done: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("it happens");
+}
+
+fn load_of(generation: u64, id: &str) -> Command {
+    Command::Load {
+        generation,
+        track: id.to_owned(),
+        title: "Song".to_owned(),
+        start: Duration::ZERO,
+    }
+}
+
+fn failures(events: &Events) -> usize {
+    let events = events.lock().unwrap();
+    events
+        .iter()
+        .filter(|(_, event)| *event == EngineEvent::Failed)
+        .count()
+}
+
+/// The window falls over once in `call`, while the driver runs on its own: the
+/// song is told it failed, once, and the next load is carried out all the same.
+async fn a_step_that_panics_is_caught_and_the_loop_goes_on(call: &'static str) {
+    let Rig {
+        engine,
+        driver,
+        page,
+        events,
+        ..
+    } = rig();
+    {
+        let mut window = page.0.lock().unwrap();
+        window.reading = Some(shown(ID, true, 0));
+        window.falls_over_in = Some(call);
+    }
+    let commands = engine.commands();
+    let (_seen, responses) = mpsc::unbounded_channel();
+    let running = tokio::spawn(driver.run(responses));
+
+    commands.send(load_of(0, ID)).unwrap();
+    until(|| failures(&events) == 1).await;
+    assert_eq!(
+        events.lock().unwrap().first(),
+        Some(&(0, EngineEvent::Failed))
+    );
+    assert!(
+        !page.0.lock().unwrap().open,
+        "the window went with the song"
+    );
+
+    // The next load is a next event of the same loop.
+    commands.send(load_of(1, NEXT)).unwrap();
+    until(|| {
+        page.0
+            .lock()
+            .unwrap()
+            .calls
+            .contains(&format!("open {NEXT}"))
+    })
+    .await;
+    assert_eq!(failures(&events), 1, "the failure is told once");
+
+    drop(commands);
+    drop(engine);
+    tokio::time::timeout(Duration::from_secs(5), running)
+        .await
+        .expect("the driver ends")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_panic_while_a_load_opens_the_page_is_caught_and_reported_once() {
+    a_step_that_panics_is_caught_and_the_loop_goes_on("open").await;
+}
+
+#[tokio::test]
+async fn a_panic_while_the_page_is_read_is_caught_and_reported_once() {
+    a_step_that_panics_is_caught_and_the_loop_goes_on("read").await;
+}
+
+#[tokio::test]
+async fn a_panic_while_a_load_mutes_the_last_song_fails_the_new_one() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.look(shown(ID, true, 0)).await;
+    assert!(!rig.muted());
+    rig.events();
+    rig.page.0.lock().unwrap().falls_over_in = Some("mute");
+    rig.engine.load(&spotify(NEXT), Duration::ZERO).unwrap();
+
+    // As `run` does with a command.
+    let step = guard::caught(rig.driver.take_commands()).await;
+    assert!(step.is_err());
+    rig.driver.recover().await;
+
+    let told = rig.events.lock().unwrap().clone();
+    let [(generation, EngineEvent::Failed)] = told[..] else {
+        panic!("one failure, not {told:?}");
+    };
+    assert!(
+        rig.driver.handle().is_current(generation),
+        "the new load is the one that failed"
+    );
+    assert!(!rig.open());
 }

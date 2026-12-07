@@ -54,6 +54,8 @@ describe('spotify playback account', () => {
     expect(buttons(region)).toEqual(['Connect']);
 
     await fireEvent.click(within(region).getByRole('button', { name: 'Connect' }));
+    await fireEvent.click(screen.getByRole('checkbox'));
+    await fireEvent.click(screen.getByRole('button', { name: 'Continue to Spotify' }));
 
     expect(bridge.commands).toEqual([['connectSpotifyPlayback']]);
     // Rust says when that changes anything.
@@ -117,18 +119,22 @@ describe('spotify playback account', () => {
       spotifyPlayback({ revision: 2, connected: true, paused: { kind: 'until', untilMs } }),
     );
 
-    await waitFor(() => expect(text(region)).toContain('Spotify playback paused until 14:05'));
+    const time = new Date(untilMs)
+      .toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+      .replace(/\s+/g, ' ');
+    await waitFor(() => expect(text(region)).toContain(`Spotify playback paused until ${time}`));
     expect(word(region)).toBe('Connected');
 
     bridge.emitSpotifyPlayback(spotifyPlayback({ revision: 3, connected: true }));
     await waitFor(() => expect(text(region)).not.toContain('paused'));
   });
 
-  it('says what a pause without an end takes', async () => {
+  it('offers the playback-account login when a pause needs a fresh login', async () => {
     const { bridge, region } = await openApp({ connected: true, paused: { kind: 'login' } });
-    expect(text(region)).toContain(
-      'Spotify playback is paused. Disconnect and connect again to use it.',
-    );
+    expect(text(region)).toContain('Spotify playback is paused. Log in again to use it.');
+
+    await fireEvent.click(within(region).getByRole('button', { name: 'Log in again' }));
+    expect(bridge.commands).toEqual([['connectSpotifyPlayback']]);
 
     bridge.emitSpotifyPlayback(
       spotifyPlayback({ revision: 2, connected: true, paused: { kind: 'history' } }),
@@ -152,6 +158,8 @@ describe('spotify playback account', () => {
     bridge.failCommands = 'the window failed';
 
     await fireEvent.click(within(region).getByRole('button', { name: 'Connect' }));
+    await fireEvent.click(screen.getByRole('checkbox'));
+    await fireEvent.click(screen.getByRole('button', { name: 'Continue to Spotify' }));
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('the window failed');

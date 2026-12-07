@@ -32,7 +32,7 @@ regex = "1"
 # The Windows TLS stack, and the Windows system proxy as the login window uses it;
 # no cookie store or retries of its own.
 reqwest = { version = "0.13", default-features = false, features = ["gzip", "http2", "native-tls", "system-proxy"] }
-rusqlite = { version = "0.43.0", features = ["bundled", "hooks"] }
+rusqlite = { version = "0.43.0", features = ["backup", "bundled", "hooks"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -48,6 +48,10 @@ thiserror = "2"
 # The calendar date in the web client's version.
 time = "0.3"
 tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+# The log file: events, their formatting and the thread that writes them.
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
 # Version 5 gives a live YouTube Music song the same id every time it is found.
 uuid = { version = "1", features = ["serde", "v4", "v5"] }
 # Mutes the Spotify player window and reads its response statuses; the versions
@@ -57,7 +61,7 @@ windows-core = "0.62"
 windows-native-keyring-store = "1"
 # Empties the media overlay, which `souvlaki` cannot, and names the app there;
 # the version `souvlaki` uses.
-windows = { version = "0.62", features = ["Media", "Win32_Foundation", "Win32_System_WinRT", "Win32_UI_Shell"] }
+windows = { version = "0.62", features = ["Media", "System_Profile", "Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # The lean settings the Milestone 0 RAM baseline was measured with, minus
 # `panic = "abort"`: unwinding must stay on so RAII cleanup guards run.

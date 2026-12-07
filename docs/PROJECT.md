@@ -167,9 +167,11 @@ Measured in Milestone 0 (2026-11-26, see [ADR 0002](adr/0002-in-app-login-no-api
   followed by an authenticated `browse` call and an authenticated yt-dlp resolve (HTTP 206). The fallback
   (import cookies from a browser I am already logged in to) was not needed and was only tested offline.
 - **SoundCloud:** email/password sign-in worked and likes were read via `/users/{id}/track_likes`. The Google
-  social sign-in popup did not open in the default WebView2 window, so Lumen says to use email and password.
-  The login window refuses every popup, and when the page asks for one its title says the same.
-  The login window is InPrivate, so Credential Manager holds the only copy of the session.
+  social sign-in popup did not open in the default WebView2 window. Lumen's login window now allows that popup:
+  it opens as a real popup that shares the login window's InPrivate session, so the provider's sign-in can post its
+  result back and the token-cookie watch completes the login. The popup follows the same HTTPS-only navigation rule,
+  opens no window of its own, is at most one and is destroyed whenever the login window closes, completes, times out
+  or is cancelled. The login window is InPrivate, so Credential Manager holds the only copy of the session.
 - **Spotify:** TOTP version 61 + `client-token` + Pathfinder `fetchLibraryTracks` worked, with ISRC in none of
   the 10 sampled tracks. `spclient` track metadata returned ISRC for 10 of 10. REST `/v1/me/tracks` returned
   HTTP 429 twice and triggered the 36 s cool-down pause.
@@ -225,6 +227,9 @@ ordinary user's client and stay quiet.
   no search that worked between them, search alone is paused until Lumen is restarted, the Search view says so and
   playback goes on. Nothing is sent while the Spotify safety gate is stopped; a `429`, `401`, `403` or challenge
   stops that gate, so playback stops too. A search under way sends nothing more once the account changes.
+- **A changed Spotify web player is not retried.** A TOTP version the token endpoint no longer takes, or a
+  persisted query Pathfinder no longer knows, stops the import or lookup at that request and ends search until
+  Lumen is restarted, with one notice that Lumen needs an update. The sign-ins are kept.
 - **No bulk scraping, no downloading, no mass searching.** Matching 2,000 imported tracks runs as a slow
   background queue, not a burst.
 - **Play like a listener:** only the playing track streams, with no audio pre-fetch beyond mpv's small buffer.
@@ -313,6 +318,26 @@ trait Resolver {
 
 Both traits use native `async fn` and are used through generics, so tests swap in `FakeSource` and
 `FakeResolver`. `YouTube` is the first `Source`; `YtDlpResolver` is the first `Resolver`.
+
+### Library backups
+
+The one SQLite file (`%LOCALAPPDATA%\dev.lumen.player\library.db`) holds every like, playlist, import, match and
+play. Rust copies it with SQLite's online backup API (`rusqlite` `backup`, through a read-only connection of its
+own, so playback and writes go on) into `%LOCALAPPDATA%\dev.lumen.player\backups\` as `library-<UTC time>.db`:
+
+- before a migration changes a file that already has data (`library-<time>-before-v<N>.db`, the version it had),
+  the only copy start-up waits for;
+- once a day, on a background thread about 20 s after start, unless a copy was already made that UTC day;
+- on request: Settings -> Library backups -> Back up now. Open backups folder shows the folder in Explorer.
+
+The newest 7 copies stay; older ones, and leftovers of a cut-short copy, are removed. A copy is written under a
+`.part` name, checked (`quick_check`) and only then renamed, so a copy in the folder is a whole database. A copy is made one at a time. A failed
+copy is logged and shown once as a notice, and never stops start-up. If the copy before a migration fails, the
+migration still runs and the user is told once that there is no copy of the old file. A `--list` run (a throwaway
+library in the temp folder) is never backed up and never touches the user's backups folder.
+
+Restoring is manual for now: close Lumen, then copy a backup over `library.db` in the folder above `backups`
+(and delete `library.db-wal` and `library.db-shm` if they are there).
 
 ### Resolving playback
 - YouTube / SoundCloud track -> resolver returns a direct stream URL with its **expiry time** -> hand to mpv.
@@ -477,11 +502,11 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
 
 ## 6. Project structure
 
-The layout is summarized in [CLAUDE.md](../CLAUDE.md) under "Repo layout". Rust code lives in `src-tauri/src/` (`main.rs` entrypoint, `lib.rs` Tauri setup and command/protocol registration, `state/` for navigation/search/catalog state, `secrets.rs` for chunked Credential Manager storage via `keyring-core`), split into `ipc/`, `catalog/`, `audio/`, `queue/`, `sources/`, `resolver/`, `library/`, `matching/`, `recs/`, `art/` and `media/`. The Svelte 5 app lives in `src/` (`routes/`: `Home`, `Search`, `Library`, `Playlist`, `HitPage`; `lib/stores/` mirroring Rust events; `lib/components/` including `Sidebar`, `PlayerBar`, `TrackList`, `TrackTable`, `PlaylistCard`, `TrackCard`, `Shelf`, `QueuePanel`, `HitList`, `ReviewMatches`). Spikes live in `spikes/`, developer scripts in `scripts/`, and docs in `docs/`. `catalog/` holds the domain
+The layout is summarized in [CLAUDE.md](../CLAUDE.md) under "Repo layout". Rust code lives in `src-tauri/src/` (`main.rs` entrypoint, `lib.rs` Tauri setup and command/protocol registration, `shell.rs` for safe Windows shell executable paths, `guard.rs` for keeping a long-running loop alive across a panic in one of its steps, `state/` for navigation/search/catalog state, `secrets.rs` for chunked Credential Manager storage via `keyring-core`, `startup.rs` for the message box shown when Lumen cannot start), split into `ipc/`, `catalog/`, `audio/`, `queue/`, `sources/`, `resolver/`, `library/`, `matching/`, `recs/`, `art/` and `media/` and `logging/` (the log file). The Svelte 5 app lives in `src/` (`routes/`: `Home`, `Search`, `Library`, `Playlist`, `HitPage`; `lib/stores/` mirroring Rust events; `lib/components/` including `Sidebar`, `PlayerBar`, `TrackList`, `TrackTable`, `PlaylistCard`, `TrackCard`, `Shelf`, `QueuePanel`, `HitList`, `ReviewMatches`). Spikes live in `spikes/`, developer scripts in `scripts/`, and docs in `docs/`. `catalog/` holds the domain
 shapes, the views built from them, search and Track slices; its static fixtures (sample playlists and albums,
 and a generated 5,000-Track playlist) are used by tests and, through `--list`, to fill a throwaway library. The
 app itself starts with an empty catalog. `library/` keeps Tracks, likes, history (`listening.rs`), Home data (`home.rs`), local playlists
-(`playlists.rs`), kept stream URLs (`streams.rs`), match cache (`matches.rs`, `review.rs`), kept radio answers (`radio.rs`), Spotify playback gate (`spotify_gate.rs`), and the serialized write handle (`writer.rs`); a playlist page gets only the rows it shows, as slices from SQLite. `ipc/library.rs` and
+(`playlists.rs`), kept stream URLs (`streams.rs`), match cache (`matches.rs`, `review.rs`), kept radio answers (`radio.rs`), Spotify playback gate (`spotify_gate.rs`), library backups (`backup.rs`, run by `ipc/backups.rs`), and the serialized write handle (`writer.rs`); a playlist page gets only the rows it shows, as slices from SQLite. `ipc/library.rs` and
 `ipc/playlists.rs` run every database command on a blocking thread, and `--list` opens its library in the temp
 folder, never the user's own. It marks the sample songs as having no match, so the matching queue asks no
 service about them; `--list --keep-list` reopens that library as the last run left it.
@@ -566,7 +591,7 @@ a radio, and `home.rs` (with `taste/rows.rs`) builds Home's recommendation rows,
 `resolver/` holds the `Resolver` trait, the `SoundCloudResolver` (`soundcloud.rs`) and `YtDlpResolver`, which runs the bundled yt-dlp and
 Deno for one video at a time through that gate: the arguments (`args.rs`), the temporary cookie jar (`jar.rs`),
 the process tree (`process.rs`), reading the answer (`stream.rs`), the in-memory stream cache and the streams kept
-in the library (`kept.rs`, over `library/streams.rs`), and the daily yt-dlp update (`update/`: GitHub release check, checksum and swap-in, with its record on disk). `ipc/` connects these to the UI (`account.rs`, `home.rs`, `radio.rs`, `review.rs`, `search.rs`, `playback.rs`, `recovery.rs`, plus service and library modules), `queue/` handles queue state and shuffle/repeat modes (`modes.rs`), `media/` owns global media keys and SMTC identity (`identity.rs`, `smtc.rs`),
+in the library (`kept.rs`, over `library/streams.rs`), and the daily yt-dlp update (`update/`: GitHub release check, checksum and swap-in, with its record on disk; three resolves in a row that fail because of the updated yt-dlp itself, not the network, a 403 or the session, give the bundled copy back and reject that release). `ipc/` connects these to the UI (`about.rs` reports locally known software versions and opens bundled third-party licences; `account.rs`, `home.rs`, `radio.rs`, `review.rs`, `search.rs`, `playback.rs`, `recovery.rs`, plus service and library modules), `queue/` handles queue state and shuffle/repeat modes (`modes.rs`), `media/` owns global media keys and SMTC identity (`identity.rs`, `smtc.rs`),
 and `audio/` holds the engines (libmpv, and `route.rs` over it and the web player) and the player (`player/*`), including pre-resolve (`ahead.rs`), stream
 recovery, the fall back from the web player to a song's match (`player/web.rs`) and the user's change of source
 (`player/switch.rs`).
@@ -589,12 +614,12 @@ recovery, the fall back from the web player to a song's match (`player/web.rs`) 
    fallback chain (YTM -> SoundCloud -> grey out + toast) and the "couldn't match" review list.
 7. **SoundCloud** *(Done)* - search + playback in the same queue, source badges, combined search view, library import, SoundCloud fallback for unmatched Spotify songs.
    Runs before Milestone 6 (decided 2026-11-29) so recommendations draw on every source.
-9. **Spotify playback** *(Implemented on `dev`; sign-off pending in #197)* - Spotify tracks play in Spotify's web player in a hidden WebView2 window on a separate
+9. **Spotify playback** *(Done; signed off in #197, on `main` via #292)* - Spotify tracks play in Spotify's web player in a hidden WebView2 window on a separate
    account, watched by the safety gate, plus live Spotify search (#207) and per-song source switcher (#205). Runs after 7 and before 6 ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
-6. **Recommendations** *(Implemented on `dev`; sign-off by `scripts/milestone-check.ps1 -Milestone 6`, #290)* - radio from any track, paced autoplay refills, Home screen rows, skip/like signals. The script runs six real-app checks on a `--list` library: Start radio, the kept answer after a restart, autoplay past a short list, the three Home rows, an empty library, and skips in the history. Budget: one YouTube Music search and at most one radio request, muted.
+6. **Recommendations** *(Done; signed off by `scripts/milestone-check.ps1 -Milestone 6` (#290), on `main` via #292)* - radio from any track, paced autoplay refills, Home screen rows, skip/like signals. The script runs six real-app checks on a `--list` library: Start radio, the kept answer after a restart, autoplay past a short list, the three Home rows, an empty library, and skips in the history. Budget: one YouTube Music search and at most one radio request, muted.
 8. **Polish** *(In progress)* -
    - Done on `dev`: dark theme/palette polish, dialog focus trap + shortcut pausing (#214), persistent volume (#213), queue jump (#216), scroll preservation (#210), page load retries (#211), closable error banner (#212), disconnect confirm + queue toast (#217), search hit pages for YTM albums/artists/playlists (#215), history-jump autoplay fix (#226), daily yt-dlp auto-update with a Settings switch (#270).
-   - Remaining: follow-ups (#221, #230, #196, #194, #186, #136, #122, #123), artwork-color gradients, settings page, mini-player, Discord status, installer.
+   - Remaining: follow-ups (#221, #230, #196, #194, #186, #136, #122, #123), artwork-color gradients, settings page, mini-player, Discord status.
 
 Each milestone ends with: it builds, it works in the real app, and RAM is within budget (3-launch `scripts/ram-run.ps1`).
 
@@ -602,8 +627,18 @@ Each milestone ends with: it builds, it works in the real app, and RAM is within
 
 - Rust (stable) with the MSVC toolchain, Node 20+, pnpm, Tauri CLI, Tauri 2 prerequisites for Windows
   (WebView2 is built into Windows 11).
-- `libmpv` DLL (`libmpv-2.dll`) bundled next to the exe.
+- `libmpv` DLL (`libmpv-2.dll`) bundled next to the exe, with the Vulkan loader (`vulkan-1.dll`) it imports, since not every Windows machine has one (#317).
 - `yt-dlp.exe` and `deno.exe` as Tauri sidecars (`scripts/fetch-pinned-binaries.ps1`). Once a day Lumen fetches a newer yt-dlp from GitHub, checks its SHA-256 and that it runs, and uses it in place of the bundled copy, which stays as the fallback (switch in Settings, #270).
+- Windows installer (#294): `pnpm tauri build` runs the release build and makes the NSIS setup exe,
+  `src-tauri/target/release/bundle/nsis/Lumen_<version>_x64-setup.exe` (about 86 MB, no code signing, so SmartScreen warns).
+  `pnpm tauri build --no-bundle` still builds just `lumen.exe`, which `scripts/milestone-check.ps1` and `scripts/ram-run.ps1` use.
+  The first bundle downloads NSIS and its helper DLL into the Tauri cache; it needs the sidecars from `scripts/fetch-pinned-binaries.ps1`.
+  - Installs for the current user only (no admin prompt) into `%LOCALAPPDATA%\Lumen`: `lumen.exe`, `libmpv-2.dll`, `vulkan-1.dll`, `yt-dlp.exe`, `deno.exe` side by side, which is where the app looks for them, plus `licenses\` (libmpv LGPL texts and source pointer, Vulkan loader, yt-dlp, Deno; the files in `src-tauri/licenses/`) and `uninstall.exe`.
+  - WebView2 is fetched with Microsoft's bootstrapper when it is missing.
+  - The Start menu shortcut carries the AppUserModelID `dev.lumen.player`, the bundle `identifier`, which is the same string the app sets at startup (`ipc::media::identify`). That is what names the app "Lumen" in the Windows media overlay and on the lock screen (#123). Keep the two the same: the app reads the `identifier` from `tauri.conf.json`.
+  - The daily yt-dlp update writes only under `%LOCALAPPDATA%\dev.lumen.player\yt-dlp-update`, never into the install folder.
+  - The log is `%LOCALAPPDATA%\dev.lumen.player\logs\lumen.log`, with up to three older files beside it (`lumen.1.log` to `lumen.3.log`, 512 KiB each, the oldest removed). Written by a thread of its own through `tracing`; every line passes a scrubber that cuts web addresses to their host and hides cookies, tokens and signatures. Settings > About has "Open logs folder".
+  - Uninstall removes the program folder and shortcut and keeps the library and settings in `%LOCALAPPDATA%\dev.lumen.player`; ticking "Delete the application data" removes that folder too. Credential Manager entries are not removed by either choice (Disconnect in Settings clears them).
 - Accounts for the services I want to use (YouTube Music, SoundCloud, Spotify). No API keys, no developer apps:
   each service is connected by logging in inside Lumen (see section 3b).
 - Session data is stored with `keyring-core` (Windows Credential Manager), never committed.
@@ -627,12 +662,12 @@ Each milestone ends with: it builds, it works in the real app, and RAM is within
 | Stream URLs expire mid-play | Store expiry, pre-resolve next 1-2 tracks, re-resolve on 403 or stall |
 | RAM budget exceeded (WebView2, sidecars) | Hard cap 200 MB idle and playing since 2026-11-28, with 100 / 150 MB soft targets ([ram-baseline.md](ram-baseline.md)). Accepted transient exception: serialized yt-dlp / Deno resolve peaks (~355-380 MB after #78). Virtual lists, thumbnails only, lean mpv settings |
 | SoundCloud `client_id` rotates, new official API credentials need a paid plan | Scrape and re-scrape automatically on 401/403 (once, then retry once), retry on stream-URL step |
-| SoundCloud Google sign-in popup does not open in WebView2 | Email/password sign-in works; login flow guides to email/password |
+| SoundCloud Google sign-in popup does not open in WebView2 | Email/password sign-in works; the login window opens the provider popup on the login's InPrivate session (#295) |
 | Spotify web token flow changes again (TOTP, `client-token`, Pathfinder query hash) | Worked on 2026-11-26 (TOTP v61). Import does not depend on playback; isolate in one module; manual re-login |
 | Spotify web player playback (Milestone 9): page changes, skipped ads raising the ban risk, account warnings, ~281 MB playing / ~548 MB start peak | Separate account, matched songs stay on their match unless the user picks Spotify, stop at the first 429; window destroyed when no Spotify track is playing or next; matching as the fallback ([ADR 0004](adr/0004-spotify-playback-web-player.md)); cold start peak > 550 MB tracked in #197 |
 | Spotify rate limits (REST `/v1/me/tracks` answered 429) | Use Pathfinder, fetch ISRCs lazily and paced, honor 429 with a cool-down |
 | Account flagged or banned for unofficial access | Section 3c: one session per service (except ADR 0004 separate playback account), low rates, backoff, caching, resolve only current + next 1-2, pause on 429/captcha. Not a guarantee |
-| Session cookies leaked or expired | Credential Manager only (`keyring-core`), re-login on 401/403, never log tokens |
+| Session cookies leaked or expired | Credential Manager only (`keyring-core`), re-login on 401/403, never log tokens (the log scrubs them, section 8) |
 | Google blocks login in embedded webviews | Not blocked in live checks; fallback is importing cookies from a logged-in browser |
 | Wrong Spotify -> YouTube matches | spotDL-style scoring, review list for > 3 s off or score < 80, manual "fix match" or "keep Spotify", cached corrections |
 | GPL-3 if `rustypipe` is linked | Not linked; keep optional and decide license before publishing |
@@ -659,7 +694,7 @@ the spotDL matching code (`spotdl/providers/audio/base.py`, `utils/matching.py`)
 | Playback and resolver | yt-dlp + Deno resolves and libmpv plays; yt-dlp behind the `Resolver` trait | [ADR 0001](adr/0001-ytdlp-primary-resolver.md) |
 | yt-dlp client set, signed in | Defaults (Opus 251); `web_music,web` needs a PO token for audio on a free account | [ADR 0003](adr/0003-ytdlp-client-set.md) |
 | YouTube Music login | Works in WebView2; authenticated library call and resolve passed | [ADR 0002](adr/0002-in-app-login-no-api-keys.md) |
-| SoundCloud login | Works with email/password; Google popup does not open; likes call passed | [ADR 0002](adr/0002-in-app-login-no-api-keys.md) |
+| SoundCloud login | Works with email/password; Google popup did not open in the spike (allowed since #295); likes call passed | [ADR 0002](adr/0002-in-app-login-no-api-keys.md) |
 | Spotify login | Works; Pathfinder for liked songs, `spclient` metadata for ISRC, REST answers 429 | [ADR 0002](adr/0002-in-app-login-no-api-keys.md) |
 | Domain model | Terms and boundaries for Milestone 1 onwards | [CONTEXT.md](CONTEXT.md) |
 

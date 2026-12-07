@@ -52,6 +52,10 @@ pub struct NoStream {
     /// Whether the song is the problem, not the account or the machine. Then a
     /// queued song is passed over.
     pub skip: bool,
+    /// Whether a give-up after the attempts counts against the service's gate.
+    /// A song that cannot be streamed does; a resolve the network broke does
+    /// not.
+    pub counts: bool,
 }
 
 /// A fetch that is planned or in progress.
@@ -82,12 +86,22 @@ pub(super) struct Recovery {
     planned: Option<Planned>,
     /// From a failure until the new stream opens.
     pub(super) reconnecting: bool,
+    /// Whether a give-up counts against the service's gate. A stall, or a
+    /// stream that died, does; a resolve the network broke does not. Set
+    /// before each recovery attempt is planned.
+    pub(super) counts: bool,
     /// The furthest sign of life, and when it was seen.
     position: Duration,
     moved_at: Duration,
 }
 
 impl Recovery {
+    /// Lets go of whatever fetch was planned, so none starts.
+    pub(super) fn let_go(&mut self) {
+        self.planned = None;
+        self.reconnecting = false;
+    }
+
     /// A new playback that goes on from `resume_at` of a song `duration` long,
     /// zero if that is not known.
     pub(super) fn going_on(resume_at: Duration, duration: Duration) -> Self {
@@ -188,6 +202,7 @@ impl<E: Engine> Player<E> {
                 if no.retry {
                     direct.recovery.expired = false;
                     direct.recovery.failed_at = now;
+                    direct.recovery.counts = no.counts;
                     if self.playing {
                         self.plan_attempt(Some(&no.reason));
                     } else {
@@ -351,6 +366,8 @@ impl<E: Engine> Player<E> {
         if let Some(direct) = &mut self.direct {
             direct.recovery.expired = false;
             direct.recovery.failed_at = now;
+            // A stream that stood still or died counts against the service.
+            direct.recovery.counts = true;
         }
         if self.playing {
             self.plan_attempt(None);
@@ -449,7 +466,9 @@ impl<E: Engine> Player<E> {
         self.plan(now, false);
     }
 
-    /// Plans the next automatic attempt, or stops if both are used up.
+    /// Plans the next automatic attempt, or stops if both are used up. A
+    /// recovery that stops this way counts against the service only when its
+    /// failure does.
     fn plan_attempt(&mut self, reason: Option<&str>) {
         let Some(direct) = &mut self.direct else {
             return;
@@ -461,7 +480,9 @@ impl<E: Engine> Player<E> {
                 self.plan(due, true);
             }
             None => {
-                self.gave_up = direct.source.as_ref().map(|source| source.kind);
+                if direct.recovery.counts {
+                    self.gave_up = direct.source.as_ref().map(|source| source.kind);
+                }
                 self.stop_recovering(reason);
             }
         }

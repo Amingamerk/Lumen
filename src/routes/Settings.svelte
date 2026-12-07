@@ -1,10 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import AccountControl from '../lib/components/AccountControl.svelte';
+  import type { AboutStore } from '../lib/stores/about.svelte';
   import SoundcloudControl from '../lib/components/SoundcloudControl.svelte';
   import SpotifyImportControl from '../lib/components/SpotifyImportControl.svelte';
   import SpotifyPlaybackControl from '../lib/components/SpotifyPlaybackControl.svelte';
+  import { describeError } from '../lib/errors';
+  import { releasePointerFocus } from '../lib/focus';
   import type { AccountStore } from '../lib/stores/account.svelte';
+  import type { BackupsStore } from '../lib/stores/backups.svelte';
+  import type { LogsStore } from '../lib/stores/logs.svelte';
   import type { SoundcloudStore } from '../lib/stores/soundcloud.svelte';
   import type { SpotifyStore } from '../lib/stores/spotify.svelte';
   import type { SpotifyPlaybackStore } from '../lib/stores/spotifyPlayback.svelte';
@@ -12,23 +17,50 @@
   import type { YoutubeStore } from '../lib/stores/youtube.svelte';
 
   interface Props {
+    about: AboutStore;
     account: AccountStore;
     youtube: YoutubeStore;
     soundcloud: SoundcloudStore;
     spotify: SpotifyStore;
     spotifyAccount: SpotifyPlaybackStore;
     updates: UpdatesStore;
+    backups: BackupsStore;
+    logs: LogsStore;
   }
 
-  let { account, youtube, soundcloud, spotify, spotifyAccount, updates }: Props = $props();
+  let { about, account, youtube, soundcloud, spotify, spotifyAccount, updates, backups, logs }: Props =
+    $props();
 
   const uid = $props.id();
   const spotifyImportId = `${uid}-spotify-import`;
   const ytdlpId = `${uid}-ytdlp`;
+  const logsId = `${uid}-logs`;
+  const diagnosticsId = `${uid}-diagnostics`;
+  let disconnectAllAsking = $state(false);
+  let disconnectAllBusy = $state(false);
+  let disconnectAllError = $state<string | null>(null);
+
+  async function disconnectAll() {
+    disconnectAllBusy = true;
+    disconnectAllError = null;
+    try {
+      const failures = await account.disconnectAllServices();
+      if (failures.length > 0) {
+        disconnectAllError = failures
+          .map(({ service, message }) => `${service}: ${message}`)
+          .join('; ');
+      }
+    } catch (error) {
+      disconnectAllError = describeError(error);
+    } finally {
+      disconnectAllBusy = false;
+    }
+  }
 
   // Asked when the page opens, so the start of the app asks nothing more.
   onMount(() => {
     void updates.connect();
+    void about.connect();
   });
 </script>
 
@@ -67,6 +99,46 @@
           ondisconnect={() => void spotifyAccount.disconnect()}
         />
       {/if}
+      <div class="setting-actions">
+        {#if disconnectAllAsking}
+          <div role="group" aria-label="Disconnect all services?" class="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              class="chip"
+              disabled={disconnectAllBusy}
+              onclick={() => {
+                disconnectAllAsking = false;
+                void disconnectAll();
+              }}
+            >
+              Yes, disconnect all
+            </button>
+            <button
+              type="button"
+              class="chip"
+              disabled={disconnectAllBusy}
+              onclick={() => (disconnectAllAsking = false)}
+            >
+              Cancel
+            </button>
+          </div>
+        {:else}
+          <button
+            type="button"
+            class="chip"
+            disabled={disconnectAllBusy}
+            onclick={() => {
+              disconnectAllError = null;
+              disconnectAllAsking = true;
+            }}
+          >
+            Disconnect all services
+          </button>
+        {/if}
+      </div>
+      {#if disconnectAllError}
+        <p class="text-sm" role="alert">Could not disconnect every service: {disconnectAllError}</p>
+      {/if}
     </div>
   </section>
 
@@ -98,8 +170,103 @@
     </div>
   </section>
 
+  <section class="mt-9" aria-labelledby="settings-backups">
+    <h2 id="settings-backups" class="shelf-title mb-2">Library backups</h2>
+    <div class="settings-accounts">
+      <p class="text-ink-faint text-sm">
+        Lumen copies your library (likes, playlists, imports and history) once a day and before it
+        updates the library format, and keeps the newest seven. To restore one, close Lumen and copy
+        a backup over <code>library.db</code> in <code>%LOCALAPPDATA%\dev.lumen.player</code>.
+      </p>
+      <div class="setting-actions">
+        <button
+          type="button"
+          class="chip"
+          disabled={backups.busy}
+          onclick={() => void backups.backUpNow()}
+        >
+          Back up now
+        </button>
+        <button type="button" class="chip" onclick={() => void backups.openFolder()}>
+          Open backups folder
+        </button>
+      </div>
+    </div>
+  </section>
+
   <section class="mt-9" aria-labelledby="settings-about">
     <h2 id="settings-about" class="shelf-title mb-2">About</h2>
+    {#if about.info}
+      <div class="settings-about text-ink-faint text-sm" aria-label="Versions">
+        <p>Lumen {about.info.lumenVersion}</p>
+        <p>yt-dlp {about.info.ytdlpVersion} ({about.info.ytdlpSource})</p>
+        {#if about.info.denoVersion}<p>Deno {about.info.denoVersion}</p>{/if}
+      </div>
+      {#if about.info.ytdlpUpdateRejected}
+        <p class="mt-2 text-ink-faint text-sm" role="status">
+          An updated yt-dlp was rejected after repeated playback failures; the bundled version is in use.
+        </p>
+      {/if}
+      {#if about.info.licensesAvailable}
+        <div class="setting mt-4">
+          <div>
+            <p class="font-semibold">Third-party licences</p>
+            <p class="text-ink-faint mt-1 text-sm">Notices for bundled third-party software.</p>
+          </div>
+          <button
+            type="button"
+            class="chip flex-none"
+            onclick={(event) => {
+              releasePointerFocus(event);
+              void about.openLicensesFolder();
+            }}
+          >
+            Open licences folder
+          </button>
+        </div>
+      {/if}
+    {/if}
+    {#if about.error}<p class="mt-2 text-sm" role="alert">{about.error}</p>{/if}
+    <div class="setting mt-4">
+      <div>
+        <p class="font-semibold">Diagnostics</p>
+        <p id="{diagnosticsId}-detail" class="text-ink-faint mt-1 text-sm">
+          Versions, service states and the end of the log, to paste into a bug report.
+        </p>
+        <p class="mt-1 text-sm" role="status">{about.copied ? 'Copied' : ''}</p>
+      </div>
+      <button
+        type="button"
+        class="chip flex-none"
+        aria-describedby="{diagnosticsId}-detail"
+        onclick={(event) => {
+          releasePointerFocus(event);
+          void about.copyDiagnostics();
+        }}
+      >
+        Copy diagnostics
+      </button>
+    </div>
+    <div class="setting mt-4">
+      <div>
+        <p id="{logsId}-title" class="font-semibold">Logs</p>
+        <p id="{logsId}-detail" class="text-ink-faint mt-1 text-sm">
+          When something goes wrong Lumen writes it down in a few small files here. They hold no
+          passwords or cookies.
+        </p>
+      </div>
+      <button
+        type="button"
+        class="chip flex-none"
+        aria-describedby="{logsId}-detail"
+        onclick={(event) => {
+          releasePointerFocus(event);
+          void logs.openFolder();
+        }}
+      >
+        Open logs folder
+      </button>
+    </div>
   </section>
 </div>
 
@@ -110,12 +277,24 @@
     max-width: 32rem;
   }
 
+  .settings-about {
+    display: grid;
+    gap: 0.25rem;
+    max-width: 32rem;
+  }
+
   .setting {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
     gap: 1.5rem;
     max-width: 32rem;
+  }
+
+  .setting-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
   }
 
   .setting-switch {

@@ -1,10 +1,12 @@
 <script lang="ts">
   import MagnifyingGlassIcon from 'phosphor-svelte/lib/MagnifyingGlassIcon';
   import { onMount } from 'svelte';
+  import ConnectNoticeDialog from '../lib/components/ConnectNoticeDialog.svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';
   import GateNotice from '../lib/components/GateNotice.svelte';
   import SearchResults from '../lib/components/SearchResults.svelte';
-  import { countLabel } from '../lib/format';
+  import { releasePointerFocus } from '../lib/focus';
+  import { countLabel, formatClock } from '../lib/format';
   import type {
     AccountStatus,
     HitRow,
@@ -121,17 +123,14 @@
     return spotifyPlayback.paused ? 'paused' : null;
   });
 
-  const clock = (ms: number) =>
-    new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-
   /** Why Spotify search stands still. The pause is playback's too. */
   const spotifyPause = $derived.by(() => {
     const paused = spotifyPlayback?.paused;
     switch (paused?.kind) {
       case 'until':
-        return `It starts again at ${clock(paused.untilMs)}.`;
+        return `It starts again at ${formatClock(paused.untilMs)}.`;
       case 'login':
-        return 'Disconnect and connect again under Spotify playback in Settings.';
+        return 'Log in again to search Spotify.';
       case 'history':
         return 'Lumen cannot keep its pacing history.';
       default:
@@ -156,6 +155,36 @@
       !others.includes('noResults'),
   );
 
+  type Service = 'youtube' | 'soundcloud' | 'spotify-playback';
+
+  /** The service the page offers to connect for the first time, if any. */
+  const offered = $derived.by((): Service | null => {
+    if (soundcloudBlock) return soundcloudBlock === 'disconnected' ? 'soundcloud' : null;
+    if (spotifyBlock) return spotifyBlock === 'disconnected' ? 'spotify-playback' : null;
+    return youtubeFills && youtubeBlock === 'disconnected' ? 'youtube' : null;
+  });
+  /** Whose notice is open. */
+  let asking = $state.raw<Service | null>(null);
+
+  // A notice whose offer left the page does not come back with it.
+  $effect(() => {
+    if (asking !== offered) asking = null;
+  });
+
+  function ask(service: Service) {
+    return (event: MouseEvent) => {
+      releasePointerFocus(event);
+      asking = service;
+    };
+  }
+
+  function connect(service: Service) {
+    asking = null;
+    if (service === 'youtube') onsignin();
+    else if (service === 'soundcloud') onsoundcloudlogin();
+    else onspotifyconnect();
+  }
+
   /** The service whose answer the one status is. */
   const speaker = $derived.by(() => {
     if (results?.youtube === results?.status) return 'YouTube Music';
@@ -163,12 +192,15 @@
   });
 
   const SETTINGS_SAYS = 'Settings says why.';
+  const SPOTIFY_CHANGED = 'Spotify changed how its web player works; Lumen needs an update';
 
   /** What one service's trouble adds to a page that shows the other's answer. */
   function trouble(service: string, status: SearchStatus, silent: boolean): string | null {
     if (status === 'loading') return `Searching ${service}…`;
     if (status === 'offline') return `Could not reach ${service}.`;
     if (status === 'unexpected') return `${service} gave an unexpected answer.`;
+    // Only Spotify's web player is reported as changed.
+    if (status === 'changed') return `${SPOTIFY_CHANGED}.`;
     if (status === 'paused') {
       return `${service} search is paused after repeated errors. Restart Lumen to search again.`;
     }
@@ -233,7 +265,7 @@
   }
 </script>
 
-{#snippet action(label: string, run: () => void)}
+{#snippet action(label: string, run: (event: MouseEvent) => void)}
   <button type="button" class="chip mt-4" onclick={run}>{label}</button>
 {/snippet}
 
@@ -300,9 +332,9 @@
   <div aria-live="polite">
     {#if soundcloudBlock === 'disconnected'}
       <EmptyState Icon={MagnifyingGlassIcon} title="Connect SoundCloud to search it">
-        Use email and password. The Google button does not work there.
+        Sign in with email, Google, Apple or Facebook.
         <br />
-        {@render action('Connect', onsoundcloudlogin)}
+        {@render action('Connect', ask('soundcloud'))}
       </EmptyState>
     {:else if soundcloudBlock === 'expired'}
       <EmptyState Icon={MagnifyingGlassIcon} title="Your SoundCloud session expired">
@@ -323,21 +355,21 @@
       <EmptyState Icon={MagnifyingGlassIcon} title="Connect Spotify playback to search it">
         Use a separate free Spotify account, never your main one.
         <br />
-        {@render action('Connect', onspotifyconnect)}
+        {@render action('Connect', ask('spotify-playback'))}
       </EmptyState>
     {:else if spotifyBlock === 'paused'}
       <EmptyState Icon={MagnifyingGlassIcon} title="Spotify search is paused">
         {spotifyPause}
         {#if spotifyPlayback?.paused?.kind === 'login'}
           <br />
-          {@render action('Open Settings', onsettings)}
+          {@render action('Log in again', onspotifyconnect)}
         {/if}
       </EmptyState>
     {:else if youtubeFills && youtubeBlock === 'disconnected'}
       <EmptyState Icon={MagnifyingGlassIcon} title="Sign in to search YouTube Music">
         Lumen searches with your own account.
         <br />
-        {@render action('Sign in', onsignin)}
+        {@render action('Sign in', ask('youtube'))}
       </EmptyState>
     {:else if youtubeFills && youtubeBlock === 'expired'}
       <EmptyState Icon={MagnifyingGlassIcon} title="Your session expired">
@@ -378,6 +410,10 @@
       <EmptyState Icon={MagnifyingGlassIcon} title="Spotify search is paused">
         It gave an unexpected answer three times. Songs still play. Restart Lumen to search again.
       </EmptyState>
+    {:else if results?.status === 'changed'}
+      <EmptyState Icon={MagnifyingGlassIcon} title={SPOTIFY_CHANGED}>
+        Spotify search is off until then.
+      </EmptyState>
     {/if}
     {#each notes as note (note)}
       <p class="account-note mt-4">{note}</p>
@@ -389,5 +425,14 @@
 
   {#if found}
     <SearchResults found={found} {library} {playlists} {onplay} {onqueue} {onopen} />
+  {/if}
+
+  {#if asking && asking === offered}
+    {@const service = asking}
+    <ConnectNoticeDialog
+      {service}
+      onconfirm={() => connect(service)}
+      oncancel={() => (asking = null)}
+    />
   {/if}
 </div>

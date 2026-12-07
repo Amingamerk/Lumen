@@ -53,17 +53,15 @@ pub fn position<R: Runtime>(app: &AppHandle<R>, position: PlayerPosition) {
 
 /// Gives the process the app's identity, which the overlay is named after.
 /// Called before there is a window.
-pub fn identify(id: &str) {
-    if let Err(error) = name_process(id) {
-        eprintln!("lumen: no app identity: {error}");
-    }
+pub fn identify(id: &str) -> windows::core::Result<()> {
+    name_process(id)
 }
 
 /// The app's icon as a file, for songs without a picture.
 fn icon_file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     let dir = app.path().app_cache_dir().ok()?;
     keep_icon(&dir)
-        .inspect_err(|error| eprintln!("lumen: no icon for the overlay: {error}"))
+        .inspect_err(|error| tracing::warn!("no icon for the overlay: {error}"))
         .ok()
 }
 
@@ -71,7 +69,7 @@ fn icon_file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
 /// Lumen still plays, so a failure is only reported.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
     if let Err(error) = try_start(app) {
-        eprintln!("lumen: no media keys: {error:#}");
+        tracing::warn!("no media keys: {error:#}");
     }
 }
 
@@ -94,7 +92,7 @@ fn try_start<R: Runtime>(app: &AppHandle<R>) -> anyhow::Result<()> {
             };
             match Smtc::new(hwnd, pressed) {
                 Ok(smtc) => follow(&thread_app, Overlay::new(smtc, icon), receiver),
-                Err(error) => eprintln!("lumen: no media keys: {error}"),
+                Err(error) => tracing::warn!("no media keys: {error}"),
             }
         })?;
     app.manage(MediaHandle(sender));
@@ -151,7 +149,7 @@ fn pressed<R: Runtime>(app: &AppHandle<R>, key: Key) {
     match press(&player, app, key) {
         Ok(Some((source, pending))) => resolve_in_background(app, pending, source),
         Ok(None) => {}
-        Err(error) => eprintln!("lumen: a media key failed: {error}"),
+        Err(error) => tracing::warn!("a media key failed: {error}"),
     }
 }
 
@@ -282,6 +280,11 @@ mod tests {
         fn playing(&self) -> Option<bool> {
             self.overlay.backend().playback.map(|p| p.playing)
         }
+
+        fn position_s(&self) -> Option<u32> {
+            let playback = self.overlay.backend().playback;
+            playback.map(|p| p.position_ms / 1_000)
+        }
     }
 
     #[test]
@@ -339,6 +342,20 @@ mod tests {
         let states = rig.sink.states.borrow();
         assert_eq!(states.last().unwrap().position_ms / 1_000, 60);
         assert_eq!(states.last().unwrap().status, PlaybackStatus::Playing);
+        // The bar stays where it was dropped.
+        assert_eq!(rig.position_s(), Some(60));
+    }
+
+    #[test]
+    fn a_seek_while_paused_moves_the_bar_and_stays_paused() {
+        let mut rig = Rig::samples();
+        rig.play();
+        rig.press(Key::Pause);
+
+        rig.press(Key::Seek(Duration::from_secs(60)));
+
+        assert_eq!(rig.position_s(), Some(60));
+        assert_eq!(rig.playing(), Some(false));
     }
 
     #[test]

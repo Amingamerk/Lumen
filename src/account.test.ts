@@ -20,6 +20,12 @@ const word = (region: HTMLElement) =>
   within(region).getByRole('status').textContent?.trim();
 const text = (region: HTMLElement) => region.textContent?.replace(/\s+/g, ' ') ?? '';
 
+/** A date and time as the system writes them, spaced as `text` leaves them. */
+const when = (date: Date) =>
+  new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+    .format(date)
+    .replace(/\s+/g, ' ');
+
 async function openApp(status: AccountStatus, youtube?: Partial<ServiceStatus>) {
   const bridge = fakeBridge();
   bridge.accountStatus = status;
@@ -52,6 +58,7 @@ describe('account control', () => {
     const { bridge, region } = await openApp('disconnected');
 
     await fireEvent.click(within(region).getByRole('button', { name: 'Sign in' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Continue to YouTube Music' }));
     expect(bridge.commands).toEqual([['signIn']]);
     expect(within(region).getByRole('status').textContent?.trim()).toBe('Disconnected');
 
@@ -140,7 +147,9 @@ describe('youtube notices', () => {
     const { region } = await openApp('connected', { gate: until(new Date(2026, 10, 27, 14, 32)) });
 
     await waitFor(() =>
-      expect(text(region)).toContain('Waiting about 2 min, until 27 Nov 2026, 14:32'),
+      expect(text(region)).toContain(
+        `Waiting about 2 min, until ${when(new Date(2026, 10, 27, 14, 32))}`,
+      ),
     );
     expect(buttons(region)).toEqual(['Sign in again', 'Disconnect']);
   });
@@ -150,7 +159,7 @@ describe('youtube notices', () => {
 
     const { region } = await openApp('connected', { gate: until(new Date(2027, 0, 2, 9, 5)) });
 
-    await waitFor(() => expect(text(region)).toContain('until 2 Jan 2027, 09:05'));
+    await waitFor(() => expect(text(region)).toContain(`until ${when(new Date(2027, 0, 2, 9, 5))}`));
   });
 
   it('copes with an end too far off to be a date', async () => {

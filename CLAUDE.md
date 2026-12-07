@@ -62,9 +62,12 @@ lumen/
 │  ├─ src/
 │  │  ├─ main.rs         binary entrypoint
 │  │  ├─ lib.rs          app setup, commands, plugin/protocol wiring
+│  │  ├─ shell.rs        safe Windows shell executable paths
+│  │  ├─ guard.rs        keeps a long-running loop alive across a panic in one of its steps
 │  │  ├─ ipc/            Tauri commands and event emitters
 │  │  ├─ state/          navigation, search and catalog state
 │  │  ├─ secrets.rs      Credential Manager storage (keyring-core), split into chunks
+│  │  ├─ startup.rs      message box text for a start failure (libmpv missing, player, folders, window)
 │  │  ├─ catalog/        domain shapes, static fixtures, views, search, track slices
 │  │  ├─ audio/          libmpv wrapper, engine routing, playback state, player recovery/source switching
 │  │  ├─ queue/          queue, shuffle, repeat, pre-resolve
@@ -74,7 +77,8 @@ lumen/
 │  │  ├─ matching/       Spotify -> YouTube Music / SoundCloud scoring and background matching queue
 │  │  ├─ recs/           recommendation engine (taste, radio, home rows)
 │  │  ├─ art/            thumbnail download, resize, disk cache
-│  │  └─ media/          souvlaki media keys, SMTC identity
+│  │  ├─ media/          souvlaki media keys, SMTC identity
+│  │  └─ logging/        rotating log file (tracing), scrubber for secrets
 │  └─ binaries/          libmpv, yt-dlp and Deno sidecars (not committed; fetched via scripts/fetch-pinned-binaries.ps1)
 ├─ src/                  Svelte 5 app
 │  ├─ lib/components/    Sidebar, PlayerBar, TrackList, TrackTable, PlaylistCard, TrackCard, Shelf, QueuePanel, HitList, ReviewMatches, dialogs

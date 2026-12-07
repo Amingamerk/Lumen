@@ -1,5 +1,8 @@
 <script lang="ts">
+  import ConnectNoticeDialog from './ConnectNoticeDialog.svelte';
   import DisconnectButton from './DisconnectButton.svelte';
+  import { releasePointerFocus } from '../focus';
+  import { formatClock } from '../format';
   import type { SpotifyPlayback } from '../ipc';
 
   interface Props {
@@ -10,17 +13,15 @@
 
   let { status, onconnect, ondisconnect }: Props = $props();
   const titleId = $props.id();
-
-  const clock = (ms: number) =>
-    new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  let asking = $state(false);
 
   const pause = $derived.by(() => {
     const paused = status.connected ? status.paused : null;
     switch (paused?.kind) {
       case 'until':
-        return `Spotify playback paused until ${clock(paused.untilMs)}`;
+        return `Spotify playback paused until ${formatClock(paused.untilMs)}`;
       case 'login':
-        return 'Spotify playback is paused. Disconnect and connect again to use it.';
+        return 'Spotify playback is paused. Log in again to use it.';
       case 'history':
         return 'Spotify playback is off: Lumen cannot keep its pacing history.';
       default:
@@ -51,9 +52,31 @@
   {/if}
   <div class="mt-2.5 flex flex-wrap gap-1.5">
     {#if status.connected}
+      {#if status.paused?.kind === 'login'}
+        <button type="button" class="chip" onclick={onconnect}>Log in again</button>
+      {/if}
       <DisconnectButton {ondisconnect} />
     {:else}
-      <button type="button" class="chip" onclick={onconnect}>Connect</button>
+      <button
+        type="button"
+        class="chip"
+        onclick={(event) => {
+          releasePointerFocus(event);
+          asking = true;
+        }}
+      >
+        Connect
+      </button>
     {/if}
   </div>
+  {#if asking && !status.connected}
+    <ConnectNoticeDialog
+      service="spotify-playback"
+      onconfirm={() => {
+        asking = false;
+        onconnect();
+      }}
+      oncancel={() => (asking = false)}
+    />
+  {/if}
 </section>

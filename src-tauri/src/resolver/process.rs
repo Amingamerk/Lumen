@@ -6,14 +6,15 @@ use std::future::Future;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::sync::{OwnedRwLockWriteGuard, RwLock};
 
 use super::ResolveError;
 use super::args::ENVIRONMENT;
-use super::update::Binaries;
+use super::update::{Binaries, FALLBACK_AFTER, retire};
 
 const TIMEOUT: Duration = Duration::from_secs(90);
 /// `--version` answers at once; a copy that does not is not used.
@@ -25,6 +26,18 @@ pub struct ProcessOutput {
     pub success: bool,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+    /// The program that ran, if it is known.
+    pub ran: Option<PathBuf>,
+}
+
+/// How a resolve went, as far as the yt-dlp copy that ran it is concerned.
+/// A run that failed for another reason, like the network or a refused
+/// session, is not reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Health {
+    Worked,
+    /// It failed in a way that points at yt-dlp itself.
+    Broke,
 }
 
 /// The process seam.
@@ -36,6 +49,10 @@ pub trait YtDlp: Send + Sync {
         &self,
         args: Vec<OsString>,
     ) -> impl Future<Output = Result<ProcessOutput, ResolveError>> + Send;
+    /// Tells how a resolve ended, so an updated copy that keeps breaking can
+    /// be given up. `ran` is the program that ran it: a report of any other
+    /// program than the updated copy is not about it.
+    fn report(&self, _ran: Option<&Path>, _health: Health) {}
     /// Ends every run, and refuses new ones.
     fn shut_down(&self);
 }
@@ -46,6 +63,8 @@ pub struct Sidecars {
     /// Where to look, in order, each with the suffix file names carry there.
     places: Vec<(PathBuf, &'static str)>,
     running: Mutex<Running>,
+    /// Held for writing while an earlier update is being taken up.
+    choosing: Arc<RwLock<()>>,
 }
 
 #[derive(Default)]
@@ -54,6 +73,8 @@ struct Running {
     pids: Vec<u32>,
     /// An updated yt-dlp, run in place of the bundled one while it is there.
     preferred: Option<PathBuf>,
+    /// Resolves in a row that broke while the updated copy ran.
+    broken: u32,
 }
 
 impl Sidecars {
@@ -74,7 +95,7 @@ impl Sidecars {
         ));
         Self {
             places,
-            running: Mutex::default(),
+            ..Self::default()
         }
     }
 
@@ -84,6 +105,29 @@ impl Sidecars {
         preferred
             .filter(|path| path.is_file())
             .or_else(|| self.find("yt-dlp"))
+    }
+
+    /// Makes whoever needs the chosen yt-dlp wait until the guard is dropped.
+    /// `None` if the choice is being read or held already.
+    pub fn hold(&self) -> Option<OwnedRwLockWriteGuard<()>> {
+        Arc::clone(&self.choosing).try_write_owned().ok()
+    }
+
+    /// Returns once no one holds the choice of copy.
+    async fn chosen(&self) {
+        drop(self.choosing.read().await);
+    }
+
+    /// Whether the resolver chooses to run the updated copy, once it has
+    /// chosen.
+    pub async fn chosen_is_updated(&self) -> bool {
+        self.chosen().await;
+        self.uses_updated()
+    }
+
+    fn uses_updated(&self) -> bool {
+        let preferred = self.running().preferred.clone();
+        preferred.is_some_and(|path| self.program().as_ref() == Some(&path))
     }
 
     fn find(&self, name: &str) -> Option<PathBuf> {
@@ -122,8 +166,8 @@ impl Sidecars {
                 return Err(ResolveError::Closed);
             }
             // Lets a development run count its runs. A fixed text, nothing else.
-            if cfg!(debug_assertions) && announce {
-                eprintln!("youtube request: resolve");
+            if announce {
+                tracing::debug!("youtube request: resolve");
             }
             child = command.spawn().map_err(|_| ResolveError::Spawn)?;
             let pid = child.id();
@@ -145,6 +189,7 @@ impl Sidecars {
             success: status.map_err(|_| ResolveError::Failed)?.success(),
             stdout,
             stderr,
+            ran: Some(program.to_owned()),
         };
         tree.finished();
         Ok(output)
@@ -170,6 +215,7 @@ impl YtDlp for Sidecars {
     }
 
     async fn run(&self, args: Vec<OsString>) -> Result<ProcessOutput, ResolveError> {
+        self.chosen().await;
         let program = self.program().ok_or(ResolveError::MissingYtDlp)?;
         let preferred = self.running().preferred.as_ref() == Some(&program);
         match self.execute(&program, args.clone(), TIMEOUT, true).await {
@@ -181,6 +227,32 @@ impl YtDlp for Sidecars {
                 self.execute(&bundled, args, TIMEOUT, true).await
             }
             outcome => outcome,
+        }
+    }
+
+    fn report(&self, ran: Option<&Path>, health: Health) {
+        let mut running = self.running();
+        // Only the updated copy, as it is now, can be charged. The bundled
+        // copy has nothing to fall back from, and a run that was started
+        // before a swap says nothing about the copy swapped in.
+        let updated = running.preferred.clone();
+        let Some(updated) = updated.filter(|path| ran == Some(path.as_path())) else {
+            return;
+        };
+        match health {
+            Health::Worked => running.broken = 0,
+            Health::Broke => running.broken += 1,
+        }
+        if running.broken < FALLBACK_AFTER {
+            return;
+        }
+        // The bundled copy runs from the next resolve. The record is changed
+        // while the lock is held, so a swap cannot land in between and lose
+        // its new file; the next start runs the bundled copy too.
+        running.preferred = None;
+        running.broken = 0;
+        if let Some(dir) = updated.parent() {
+            retire(dir);
         }
     }
 
@@ -212,6 +284,7 @@ impl Binaries for Sidecars {
         match std::fs::rename(staged, target) {
             Ok(()) => {
                 running.preferred = Some(target.to_owned());
+                running.broken = 0;
                 Ok(true)
             }
             // A killed run leaves the list just before its tree is gone, so
@@ -222,7 +295,9 @@ impl Binaries for Sidecars {
     }
 
     fn prefer(&self, program: Option<PathBuf>) {
-        self.running().preferred = program;
+        let mut running = self.running();
+        running.preferred = program;
+        running.broken = 0;
     }
 }
 
@@ -286,21 +361,39 @@ async fn read(pipe: Option<impl AsyncRead + Unpin>) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Instant;
+
+    use base64::Engine as _;
 
     use super::*;
 
+    /// Long enough that only a broken kill can run past it, and nothing that
+    /// merely waits its turn on a loaded machine does.
+    const PATIENCE: Duration = Duration::from_secs(60);
+
     fn cmd() -> PathBuf {
         PathBuf::from(std::env::var_os("ComSpec").expect("Windows sets ComSpec"))
+    }
+
+    /// Windows PowerShell 5.1, which every Windows machine has.
+    fn powershell() -> PathBuf {
+        let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        Path::new(&windows).join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
     }
 
     fn args(args: &[&str]) -> Vec<OsString> {
         args.iter().map(OsString::from).collect()
     }
 
-    /// A child whose own child writes `marker` after about three seconds.
-    fn grandchild_writing(marker: &Path) -> Vec<OsString> {
-        let script = format!("ping -n 4 127.0.0.1 >nul && echo x>{}", marker.display());
-        args(&["/d", "/c", "cmd", "/d", "/c", &script])
+    /// `script` for PowerShell's `-EncodedCommand`: UTF-16LE, base64.
+    fn encoded(script: &str) -> String {
+        let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    }
+
+    /// `path` as a PowerShell single-quoted string.
+    fn quoted(path: &Path) -> String {
+        format!("'{}'", path.display().to_string().replace('\'', "''"))
     }
 
     /// Writes `ready` as soon as the grandchild starts, then writes `marker` after about three seconds.
@@ -313,22 +406,86 @@ mod tests {
         args(&["/d", "/c", "cmd", "/d", "/c", &script])
     }
 
+    /// A run whose tree holds `lock` open in its deepest process, and says
+    /// `ready` once it has it. Windows refuses to open a file another process
+    /// holds without sharing, so the file can only be freed by killing the
+    /// whole tree.
+    ///
+    /// The base64 of `-EncodedCommand` holds no character `cmd` treats
+    /// specially, so the script needs no quoting to reach the grandchild.
+    fn holding_the_file(lock: &Path, ready: &Path) -> Vec<OsString> {
+        let script = format!(
+            "$held = [IO.File]::Open({}, 'Open', 'ReadWrite', 'None')\n\
+             Set-Content -LiteralPath {} -Value $PID\n\
+             Start-Sleep -Seconds 120\n",
+            quoted(lock),
+            quoted(ready),
+        );
+        let script = format!(
+            "{} -NoProfile -NonInteractive -EncodedCommand {}",
+            powershell().display(),
+            encoded(&script),
+        );
+        args(&["/d", "/c", "cmd", "/d", "/c", &script])
+    }
+
+    /// Whether nothing holds `lock` open any more.
+    fn released(lock: &Path) -> bool {
+        std::fs::OpenOptions::new().write(true).open(lock).is_ok()
+    }
+
     /// Sidecars in `dir`, under the names a build gives them.
     fn sidecars_in(dir: &Path) -> Sidecars {
         Sidecars {
             places: vec![(dir.to_owned(), ".exe")],
-            running: Mutex::default(),
+            ..Sidecars::default()
         }
     }
 
-    async fn wait_for(ready: &Path) {
-        for _ in 0..200 {
-            if ready.exists() {
+    /// Waits for `what` itself, up to a bound no loaded machine outruns.
+    async fn wait_until(what: &str, condition: impl Fn() -> bool) {
+        let started = Instant::now();
+        while started.elapsed() < PATIENCE {
+            if condition() {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        panic!("the run did not start in time");
+        panic!("{what} did not happen within {PATIENCE:?}");
+    }
+
+    #[tokio::test]
+    async fn a_run_waits_for_the_earlier_update_to_be_taken_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let updated = dir.path().join("updated.exe");
+        std::fs::copy(cmd(), &updated).unwrap();
+        std::fs::copy(cmd(), dir.path().join("yt-dlp.exe")).unwrap();
+        let sidecars = sidecars_in(dir.path());
+        let hold = sidecars.hold();
+        let mut run = std::pin::pin!(sidecars.run(args(&["/c", "exit 0"])));
+        let mut choice = std::pin::pin!(sidecars.chosen_is_updated());
+
+        let early = tokio::time::timeout(Duration::from_millis(200), run.as_mut()).await;
+        assert!(early.is_err(), "ran before the copy was chosen");
+        let early = tokio::time::timeout(Duration::from_millis(50), choice.as_mut()).await;
+        assert!(early.is_err(), "answered before the copy was chosen");
+
+        sidecars.prefer(Some(updated.clone()));
+        drop(hold);
+
+        assert_eq!(run.await.unwrap().ran, Some(updated));
+        assert!(choice.await);
+    }
+
+    #[tokio::test]
+    async fn nothing_waits_when_no_update_is_being_taken_up() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(cmd(), dir.path().join("yt-dlp.exe")).unwrap();
+        let sidecars = sidecars_in(dir.path());
+
+        let run = sidecars.run(args(&["/c", "exit 0"]));
+        assert!(tokio::time::timeout(PATIENCE, run).await.unwrap().is_ok());
+        assert!(!sidecars.chosen_is_updated().await);
     }
 
     #[tokio::test]
@@ -343,7 +500,7 @@ mod tests {
         let script = grandchild_ready_then_writing(&ready, &marker);
         let run =
             tokio::spawn(async move { running.execute(&cmd(), script, TIMEOUT, false).await });
-        wait_for(&ready).await;
+        wait_until("the run to start", || ready.exists()).await;
 
         assert!(!sidecars.swap_in(&staged, &target).unwrap());
         assert_eq!(std::fs::read(&target).unwrap(), b"old");
@@ -419,6 +576,113 @@ mod tests {
         assert_eq!(sidecars.program(), Some(dir.path().join("yt-dlp.exe")));
     }
 
+    /// An updated copy in `dir/yt-dlp-update`, kept in the record as `version`.
+    fn updated_in(dir: &Path, sidecars: &Sidecars) -> PathBuf {
+        let folder = dir.join("yt-dlp-update");
+        std::fs::create_dir_all(&folder).unwrap();
+        let updated = folder.join("yt-dlp.exe");
+        std::fs::write(&updated, "updated").unwrap();
+        std::fs::write(
+            folder.join("update.json"),
+            r#"{"installed":{"version":"2026.12.01","sha256":"ab"}}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("yt-dlp.exe"), "bundled").unwrap();
+        sidecars.prefer(Some(updated.clone()));
+        updated
+    }
+
+    #[test]
+    fn an_updated_copy_that_keeps_breaking_gives_way_to_the_bundled_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecars = sidecars_in(dir.path());
+        let updated = updated_in(dir.path(), &sidecars);
+
+        for _ in 1..super::super::update::FALLBACK_AFTER {
+            sidecars.report(Some(&updated), Health::Broke);
+            assert_eq!(sidecars.program(), Some(updated.clone()));
+        }
+        sidecars.report(Some(&updated), Health::Broke);
+
+        assert_eq!(sidecars.program(), Some(dir.path().join("yt-dlp.exe")));
+        assert!(!updated.exists());
+        let record = std::fs::read_to_string(dir.path().join("yt-dlp-update/update.json")).unwrap();
+        assert!(!record.contains("\"sha256\""), "{record}");
+        assert!(record.contains("2026.12.01"), "{record}");
+    }
+
+    #[test]
+    fn a_report_of_another_program_is_not_charged_to_the_updated_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecars = sidecars_in(dir.path());
+        let updated = updated_in(dir.path(), &sidecars);
+        let bundled = dir.path().join("yt-dlp.exe");
+
+        for _ in 0..10 {
+            sidecars.report(Some(&bundled), Health::Broke);
+            sidecars.report(None, Health::Broke);
+        }
+
+        assert_eq!(sidecars.program(), Some(updated));
+        assert!(bundled.exists());
+    }
+
+    #[test]
+    fn a_report_never_removes_or_prefers_the_bundled_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecars = sidecars_in(dir.path());
+        let updated = updated_in(dir.path(), &sidecars);
+        let bundled = dir.path().join("yt-dlp.exe");
+
+        for _ in 0..10 {
+            sidecars.report(Some(&updated), Health::Broke);
+            sidecars.report(Some(&bundled), Health::Broke);
+            sidecars.report(Some(&bundled), Health::Worked);
+        }
+
+        assert_eq!(sidecars.running().preferred, None);
+        assert_eq!(std::fs::read(&bundled).unwrap(), b"bundled");
+        assert_eq!(sidecars.program(), Some(bundled));
+    }
+
+    #[test]
+    fn a_success_starts_the_count_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecars = sidecars_in(dir.path());
+        let updated = updated_in(dir.path(), &sidecars);
+
+        for _ in 0..super::super::update::FALLBACK_AFTER - 1 {
+            sidecars.report(Some(&updated), Health::Broke);
+        }
+        sidecars.report(Some(&updated), Health::Worked);
+        for _ in 0..super::super::update::FALLBACK_AFTER - 1 {
+            sidecars.report(Some(&updated), Health::Broke);
+        }
+
+        assert_eq!(sidecars.program(), Some(updated));
+    }
+
+    #[test]
+    fn failures_of_the_bundled_copy_count_for_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecars = sidecars_in(dir.path());
+        let updated = updated_in(dir.path(), &sidecars);
+        let bundled = dir.path().join("yt-dlp.exe");
+        sidecars.prefer(None);
+
+        for _ in 0..10 {
+            sidecars.report(Some(&bundled), Health::Broke);
+            sidecars.report(Some(&updated), Health::Broke);
+        }
+        assert_eq!(sidecars.running().preferred, None);
+        assert!(bundled.exists());
+        // An update that arrives later starts from nothing.
+        sidecars.prefer(Some(updated.clone()));
+        sidecars.report(Some(&updated), Health::Broke);
+
+        assert_eq!(sidecars.program(), Some(updated));
+    }
+
     #[tokio::test]
     async fn reads_the_version_a_program_prints() {
         let dir = tempfile::tempdir().unwrap();
@@ -453,18 +717,13 @@ mod tests {
         );
     }
 
-    async fn survived(marker: &Path) -> bool {
-        tokio::time::sleep(Duration::from_secs(4)).await;
-        marker.exists()
-    }
-
     #[test]
     fn needs_both_sidecars_under_either_name() {
         let dir = tempfile::tempdir().unwrap();
         for suffix in [".exe", "-x86_64-pc-windows-msvc.exe"] {
             let sidecars = Sidecars {
                 places: vec![(dir.path().to_owned(), suffix)],
-                running: Mutex::default(),
+                ..Sidecars::default()
             };
             assert_eq!(sidecars.deno(), Err(ResolveError::MissingYtDlp));
             let ytdlp = dir.path().join(format!("yt-dlp{suffix}"));
@@ -534,59 +793,72 @@ mod tests {
     #[tokio::test]
     async fn a_timeout_kills_the_whole_tree() {
         let dir = tempfile::tempdir().unwrap();
-        let marker = dir.path().join("marker");
+        let (lock, ready) = (dir.path().join("lock"), dir.path().join("ready"));
+        std::fs::write(&lock, "").unwrap();
         let sidecars = Sidecars::default();
 
         let outcome = sidecars
             .execute(
                 &cmd(),
-                grandchild_writing(&marker),
-                Duration::from_millis(700),
+                holding_the_file(&lock, &ready),
+                Duration::from_secs(15),
                 false,
             )
             .await;
 
         assert_eq!(outcome.err(), Some(ResolveError::TimedOut));
-        assert!(!survived(&marker).await);
+        assert!(ready.exists(), "the tree never started before the timeout");
+        wait_until("the timed-out run to let go of its file", || {
+            released(&lock)
+        })
+        .await;
     }
 
     #[tokio::test]
     async fn a_dropped_run_kills_the_whole_tree() {
         let dir = tempfile::tempdir().unwrap();
-        let marker = dir.path().join("marker");
+        let (lock, ready) = (dir.path().join("lock"), dir.path().join("ready"));
+        std::fs::write(&lock, "").unwrap();
         let sidecars = Sidecars::default();
 
         let program = cmd();
-        let run = sidecars.execute(&program, grandchild_writing(&marker), TIMEOUT, false);
-        let dropped = tokio::time::timeout(Duration::from_millis(700), run).await;
+        let mut run =
+            Box::pin(sidecars.execute(&program, holding_the_file(&lock, &ready), TIMEOUT, false));
+        // The run itself has time to spare: drop it only once its tree is there.
+        tokio::select! {
+            () = wait_until("the run's tree to hold its file", || ready.exists()) => {}
+            outcome = &mut run => {
+                panic!("the run ended before its tree started: {:?}", outcome.err())
+            }
+        }
+        drop(run);
 
-        assert!(dropped.is_err());
-        assert!(!survived(&marker).await);
+        wait_until("the dropped run's tree to let go of its file", || {
+            released(&lock)
+        })
+        .await;
     }
 
     #[tokio::test]
     async fn a_shutdown_kills_the_whole_tree_and_refuses_new_runs() {
         let dir = tempfile::tempdir().unwrap();
-        let ready = dir.path().join("ready");
-        let marker = dir.path().join("marker");
+        let (lock, ready) = (dir.path().join("lock"), dir.path().join("ready"));
+        std::fs::write(&lock, "").unwrap();
         let sidecars = Arc::new(Sidecars::default());
         let running = sidecars.clone();
-        let script = grandchild_ready_then_writing(&ready, &marker);
+        let script = holding_the_file(&lock, &ready);
         let run =
             tokio::spawn(async move { running.execute(&cmd(), script, TIMEOUT, false).await });
-        for _ in 0..200 {
-            if ready.exists() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-        assert!(ready.exists(), "grandchild did not start in time");
+        wait_until("the run's tree to hold its file", || ready.exists()).await;
 
         sidecars.shut_down();
 
         assert_eq!(run.await.unwrap().err(), Some(ResolveError::Closed));
         let refused = sidecars.execute(&cmd(), Vec::new(), TIMEOUT, false).await;
         assert_eq!(refused.err(), Some(ResolveError::Closed));
-        assert!(!survived(&marker).await);
+        wait_until("the shut-down run's tree to let go of its file", || {
+            released(&lock)
+        })
+        .await;
     }
 }

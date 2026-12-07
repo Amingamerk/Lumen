@@ -99,9 +99,43 @@ describe('SoundCloud search', () => {
     expect(await heading(title)).toBeTruthy();
 
     await fireEvent.click(main().getByRole('button', { name: action }));
+    // Only a first connection is asked about.
+    if (account === 'disconnected') {
+      expect(bridge.commands).toEqual([]);
+      await fireEvent.click(screen.getByRole('button', { name: 'Continue to SoundCloud' }));
+    }
 
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(bridge.commands).toEqual([['connectSoundcloud']]);
     expect(bridge.searches).toEqual([]);
+  });
+
+  it('connects nothing when the notice is cancelled', async () => {
+    const bridge = await openSearch('soundcloud', nothing('blocked'), (bridge) => {
+      bridge.soundcloud = soundcloudStatus();
+    });
+
+    await fireEvent.click(await main().findByRole('button', { name: 'Connect' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(bridge.commands).toEqual([]);
+  });
+
+  it('closes the notice when the account changes under it', async () => {
+    const bridge = await openSearch('soundcloud', nothing('blocked'), (bridge) => {
+      bridge.soundcloud = soundcloudStatus();
+    });
+    await fireEvent.click(await main().findByRole('button', { name: 'Connect' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    bridge.emitSoundcloud(soundcloudStatus({ revision: 9, account: 'expired' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    bridge.emitSoundcloud(soundcloudStatus({ revision: 10 }));
+    await main().findByRole('button', { name: 'Connect' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(bridge.commands).toEqual([]);
   });
 
   it('shows a SoundCloud pause with Resume', async () => {
@@ -174,6 +208,19 @@ describe('SoundCloud search', () => {
     await main().findByRole('region', { name: 'Songs' });
 
     await waitFor(() => expect(text()).toContain('YouTube Music is not searched right now.'));
+    expect(main().queryByRole('heading', { name: 'Sign in to search YouTube Music' })).toBeNull();
+  });
+
+  it('shows the empty result from SoundCloud when YouTube Music is signed out', async () => {
+    await openSearch(
+      'all',
+      nothing('noResults'),
+      (bridge) => {
+        bridge.accountStatus = 'disconnected';
+      },
+    );
+
+    expect(await heading('No matches for “rain”')).toBeTruthy();
     expect(main().queryByRole('heading', { name: 'Sign in to search YouTube Music' })).toBeNull();
   });
 });

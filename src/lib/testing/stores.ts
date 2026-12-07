@@ -1,5 +1,6 @@
 // App stores factory helper
 import type { Bridge } from '../ipc';
+import { AboutStore } from '../stores/about.svelte';
 import { AccountStore } from '../stores/account.svelte';
 import { AppStore } from '../stores/app.svelte';
 import { CatalogStore } from '../stores/catalog.svelte';
@@ -11,12 +12,14 @@ import { SoundcloudStore } from '../stores/soundcloud.svelte';
 import { SoundcloudImportStore } from '../stores/soundcloudImport.svelte';
 import { SpotifyStore } from '../stores/spotify.svelte';
 import { SpotifyPlaybackStore } from '../stores/spotifyPlayback.svelte';
+import { BackupsStore } from '../stores/backups.svelte';
 import { UpdatesStore } from '../stores/updates.svelte';
 import { YoutubeStore } from '../stores/youtube.svelte';
 
 /** Every store the app takes, mirroring the same fake. */
 export function appStores(bridge: Bridge) {
   return {
+    about: new AboutStore(bridge),
     store: new AppStore(bridge),
     catalog: new CatalogStore(bridge),
     library: new LibraryStore(bridge),
@@ -30,5 +33,6 @@ export function appStores(bridge: Bridge) {
     spotifyAccount: new SpotifyPlaybackStore(bridge),
     soundcloudImport: new SoundcloudImportStore(bridge),
     updates: new UpdatesStore(bridge),
+    backups: new BackupsStore(bridge),
   };
 }

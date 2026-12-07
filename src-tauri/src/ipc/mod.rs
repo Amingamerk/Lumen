@@ -2,10 +2,14 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+pub mod about;
 pub mod account;
 pub mod art;
+pub mod backups;
 #[cfg(debug_assertions)]
 mod break_url;
+pub mod diagnostics;
+pub mod disconnect_all;
 pub mod home;
 pub mod library;
 mod login_window;
@@ -23,6 +27,7 @@ pub mod spotify;
 pub mod spotify_playback;
 pub mod spotify_player;
 pub mod spotify_search;
+pub mod window_state;
 pub mod youtube;
 pub mod ytdlp_update;
 
@@ -66,8 +71,14 @@ pub enum IpcError {
     NotOffered,
     #[error(transparent)]
     YouTube(#[from] ServiceError),
+    #[error(transparent)]
+    Backup(#[from] crate::library::BackupError),
     #[error("the window failed: {0}")]
     Window(#[from] tauri::Error),
+    #[error("the logs folder could not be opened: {0}")]
+    Logs(#[from] std::io::Error),
+    #[error("the licences folder could not be opened: {0}")]
+    Licenses(String),
 }
 
 /// The webview receives the message as a plain string.

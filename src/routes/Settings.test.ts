@@ -1,16 +1,18 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeBridge, serviceStatus, soundcloudStatus, spotifyImport, spotifyPlayback } from '../lib/testing';
 import { AccountStore } from '../lib/stores/account.svelte';
+import { AboutStore } from '../lib/stores/about.svelte';
+import { LogsStore } from '../lib/stores/logs.svelte';
 import { SoundcloudStore } from '../lib/stores/soundcloud.svelte';
 import { SpotifyStore } from '../lib/stores/spotify.svelte';
 import { SpotifyPlaybackStore } from '../lib/stores/spotifyPlayback.svelte';
+import { BackupsStore } from '../lib/stores/backups.svelte';
 import { UpdatesStore } from '../lib/stores/updates.svelte';
 import { YoutubeStore } from '../lib/stores/youtube.svelte';
 import Settings from './Settings.svelte';
 
-function open() {
-  const bridge = fakeBridge();
+function open(bridge = fakeBridge()) {
   const account = new AccountStore(bridge);
   const youtube = new YoutubeStore(bridge);
   const soundcloud = new SoundcloudStore(bridge);
@@ -23,12 +25,47 @@ function open() {
   spotifyAccount.status = spotifyPlayback({ connected: true });
   const updates = new UpdatesStore(bridge);
   updates.ytdlpAutoUpdate = true;
-  render(Settings, { account, youtube, soundcloud, spotify, spotifyAccount, updates });
+  const backups = new BackupsStore(bridge);
+  const said: string[] = [];
+  void backups.connect({ say: (m) => said.push(m), warn: (m) => said.push(`warn: ${m}`) });
+  const logs = new LogsStore(bridge);
+  const about = new AboutStore(bridge);
+  render(Settings, { account, youtube, soundcloud, spotify, spotifyAccount, updates, backups, logs, about });
   const accounts = screen.getByRole('region', { name: 'Accounts' });
-  return { bridge, accounts, account, soundcloud, spotifyAccount, updates };
+  return { bridge, accounts, account, soundcloud, spotifyAccount, updates, said, logs };
 }
 
 describe('Settings', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('copies the diagnostics from Rust and says so, under About', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const { bridge } = open();
+    const about = screen.getByRole('region', { name: 'About' });
+
+    await fireEvent.click(within(about).getByRole('button', { name: 'Copy diagnostics' }));
+
+    expect(await within(about).findByText('Copied')).toBeTruthy();
+    expect(bridge.commands).toEqual([['getDiagnostics']]);
+    expect(writeText).toHaveBeenCalledWith('Lumen diagnostics');
+  });
+
+  it('shows why the diagnostics were not copied', async () => {
+    const writeText = vi.fn().mockRejectedValue('the clipboard is not available');
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    open();
+    const about = screen.getByRole('region', { name: 'About' });
+
+    await fireEvent.click(within(about).getByRole('button', { name: 'Copy diagnostics' }));
+
+    const alert = await within(about).findByRole('alert');
+    expect(alert.textContent).toContain('the clipboard is not available');
+    expect(within(about).queryByText('Copied')).toBeNull();
+  });
+
   it('shows its title and a section for accounts, playback and about', () => {
     open();
 
@@ -56,10 +93,48 @@ describe('Settings', () => {
 
     const youtube = within(accounts).getByRole('region', { name: 'YouTube Music' });
     await fireEvent.click(within(youtube).getByRole('button', { name: 'Sign in' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Continue to YouTube Music' }));
     const spotify = within(accounts).getByRole('region', { name: 'Spotify import' });
     await fireEvent.click(within(spotify).getByRole('button', { name: 'Import from Spotify' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Continue to Spotify' }));
 
     expect(bridge.commands).toEqual([['signIn'], ['importFromSpotify']]);
+  });
+
+  it('does nothing when Disconnect all services is cancelled', async () => {
+    const { bridge, accounts } = open();
+
+    await fireEvent.click(within(accounts).getByRole('button', { name: 'Disconnect all services' }));
+    await fireEvent.click(within(accounts).getByRole('button', { name: 'Cancel' }));
+
+    expect(bridge.commands).toEqual([]);
+    expect(within(accounts).getByRole('button', { name: 'Disconnect all services' })).toBeTruthy();
+  });
+
+  it('disconnects every service through one command after confirmation', async () => {
+    const { bridge, accounts } = open();
+
+    await fireEvent.click(within(accounts).getByRole('button', { name: 'Disconnect all services' }));
+    await fireEvent.click(within(accounts).getByRole('button', { name: 'Yes, disconnect all' }));
+
+    expect(bridge.commands).toEqual([['disconnectAllServices']]);
+  });
+
+  it('shows a failure from the disconnect-all command', async () => {
+    const { bridge, accounts } = open();
+    bridge.disconnectAllResult = [
+      { service: 'YouTube Music', message: 'could not clear credentials' },
+      { service: 'Spotify playback', message: 'profile is in use' },
+    ];
+
+    await fireEvent.click(within(accounts).getByRole('button', { name: 'Disconnect all services' }));
+    await fireEvent.click(within(accounts).getByRole('button', { name: 'Yes, disconnect all' }));
+
+    const alert = await within(accounts).findByRole('alert');
+    expect(alert.textContent).toContain(
+      'YouTube Music: could not clear credentials; Spotify playback: profile is in use',
+    );
+    expect(bridge.commands).toEqual([['disconnectAllServices']]);
   });
 
   it('disconnects SoundCloud after the second answer', async () => {
@@ -119,5 +194,72 @@ describe('Settings', () => {
     await waitFor(() => expect(updates.error).toBe('the library is not open'));
     expect(updates.ytdlpAutoUpdate).toBe(true);
     expect((toggle as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('backs the library up and opens the backups folder through Rust', async () => {
+    const { bridge, said } = open();
+    const region = screen.getByRole('region', { name: 'Library backups' });
+    expect(region.textContent).toContain('library.db');
+
+    await fireEvent.click(within(region).getByRole('button', { name: 'Back up now' }));
+    await fireEvent.click(within(region).getByRole('button', { name: 'Open backups folder' }));
+
+    await waitFor(() =>
+      expect(bridge.commands).toEqual([['backUpLibrary'], ['openBackupsFolder']]),
+    );
+    expect(said).toEqual([expect.stringContaining('Backed up the library')]);
+  });
+
+  it('shows Rust-reported versions and opens the licences folder through Rust', async () => {
+    const { bridge } = open();
+    const about = screen.getByRole('region', { name: 'About' });
+
+    expect(await within(about).findByText('Lumen 0.1.0')).toBeTruthy();
+    expect(within(about).getByText('yt-dlp 2026.11.23 (bundled)')).toBeTruthy();
+    expect(within(about).getByText('Deno v2.9.8')).toBeTruthy();
+    expect(within(about).queryByText(/rejected/i)).toBeNull();
+
+    await fireEvent.click(within(about).getByRole('button', { name: 'Open licences folder' }));
+    expect(bridge.commands).toContainEqual(['openLicensesFolder']);
+  });
+
+  it('hides the licences action when Rust says the folder is unavailable', async () => {
+    const bridge = fakeBridge();
+    bridge.aboutInfo = { ...bridge.aboutInfo, licensesAvailable: false };
+    open(bridge);
+    const about = screen.getByRole('region', { name: 'About' });
+
+    expect(await within(about).findByText('Lumen 0.1.0')).toBeTruthy();
+    expect(within(about).queryByRole('button', { name: 'Open licences folder' })).toBeNull();
+  });
+
+  it('explains when a rejected yt-dlp update fell back to the bundled copy', async () => {
+    const bridge = fakeBridge();
+    bridge.aboutInfo = {
+      ...bridge.aboutInfo,
+      ytdlpUpdateRejected: true,
+      ytdlpSource: 'bundled',
+    };
+    open(bridge);
+    expect(await screen.findByText(/updated yt-dlp was rejected/i)).toBeTruthy();
+  });
+
+  it('opens the logs folder through Rust, under About', async () => {
+    const { bridge } = open();
+    const about = screen.getByRole('region', { name: 'About' });
+
+    await fireEvent.click(within(about).getByRole('button', { name: 'Open logs folder' }));
+
+    expect(bridge.commands).toEqual([['openLogsFolder']]);
+  });
+
+  it('shows why the logs folder did not open', async () => {
+    const { bridge, logs } = open();
+    bridge.failCommands = 'the logs folder could not be opened: access denied';
+    const about = screen.getByRole('region', { name: 'About' });
+
+    await fireEvent.click(within(about).getByRole('button', { name: 'Open logs folder' }));
+
+    await waitFor(() => expect(logs.error).toBe('the logs folder could not be opened: access denied'));
   });
 });

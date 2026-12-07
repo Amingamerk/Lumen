@@ -151,7 +151,8 @@ export type SearchStatus =
   | 'offline'
   | 'unexpected'
   | 'blocked'
-  | 'paused';
+  | 'paused'
+  | 'changed';
 
 /** A search and what Rust found for it. */
 export interface SearchView {
@@ -191,6 +192,16 @@ export interface NavigationState {
 
 export interface AppSnapshot {
   navigation: NavigationState;
+}
+
+/** Versions known locally, with no sidecar process started to read them. */
+export interface AboutInfo {
+  lumenVersion: string;
+  ytdlpVersion: string;
+  ytdlpSource: 'bundled' | 'updated';
+  ytdlpUpdateRejected: boolean;
+  denoVersion?: string;
+  licensesAvailable: boolean;
 }
 
 // Playback. Mirrors src-tauri/src/audio/state.rs.
@@ -446,6 +457,11 @@ export type Matching = {
   | { state: 'waiting'; message: string }
 );
 
+export interface DisconnectFailure {
+  service: string;
+  message: string;
+}
+
 export interface Bridge {
   getAppState(): Promise<AppSnapshot>;
   navigate(route: Route): Promise<void>;
@@ -549,6 +565,7 @@ export interface Bridge {
   /** Opens the sign-in window, or focuses it. The outcome arrives as an event. */
   signIn(): Promise<void>;
   disconnect(): Promise<void>;
+  disconnectAllServices(): Promise<DisconnectFailure[]>;
   onAccountChanged(handler: (status: AccountStatus) => void): Promise<() => void>;
   /** Why a sign-in window could not be read or its session saved. */
   onSignInFailed(handler: (reason: string) => void): Promise<() => void>;
@@ -558,10 +575,27 @@ export interface Bridge {
   resumeYoutube(): Promise<void>;
   onYoutubeStatusChanged(handler: (status: ServiceStatus) => void): Promise<() => void>;
 
+  /** The versions Lumen uses and whether bundled licence notices are available. */
+  getAboutInfo(): Promise<AboutInfo>;
+  /** A plain-text report for bug reports: versions, service states and the log's end. */
+  getDiagnostics(): Promise<string>;
+  /** Shows the bundled third-party licences folder in Explorer. */
+  openLicensesFolder(): Promise<void>;
   /** Whether Rust keeps the bundled yt-dlp current from its GitHub releases. */
   getYtdlpAutoUpdate(): Promise<boolean>;
   /** Turns that on or off. Answers with the switch as Rust kept it. */
   setYtdlpAutoUpdate(enabled: boolean): Promise<boolean>;
+
+  /** Copies the library now. Answers with the file name of the copy. */
+  backUpLibrary(): Promise<string>;
+  /** Shows the folder of library backups in Explorer. */
+  openBackupsFolder(): Promise<void>;
+  /** The reason a backup failed while nobody was listening, once; else `null`. */
+  takeBackupProblem(): Promise<string | null>;
+  /** A backup made in the background failed; the reason is in words. */
+  onBackupFailed(handler: (reason: string) => void): Promise<() => void>;
+  /** Shows the folder with Lumen's log files in the file explorer. */
+  openLogsFolder(): Promise<void>;
 
   /**
    * The dominant colour of a track's cover as `#rrggbb`, by the id its picture

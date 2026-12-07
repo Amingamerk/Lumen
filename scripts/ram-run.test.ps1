@@ -124,6 +124,29 @@ Test-Case 'the Spotify rows get their own verdicts' {
     Assert-Equal @('pass', 'fail') @($rows.Verdict) 'verdicts'
 }
 
+Test-Case 'the app starts on the secondary screen and the caller variable comes back' {
+    . (Join-Path $PSScriptRoot 'ram-run-ui.ps1')
+    $seen = @{}
+    function Get-Process { }
+    function Get-Hwnd { [IntPtr]1 }
+    function Start-Process { $seen.screen = $env:LUMEN_TEST_SCREEN; [pscustomobject]@{ Id = 1 } }
+    $before = $env:LUMEN_TEST_SCREEN
+    try {
+        $env:LUMEN_TEST_SCREEN = $null
+        $null = Start-App 'x'
+        Assert-Equal 'secondary' $seen.screen 'default'
+        Assert-Equal False (Test-Path Env:LUMEN_TEST_SCREEN) 'removed again'
+        $env:LUMEN_TEST_SCREEN = 'off'
+        $null = Start-App 'x' @('--list')
+        Assert-Equal 'off' $seen.screen 'caller value'
+        Assert-Equal 'off' $env:LUMEN_TEST_SCREEN 'kept'
+        function Start-Process { throw 'no exe' }
+        $env:LUMEN_TEST_SCREEN = $null
+        Assert-Throws { Start-App 'x' } 'no exe'
+        Assert-Equal False (Test-Path Env:LUMEN_TEST_SCREEN) 'removed after a failure'
+    } finally { $env:LUMEN_TEST_SCREEN = $before }
+}
+
 Write-Host "$script:passed passed, $script:failed failed"
 if ($script:failed -gt 0) { exit 1 }
 exit 0

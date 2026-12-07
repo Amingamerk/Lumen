@@ -126,6 +126,7 @@ fn no_stream(retry: bool) -> NoStream {
         reason: "no answer".to_owned(),
         retry,
         skip: false,
+        counts: true,
     }
 }
 
@@ -328,6 +329,45 @@ fn resolves_that_fail_use_up_the_attempts() {
 }
 
 #[test]
+fn a_neutral_failure_uses_up_the_attempts_but_counts_nothing() {
+    let mut rig = playing();
+    rig.fail();
+    let first = rig.due_after(secs(2));
+    let state = rig
+        .player
+        .finish_fetch(
+            first.ticket,
+            Err(NoStream {
+                reason: "the network is down".to_owned(),
+                retry: true,
+                skip: false,
+                counts: false,
+            }),
+        )
+        .unwrap();
+    assert_eq!(state.status, PlaybackStatus::Reconnecting);
+    let second = rig.due_after(secs(10));
+
+    let state = rig
+        .player
+        .finish_fetch(
+            second.ticket,
+            Err(NoStream {
+                reason: "the network is down".to_owned(),
+                retry: true,
+                skip: false,
+                counts: false,
+            }),
+        )
+        .unwrap();
+
+    assert_eq!(state.status, PlaybackStatus::Error);
+    // The attempts are used up, but the recovery does not say the service
+    // gave, and a stalled stream after it still may.
+    assert_eq!(rig.player.take_gave_up(), None);
+}
+
+#[test]
 fn an_answer_not_worth_asking_again_stops_at_once() {
     let mut rig = playing();
     rig.fail();
@@ -470,6 +510,37 @@ fn an_abandoned_recovery_says_why() {
     assert_eq!(rig.player.finish_fetch(fetch.ticket, Ok(stream())), None);
     assert_eq!(rig.player.take_gave_up(), None);
     assert_eq!(rig.player.abandon_fetch("again"), None);
+}
+
+#[test]
+fn a_recorded_panic_cancels_the_fetch_that_would_load() {
+    let mut rig = playing();
+    rig.at(secs(42));
+    rig.fail();
+    // The re-resolve is planned, and its time comes.
+    let fetch = rig.due_after(secs(2));
+    assert!(rig.player.fetch_pending());
+
+    let state = rig
+        .player
+        .record_playback_failure("Playback stopped after an error");
+
+    assert_eq!(state.status, PlaybackStatus::Error);
+    assert_eq!(
+        state.error.as_deref(),
+        Some("Playback stopped after an error")
+    );
+    assert!(!rig.player.fetch_pending());
+    assert_eq!(rig.player.due_fetch(), None);
+    // An answer to the fetch no longer loads over the notice: nothing comes
+    // of the recovery that was planned.
+    assert_eq!(
+        rig.player.finish_fetch(fetch.ticket, Ok(stream())),
+        None,
+        "the fetch is not loaded after the panic"
+    );
+    assert_eq!(rig.player.state().status, PlaybackStatus::Error);
+    assert_eq!(rig.loads(), [Duration::ZERO]);
 }
 
 // Expiry.

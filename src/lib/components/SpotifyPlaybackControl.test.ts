@@ -21,6 +21,8 @@ describe('SpotifyPlaybackControl', () => {
     expect(within(box).queryByRole('button', { name: 'Disconnect' })).toBeNull();
 
     await fireEvent.click(within(box).getByRole('button', { name: 'Connect' }));
+    await fireEvent.click(screen.getByRole('checkbox'));
+    await fireEvent.click(screen.getByRole('button', { name: 'Continue to Spotify' }));
     expect(onconnect).toHaveBeenCalledTimes(1);
   });
 
@@ -36,12 +38,17 @@ describe('SpotifyPlaybackControl', () => {
     expect(ondisconnect).toHaveBeenCalledTimes(1);
   });
 
-  it('says why a pause without an end took', () => {
-    const { box } = open({ revision: 0, connected: true, problem: null, paused: { kind: 'login' } });
+  it('offers to log in again when playback is paused for a login', async () => {
+    const { onconnect, box } = open({
+      revision: 0,
+      connected: true,
+      problem: null,
+      paused: { kind: 'login' },
+    });
 
-    expect(
-      within(box).getByText('Spotify playback is paused. Disconnect and connect again to use it.'),
-    ).toBeTruthy();
+    expect(within(box).getByText('Spotify playback is paused. Log in again to use it.')).toBeTruthy();
+    await fireEvent.click(within(box).getByRole('button', { name: 'Log in again' }));
+    expect(onconnect).toHaveBeenCalledTimes(1);
   });
 
   it('says when the pause runs out', () => {
@@ -52,7 +59,10 @@ describe('SpotifyPlaybackControl', () => {
       problem: null,
       paused: { kind: 'until', untilMs },
     });
-    const time = new Date(untilMs).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    // The page's text has its spaces folded, and some locales use special ones.
+    const time = new Date(untilMs)
+      .toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+      .replace(/\s+/g, ' ');
 
     expect(within(box).getByText(`Spotify playback paused until ${time}`)).toBeTruthy();
   });
@@ -68,5 +78,33 @@ describe('SpotifyPlaybackControl', () => {
 
     expect(within(box).getByText('That account looks like Spotify Premium.')).toBeTruthy();
     expect(within(box).getByText('Connected')).toBeTruthy();
+  });
+
+  it('sends nothing when the notice is cancelled or escaped', async () => {
+    const { onconnect, box } = open({ revision: 0, connected: false, problem: null, paused: null });
+
+    await fireEvent.click(within(box).getByRole('button', { name: 'Connect' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await fireEvent.click(within(box).getByRole('button', { name: 'Connect' }));
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    expect(onconnect).not.toHaveBeenCalled();
+  });
+
+  it('logs a connected account in again without the notice', async () => {
+    const { onconnect, box } = open({
+      revision: 0,
+      connected: true,
+      problem: null,
+      paused: { kind: 'login' },
+    });
+
+    await fireEvent.click(within(box).getByRole('button', { name: 'Log in again' }));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onconnect).toHaveBeenCalledOnce();
   });
 });

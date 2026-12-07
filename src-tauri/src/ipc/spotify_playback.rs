@@ -63,6 +63,10 @@ pub struct SpotifyPlaybackHandle {
 }
 
 impl SpotifyPlaybackHandle {
+    pub(super) fn shared(&self) -> Arc<Account> {
+        Arc::clone(&self.account)
+    }
+
     /// Whether songs may play on the account now: it is connected, and no sign-in
     /// or sign-out is changing it.
     pub fn usable(&self) -> bool {
@@ -129,6 +133,10 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
 // The commands are `async` because building a window or reading cookies in a
 // synchronous command deadlocks on Windows (wry#583).
 
+fn needs_relogin(status: &PlaybackStatus) -> bool {
+    status.connected && status.paused == Some(Paused::Login)
+}
+
 #[tauri::command]
 pub async fn get_spotify_playback(
     handle: State<'_, SpotifyPlaybackHandle>,
@@ -136,15 +144,22 @@ pub async fn get_spotify_playback(
     Ok(handle.account.status())
 }
 
-/// Opens the login window, or focuses the one already open. The outcome arrives
-/// as events. Does nothing while an account is connected.
+/// Opens the login window, or focuses the one already open. Replaces an
+/// account paused because Spotify needs a fresh login.
 #[tauri::command]
 pub async fn connect_spotify_playback<R: Runtime>(
     app: AppHandle<R>,
     handle: State<'_, SpotifyPlaybackHandle>,
 ) -> Result<(), IpcError> {
     let _turn = handle.turn.lock().await;
-    if handle.account.status().connected {
+    let status = handle.account.status();
+    if needs_relogin(&status) {
+        // Release the profile before `begin_login` removes it. This account is
+        // separate from Spotify import and never changes the import session.
+        spotify_player::leave(&app);
+        spotify_player::shutdown(&app).await;
+        close_login(&app)?;
+    } else if status.connected {
         return Ok(());
     }
     if let Some(window) = app.get_webview_window(LOGIN_WINDOW) {
@@ -167,16 +182,25 @@ pub async fn disconnect_spotify_playback<R: Runtime>(
     app: AppHandle<R>,
     handle: State<'_, SpotifyPlaybackHandle>,
 ) -> Result<(), IpcError> {
+    disconnect_account(&app, handle.inner()).await
+}
+
+pub(super) async fn disconnect_account<R: Runtime>(
+    app: &AppHandle<R>,
+    handle: &SpotifyPlaybackHandle,
+) -> Result<(), IpcError> {
     let turn = handle.turn.lock().await;
-    // A song playing on the account goes on from its match.
-    spotify_player::leave(&app);
-    // First, so the window lets go of the profile.
-    let closed = close_login(&app);
+    // A song playing on the account goes on from its match. Wait for the hidden
+    // player window to release the profile before deleting it below.
+    spotify_player::leave(app);
+    spotify_player::shutdown(app).await;
+    // First, so the login window lets go of the profile too.
+    let closed = close_login(app);
     // This also cancels the window's attempt, so it cannot save again.
     let disconnected = handle.account.disconnect().await;
     drop(turn);
     // What its searches found goes with it.
-    search::account_changed(&app, Service::Spotify);
+    search::account_changed(app, Service::Spotify);
     disconnected?;
     Ok(closed?)
 }
@@ -302,6 +326,28 @@ mod tests {
                 "spotify-playback-profile-list"
             )
         );
+    }
+
+    #[test]
+    fn only_a_connected_login_pause_replaces_the_playback_account_login() {
+        let paused_login = PlaybackStatus {
+            revision: 1,
+            connected: true,
+            problem: None,
+            paused: Some(Paused::Login),
+        };
+        let connected = PlaybackStatus {
+            paused: None,
+            ..paused_login.clone()
+        };
+        let disconnected = PlaybackStatus {
+            connected: false,
+            ..paused_login.clone()
+        };
+
+        assert!(needs_relogin(&paused_login));
+        assert!(!needs_relogin(&connected));
+        assert!(!needs_relogin(&disconnected));
     }
 
     #[test]

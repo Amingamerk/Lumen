@@ -68,4 +68,21 @@ describe('ErrorBanner', () => {
     const alertDiv = screen.getByRole('alert');
     expect(alertDiv).toBeTruthy();
   });
+
+  it.each(['YouTube Music', 'SoundCloud', 'Spotify playback'] as const)(
+    'names %s and offers its login',
+    async (service) => {
+      const onlogin = vi.fn();
+      render(ErrorBanner, {
+        sources: [],
+        expired: [{ service, onlogin }],
+        loaded: true,
+        ondismiss: vi.fn(),
+      });
+
+      expect(screen.getByText(`${service} needs a new login.`)).toBeTruthy();
+      await fireEvent.click(screen.getByRole('button', { name: `Log in again to ${service}` }));
+      expect(onlogin).toHaveBeenCalledTimes(1);
+    },
+  );
 });

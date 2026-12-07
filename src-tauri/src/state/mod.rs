@@ -308,7 +308,8 @@ impl AppState {
                 | ServiceError::Rejected
                 | ServiceError::RateLimited
                 | ServiceError::Blocked
-                | ServiceError::SearchPaused,
+                | ServiceError::SearchPaused
+                | ServiceError::Changed,
             ) => PageStatus::Blocked,
         };
         let view = page.view();
@@ -431,6 +432,7 @@ impl AppState {
                 | ServiceError::Blocked,
             ) => SearchStatus::Blocked,
             Err(ServiceError::SearchPaused) => SearchStatus::Paused,
+            Err(ServiceError::Changed) => SearchStatus::Changed,
         };
         Some(self.next_search_view())
     }

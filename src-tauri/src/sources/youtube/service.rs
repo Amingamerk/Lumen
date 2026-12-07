@@ -47,6 +47,9 @@ pub enum ServiceError {
     /// more is searched for in this run.
     #[error("Spotify search is paused after repeated errors")]
     SearchPaused,
+    /// Spotify only: its web player no longer takes what Lumen sends.
+    #[error("Spotify changed how its web player works; Lumen needs an update")]
+    Changed,
 }
 
 impl From<Fault> for ServiceError {
@@ -358,9 +361,7 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
             return (Verdict::Rejected, Err(Fault::Rejected));
         };
         // Lets a development run count its requests. A fixed name, nothing else.
-        if cfg!(debug_assertions) {
-            eprintln!("youtube request: {name}");
-        }
+        tracing::debug!("youtube request: {name}");
         client::classify(self.transport.post(request).await, parse)
     }
 

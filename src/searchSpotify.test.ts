@@ -113,6 +113,16 @@ describe('Spotify search', () => {
     expect(main().queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
+  it('says under its chip that Spotify changed and Lumen needs an update', async () => {
+    await openSearch('spotify', nothing('changed'));
+
+    expect(
+      await heading('Spotify changed how its web player works; Lumen needs an update'),
+    ).toBeTruthy();
+    // Only an update helps.
+    expect(main().queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
   it('asks to connect the playback account under its chip', async () => {
     const bridge = await openSearch('spotify', nothing('idle'), (bridge) => {
       bridge.spotifyPlayback = spotifyPlayback();
@@ -121,12 +131,29 @@ describe('Spotify search', () => {
     expect(text()).toContain('separate free Spotify account, never your main one');
 
     await fireEvent.click(main().getByRole('button', { name: 'Connect' }));
+    const go = screen.getByRole('button', { name: 'Continue to Spotify' }) as HTMLButtonElement;
+    expect(go.disabled).toBe(true);
+    await fireEvent.click(screen.getByRole('checkbox'));
+    await fireEvent.click(go);
 
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(bridge.commands).toEqual([['connectSpotifyPlayback']]);
   });
 
+  it('connects nothing when the notice is escaped', async () => {
+    const bridge = await openSearch('spotify', nothing('idle'), (bridge) => {
+      bridge.spotifyPlayback = spotifyPlayback();
+    });
+
+    await fireEvent.click(await main().findByRole('button', { name: 'Connect' }));
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(bridge.commands).toEqual([]);
+  });
+
   it.each([
-    [{ kind: 'login' }, 'Disconnect and connect again'],
+    [{ kind: 'login' }, 'Log in again to search Spotify.'],
     [{ kind: 'history' }, 'cannot keep its pacing history'],
     [{ kind: 'until', untilMs: 1_700_000_000_000 }, 'It starts again at'],
   ] as const)('says that search is paused: %o', async (paused, why) => {
@@ -138,16 +165,16 @@ describe('Spotify search', () => {
     expect(text()).toContain(why);
   });
 
-  it('sends a paused login to Settings, not the sidebar', async () => {
+  it('opens the playback-account login when Spotify search is paused for a login', async () => {
     const bridge = await openSearch('spotify', nothing('blocked'), (bridge) => {
       bridge.spotifyPlayback = spotifyPlayback({ connected: true, paused: { kind: 'login' } });
     });
 
     expect(await heading('Spotify search is paused')).toBeTruthy();
-    expect(text()).toContain('under Spotify playback in Settings.');
-    expect(text()).not.toContain('sidebar');
-    await fireEvent.click(main().getByRole('button', { name: 'Open Settings' }));
-    expect(bridge.requested.at(-1)).toEqual({ view: 'settings' });
+    expect(text()).toContain('Log in again to search Spotify.');
+    await fireEvent.click(main().getByRole('button', { name: 'Log in again' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(bridge.commands).toEqual([['connectSpotifyPlayback']]);
   });
 
   it.each([
@@ -182,6 +209,19 @@ describe('Spotify search', () => {
 
     await main().findByRole('region', { name: 'Songs' });
 
+    expect(main().queryByRole('heading', { name: 'Sign in to search YouTube Music' })).toBeNull();
+  });
+
+  it('shows the empty result from Spotify when YouTube Music is signed out', async () => {
+    await openSearch(
+      'all',
+      { youtube: 'blocked', spotify: 'noResults', status: 'noResults', tracks: [] },
+      (bridge) => {
+        bridge.accountStatus = 'disconnected';
+      },
+    );
+
+    expect(await heading('No matches for “rain”')).toBeTruthy();
     expect(main().queryByRole('heading', { name: 'Sign in to search YouTube Music' })).toBeNull();
   });
 
