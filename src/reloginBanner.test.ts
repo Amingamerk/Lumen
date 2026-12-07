@@ -50,10 +50,10 @@ describe('the log in again banner', () => {
     'names %s, opens its login and clears once logged in',
     async (service, command, expire, loggedIn) => {
       const bridge = await openApp(expire);
-      await waitFor(() => expect(login(service)).toBeTruthy());
+      const button = await screen.findByRole('button', { name: `Log in again to ${service}` });
       expect(screen.getByText(`${service} needs a new login.`)).toBeTruthy();
 
-      await fireEvent.click(login(service)!);
+      await fireEvent.click(button);
       expect(bridge.commands).toEqual([[command]]);
 
       loggedIn(bridge);
