@@ -3,6 +3,7 @@
 mod art;
 mod audio;
 mod catalog;
+mod guard;
 mod ipc;
 mod library;
 mod logging;

@@ -213,8 +213,9 @@ pub fn stop<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// What the UI is told when a panic has stopped playback: said once, through
-/// the player's own state, and the next play starts again.
-const PANIC_NOTICE: &str = "Playback stopped after an error";
+/// the player's own state, and the next play starts again. The recovery watch
+/// says it the same way when a step of its own panics.
+pub(in crate::ipc) const PANIC_NOTICE: &str = "Playback stopped after an error";
 
 /// Hands each event mpv reports to `heard`, on a thread of its own, until mpv
 /// shuts down. A panic in a handler ends only that event: the hook has logged
@@ -265,7 +266,7 @@ fn guarded(
 /// tells the UI of it once. A panic here ends the report, never the listener
 /// it is said from; a player already failed over by a half-done report is
 /// left alone.
-fn report_playback_failure(
+pub(in crate::ipc) fn report_playback_failure(
     player: &Mutex<AppPlayer>,
     sink: &impl EventSink,
 ) -> Result<(), IpcError> {

@@ -12,6 +12,7 @@ use super::page::{Action, Reading};
 use super::rules::{Outcome, Session};
 use super::{AdStep, Command, Seen, WebHandle};
 use crate::audio::EngineEvent;
+use crate::guard;
 
 #[derive(Debug, Clone, Copy, thiserror::Error)]
 #[error("the Spotify player window could not be used")]
@@ -59,6 +60,8 @@ pub struct Driver<P, E> {
     emit: E,
     clock: Box<dyn Fn() -> Duration + Send>,
     playing: Option<Playing>,
+    /// The generation of a load that has been taken and is not `playing` yet.
+    loading: Option<u64>,
     volume: u8,
     /// Whether there may be a window.
     open: bool,
@@ -85,6 +88,7 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
             emit,
             clock: Box::new(clock),
             playing: None,
+            loading: None,
             volume: 100,
             open: false,
             muted: None,
@@ -104,7 +108,9 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         &self.handle
     }
 
-    /// Works until the engine is gone. `responses` is what the watcher saw.
+    /// Works until the engine is gone. `responses` is what the watcher saw. A
+    /// panic in a step ends only that step: the song that was loaded is told it
+    /// failed, once, and the loop takes what comes next.
     pub async fn run(mut self, mut responses: mpsc::UnboundedReceiver<Seen>) {
         let mut next = Instant::now();
         loop {
@@ -114,18 +120,49 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
                     let Some(command) = command else {
                         break;
                     };
-                    self.command(command).await;
-                    self.take_commands().await;
+                    let step = guard::caught(async {
+                        self.command(command).await;
+                        self.take_commands().await;
+                    })
+                    .await;
+                    if step.is_err() {
+                        self.recover().await;
+                    }
                     next = Instant::now();
                 }
-                Some(seen) = responses.recv() => self.heard(seen).await,
+                Some(seen) = responses.recv() => {
+                    if guard::caught(self.heard(seen)).await.is_err() {
+                        self.recover().await;
+                    }
+                }
                 () = sleep_until(next), if live => {
-                    self.tick().await;
+                    if guard::caught(self.tick()).await.is_err() {
+                        self.recover().await;
+                    }
                     next = Instant::now() + self.interval();
                 }
             }
         }
         self.close().await;
+    }
+
+    /// After a step has panicked, which the hook has logged: what it left of
+    /// the window is not to be trusted, so the window goes and the song that
+    /// was loaded, or was being loaded in its place, is told it failed. The
+    /// song is let go of first, so that a panic in here cannot tell it twice,
+    /// and no look is made of it again. Each part has a guard of its own, so
+    /// that a panic in one leaves the rest done.
+    async fn recover(&mut self) {
+        // A load under way has replaced the song that was loaded.
+        let generation = self.loading.take().or_else(|| self.live_generation());
+        self.playing = None;
+        let _ = guard::caught(self.mute()).await;
+        let _ = guard::caught(self.destroy()).await;
+        if let Some(generation) = generation {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                (self.emit)(generation, EngineEvent::Failed);
+            }));
+        }
     }
 
     /// Takes every command that waits.
@@ -276,12 +313,14 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
     async fn load(&mut self, generation: u64, track: &str, title: &str, start: Duration) {
         // The window that is open falls silent before it goes anywhere. One that
         // will not is closed, and the new song gets a window of its own.
+        self.loading = Some(generation);
         self.silence().await;
         let session = Session::new(track, title, start, (self.clock)());
         self.playing = Some(Playing {
             generation,
             session,
         });
+        self.loading = None;
         let new = !self.open;
         self.open = true;
         // One that is open is seen for its next page, which may start the song

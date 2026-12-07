@@ -255,6 +255,13 @@ impl<E: Engine> Player<E> {
         self.review_web();
     }
 
+    /// Lets go of a lookup that will never answer, as when whoever ran it has
+    /// dropped it, so that the next one can be asked for.
+    pub fn drop_lookup(&mut self) {
+        self.ahead.looking = false;
+        self.ahead.outdated = false;
+    }
+
     /// What plays some songs has changed: the entries to come are read again,
     /// and a stream handed to the engine is taken back.
     pub fn matches_changed(&mut self) -> PlayerState {

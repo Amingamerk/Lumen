@@ -38,6 +38,9 @@ const MAX_BYTES: u64 = 512 * 1024;
 const FILES: usize = 4;
 /// The crash reports of a run: a panic is rare, so five say enough.
 const CRASH_FILES: usize = 5;
+/// How many names `crash_path` tries after the plain one before it gives up:
+/// far more panics than one second holds.
+const CRASH_SUFFIXES: u32 = 999;
 
 /// Where the log is, and the thread that writes it until the app exits.
 #[derive(Clone)]
@@ -190,8 +193,15 @@ fn write_crash_file(dir: &Path, text: &str) -> std::io::Result<PathBuf> {
 /// then `crash-<stamp>-001.txt` and so on. Two panics in one second each keep
 /// their file, and the stamp sorts as time order all the same.
 fn crash_path(dir: &Path, stamp: &str) -> std::io::Result<PathBuf> {
+    crash_path_within(dir, stamp, CRASH_SUFFIXES)
+}
+
+/// [`crash_path`] with up to `suffixes` names after the plain one. This runs in
+/// the panic hook, where a second panic aborts the app, so the search is
+/// bounded and an exhausted one is an error, never a panic.
+fn crash_path_within(dir: &Path, stamp: &str, suffixes: u32) -> std::io::Result<PathBuf> {
     let names = std::iter::once(format!("crash-{stamp}.txt"))
-        .chain((1..).map(|n| format!("crash-{stamp}-{n:03}.txt")));
+        .chain((1..=suffixes).map(|n| format!("crash-{stamp}-{n:03}.txt")));
     for name in names {
         // `create_new` is the guard against a file from the same second.
         let opened = std::fs::OpenOptions::new()
@@ -205,7 +215,7 @@ fn crash_path(dir: &Path, stamp: &str) -> std::io::Result<PathBuf> {
             Err(error) => return Err(error),
         }
     }
-    unreachable!("a crash-file name is free within one second")
+    Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
 /// Drops the oldest of the crash reports past [`CRASH_FILES`]. The stamp in a
@@ -606,6 +616,47 @@ mod tests {
         for name in &names[1..4] {
             assert!(name.starts_with(&format!("crash-{stamp}")), "{name}");
         }
+    }
+
+    #[test]
+    fn crash_path_gives_an_error_when_every_suffix_is_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = "2026-12-04T14-34-05";
+        std::fs::write(dir.path().join(format!("crash-{stamp}.txt")), b"x").unwrap();
+        for n in 1..=CRASH_SUFFIXES {
+            std::fs::write(dir.path().join(format!("crash-{stamp}-{n:03}.txt")), b"x").unwrap();
+        }
+
+        let error = crash_path(dir.path(), stamp).unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        let files = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(files, usize::try_from(CRASH_SUFFIXES).unwrap() + 1);
+    }
+
+    #[test]
+    fn the_last_suffix_of_the_search_is_still_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = "2026-12-04T14-34-05";
+        std::fs::write(dir.path().join(format!("crash-{stamp}.txt")), b"x").unwrap();
+        std::fs::write(dir.path().join(format!("crash-{stamp}-001.txt")), b"x").unwrap();
+        std::fs::write(dir.path().join(format!("crash-{stamp}-002.txt")), b"x").unwrap();
+
+        let path = crash_path_within(dir.path(), stamp, 3).unwrap();
+
+        assert_eq!(path, dir.path().join(format!("crash-{stamp}-003.txt")));
+        let error = crash_path_within(dir.path(), stamp, 3).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    }
+
+    #[test]
+    fn a_crash_path_in_a_folder_that_is_missing_is_an_error_not_a_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("gone");
+
+        let result = crash_path(&missing, "2026-12-04T14-34-05");
+
+        assert!(result.is_err());
     }
 
     #[test]

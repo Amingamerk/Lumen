@@ -63,6 +63,7 @@ lumen/
 │  │  ├─ main.rs         binary entrypoint
 │  │  ├─ lib.rs          app setup, commands, plugin/protocol wiring
 │  │  ├─ shell.rs        safe Windows shell executable paths
+│  │  ├─ guard.rs        keeps a long-running loop alive across a panic in one of its steps
 │  │  ├─ ipc/            Tauri commands and event emitters
 │  │  ├─ state/          navigation, search and catalog state
 │  │  ├─ secrets.rs      Credential Manager storage (keyring-core), split into chunks

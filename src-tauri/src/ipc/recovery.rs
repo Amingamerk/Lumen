@@ -12,12 +12,13 @@ use tauri::{AppHandle, Runtime};
 use tokio::sync::Notify;
 
 use super::playback::AppResolver;
-use super::player::AppPlayer;
+use super::player::{AppPlayer, report_playback_failure};
 use super::soundcloud::Client;
 use super::youtube::Service;
 use super::{EventSink, lock, matching};
 use crate::audio::{Fetch, Lookup, MatchRequest, NoStream, PlayerState};
 use crate::catalog::SourceKind;
+use crate::guard;
 use crate::resolver::{ResolveError, Resolver};
 use crate::secrets::SecretStore;
 use crate::sources::soundcloud::SoundCloud;
@@ -102,7 +103,8 @@ impl<S, T, G, Ss, St, Sg> Clone for Services<'_, S, T, G, Ss, St, Sg> {
 impl<S, T, G, Ss, St, Sg> Copy for Services<'_, S, T, G, Ss, St, Sg> {}
 
 /// The watcher's loop. `start` runs a fetch for the current song, `search` the
-/// search for its match.
+/// search for its match. A panic in a look ends only that look: the player is
+/// shown as failed, once, and the loop goes on with the next change.
 async fn look_after<S, T, G, Ss, St, Sg>(
     player: &Mutex<AppPlayer>,
     services: Services<'_, S, T, G, Ss, St, Sg>,
@@ -134,47 +136,96 @@ async fn look_after<S, T, G, Ss, St, Sg>(
     let logins = || (youtube.account().generation(), soundcloud.generation());
     let mut account = logins();
     loop {
-        let generation = logins();
-        if std::mem::replace(&mut account, generation) != generation {
-            // What was found ahead belonged to the other session.
-            lock(player).stop_ahead();
-        }
-        let next = step(player, services, resolver, sink);
-        ahead = ahead.filter(|(ticket, _)| lock(player).awaits_ahead(*ticket));
-        match next {
-            Next::Fetch(request) => start(request),
-            Next::Ahead(request) => {
-                let ticket = request.ticket;
-                let run = resolve_ahead(player, resolver, request);
-                ahead = Some((ticket, Box::pin(run)));
+        // Each look is a step of its own: one that panics ends only itself.
+        let turn = guard::caught(async {
+            let generation = logins();
+            if std::mem::replace(&mut account, generation) != generation {
+                // What was found ahead belonged to the other session.
+                lock(player).stop_ahead();
             }
-            Next::HandOver(request) => {
-                handing = Some(Box::pin(hand_over(player, resolver, request)));
+            let next = step(player, services, resolver, sink);
+            ahead = ahead
+                .take()
+                .filter(|(ticket, _)| lock(player).awaits_ahead(*ticket));
+            match next {
+                Next::Fetch(request) => start(request),
+                Next::Ahead(request) => {
+                    let ticket = request.ticket;
+                    let run = resolve_ahead(player, resolver, request);
+                    ahead = Some((ticket, Box::pin(run)));
+                }
+                Next::HandOver(request) => {
+                    handing = Some(Box::pin(hand_over(player, resolver, request)));
+                }
+                Next::LookUp(lookup) => looking = Some(Box::pin(look_up(player, lookup))),
+                Next::Match(request) => search(request),
+                Next::Sleep(wait) => tokio::select! {
+                    () = wake.notified() => {}
+                    changed = statuses.changed() => {
+                        if changed.is_err() {
+                            return Turn::Over;
+                        }
+                    }
+                    changed = changes.changed() => {
+                        if changed.is_err() {
+                            return Turn::Over;
+                        }
+                    }
+                    () = tokio::time::sleep(wait.unwrap_or_default()), if wait.is_some() => {}
+                    state = finished(ahead.as_mut().map(|(_, run)| run)), if ahead.is_some() => {
+                        ahead = None;
+                        announce(state, sink);
+                    }
+                    () = finished(looking.as_mut()), if looking.is_some() => looking = None,
+                    () = finished(handing.as_mut()), if handing.is_some() => handing = None,
+                },
             }
-            Next::LookUp(lookup) => looking = Some(Box::pin(look_up(player, lookup))),
-            Next::Match(request) => search(request),
-            Next::Sleep(wait) => tokio::select! {
-                () = wake.notified() => {}
-                changed = statuses.changed() => {
-                    if changed.is_err() {
-                        return;
-                    }
+            Turn::Again
+        })
+        .await;
+        match turn {
+            Ok(Turn::Again) => {}
+            Ok(Turn::Over) => return,
+            Err(_) => {
+                // The hook has logged it. The work in progress may be what
+                // panicked, and a future that has panicked is never polled
+                // again, so all of it is let go of.
+                (ahead, looking, handing) = (None, None, None);
+                recover(player, sink);
+                // The look that comes next waits for a change: a step that
+                // panics every time must not spin.
+                let over = tokio::select! {
+                    () = wake.notified() => false,
+                    changed = statuses.changed() => changed.is_err(),
+                    changed = changes.changed() => changed.is_err(),
+                };
+                if over {
+                    return;
                 }
-                changed = changes.changed() => {
-                    if changed.is_err() {
-                        return;
-                    }
-                }
-                () = tokio::time::sleep(wait.unwrap_or_default()), if wait.is_some() => {}
-                state = finished(ahead.as_mut().map(|(_, run)| run)), if ahead.is_some() => {
-                    ahead = None;
-                    announce(state, sink);
-                }
-                () = finished(looking.as_mut()), if looking.is_some() => looking = None,
-                () = finished(handing.as_mut()), if handing.is_some() => handing = None,
-            },
+            }
         }
     }
+}
+
+/// How a look at the player ended.
+enum Turn {
+    /// Look again.
+    Again,
+    /// What the watcher watches is gone: the app is closing.
+    Over,
+}
+
+/// What is left to do after a step of the watcher has panicked, each part on
+/// its own so that a panic in one leaves the rest done: the lookup and the
+/// resolves ahead are given up, so that they start afresh, and the player is
+/// shown as failed, once, as after a panic in the event loop.
+fn recover(player: &Mutex<AppPlayer>, sink: &impl EventSink) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut player = lock(player);
+        player.drop_lookup();
+        player.stop_ahead();
+    }));
+    let _ = report_playback_failure(player, sink);
 }
 
 /// Returns once `work` is done; never without any.
@@ -328,6 +379,8 @@ mod ahead_tests;
 mod handover_tests;
 #[cfg(test)]
 mod mixed_tests;
+#[cfg(test)]
+mod panic_tests;
 #[cfg(test)]
 mod queue_tests;
 #[cfg(test)]
