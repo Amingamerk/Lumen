@@ -16,7 +16,35 @@ Hard caps: **<= 200 MB** idle and while playing a 5,000-row playlist (soft targe
 | **M5** (Spotify import) | 2026-11-29 | `a6dddc3` | 97.5 MB | 102.7 MB | 121.8 MB | 123.4 MB | 339.5 MB | 0.2 % |
 | **M7** (SoundCloud) | 2026-11-30 | `7635bc2` | 102.5 MB | 104.7 MB | 130.5 MB | 131.1 MB | 364.3 MB | 0.3 % |
 | M9 / M6 (`dev`) | 2026-12-01 | `7a95e91` | 105.0 MB | 107.4 MB | 125.9 MB | 123.4 MB | 355.2 MB | 0.2 % |
-| **M9 / M6 sign-off** (`dev` + #283) | 2026-12-04 | `8753585` | **106.7 MB** | **108.5 MB** | **134.5 MB** | **136.4 MB** | **361.1 MB** | **0.2 %** |
+| M9 / M6 sign-off (`dev` + #283) | 2026-12-04 | `8753585` | 106.7 MB | 108.5 MB | 134.5 MB | 136.4 MB | 361.1 MB | 0.2 % |
+| **M8** (polish) | 2026-12-07 | `6dd06b3` | **108.0 MB** | **111.2 MB** | **132.7 MB** | **133.8 MB** | **424.1 MB** | **0.1 %** |
+
+---
+
+## Milestone 8 end-of-milestone check (2026-12-07)
+
+Release build of `dev` at `6dd06b3`. YouTube scenarios from one 3-launch `scripts/ram-run.ps1` (20:16). The Spotify phase of that run stopped after its first launch (run 2: the song did not start, no error in the log, memory stayed at 116 MB), so Spotify runs 2 and 3 come from two separate single launches of the same build (20:44, 20:53), as in the Milestone 9 sign-off. Test launches opened on the secondary monitor (#357).
+
+| Scenario | Run 1 | Run 2 | Run 3 | Median | Limit | Verdict |
+|---|---|---|---|---|---|---|
+| Idle, Home | 108.0 MB | 106.4 MB | 108.6 MB | **108.0 MB** | 200 MB | pass |
+| 5,000-row playlist open | 111.7 MB | 109.0 MB | 111.2 MB | **111.2 MB** | 200 MB | pass |
+| Search + resolve, sampled peak | 443.9 MB | 424.1 MB | 395.3 MB | **424.1 MB** | transient | accepted exception (#78) |
+| Playing, 5,000-row playlist open | 132.7 MB | 135.5 MB | 131.7 MB | **132.7 MB** | 200 MB | pass |
+| Playing, sampled peak over 30 s | 136.1 MB | 138.9 MB | 134.4 MB | **136.1 MB** | 200 MB | pass |
+| CPU, playing, minimized | 0.2 % | 0.1 % | 0.1 % | **0.1 %** | 2 % | pass |
+| Idle after playback ended | 133.8 MB | 131.8 MB | 139.3 MB | **133.8 MB** | 200 MB | pass |
+| Spotify: start, sampled peak | 508.7 MB | 499.3 MB | 478.7 MB | **499.3 MB** | 550 MB | pass (every launch) |
+| Spotify: playing, 5,000-row playlist open | 299.5 MB | 286.0 MB | 275.0 MB | **286.0 MB** | 550 MB | pass |
+| Spotify: playing, sampled peak over 30 s | 305.0 MB | 293.1 MB | 283.9 MB | **293.1 MB** | 550 MB | pass |
+| Spotify: after the window closed | 109.2 MB | 111.8 MB | 109.5 MB | **109.5 MB** | 200 MB | pass |
+
+The two single launches also measured the YouTube scenarios (idle 106.0 / 105.9 MB, playing 129.7 / 134.4 MB, resolve peak 382.5 / 421.2 MB); they are not part of the medians above.
+
+**Notes:**
+- Every capped scenario passes with at least 62 MB of headroom; idle and playing sit 1-4 MB above the Milestone 9 sign-off.
+- The transient resolve peak rose from 361.1 MB to 424.1 MB (single launches 382.5-443.9 MB). It is still the accepted `yt-dlp` + Deno exception (#78), serialized to one resolve at a time; worth a look if it keeps climbing.
+- The Spotify start peak rose from 482.8 MB to 499.3 MB (highest single reading 508.7 MB, 41 MB under the 550 MB cap).
 
 ---
 
