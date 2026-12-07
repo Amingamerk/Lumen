@@ -35,6 +35,8 @@ export class AboutStore {
       await navigator.clipboard.writeText(await this.#bridge.getDiagnostics());
       this.error = null;
       this.copied = true;
+      // A click made while this one waited may have set a timer since.
+      clearTimeout(this.#copiedTimer);
       this.#copiedTimer = setTimeout(() => (this.copied = false), COPIED_MS);
     } catch (error) {
       setFailure(this, error);

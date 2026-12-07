@@ -66,8 +66,8 @@ pub struct SoundCloudHandle {
 }
 
 impl SoundCloudHandle {
-    pub(super) fn status(&self) -> Status {
-        self.service.status()
+    pub(super) fn shared(&self) -> Arc<Client> {
+        Arc::clone(&self.service)
     }
 }
 

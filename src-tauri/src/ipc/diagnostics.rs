@@ -26,9 +26,10 @@ const LOG_LINES: usize = 200;
 const NEWEST_LOG: &str = "lumen.log";
 
 /// The folder after `Users` is the Windows user name. Debug output doubles the
-/// separators.
+/// separators. A name may hold an apostrophe, so one does not end it: a single-quoted
+/// path with nothing after the name loses the rest of its line instead.
 static USER_FOLDER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)(?P<users>[\\/]+users[\\/]+)[^\\/\r\n"':]+"#)
+    Regex::new(r#"(?i)(?P<users>[\\/]+users[\\/]+)[^\\/\r\n":]+"#)
         .expect("the user folder pattern is valid")
 });
 
@@ -68,11 +69,14 @@ fn gated_state(account: AccountStatus, gate: GateView) -> ServiceState {
     }
 }
 
-fn import_state(status: &ImportStatus) -> ServiceState {
+/// `signed_in`: whether a sign-in is stored. An import can stop without one.
+fn import_state(status: &ImportStatus, signed_in: bool) -> ServiceState {
     match status.state {
         ImportState::Expired => ServiceState::Expired,
         ImportState::Paused | ImportState::CoolingDown { .. } => ServiceState::Paused,
-        ImportState::Importing | ImportState::Stopped { .. } => ServiceState::Connected,
+        ImportState::Importing => ServiceState::Connected,
+        ImportState::Stopped { .. } if signed_in => ServiceState::Connected,
+        ImportState::Stopped { .. } => ServiceState::Disconnected,
         ImportState::Idle | ImportState::Done if status.sign_in_kept => ServiceState::Connected,
         ImportState::Idle | ImportState::Done => ServiceState::Disconnected,
     }
@@ -192,9 +196,9 @@ pub async fn get_diagnostics<R: Runtime>(
     let resolver_prefers_updated = resolver.youtube.ytdlp().uses_updated();
     let lumen_version = app.package_info().version.to_string();
     let youtube = Arc::clone(account.youtube());
-    let soundcloud = soundcloud.status();
+    let soundcloud = soundcloud.shared();
     let import = spotify.shared();
-    let playback = playback.status();
+    let playback = playback.shared();
     let logs = logs.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let about = make_info(
@@ -209,6 +213,8 @@ pub async fn get_diagnostics<R: Runtime>(
             .map_or(ServiceState::Unknown, |account| {
                 gated_state(account, youtube.status().gate)
             });
+        let soundcloud = soundcloud.status();
+        let playback = playback.status();
         let services = [
             ("YouTube Music", youtube_state),
             (
@@ -218,7 +224,7 @@ pub async fn get_diagnostics<R: Runtime>(
             (
                 "Spotify import",
                 import.map_or(ServiceState::Unknown, |service| {
-                    import_state(&service.status())
+                    import_state(&service.status(), service.signed_in())
                 }),
             ),
             (
@@ -325,6 +331,40 @@ mod tests {
             assert!(!text.contains(secret), "{secret} survived: {text}");
         }
         assert!(text.contains(r"C:\Users\[user]\AppData"));
+    }
+
+    #[test]
+    fn a_user_name_with_an_apostrophe_is_hidden_whole() {
+        assert_eq!(
+            clean(r"open C:\Users\O'Brien\AppData failed"),
+            r"open C:\Users\[user]\AppData failed"
+        );
+        assert_eq!(
+            clean(r#"path "C:\Users\O'Brien" refused"#),
+            r#"path "C:\Users\[user]" refused"#
+        );
+        assert_eq!(
+            clean(r"folder 'C:\Users\O'Brien'."),
+            r"folder 'C:\Users\[user]"
+        );
+    }
+
+    #[test]
+    fn a_stopped_import_is_connected_only_with_a_stored_sign_in() {
+        let stopped = ImportStatus {
+            revision: 1,
+            state: ImportState::Stopped {
+                message: "why".to_owned(),
+            },
+            imported: 0,
+            read: 0,
+            total: None,
+            playlists: None,
+            sign_in_kept: false,
+        };
+
+        assert_eq!(import_state(&stopped, true), ServiceState::Connected);
+        assert_eq!(import_state(&stopped, false), ServiceState::Disconnected);
     }
 
     #[test]
