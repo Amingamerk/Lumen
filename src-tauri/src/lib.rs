@@ -198,6 +198,8 @@ fn build_and_run(
             ipc::youtube::resume_youtube,
             ipc::ytdlp_update::get_ytdlp_auto_update,
             ipc::ytdlp_update::set_ytdlp_auto_update,
+            ipc::spotify_player::get_spotify_web_playback,
+            ipc::spotify_player::set_spotify_web_playback,
             ipc::spotify::get_spotify_import,
             ipc::spotify::import_from_spotify,
             ipc::spotify::cancel_spotify_import,

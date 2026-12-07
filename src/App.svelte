@@ -34,7 +34,7 @@
   import { LogsStore } from './lib/stores/logs.svelte';
   import { UpdatesStore } from './lib/stores/updates.svelte';
   import { ReleaseStore } from './lib/stores/release.svelte';
-  import { providePlayback } from './lib/playback';
+  import { providePlayback, provideSwitchedOff } from './lib/playback';
   import { provideRadio } from './lib/radio';
   import { tauriBridge } from './lib/ipc';
 
@@ -59,7 +59,8 @@
   }: AppProps = $props();
 
   // With it, songs still waiting for a match can be played.
-  providePlayback(() => spotifyAccount.status?.connected ?? false);
+  providePlayback(() => spotifyAccount.playable);
+  provideSwitchedOff(() => spotifyAccount.webPlayback === false);
   provideRadio((trackId) => void player.startRadio(trackId));
 
   const route = $derived(store.navigation?.route);

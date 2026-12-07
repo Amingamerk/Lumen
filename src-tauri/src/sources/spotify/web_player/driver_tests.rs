@@ -1340,3 +1340,22 @@ async fn a_panic_while_a_load_mutes_the_last_song_fails_the_new_one() {
     );
     assert!(!rig.open());
 }
+
+#[tokio::test]
+async fn an_abort_queued_behind_a_load_leaves_no_window() {
+    let mut rig = rig();
+    let commands = rig.driver_commands();
+    commands
+        .send(Command::Load {
+            generation: 1,
+            track: "4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+            title: "Song".to_owned(),
+            start: Duration::ZERO,
+        })
+        .unwrap();
+    commands.send(Command::Abort).unwrap();
+
+    rig.settle().await;
+
+    assert!(!rig.open());
+}

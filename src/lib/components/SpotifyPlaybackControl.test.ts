@@ -6,7 +6,14 @@ import SpotifyPlaybackControl from './SpotifyPlaybackControl.svelte';
 function open(status: SpotifyPlayback) {
   const onconnect = vi.fn();
   const ondisconnect = vi.fn();
-  render(SpotifyPlaybackControl, { status, onconnect, ondisconnect });
+  const onwebplayback = vi.fn();
+  render(SpotifyPlaybackControl, {
+    status,
+    webPlayback: true,
+    onwebplayback,
+    onconnect,
+    ondisconnect,
+  });
   const box = screen.getByRole('region', { name: 'Spotify playback' });
   return { onconnect, ondisconnect, box };
 }

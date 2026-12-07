@@ -51,6 +51,9 @@ impl<E: Engine> Player<E> {
         at: Duration,
         playing: bool,
     ) -> Result<(), PlayerError> {
+        if self.tracks.web_media(track).is_some() && self.tracks.web_off() {
+            return Err(PlayerError::WebPlaybackOff);
+        }
         if self.tracks.web_media(track).is_none() || !self.tracks.web_connected() {
             return Err(no_source(track, SourceKind::Spotify));
         }

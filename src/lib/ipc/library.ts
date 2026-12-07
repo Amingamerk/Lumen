@@ -44,10 +44,12 @@ const SOUNDCLOUD_IMPORT_CHANGED = 'soundcloud-import-changed';
 const SPOTIFY_IMPORT_CHANGED = 'spotify-import-changed';
 /** Must match the name in src-tauri/src/ipc/spotify_playback.rs. */
 const SPOTIFY_PLAYBACK_CHANGED = 'spotify-playback-changed';
+/** Must match the name in src-tauri/src/ipc/spotify_player.rs. */
+const SPOTIFY_WEB_PLAYBACK_CHANGED = 'spotify-web-playback-changed';
 /** Must match the name in src-tauri/src/ipc/matching.rs. */
 const MATCHING_CHANGED = 'matching-changed';
 
-export const libraryBridge: Pick<Bridge, 'getLibrarySummary' | 'likeTrack' | 'unlikeTrack' | 'getLikedIds' | 'getLikedSlice' | 'getRecentSlice' | 'playList' | 'onLikesChanged' | 'onHistoryChanged' | 'getPlaylists' | 'getArtworkColor' | 'getPlaylistSlice' | 'createPlaylist' | 'renamePlaylist' | 'deletePlaylist' | 'addToPlaylist' | 'removeFromPlaylist' | 'onPlaylistsChanged' | 'getAccountStatus' | 'signIn' | 'disconnect' | 'disconnectAllServices' | 'onAccountChanged' | 'onSignInFailed' | 'getYoutubeStatus' | 'resumeYoutube' | 'getAboutInfo' | 'getDiagnostics' | 'openLicensesFolder' | 'getYtdlpAutoUpdate' | 'setYtdlpAutoUpdate' | 'backUpLibrary' | 'openBackupsFolder' | 'takeBackupProblem' | 'onBackupFailed' | 'openLogsFolder' | 'getAvailableUpdate' | 'onUpdateAvailable' | 'openReleasePage' | 'onYoutubeStatusChanged' | 'getSoundcloudStatus' | 'connectSoundcloud' | 'disconnectSoundcloud' | 'checkSoundcloud' | 'resumeSoundcloud' | 'onSoundcloudChanged' | 'getSoundcloudImport' | 'getSoundcloudSlice' | 'importFromSoundcloud' | 'cancelSoundcloudImport' | 'onSoundcloudImportChanged' | 'getSpotifyPlayback' | 'connectSpotifyPlayback' | 'disconnectSpotifyPlayback' | 'onSpotifyPlaybackChanged' | 'getSpotifyImport' | 'getSpotifySlice' | 'importFromSpotify' | 'cancelSpotifyImport' | 'onSpotifyImportChanged' | 'getMatching' | 'resumeMatching' | 'onMatchingChanged' | 'getReviewSlice' | 'playMatch' | 'acceptMatch' | 'searchReplacements' | 'replaceMatch' | 'keepSpotifyMatch' | 'playSpotifyMatch'> = {
+export const libraryBridge: Pick<Bridge, 'getLibrarySummary' | 'likeTrack' | 'unlikeTrack' | 'getLikedIds' | 'getLikedSlice' | 'getRecentSlice' | 'playList' | 'onLikesChanged' | 'onHistoryChanged' | 'getPlaylists' | 'getArtworkColor' | 'getPlaylistSlice' | 'createPlaylist' | 'renamePlaylist' | 'deletePlaylist' | 'addToPlaylist' | 'removeFromPlaylist' | 'onPlaylistsChanged' | 'getAccountStatus' | 'signIn' | 'disconnect' | 'disconnectAllServices' | 'onAccountChanged' | 'onSignInFailed' | 'getYoutubeStatus' | 'resumeYoutube' | 'getAboutInfo' | 'getDiagnostics' | 'openLicensesFolder' | 'getYtdlpAutoUpdate' | 'setYtdlpAutoUpdate' | 'backUpLibrary' | 'openBackupsFolder' | 'takeBackupProblem' | 'onBackupFailed' | 'openLogsFolder' | 'getAvailableUpdate' | 'onUpdateAvailable' | 'openReleasePage' | 'onYoutubeStatusChanged' | 'getSoundcloudStatus' | 'connectSoundcloud' | 'disconnectSoundcloud' | 'checkSoundcloud' | 'resumeSoundcloud' | 'onSoundcloudChanged' | 'getSoundcloudImport' | 'getSoundcloudSlice' | 'importFromSoundcloud' | 'cancelSoundcloudImport' | 'onSoundcloudImportChanged' | 'getSpotifyPlayback' | 'getSpotifyWebPlayback' | 'setSpotifyWebPlayback' | 'onSpotifyWebPlaybackChanged' | 'connectSpotifyPlayback' | 'disconnectSpotifyPlayback' | 'onSpotifyPlaybackChanged' | 'getSpotifyImport' | 'getSpotifySlice' | 'importFromSpotify' | 'cancelSpotifyImport' | 'onSpotifyImportChanged' | 'getMatching' | 'resumeMatching' | 'onMatchingChanged' | 'getReviewSlice' | 'playMatch' | 'acceptMatch' | 'searchReplacements' | 'replaceMatch' | 'keepSpotifyMatch' | 'playSpotifyMatch'> = {
   getLibrarySummary: () => invoke<LibrarySummary>('get_library_summary'),
   likeTrack: (trackId) => invoke('like_track', { trackId }),
   unlikeTrack: (trackId) => invoke('unlike_track', { trackId }),
@@ -113,6 +115,10 @@ export const libraryBridge: Pick<Bridge, 'getLibrarySummary' | 'likeTrack' | 'un
   onSoundcloudImportChanged: (handler) =>
     listen<SoundcloudImport>(SOUNDCLOUD_IMPORT_CHANGED, (event) => handler(event.payload)),
   getSpotifyPlayback: () => invoke<SpotifyPlayback>('get_spotify_playback'),
+  getSpotifyWebPlayback: () => invoke<boolean>('get_spotify_web_playback'),
+  setSpotifyWebPlayback: (enabled) => invoke<boolean>('set_spotify_web_playback', { enabled }),
+  onSpotifyWebPlaybackChanged: (handler) =>
+    listen<boolean>(SPOTIFY_WEB_PLAYBACK_CHANGED, (event) => handler(event.payload)),
   connectSpotifyPlayback: () => invoke('connect_spotify_playback'),
   disconnectSpotifyPlayback: () => invoke('disconnect_spotify_playback'),
   onSpotifyPlaybackChanged: (handler) =>

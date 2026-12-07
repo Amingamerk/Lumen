@@ -82,6 +82,7 @@ export function fakeBridge({ announce = true } = {}) {
   const youtubeHandlers = new Set<(status: ServiceStatus) => void>();
   const soundcloudHandlers = new Set<(status: SoundcloudStatus) => void>();
   const spotifyPlaybackHandlers = new Set<(status: SpotifyPlayback) => void>();
+  const webPlaybackHandlers = new Set<(enabled: boolean) => void>();
   const likesHandlers = new Set<(change: LikesChanged) => void>();
   const historyHandlers = new Set<(change: HistoryChanged) => void>();
   const playlistHandlers = new Set<(change: PlaylistsChanged) => void>();
@@ -450,6 +451,25 @@ export function fakeBridge({ announce = true } = {}) {
     async getSpotifyPlayback(): Promise<SpotifyPlayback> {
       bridge.calls.push('getSpotifyPlayback');
       return bridge.spotifyPlayback;
+    },
+    /** What `getSpotifyWebPlayback` answers. */
+    spotifyWebPlayback: true,
+    async getSpotifyWebPlayback(): Promise<boolean> {
+      bridge.calls.push('getSpotifyWebPlayback');
+      return bridge.spotifyWebPlayback;
+    },
+    async setSpotifyWebPlayback(enabled: boolean): Promise<boolean> {
+      await command('setSpotifyWebPlayback', enabled);
+      bridge.spotifyWebPlayback = enabled;
+      for (const handler of webPlaybackHandlers) handler(enabled);
+      return enabled;
+    },
+    async onSpotifyWebPlaybackChanged(handler: (enabled: boolean) => void) {
+      bridge.calls.push('onSpotifyWebPlaybackChanged');
+      webPlaybackHandlers.add(handler);
+      return () => {
+        webPlaybackHandlers.delete(handler);
+      };
     },
     connectSpotifyPlayback: () => command('connectSpotifyPlayback'),
     disconnectSpotifyPlayback: () => command('disconnectSpotifyPlayback'),

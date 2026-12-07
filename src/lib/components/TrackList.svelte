@@ -6,7 +6,9 @@
   import type { QueuePlacement, TrackRow } from '../ipc';
   import { useRadio } from '../radio';
   import { spotifyOnly } from '../sources';
+  import { usePlayback } from '../playback';
   import CoverArt from './CoverArt.svelte';
+  import UnmatchedLabel from './UnmatchedLabel.svelte';
   import LikeButton from './LikeButton.svelte';
   import QueueButtons from './QueueButtons.svelte';
   import RadioButton from './RadioButton.svelte';
@@ -30,6 +32,7 @@
   }
 
   let { tracks, labelledby, onplay, liked, onlike, onadd, onqueue, compact = false }: Props = $props();
+  const connected = usePlayback();
 
   const radio = useRadio();
 </script>
@@ -44,14 +47,18 @@
 >
   {#snippet row(track)}
     {@const artists = track.artists.join(', ')}
+    <!-- A song with no match plays only on the Spotify playback account. -->
+    {@const waiting = track.unmatched === true && !connected()}
+    {@const off = waiting || !!track.unplayable}
     <!-- Tracks of one album share its cover. -->
     <div class="size-10">
       <CoverArt title={track.album ?? track.title} trackId={track.hasArt ? track.id : null} />
     </div>
-    <div class="min-w-0" data-unplayable={track.unplayable}>
+    <div class="min-w-0" data-unmatched={waiting || undefined} data-unplayable={track.unplayable}>
       <p class="track-title truncate text-[15px] font-semibold" title={track.title}>{track.title}</p>
       <p class="track-meta text-ink-faint truncate text-[13px]">
-        {#if track.unplayable}<span class="font-semibold">{UNPLAYABLE[track.unplayable]}</span> ·
+        {#if waiting}<UnmatchedLabel /> ·
+        {:else if track.unplayable}<span class="font-semibold">{UNPLAYABLE[track.unplayable]}</span> ·
         {/if}{[artists, track.album, track.durationMs > 0 ? formatDuration(track.durationMs) : ''].filter(Boolean).join(' · ')}
       </p>
     </div>
@@ -64,10 +71,10 @@
       {#if liked && onlike && !track.unplayable}
         <LikeButton liked={liked(track.id)} title={track.title} ontoggle={() => onlike(track.id)} />
       {/if}
-      {#if onqueue && !track.unplayable}
+      {#if onqueue && !off}
         <QueueButtons title={track.title} onqueue={(placement) => onqueue(track.id, placement, track.title)} />
       {/if}
-      {#if radio && !track.unplayable && !spotifyOnly(track)}
+      {#if radio && !off && !spotifyOnly(track)}
         <RadioButton title={track.title} onstart={() => radio(track.id)} />
       {/if}
       {#if onadd && !track.unplayable}
@@ -84,7 +91,7 @@
         </button>
       {/if}
     </div>
-    {#if !track.unplayable}
+    {#if !off}
       <!-- Lies over the whole row. -->
       <button
         type="button"

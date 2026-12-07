@@ -142,6 +142,11 @@ impl<E: Engine> Player<E> {
         true
     }
 
+    /// Whether the user has turned web playback off.
+    pub fn web_off(&self) -> bool {
+        self.tracks.web_off()
+    }
+
     /// Plays the Spotify version of the library song `id` by itself, whatever
     /// matches it: the Queue is emptied. Refused, nothing changes.
     pub fn play_spotify(&mut self, id: Uuid) -> Result<PlayerState, PlayerError> {
@@ -149,6 +154,9 @@ impl<E: Engine> Player<E> {
         let track = self.tracks.track(id).ok_or(unknown)?;
         let media = self.tracks.web_media(&track);
         let media = media.ok_or(PlayerError::NotOnSpotify)?;
+        if self.web_off() {
+            return Err(PlayerError::WebPlaybackOff);
+        }
         if !self.tracks.web_ready() {
             return Err(PlayerError::WebUnavailable);
         }

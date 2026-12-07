@@ -35,6 +35,11 @@ pub trait TrackLookup: Send + Sync {
         false
     }
 
+    /// Whether the user has turned web playback off.
+    fn web_off(&self) -> bool {
+        false
+    }
+
     /// What `track` is streamed from as usual, if a service will stream it.
     /// Spotify's own song never is.
     fn stream_source(&self, track: &Track) -> Option<SourceRef> {
@@ -405,6 +410,12 @@ impl<E: Engine> Player<E> {
             }
             let message = match &track {
                 Some(track) if barred.is_some() => barred_message(&track.title, barred),
+                Some(track) if self.tracks.web_off() && self.tracks.web_media(track).is_some() => {
+                    format!(
+                        "Spotify playback is off in Settings, so “{}” cannot play.",
+                        track.title
+                    )
+                }
                 Some(track) if waiting => format!("“{}” is not matched yet.", track.title),
                 Some(track) if self.web_paused(track) => {
                     format!("Spotify playback is paused for “{}”.", track.title)

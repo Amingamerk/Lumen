@@ -17,6 +17,7 @@
   import LikeButton from './LikeButton.svelte';
   import QueueButtons from './QueueButtons.svelte';
   import RadioButton from './RadioButton.svelte';
+  import UnmatchedLabel from './UnmatchedLabel.svelte';
   import SourceBadge from './SourceBadge.svelte';
 
   interface Props {
@@ -132,7 +133,7 @@
               {track.title}
             </span>
             <span class="text-ink-faint block truncate text-[13px]" title={artists}>
-              {#if waiting}<span class="font-semibold">Not matched yet</span> ·
+              {#if waiting}<UnmatchedLabel /> ·
               {:else if track.unplayable}<span class="font-semibold"
                   >{UNPLAYABLE[track.unplayable]}</span
                 > ·

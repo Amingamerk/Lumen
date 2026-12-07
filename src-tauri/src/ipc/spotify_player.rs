@@ -5,11 +5,13 @@
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tauri::webview::NewWindowResponse;
 use tauri::{
-    AppHandle, Emitter, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, Runtime, State, Url, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
 };
 use tokio::sync::{mpsc, oneshot};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -20,10 +22,13 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use webview2_com::{WebResourceResponseReceivedEventHandler, take_pwstr};
 use windows_core::{Interface, PWSTR, w};
 
+use super::library::{LibraryHandle, blocking};
+use super::player::PlayerHandle;
 use super::spotify_playback::SpotifyPlaybackHandle;
-use super::{MAIN_WINDOW, login_window, spotify_search};
+use super::{IpcError, MAIN_WINDOW, SharedState, lock, login_window, spotify_search};
+
 use crate::audio::EngineEvent;
-use crate::library::Library;
+use crate::library::{Library, LibraryError};
 #[cfg(test)]
 use crate::sources::spotify::web_player::LOOK_EVERY;
 use crate::sources::spotify::web_player::{
@@ -135,8 +140,63 @@ where
     }
 }
 
+/// Sent when the switch changes. Mirrored in `src/lib/ipc/library.ts`.
+pub const SPOTIFY_WEB_PLAYBACK_CHANGED: &str = "spotify-web-playback-changed";
+
+/// The switch is kept in the library under this setting.
+const SETTING: &str = "spotify_web_playback";
+
+/// The user's switch for playing through the web player. Off, the app acts as
+/// if no playback account were connected, so the player window never opens.
+struct Switch(AtomicBool);
+
+impl Switch {
+    /// On unless the user turned it off.
+    fn load(library: Option<&Library>) -> Self {
+        let off = library
+            .and_then(|library| library.setting(SETTING).ok().flatten())
+            .is_some_and(|value| value == "off");
+        Self(AtomicBool::new(!off))
+    }
+
+    /// Keeps the choice, and takes it up once it is kept.
+    fn keep(&self, library: &Library, enabled: bool) -> Result<(), LibraryError> {
+        library.set_setting(SETTING, if enabled { "on" } else { "off" })?;
+        self.0.store(enabled, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn on(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    /// Whether the web player may be used, with an account that is `usable`.
+    fn allows(&self, usable: bool) -> bool {
+        self.on() && usable
+    }
+}
+
+impl SpotifyPlayer {
+    /// Whether songs may play on an account that is `usable`.
+    fn connected(&self, usable: bool) -> bool {
+        self.switch.allows(usable)
+    }
+
+    /// Whether a song may start in the web player now.
+    fn ready(&self, usable: bool) -> bool {
+        self.gate.allows_start() && self.connected(usable)
+    }
+
+    /// Tells the search whether there is an account to search on. A search
+    /// opens no player window, so the switch has no say in it.
+    fn note_search(&self, state: &SharedState, usable: bool) {
+        lock(state).set_spotify_connected(usable);
+    }
+}
+
 /// The web player the rest of the app reaches.
 pub struct SpotifyPlayer {
+    switch: Arc<Switch>,
     gate: Arc<Gate>,
     /// Set once the player has its engine.
     web: std::sync::OnceLock<WebHandle>,
@@ -164,7 +224,9 @@ impl GateStore for LibraryHistory {
 /// Opens the gate on its saved history. Comes after the playback account, and
 /// sends nothing to Spotify.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
-    let history = LibraryHistory(super::library::open_shared(app));
+    let library = super::library::open_shared(app);
+    let switch = Arc::new(Switch::load(library.as_deref()));
+    let history = LibraryHistory(library);
     let sink = app.clone();
     let gate = Gate::open(history, SystemClock::default(), move || {
         // The gate can be changed under the player's lock, so this waits for
@@ -175,6 +237,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
     let gate = Arc::new(gate);
     spotify_search::start(app, Arc::clone(&gate));
     app.manage(SpotifyPlayer {
+        switch,
         gate,
         web: std::sync::OnceLock::new(),
         shutdown: tokio::sync::Mutex::new(()),
@@ -255,20 +318,111 @@ pub fn run<R: Runtime>(
     tauri::async_runtime::spawn(driver.run(responses));
 }
 
-/// Whether the playback account can be used now.
+/// Whether the playback account can be used for playing now: the switch is on
+/// and the account is usable.
 pub fn connected<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<SpotifyPlayer>()
+        .is_some_and(|player| player.connected(account_usable(app)))
+}
+
+fn account_usable<R: Runtime>(app: &AppHandle<R>) -> bool {
     app.try_state::<SpotifyPlaybackHandle>()
         .is_some_and(|account| account.usable())
+}
+
+/// Whether the user has turned web playback off.
+pub fn switched_off<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<SpotifyPlayer>()
+        .is_some_and(|player| !player.switch.on())
+}
+
+/// Tells the search whether there is an account to search on.
+pub fn note_search<R: Runtime>(app: &AppHandle<R>, state: &SharedState) {
+    if let Some(player) = app.try_state::<SpotifyPlayer>() {
+        player.note_search(state, account_usable(app));
+    }
+}
+
+#[tauri::command]
+pub fn get_spotify_web_playback(player: State<'_, SpotifyPlayer>) -> bool {
+    player.switch.on()
+}
+
+/// Turns playing through the web player on or off and keeps the choice. Turned
+/// off, a song in the web player is left for its match, or passed over, and the
+/// player window is destroyed. Answers with the switch as it now is.
+#[tauri::command]
+pub async fn set_spotify_web_playback<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, SpotifyPlayer>,
+    library: State<'_, LibraryHandle>,
+    enabled: bool,
+) -> Result<bool, IpcError> {
+    let library = library.inner().clone();
+    let switch = Arc::clone(&player.switch);
+    let queue = app
+        .try_state::<PlayerHandle>()
+        .map(|queue| queue.inner().clone());
+    let sink = app.clone();
+    blocking(move || {
+        change_web_playback(
+            &switch,
+            library.library()?,
+            queue.as_ref(),
+            enabled,
+            || leave(&sink),
+            |enabled| {
+                // A failure means the window is gone: nobody is left to tell.
+                let _ = sink.emit_to(MAIN_WINDOW, SPOTIFY_WEB_PLAYBACK_CHANGED, enabled);
+            },
+        )?;
+        Ok(())
+    })
+    .await?;
+    if !enabled {
+        shutdown(&app).await;
+    }
+    // The songs to come are read again, and the badges of the current one.
+    if let Some(queue) = app.try_state::<PlayerHandle>() {
+        queue.matches_changed(&app)?;
+    }
+    Ok(enabled)
+}
+
+/// Keeps the choice, `stop`s the web player if it is now off, and announces it.
+/// The first two happen between the player's steps: a load the player makes
+/// either sees the switch off, or is queued ahead of the stop.
+fn change_web_playback(
+    switch: &Switch,
+    library: &Library,
+    queue: Option<&PlayerHandle>,
+    enabled: bool,
+    stop: impl FnOnce(),
+    announce: impl FnOnce(bool),
+) -> Result<(), LibraryError> {
+    let take_up = || {
+        switch.keep(library, enabled)?;
+        if !enabled {
+            stop();
+        }
+        Ok::<_, LibraryError>(())
+    };
+    match queue {
+        Some(queue) => queue.between_loads(take_up)?,
+        None => take_up()?,
+    }
+    announce(enabled);
+    Ok(())
 }
 
 /// Whether a song may start in the web player now. Asks nothing of Spotify.
 pub fn ready<R: Runtime>(app: &AppHandle<R>) -> bool {
     app.try_state::<SpotifyPlayer>()
-        .is_some_and(|player| player.gate.allows_start())
-        && connected(app)
+        .is_some_and(|player| player.ready(account_usable(app)))
 }
 
-/// Ends the song in the web player, as the playback account is being forgotten.
+/// Ends the song in the web player, as the playback account is being forgotten
+/// or web playback is turned off.
 pub fn leave<R: Runtime>(app: &AppHandle<R>) {
     if let Some(web) = web(app) {
         web.abort();
@@ -567,8 +721,98 @@ fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::{FakeEngine, FakeTracks};
+    use crate::catalog::{Catalog, SourceFilter};
     use crate::ipc::MAIN_WINDOW;
-    use crate::library::testing::memory;
+    use crate::library::testing::{library_at, memory};
+    use crate::state::Service;
+
+    #[test]
+    fn web_playback_is_on_unless_turned_off_and_the_choice_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lumen.db");
+        let (library, _) = library_at(&path);
+        let switch = Switch::load(Some(&library));
+        assert!(switch.allows(true));
+        assert!(!switch.allows(false));
+
+        switch.keep(&library, false).unwrap();
+
+        assert!(!switch.allows(true));
+        drop(library);
+        let (library, _) = library_at(&path);
+        assert!(!Switch::load(Some(&library)).allows(true));
+        Switch::load(Some(&library)).keep(&library, true).unwrap();
+        assert!(Switch::load(Some(&library)).allows(true));
+        assert!(Switch::load(None).allows(true));
+    }
+
+    fn spotify_player(library: Arc<Library>) -> SpotifyPlayer {
+        let switch = Arc::new(Switch::load(Some(&library)));
+        let history = LibraryHistory(Some(library));
+        SpotifyPlayer {
+            switch,
+            gate: Arc::new(Gate::open(history, SystemClock::default(), || {})),
+            web: std::sync::OnceLock::new(),
+            shutdown: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    #[test]
+    fn search_stays_on_the_account_with_web_playback_off() {
+        let library = Arc::new(memory().0);
+        let player = spotify_player(Arc::clone(&library));
+        player.switch.keep(&library, false).unwrap();
+        let state = SharedState::default();
+
+        player.note_search(&state, true);
+
+        let tickets = lock(&state)
+            .submit_search("paper", SourceFilter::All)
+            .tickets;
+        assert!(tickets.iter().any(|t| t.service == Service::Spotify));
+    }
+
+    #[test]
+    fn the_account_plays_only_while_it_is_usable_and_the_switch_is_on() {
+        let library = Arc::new(memory().0);
+        let player = spotify_player(Arc::clone(&library));
+        assert!(player.connected(true) && player.ready(true));
+        assert!(!player.connected(false) && !player.ready(false));
+
+        player.switch.keep(&library, false).unwrap();
+
+        assert!(!player.connected(true) && !player.ready(true));
+    }
+
+    #[test]
+    fn a_change_of_the_switch_is_kept_and_announced_and_stops_between_loads() {
+        let library = Arc::new(memory().0);
+        let switch = Switch::load(Some(&library));
+        let queue = PlayerHandle::with_tracks(
+            Arc::new(Catalog::empty()),
+            Box::new(FakeEngine::default()),
+            Box::new(FakeTracks::of(0)),
+        );
+        for enabled in [false, true] {
+            let (mut stopped, mut said) = (None, None);
+
+            change_web_playback(
+                &switch,
+                &library,
+                Some(&queue),
+                enabled,
+                // The switch is already down, and the player cannot load now.
+                || stopped = Some((switch.on(), queue.is_held())),
+                |value| said = Some(value),
+            )
+            .unwrap();
+
+            assert_eq!(stopped, (!enabled).then_some((false, true)));
+            assert_eq!(said, Some(enabled));
+            assert_eq!(Switch::load(Some(&library)).on(), enabled);
+        }
+    }
 
     struct FakeShutdownWindow {
         open: bool,
