@@ -10,6 +10,7 @@
   import Toast from './lib/components/Toast.svelte';
   import TopBar from './lib/components/TopBar.svelte';
   import UpdateNotice from './lib/components/UpdateNotice.svelte';
+  import { gateCause, provideDismissals } from './lib/dismissed.svelte';
   import { shortcutFor } from './lib/shortcuts';
   import Home from './routes/Home.svelte';
   import Library from './routes/Library.svelte';
@@ -103,6 +104,28 @@
       ? [{ service: 'Spotify playback' as const, onlogin: () => void spotifyAccount.logIn() }]
       : []),
   ]);
+
+  const dismissals = provideDismissals();
+
+  // A closed notice returns when its cause does. Watched here, because the
+  // notices themselves come and go with the pages.
+  $effect(() => {
+    const logins = new Set<string>(expired.map((e) => e.service));
+    const causes: [string, string | null][] = [
+      ...['YouTube Music', 'SoundCloud', 'Spotify playback'].map(
+        (service): [string, string | null] => [
+          `login:${service}`,
+          logins.has(service) ? 'expired' : null,
+        ],
+      ),
+      ['gate:YouTube Music', gateCause(youtube.status?.gate)],
+      ['gate:SoundCloud', gateCause(soundcloud.status?.gate)],
+      ['library:problem', library.summary?.problem ?? null],
+    ];
+    untrack(() => {
+      for (const [key, cause] of causes) dismissals.keep(key, cause);
+    });
+  });
 
   /** All of them, so no older error takes the place of a closed one. */
   function clearErrors() {

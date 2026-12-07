@@ -295,6 +295,7 @@
           gate={soundcloud?.gate}
           check={undefined}
           onresume={onsoundcloudresume}
+          closable
         />
       </div>
     {:else if spotifyBlock === 'disconnected'}
@@ -325,7 +326,7 @@
       </EmptyState>
     {:else if youtubeFills}
       <div class="mt-8 max-w-xl">
-        <GateNotice gate={youtube?.gate} check={undefined} {onresume} />
+        <GateNotice gate={youtube?.gate} check={undefined} {onresume} closable />
       </div>
     {:else if results?.status === 'idle' || results?.status === 'blocked'}
       <EmptyState Icon={MagnifyingGlassIcon} title="Press Enter to search">
