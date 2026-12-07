@@ -46,7 +46,7 @@ pub async fn submit_search<R: Runtime>(
     query: String,
     filter: SourceFilter,
 ) -> Result<(), IpcError> {
-    note_spotify(&app, &state);
+    spotify_player::note_search(&app, &state);
     let tickets = begin(&state, &app, &query, filter)?;
     answer(&app, &state, &account, &soundcloud, &tickets).await
 }
@@ -90,12 +90,6 @@ async fn answer<R: Runtime>(
     };
     let (youtube, cloud, spotify) = tokio::join!(youtube, cloud, spotify);
     youtube.and(cloud).and(spotify)
-}
-
-/// Tells the state whether there is a playback account to search on.
-fn note_spotify<R: Runtime>(app: &AppHandle<R>, state: &SharedState) {
-    let connected = spotify_player::connected(app);
-    lock(state).set_spotify_connected(connected);
 }
 
 fn announce(sink: &impl EventSink, view: Option<SearchView>) -> Result<(), IpcError> {
@@ -180,7 +174,7 @@ pub async fn set_search_filter<R: Runtime>(
 ) -> Result<(), IpcError> {
     let query = lock(&state).submitted_query();
     let kind = lock(&state).search_kind();
-    note_spotify(&app, &state);
+    spotify_player::note_search(&app, &state);
     let cached = cached(&app, &account, &soundcloud, &query, kind);
     let view = lock(&state).set_search_filter(filter, &query, cached);
     app.search_changed(&view)
@@ -198,7 +192,7 @@ pub async fn set_search_kind<R: Runtime>(
     kind: SearchKind,
 ) -> Result<(), IpcError> {
     let query = lock(&state).submitted_query();
-    note_spotify(&app, &state);
+    spotify_player::note_search(&app, &state);
     let cached = cached(&app, &account, &soundcloud, &query, kind);
     let submitted = lock(&state).set_search_kind(kind, &query, cached);
     if let Some(view) = submitted.view {
@@ -245,7 +239,7 @@ async fn page_with(
 /// Drops a service's live results after its account has changed.
 pub fn account_changed<R: Runtime>(app: &AppHandle<R>, service: Service) {
     let state = app.state::<SharedState>();
-    note_spotify(app, state.inner());
+    spotify_player::note_search(app, state.inner());
     let view = lock(state.inner()).forget_live_search(service);
     // A failure means the window is gone: nobody is left to tell.
     let _ = app.search_changed(&view);

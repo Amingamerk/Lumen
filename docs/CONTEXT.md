@@ -354,7 +354,8 @@ the Windows overlay (its seek bar too) are Lumen's alone.
 Settings has a switch, "Play Spotify songs through Spotify's web player", on by default and kept in the library.
 While it is off, playing acts as if no **Spotify playback account** were connected: no player window opens, Spotify
 is not offered as a source, matched songs play their **Match**, and unmatched ones are greyed out and passed over
-with a Notice. Turning it off while a song plays in the web player destroys the window, and the song goes on from
+with a Notice that says Spotify playback is off. A Search hit that only Spotify has stays listed, greyed out, and the
+Queue is left as it is. Turning it off while a song plays in the web player destroys the window, and the song goes on from
 its Match or is passed over. Live **Search** on the account is not affected.
 
 The user's pick of the service a song plays from. Pressing a source badge on a library row plays the list from that

@@ -28,6 +28,8 @@ struct Library {
     ready: Arc<AtomicBool>,
     /// Whether the playback account is connected.
     connected: Arc<AtomicBool>,
+    /// Whether the user has turned web playback off.
+    off: Arc<AtomicBool>,
     /// The songs matching has yet to have its turn with.
     waiting: Arc<Mutex<Vec<Uuid>>>,
     /// The sources their service will not stream.
@@ -70,6 +72,10 @@ impl TrackLookup for Library {
 
     fn web_connected(&self) -> bool {
         self.connected.load(Ordering::SeqCst)
+    }
+
+    fn web_off(&self) -> bool {
+        self.off.load(Ordering::SeqCst)
     }
 
     fn waiting(&self, id: Uuid) -> bool {
@@ -118,6 +124,7 @@ fn rig(count: u128, matched: &[u128], unmatched: &[u128]) -> Rig {
         tracks: FakeTracks::of(count),
         ready: Arc::new(AtomicBool::new(true)),
         connected: Arc::new(AtomicBool::new(true)),
+        off: Arc::default(),
         waiting: Arc::default(),
         barred: Arc::default(),
         reads: Arc::default(),
@@ -169,6 +176,13 @@ impl Rig {
         let ids = FakeTracks::ids(count);
         let source = Some(SourceKind::Spotify);
         self.player.play_list_from(ids, start, source).unwrap()
+    }
+
+    /// The user turns web playback off: the account counts as not there.
+    fn switch_off(&self) {
+        self.library.off.store(true, Ordering::SeqCst);
+        self.library.connected.store(false, Ordering::SeqCst);
+        self.ready(false);
     }
 
     fn ready(&self, ready: bool) {
@@ -1086,4 +1100,60 @@ fn a_jump_back_to_a_web_song_plays_it_in_the_web_player_again() {
     assert_eq!(title(&state), "Track 1");
     assert_eq!(rig.loads().len(), loads + 1);
     assert_eq!(rig.last_load(), (web(1), 0));
+}
+
+#[test]
+fn switched_off_mid_song_a_matched_song_goes_on_from_its_match() {
+    let mut rig = rig(1, &[1], &[]);
+    rig.play_spotify(1, 0);
+    rig.opens(200);
+    rig.at(30);
+    rig.switch_off();
+
+    rig.event(EngineEvent::Failed);
+
+    assert_eq!(rig.resolve(), "v1");
+    assert_eq!(rig.engine.fake().loads.last().unwrap().0, stream("v1"));
+}
+
+#[test]
+fn switched_off_mid_song_an_unmatched_song_is_passed_over() {
+    let mut rig = rig(2, &[], &[1]);
+    rig.play(2, 0);
+    rig.opens(200);
+    rig.switch_off();
+
+    let state = rig.event(EngineEvent::Failed);
+
+    assert_eq!(title(&state), "Track 2");
+    assert_eq!(
+        state.skipped.unwrap().message,
+        "Spotify playback is off in Settings, so “Track 1” cannot play."
+    );
+}
+
+#[test]
+fn switched_off_a_paused_unmatched_song_stops_where_it_is() {
+    let mut rig = rig(2, &[], &[1]);
+    rig.play(2, 0);
+    rig.opens(200);
+    rig.player.toggle_play().unwrap();
+    rig.switch_off();
+
+    let state = rig.event(EngineEvent::Failed);
+
+    assert_eq!(title(&state), "Track 1");
+    assert_eq!(state.status, PlaybackStatus::Error);
+    assert_eq!(rig.due(), None);
+}
+
+#[test]
+fn switched_off_asking_for_spotify_says_so_and_changes_nothing() {
+    let mut rig = rig(1, &[1], &[]);
+    rig.switch_off();
+
+    let refused = rig.player.play_spotify(Uuid::from_u128(1));
+
+    assert_eq!(refused.unwrap_err(), PlayerError::WebPlaybackOff);
+    assert!(rig.engine.fake().loads.is_empty());
 }

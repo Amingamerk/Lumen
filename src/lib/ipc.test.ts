@@ -264,6 +264,7 @@ const eventCases: EventCase[] = [
   ['onSoundcloudImportChanged', 'soundcloud-import-changed', { revision: 1 }],
   ['onSpotifyImportChanged', 'spotify-import-changed', { revision: 1 }],
   ['onSpotifyPlaybackChanged', 'spotify-playback-changed', { revision: 1 }],
+  ['onSpotifyWebPlaybackChanged', 'spotify-web-playback-changed', false],
   ['onMatchingChanged', 'matching-changed', { revision: 1 }],
   ['onBackupFailed', 'library-backup-failed', 'the disk is full'],
 ];

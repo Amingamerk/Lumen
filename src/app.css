@@ -1006,6 +1006,7 @@
   }
 
   /* A song that cannot be played yet reads as switched off. */
+  .track [data-unmatched],
   .track [data-unplayable] {
     color: var(--color-ink-faint);
   }

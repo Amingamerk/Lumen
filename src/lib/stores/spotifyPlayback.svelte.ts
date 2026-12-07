@@ -23,15 +23,22 @@ export class SpotifyPlaybackStore {
   /** Starts mirroring. Resolves with a function that stops it. */
   async connect(): Promise<() => void> {
     let stop = () => {};
+    let stopSwitch = () => {};
     try {
       // Listen first, so a change made while the answer is in flight still arrives.
       stop = await this.#bridge.onSpotifyPlaybackChanged((status) => this.#apply(status));
       this.#apply(await this.#bridge.getSpotifyPlayback());
+      stopSwitch = await this.#bridge.onSpotifyWebPlaybackChanged((enabled) => {
+        this.webPlayback = enabled;
+      });
       this.webPlayback = await this.#bridge.getSpotifyWebPlayback();
     } catch (error) {
       setFailure(this, error);
     }
-    return () => stop();
+    return () => {
+      stop();
+      stopSwitch();
+    };
   }
 
   /** Opens the login window. The outcome arrives as events. */

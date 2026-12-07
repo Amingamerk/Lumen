@@ -2,6 +2,7 @@
   import type { TrackRow } from '../ipc';
   import { UNPLAYABLE } from '../format';
   import CoverArt from './CoverArt.svelte';
+  import { usePlayback } from '../playback';
 
   interface Props {
     track: TrackRow;
@@ -10,6 +11,9 @@
 
   let { track, onplay }: Props = $props();
   const artists = $derived(track.artists.join(', '));
+  const connected = usePlayback();
+  // A song with no match plays only on the Spotify playback account.
+  const waiting = $derived(track.unmatched === true && !connected());
 </script>
 
 {#snippet face()}
@@ -17,15 +21,16 @@
   <span class="card-title">{track.title}</span>
   <span class="card-meta">
     <span class="min-w-0 truncate">
-      {#if track.unplayable}<span class="font-semibold">{UNPLAYABLE[track.unplayable]}</span> ·
+      {#if waiting}<span class="font-semibold">Not matched yet</span> ·
+      {:else if track.unplayable}<span class="font-semibold">{UNPLAYABLE[track.unplayable]}</span> ·
       {/if}{artists}
     </span>
   </span>
 {/snippet}
 
-{#if track.unplayable}
+{#if waiting || track.unplayable}
   <!-- Switched off, like a table row: nothing to press. -->
-  <div class="card card-off w-full text-left" title={track.title} data-unplayable={track.unplayable}>
+  <div class="card card-off w-full text-left" title={track.title} data-unmatched={waiting || undefined} data-unplayable={track.unplayable}>
     {@render face()}
   </div>
 {:else}

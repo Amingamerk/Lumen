@@ -28,4 +28,15 @@ describe('TrackCard', () => {
 
     expect(onplay).not.toHaveBeenCalled();
   });
+
+  it('greys out a song with no match while the Spotify account cannot play it', () => {
+    const [track] = tracks();
+    const { container } = render(TrackCard, {
+      track: { ...track, unmatched: true },
+      onplay: () => {},
+    });
+
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(container.querySelector('[data-unmatched]')?.textContent).toContain('Not matched yet');
+  });
 });

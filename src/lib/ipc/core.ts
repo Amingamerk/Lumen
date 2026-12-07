@@ -628,6 +628,7 @@ export interface Bridge {
   getSpotifyWebPlayback(): Promise<boolean>;
   /** Turns that on or off. Answers with the switch as Rust kept it. */
   setSpotifyWebPlayback(enabled: boolean): Promise<boolean>;
+  onSpotifyWebPlaybackChanged(handler: (enabled: boolean) => void): Promise<() => void>;
   /**
    * Opens the login window of the separate playback account, or focuses it. The
    * outcome arrives as events.

@@ -64,4 +64,17 @@ describe('TrackList', () => {
 
     expect(screen.queryByRole('button', { name: /to the queue$/ })).toBeNull();
   });
+
+  it('greys out a song with no match while the Spotify account cannot play it', () => {
+    const [row] = tracks();
+    const { container } = render(TrackList, {
+      tracks: [{ ...row, unmatched: true }],
+      labelledby: 'heading',
+      onplay: () => {},
+      onqueue: () => {},
+    });
+
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(container.querySelector('[data-unmatched]')?.textContent).toContain('Not matched yet');
+  });
 });
