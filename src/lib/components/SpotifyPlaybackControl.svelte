@@ -18,7 +18,7 @@
       case 'until':
         return `Spotify playback paused until ${formatClock(paused.untilMs)}`;
       case 'login':
-        return 'Spotify playback is paused. Disconnect and connect again to use it.';
+        return 'Spotify playback is paused. Log in again to use it.';
       case 'history':
         return 'Spotify playback is off: Lumen cannot keep its pacing history.';
       default:
@@ -49,6 +49,9 @@
   {/if}
   <div class="mt-2.5 flex flex-wrap gap-1.5">
     {#if status.connected}
+      {#if status.paused?.kind === 'login'}
+        <button type="button" class="chip" onclick={onconnect}>Log in again</button>
+      {/if}
       <DisconnectButton {ondisconnect} />
     {:else}
       <button type="button" class="chip" onclick={onconnect}>Connect</button>
