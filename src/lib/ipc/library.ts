@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import type {
   Bridge,
   AccountStatus,
+  AvailableUpdate,
   AboutInfo,
   Candidate,
   DisconnectFailure,
@@ -26,6 +27,8 @@ const LIKES_CHANGED = 'likes-changed';
 const HISTORY_CHANGED = 'history-changed';
 /** Must match the name in src-tauri/src/ipc/backups.rs. */
 const BACKUP_FAILED = 'library-backup-failed';
+/** Must match the name in src-tauri/src/ipc/release.rs. */
+const UPDATE_AVAILABLE = 'update-available';
 /** Must match the name in src-tauri/src/ipc/playlists.rs. */
 const PLAYLISTS_CHANGED = 'playlists-changed';
 /** Must match the names in src-tauri/src/ipc/account.rs. */
@@ -44,7 +47,7 @@ const SPOTIFY_PLAYBACK_CHANGED = 'spotify-playback-changed';
 /** Must match the name in src-tauri/src/ipc/matching.rs. */
 const MATCHING_CHANGED = 'matching-changed';
 
-export const libraryBridge: Pick<Bridge, 'getLibrarySummary' | 'likeTrack' | 'unlikeTrack' | 'getLikedIds' | 'getLikedSlice' | 'getRecentSlice' | 'playList' | 'onLikesChanged' | 'onHistoryChanged' | 'getPlaylists' | 'getArtworkColor' | 'getPlaylistSlice' | 'createPlaylist' | 'renamePlaylist' | 'deletePlaylist' | 'addToPlaylist' | 'removeFromPlaylist' | 'onPlaylistsChanged' | 'getAccountStatus' | 'signIn' | 'disconnect' | 'disconnectAllServices' | 'onAccountChanged' | 'onSignInFailed' | 'getYoutubeStatus' | 'resumeYoutube' | 'getAboutInfo' | 'getDiagnostics' | 'openLicensesFolder' | 'getYtdlpAutoUpdate' | 'setYtdlpAutoUpdate' | 'backUpLibrary' | 'openBackupsFolder' | 'takeBackupProblem' | 'onBackupFailed' | 'openLogsFolder' | 'onYoutubeStatusChanged' | 'getSoundcloudStatus' | 'connectSoundcloud' | 'disconnectSoundcloud' | 'checkSoundcloud' | 'resumeSoundcloud' | 'onSoundcloudChanged' | 'getSoundcloudImport' | 'getSoundcloudSlice' | 'importFromSoundcloud' | 'cancelSoundcloudImport' | 'onSoundcloudImportChanged' | 'getSpotifyPlayback' | 'connectSpotifyPlayback' | 'disconnectSpotifyPlayback' | 'onSpotifyPlaybackChanged' | 'getSpotifyImport' | 'getSpotifySlice' | 'importFromSpotify' | 'cancelSpotifyImport' | 'onSpotifyImportChanged' | 'getMatching' | 'resumeMatching' | 'onMatchingChanged' | 'getReviewSlice' | 'playMatch' | 'acceptMatch' | 'searchReplacements' | 'replaceMatch' | 'keepSpotifyMatch' | 'playSpotifyMatch'> = {
+export const libraryBridge: Pick<Bridge, 'getLibrarySummary' | 'likeTrack' | 'unlikeTrack' | 'getLikedIds' | 'getLikedSlice' | 'getRecentSlice' | 'playList' | 'onLikesChanged' | 'onHistoryChanged' | 'getPlaylists' | 'getArtworkColor' | 'getPlaylistSlice' | 'createPlaylist' | 'renamePlaylist' | 'deletePlaylist' | 'addToPlaylist' | 'removeFromPlaylist' | 'onPlaylistsChanged' | 'getAccountStatus' | 'signIn' | 'disconnect' | 'disconnectAllServices' | 'onAccountChanged' | 'onSignInFailed' | 'getYoutubeStatus' | 'resumeYoutube' | 'getAboutInfo' | 'getDiagnostics' | 'openLicensesFolder' | 'getYtdlpAutoUpdate' | 'setYtdlpAutoUpdate' | 'backUpLibrary' | 'openBackupsFolder' | 'takeBackupProblem' | 'onBackupFailed' | 'openLogsFolder' | 'getAvailableUpdate' | 'onUpdateAvailable' | 'openReleasePage' | 'onYoutubeStatusChanged' | 'getSoundcloudStatus' | 'connectSoundcloud' | 'disconnectSoundcloud' | 'checkSoundcloud' | 'resumeSoundcloud' | 'onSoundcloudChanged' | 'getSoundcloudImport' | 'getSoundcloudSlice' | 'importFromSoundcloud' | 'cancelSoundcloudImport' | 'onSoundcloudImportChanged' | 'getSpotifyPlayback' | 'connectSpotifyPlayback' | 'disconnectSpotifyPlayback' | 'onSpotifyPlaybackChanged' | 'getSpotifyImport' | 'getSpotifySlice' | 'importFromSpotify' | 'cancelSpotifyImport' | 'onSpotifyImportChanged' | 'getMatching' | 'resumeMatching' | 'onMatchingChanged' | 'getReviewSlice' | 'playMatch' | 'acceptMatch' | 'searchReplacements' | 'replaceMatch' | 'keepSpotifyMatch' | 'playSpotifyMatch'> = {
   getLibrarySummary: () => invoke<LibrarySummary>('get_library_summary'),
   likeTrack: (trackId) => invoke('like_track', { trackId }),
   unlikeTrack: (trackId) => invoke('unlike_track', { trackId }),
@@ -89,6 +92,10 @@ export const libraryBridge: Pick<Bridge, 'getLibrarySummary' | 'likeTrack' | 'un
   takeBackupProblem: () => invoke<string | null>('take_backup_problem'),
   onBackupFailed: (handler) => listen<string>(BACKUP_FAILED, (event) => handler(event.payload)),
   openLogsFolder: () => invoke('open_logs_folder'),
+  getAvailableUpdate: () => invoke<AvailableUpdate | null>('get_available_update'),
+  onUpdateAvailable: (handler) =>
+    listen<AvailableUpdate>(UPDATE_AVAILABLE, (event) => handler(event.payload)),
+  openReleasePage: () => invoke('open_release_page'),
   onYoutubeStatusChanged: (handler) =>
     listen<ServiceStatus>(YOUTUBE_STATUS_CHANGED, (event) => handler(event.payload)),
   getSoundcloudStatus: () => invoke<SoundcloudStatus>('get_soundcloud_status'),

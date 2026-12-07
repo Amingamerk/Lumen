@@ -136,7 +136,9 @@ const invokeCases: InvokeCase[] = [
   ['disconnectAllServices', 'disconnectAllServices', [], 'disconnect_all_services', undefined, []],
   ['getYoutubeStatus', 'getYoutubeStatus', [], 'get_youtube_status', undefined, { revision: 1 }],
   ['resumeYoutube', 'resumeYoutube', [], 'resume_youtube', undefined],
-  ['getAboutInfo', 'getAboutInfo', [], 'get_about_info', undefined, { lumenVersion: '0.1.0' }],
+  ['getAvailableUpdate', 'getAvailableUpdate', [], 'get_available_update', undefined, { version: '1.1.0' }],
+  ['openReleasePage', 'openReleasePage', [], 'open_release_page', undefined, undefined],
+  ['getAboutInfo', 'getAboutInfo', [], 'get_about_info', undefined, { lumenVersion: '1.0.0' }],
   ['openLicensesFolder', 'openLicensesFolder', [], 'open_licenses_folder', undefined],
   ['getYtdlpAutoUpdate', 'getYtdlpAutoUpdate', [], 'get_ytdlp_auto_update', undefined, true],
   [

@@ -1,0 +1,78 @@
+name: Release
+
+# Builds the installer for a version tag and puts it on a DRAFT release. Nothing
+# here publishes: a person reads the draft and publishes it by hand.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check the tag against the app version
+        shell: pwsh
+        run: |
+          $versions = @{
+            'tauri.conf.json' = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+            'package.json' = (Get-Content package.json -Raw | ConvertFrom-Json).version
+            'Cargo.toml' = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version = "(.+)"$').Matches[0].Groups[1].Value
+          }
+          foreach ($file in $versions.Keys) {
+            if ("v$($versions[$file])" -cne $env:GITHUB_REF_NAME) {
+              throw "Tag $env:GITHUB_REF_NAME does not match version $($versions[$file]) in $file"
+            }
+          }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: src-tauri/binaries
+          key: pinned-binaries-${{ runner.os }}-${{ hashFiles('scripts/pinned-binaries.json') }}
+      - shell: pwsh
+        run: ./scripts/fetch-pinned-binaries.ps1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm tauri build
+      - name: Compute SHA-256 checksums
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe)
+          if ($installers.Count -ne 1) { throw "Expected one installer, found $($installers.Count)" }
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item $installers[0] release/
+          $hash = (Get-FileHash $installers[0] -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($installers[0].Name)" | Set-Content release/SHA256SUMS.txt
+      - name: Create the draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $files = (Get-ChildItem release).FullName
+          # A re-run refreshes its own draft and never touches a published release.
+          $draft = gh release view $tag --json isDraft --jq .isDraft 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag @files --draft --verify-tag --title "Lumen $tag" --generate-notes
+          } elseif ($draft -eq 'true') {
+            gh release upload $tag @files --clobber
+          } else {
+            throw "Release $tag is already published"
+          }
+          exit $LASTEXITCODE
