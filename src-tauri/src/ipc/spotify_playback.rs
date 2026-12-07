@@ -63,6 +63,10 @@ pub struct SpotifyPlaybackHandle {
 }
 
 impl SpotifyPlaybackHandle {
+    pub(super) fn shared(&self) -> Arc<Account> {
+        Arc::clone(&self.account)
+    }
+
     /// Whether songs may play on the account now: it is connected, and no sign-in
     /// or sign-out is changing it.
     pub fn usable(&self) -> bool {

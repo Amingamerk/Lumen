@@ -35,6 +35,7 @@
   const spotifyImportId = `${uid}-spotify-import`;
   const ytdlpId = `${uid}-ytdlp`;
   const logsId = `${uid}-logs`;
+  const diagnosticsId = `${uid}-diagnostics`;
   let disconnectAllAsking = $state(false);
   let disconnectAllBusy = $state(false);
   let disconnectAllError = $state<string | null>(null);
@@ -226,6 +227,26 @@
       {/if}
     {/if}
     {#if about.error}<p class="mt-2 text-sm" role="alert">{about.error}</p>{/if}
+    <div class="setting mt-4">
+      <div>
+        <p class="font-semibold">Diagnostics</p>
+        <p id="{diagnosticsId}-detail" class="text-ink-faint mt-1 text-sm">
+          Versions, service states and the end of the log, to paste into a bug report.
+        </p>
+        <p class="mt-1 text-sm" role="status">{about.copied ? 'Copied' : ''}</p>
+      </div>
+      <button
+        type="button"
+        class="chip flex-none"
+        aria-describedby="{diagnosticsId}-detail"
+        onclick={(event) => {
+          releasePointerFocus(event);
+          void about.copyDiagnostics();
+        }}
+      >
+        Copy diagnostics
+      </button>
+    </div>
     <div class="setting mt-4">
       <div>
         <p id="{logsId}-title" class="font-semibold">Logs</p>

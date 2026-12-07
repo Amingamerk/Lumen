@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeBridge, serviceStatus, soundcloudStatus, spotifyImport, spotifyPlayback } from '../lib/testing';
 import { AccountStore } from '../lib/stores/account.svelte';
 import { AboutStore } from '../lib/stores/about.svelte';
@@ -36,6 +36,36 @@ function open(bridge = fakeBridge()) {
 }
 
 describe('Settings', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('copies the diagnostics from Rust and says so, under About', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const { bridge } = open();
+    const about = screen.getByRole('region', { name: 'About' });
+
+    await fireEvent.click(within(about).getByRole('button', { name: 'Copy diagnostics' }));
+
+    expect(await within(about).findByText('Copied')).toBeTruthy();
+    expect(bridge.commands).toEqual([['getDiagnostics']]);
+    expect(writeText).toHaveBeenCalledWith('Lumen diagnostics');
+  });
+
+  it('shows why the diagnostics were not copied', async () => {
+    const writeText = vi.fn().mockRejectedValue('the clipboard is not available');
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    open();
+    const about = screen.getByRole('region', { name: 'About' });
+
+    await fireEvent.click(within(about).getByRole('button', { name: 'Copy diagnostics' }));
+
+    const alert = await within(about).findByRole('alert');
+    expect(alert.textContent).toContain('the clipboard is not available');
+    expect(within(about).queryByText('Copied')).toBeNull();
+  });
+
   it('shows its title and a section for accounts, playback and about', () => {
     open();
 

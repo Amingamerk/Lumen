@@ -29,7 +29,7 @@ pub enum YtDlpSource {
     Updated,
 }
 
-fn make_info(
+pub(super) fn make_info(
     lumen_version: String,
     update_dir: Option<&Path>,
     resource_dir: Option<&Path>,

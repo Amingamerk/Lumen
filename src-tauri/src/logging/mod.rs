@@ -53,6 +53,11 @@ struct Inner {
 }
 
 impl Logs {
+    /// The folder the log files are in.
+    pub fn dir(&self) -> &Path {
+        &self.0.dir
+    }
+
     /// Writes what is still waiting. The event loop ends the process, so the
     /// guard would never be dropped otherwise.
     pub fn flush(&self) {

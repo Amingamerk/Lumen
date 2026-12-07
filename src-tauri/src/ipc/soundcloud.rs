@@ -65,6 +65,12 @@ pub struct SoundCloudHandle {
     opening: Mutex<()>,
 }
 
+impl SoundCloudHandle {
+    pub(super) fn shared(&self) -> Arc<Client> {
+        Arc::clone(&self.service)
+    }
+}
+
 /// Where the session of this run is stored.
 fn credential_service(list: bool) -> &'static str {
     if list {
