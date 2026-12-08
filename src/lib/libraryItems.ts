@@ -87,6 +87,7 @@ export function artistItems(artists: LibraryArtist[]): ArtistItem[] {
 export function itemLine(item: LibraryItem): string {
   const songs = countLabel(item.count, 'song', 'songs');
   if (item.kind === 'artists') return `Artist · ${songs}`;
+  if (item.kind === 'liked') return `Liked songs · ${songs}`;
   return `Playlist · ${item.from ? SOURCE_NAMES[item.from] : songs}`;
 }
 

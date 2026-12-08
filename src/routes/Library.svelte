@@ -129,13 +129,13 @@
   const SORTS = [
     { label: 'Recent', value: 'newest' },
     { label: 'Alphabetical', value: 'name' },
-    { label: 'Creator', value: 'songs' },
+    { label: 'Most songs', value: 'songs' },
   ] as const;
   const SORT_LABEL: Record<LibrarySort, string> = {
     added: 'Date added',
     newest: 'Recent',
     name: 'Alphabetical',
-    songs: 'Creator',
+    songs: 'Most songs',
   };
   let sort = $state<LibrarySort>('newest');
   let view = $state<ViewMode>('grid');
@@ -192,7 +192,8 @@
   );
   const shownArtists = $derived(
     kind === 'all' || kind === 'artists'
-      ? bySource(sortItems(artistItems(artists ?? []), sort), source)
+      ? // Artists have no date to be recent by: they read by name unless sorted by songs.
+        bySource(sortItems(artistItems(artists ?? []), sort === 'songs' ? sort : 'name'), source)
       : [],
   );
 
@@ -200,7 +201,7 @@
   // or the filter change.
   $effect(() => {
     if (kind !== 'artists' && kind !== 'all') return;
-    void [playlists.playlists, likedCounts, artists, kind, source];
+    void [playlists.playlists, likedCounts, kind, source];
     untrack(() => onwantartists());
   });
 
@@ -528,7 +529,7 @@
           {#if view === 'grid'}
             <ItemGrid
               items={shownArtists}
-              labelledby="library-playlists"
+              labelledby="library-artists"
               key={(item) => item.key}
               rowClass="library-card-item"
             >

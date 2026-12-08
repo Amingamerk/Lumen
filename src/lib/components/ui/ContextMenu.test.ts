@@ -82,11 +82,13 @@ describe('ContextMenu', () => {
 });
 
 describe('MenuState', () => {
+  const item = { label: 'Play', onselect: () => {} };
+
   function ask(init: MouseEventInit) {
     const target = document.createElement('div');
     target.getBoundingClientRect = () => ({ left: 40, bottom: 90 }) as DOMRect;
     const state = new MenuState();
-    target.addEventListener('contextmenu', (event) => state.show(event, 'Row', []));
+    target.addEventListener('contextmenu', (event) => state.show(event, 'Row', [item]));
     const event = new MouseEvent('contextmenu', { ...init, cancelable: true });
     target.dispatchEvent(event);
     return { state, event };
@@ -96,7 +98,7 @@ describe('MenuState', () => {
     const { state, event } = ask({ clientX: 120, clientY: 60 });
 
     expect(event.defaultPrevented).toBe(true);
-    expect(state.open).toEqual({ x: 120, y: 60, label: 'Row', items: [] });
+    expect(state.open).toEqual({ x: 120, y: 60, label: 'Row', items: [item] });
     state.close();
     expect(state.open).toBeNull();
   });

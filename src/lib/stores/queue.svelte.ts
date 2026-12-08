@@ -7,6 +7,8 @@ export class QueueStore {
   slice = $state.raw<QueueSlice | null>(null);
   /** The same for the entries played before, the latest first. */
   played = $state.raw<QueueSlice | null>(null);
+  /** The first rows of the queue, for the Now Playing view; the panel's window is left alone. */
+  upNext = $state.raw<QueueSlice | null>(null);
   error = $state.raw<string | null>(null);
   failedAt = $state.raw(0);
 
@@ -14,6 +16,7 @@ export class QueueStore {
   // Answers can arrive out of order; only the latest request counts.
   #requests = 0;
   #playedRequests = 0;
+  #upNextRequests = 0;
 
   constructor(bridge: Bridge) {
     this.#bridge = bridge;
@@ -29,6 +32,19 @@ export class QueueStore {
       this.error = null;
     } catch (error) {
       if (ticket === this.#requests) setFailure(this, error);
+    }
+  }
+
+  /** The first `limit` upcoming rows, kept apart from the panel's window. */
+  async loadUpNext(limit: number): Promise<void> {
+    const ticket = ++this.#upNextRequests;
+    try {
+      const slice = await this.#bridge.getQueue(0, limit);
+      if (ticket !== this.#upNextRequests) return;
+      this.upNext = slice;
+      this.error = null;
+    } catch (error) {
+      if (ticket === this.#upNextRequests) setFailure(this, error);
     }
   }
 

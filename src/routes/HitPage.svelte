@@ -361,7 +361,6 @@
                 radio,
                 isLiked: library.isLiked(track.id),
                 onlike: () => library.toggle(track.id),
-                onplay: () => onplay(track.id),
               }))}
             >
               <span class="track-number" role="cell">
@@ -503,7 +502,6 @@
                 radio,
                 isLiked: library.isLiked(track.id),
                 onlike: () => library.toggle(track.id),
-                onplay: () => onplay(track.id),
               }))}
             >
               <span class="track-number" role="cell">

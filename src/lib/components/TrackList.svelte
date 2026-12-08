@@ -66,7 +66,6 @@
         radio: radio && !off && !spotifyOnly(track) ? radio : undefined,
         isLiked: liked ? liked(track.id) : undefined,
         onlike: onlike ? () => onlike(track.id) : undefined,
-        onplay: () => onplay(track.id),
       }))}
     >
       <!-- Tracks of one album share its cover. -->
