@@ -18,6 +18,9 @@
   import { rowRange } from '../virtual';
   import RadioButton from './RadioButton.svelte';
   import QueuePanelHeader from './QueuePanelHeader.svelte';
+  import { MenuState } from './ui/menu.svelte';
+  import ContextMenu from './ui/ContextMenu.svelte';
+  import { buildTrackMenuItems } from '../trackMenu';
 
   interface Props {
     player: PlayerStore;
@@ -32,6 +35,7 @@
   /** How near an edge a drag starts to scroll, and how far it goes each frame. */
   const EDGE = 40;
   const STEP = 8;
+  const queueMenu = new MenuState();
 
   const upcoming = $derived(player.state?.upcoming ?? 0);
   const playedCount = $derived(player.state?.history ?? 0);
@@ -234,6 +238,13 @@
               aria-posinset={position + 1}
               style:height="{ROW_HEIGHT}px"
               style:transform="translateY({position * ROW_HEIGHT}px)"
+              {...queueMenu.handler(item.track.title, () => buildTrackMenuItems({
+                track: item.track,
+                playable: !item.track.unplayable,
+                radio: !item.track.unplayable ? (id) => void player.startRadio(id) : undefined,
+                onremove: view === 'next' ? () => void player.removeQueueEntry(item.key) : undefined,
+                onplay: () => void player.jumpToQueueEntry(item.key),
+              }))}
             >
               <div class="min-w-0 flex-1">
                 {#if heading}
@@ -301,4 +312,7 @@
   {/if}
 
   <p class="sr-only" role="status">{announcement}</p>
+  {#if queueMenu.open}
+    <ContextMenu {...queueMenu.open} onclose={() => queueMenu.close()} />
+  {/if}
 </aside>

@@ -64,4 +64,31 @@ describe('Card', () => {
 
     expect(container.querySelector('.card')?.hasAttribute('data-round')).toBe(true);
   });
+
+  it('opens context menu on right-click', async () => {
+    const onplay = vi.fn();
+    const onopen = vi.fn();
+    const { container } = render(Card, { ...base, onplay, onopen, href: '#hit/1' });
+    const cardEl = container.querySelector('.card') as HTMLElement;
+
+    await fireEvent.contextMenu(cardEl);
+    expect(screen.getByRole('menu', { name: 'Night Market' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Play' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Open' })).toBeTruthy();
+  });
+
+  it('opens context menu on Shift+F10 or ContextMenu key', async () => {
+    const onplay = vi.fn();
+    const { container } = render(Card, { ...base, onplay });
+    const cardEl = container.querySelector('.card') as HTMLElement;
+
+    await fireEvent.keyDown(cardEl, { key: 'F10', shiftKey: true });
+    expect(screen.getByRole('menu', { name: 'Night Market' })).toBeTruthy();
+
+    await fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    await fireEvent.keyDown(cardEl, { key: 'ContextMenu' });
+    expect(screen.getByRole('menu', { name: 'Night Market' })).toBeTruthy();
+  });
 });

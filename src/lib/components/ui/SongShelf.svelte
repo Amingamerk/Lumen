@@ -8,6 +8,10 @@
   import CoverArt from '../CoverArt.svelte';
   import Shelf from './Shelf.svelte';
   import TrackTitle from './TrackTitle.svelte';
+  import { MenuState } from './menu.svelte';
+  import ContextMenu from './ContextMenu.svelte';
+  import { buildTrackMenuItems } from '../../trackMenu';
+  import { useRadio } from '../../radio';
 
   export interface ShelfSong {
     id: string;
@@ -43,6 +47,9 @@
     allLabel,
     onplayall,
   }: Props = $props();
+
+  const radio = useRadio();
+  const shelfMenu = new MenuState();
 </script>
 
 <Shelf {title} {eyebrow} {avatar} {onall} {allLabel} {onplayall} layout="songs">
@@ -59,6 +66,21 @@
           releasePointerFocus(event);
           onplay(song, index);
         }}
+        {...(!song.off ? shelfMenu.handler(song.title, () => buildTrackMenuItems({
+          track: {
+            id: song.id,
+            title: song.title,
+            artists: [song.meta],
+            sources: [],
+            durationMs: 0,
+            album: '',
+            hasArt: song.hasArt,
+            unplayable: song.off ? 'blocked' : undefined,
+          },
+          playable: !song.off,
+          radio: radio && !song.off ? (id) => radio(id) : undefined,
+          onplay: () => onplay(song, index),
+        })) : {})}
       >
         <span class="song-tile-art">
           <CoverArt title={song.title} trackId={song.hasArt ? song.id : null} />
@@ -72,3 +94,6 @@
     </li>
   {/each}
 </Shelf>
+{#if shelfMenu.open}
+  <ContextMenu {...shelfMenu.open} onclose={() => shelfMenu.close()} />
+{/if}

@@ -42,6 +42,7 @@
   import { HeaderTint } from '../lib/stores/headerTint.svelte';
   import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
   import { rowRange } from '../lib/virtual';
+  import { buildTrackMenuItems } from '../lib/trackMenu';
 
   interface Props {
     catalog: CatalogStore;
@@ -151,6 +152,7 @@
   });
 
   const menu = new MenuState();
+  const trackMenu = new MenuState();
   const hasMore = $derived(Boolean(radio && firstPlayable));
 
   /** The one album- or artist-level more: a radio from this page's top playable song. */
@@ -350,6 +352,17 @@
               data-track-row
               data-unmatched={waitingFlag || undefined}
               data-unplayable={track.unplayable}
+              {...trackMenu.handler(track.title, () => buildTrackMenuItems({
+                track,
+                playable: rowPlayable,
+                connected: connected(),
+                onqueue: onqueue ? (placement) => onqueue(track.id, placement, track.title) : undefined,
+                onadd: () => playlists.choose({ trackId: track.id, title: track.title }),
+                radio,
+                isLiked: library.isLiked(track.id),
+                onlike: () => library.toggle(track.id),
+                onplay: () => onplay(track.id),
+              }))}
             >
               <span class="track-number" role="cell">
                 <TrackIndex number={formatNumber(position + 1)} {current} playable={rowPlayable} />
@@ -481,6 +494,17 @@
               data-unmatched={waitingFlag || undefined}
               data-unplayable={track.unplayable}
               style:transform="translateY({position * ROW_HEIGHT}px)"
+              {...trackMenu.handler(track.title, () => buildTrackMenuItems({
+                track,
+                playable: rowPlayable,
+                connected: connected(),
+                onqueue: onqueue ? (placement) => onqueue(track.id, placement, track.title) : undefined,
+                onadd: () => playlists.choose({ trackId: track.id, title: track.title }),
+                radio,
+                isLiked: library.isLiked(track.id),
+                onlike: () => library.toggle(track.id),
+                onplay: () => onplay(track.id),
+              }))}
             >
               <span class="track-number" role="cell">
                 <TrackIndex number={formatNumber(position + 1)} {current} playable={rowPlayable} />
@@ -609,6 +633,9 @@
         {/each}
       </Shelf>
     </div>
+  {/if}
+  {#if trackMenu.open}
+    <ContextMenu {...trackMenu.open} onclose={() => trackMenu.close()} />
   {/if}
 </div>
 

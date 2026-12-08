@@ -25,6 +25,9 @@
   import RowActions from './ui/RowActions.svelte';
   import TrackIndex from './ui/TrackIndex.svelte';
   import TrackTitle from './ui/TrackTitle.svelte';
+  import { MenuState } from './ui/menu.svelte';
+  import ContextMenu from './ui/ContextMenu.svelte';
+  import { buildTrackMenuItems } from '../trackMenu';
 
   interface Props {
     tracks: TrackWindow;
@@ -58,6 +61,7 @@
   const radio = useRadio();
   const nowPlaying = useNowPlaying();
   const now = $derived(nowPlaying());
+  const rowMenu = new MenuState();
 
   /** How wide the last column is: the most buttons a row can have, and the length. */
   const endWidth = $derived(
@@ -170,6 +174,18 @@
         data-track-row
         data-unmatched={waiting || undefined}
         data-unplayable={track?.unplayable}
+        {...rowMenu.handler(track?.title ?? '', () => track ? buildTrackMenuItems({
+          track,
+          playable,
+          connected: connected(),
+          onqueue: onqueue ? (placement) => onqueue(track.id, placement, track.title) : undefined,
+          onadd: onadd ? () => onadd(track) : undefined,
+          radio,
+          isLiked: liked ? liked(track.id) : undefined,
+          onlike: onlike ? () => onlike(track.id) : undefined,
+          onremove: onremove ? () => onremove(position, track) : undefined,
+          onplay: (source) => onplay(position, source),
+        }) : [])}
       >
         <span class="track-number" role="cell">
           <TrackIndex number={formatNumber(position + 1)} {current} {playable} />
@@ -296,4 +312,7 @@
       </div>
     {/each}
   </div>
+  {#if rowMenu.open}
+    <ContextMenu {...rowMenu.open} onclose={() => rowMenu.close()} />
+  {/if}
 </div>
