@@ -7,14 +7,14 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use crate::catalog::{Results, SourceKind, SourceRef, SourceTag, Track, TrackRow, Unplayable};
-use crate::library::Owner;
-use crate::matching::{WEIGHTS, same_song};
+use crate::library::{Match, Owner};
+use crate::matching::{WEIGHTS, close_in_length, compare, same_isrc, same_song};
 
 /// Which Track of the library holds each ref found, for those it holds.
 pub(super) type Owners = HashMap<SourceRef, Owner>;
 
 /// One song of the Search.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct Row {
     /// What is played, liked, queued and added. Its id is the row's, and its
     /// refs are the ones to play it from, in the order they are tried.
@@ -27,6 +27,9 @@ pub(super) struct Row {
     /// The ids its hits came with. Each still names the row, so one the UI
     /// showed a moment ago does too.
     hits: Vec<Uuid>,
+    /// The Match keeping the row would make of its Spotify song and its stream,
+    /// as measured between the two hits, and what the stream's hit said.
+    found_match: Option<(Match, Track)>,
 }
 
 impl Row {
@@ -51,7 +54,7 @@ impl Row {
 }
 
 /// The songs of a Search as rows.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq)]
 pub(super) struct Rows {
     rows: Vec<Row>,
     /// The rows of the Songs list, in its order. A song only the top card holds
@@ -68,6 +71,11 @@ impl Rows {
     /// The row the hit `id` went into.
     pub(super) fn of_hit(&self, id: Uuid) -> Option<&Row> {
         self.rows.iter().find(|row| row.hits.contains(&id))
+    }
+
+    /// The Matches the rows would make.
+    pub(super) fn matches(&self) -> impl Iterator<Item = (Match, Track)> {
+        self.rows.iter().filter_map(|row| row.found_match.clone())
     }
 
     pub(super) fn listed(&self) -> impl Iterator<Item = &Row> {
@@ -103,6 +111,9 @@ struct Group<'a> {
     /// The hits of it that cannot be played.
     barred: Vec<&'a Hit>,
     unplayable: bool,
+    /// The first length any member gave, which the later ones have to be near:
+    /// two cuts of a song are never one row.
+    length: u32,
 }
 
 impl<'a> Group<'a> {
@@ -111,7 +122,26 @@ impl<'a> Group<'a> {
             members: vec![hit],
             barred: Vec::new(),
             unplayable: hit.unplayable,
+            length: hit.track.duration_ms,
         }
+    }
+
+    fn join(&mut self, hit: &'a Hit) {
+        if self.length == 0 {
+            self.length = hit.track.duration_ms;
+        }
+        self.members.push(hit);
+    }
+
+    /// Whether `hit` is this row's song by what it says itself. Only the lead
+    /// hit is compared, so that likeness does not chain from song to song; an
+    /// ISRC is no likeness, so any member's counts.
+    fn is_song_of(&self, hit: &Track) -> bool {
+        let coded = self.members.iter().any(|m| same_isrc(&m.track, hit));
+        let near = self.length == 0
+            || hit.duration_ms == 0
+            || close_in_length(&WEIGHTS, self.length, hit.duration_ms);
+        !self.unplayable && (coded || (near && alike(&self.members[0].track, hit)))
     }
 
     fn has(&self, kind: Option<SourceKind>) -> bool {
@@ -126,13 +156,21 @@ impl<'a> Group<'a> {
 pub(super) fn rows(answers: &[&Results], fold: bool, owners: &Owners) -> Rows {
     let hits = hits(answers, fold);
     let mut groups: Vec<Group> = Vec::new();
-    let (barred, playable): (Vec<&Hit>, Vec<&Hit>) =
+    let (barred, mut playable): (Vec<&Hit>, Vec<&Hit>) =
         hits.iter().partition(|hit| fold && hit.unplayable);
+    // Spotify joins before SoundCloud, so that its length is the one a row
+    // without any takes. All answers are looked at afresh each time, so the
+    // order they came in changes nothing.
+    playable.sort_by_key(|hit| match hit.kind() {
+        Some(SourceKind::YouTube) => 0,
+        Some(SourceKind::Spotify) => 1,
+        _ => 2,
+    });
     for hit in playable {
         // One ref of each service to a row.
         let free = |group: &Group| fold && !group.has(hit.kind());
         match group_of(&groups, hit, owners, free) {
-            Some(at) => groups[at].members.push(hit),
+            Some(at) => groups[at].join(hit),
             None => groups.push(Group::of(hit)),
         }
     }
@@ -143,6 +181,11 @@ pub(super) fn rows(answers: &[&Results], fold: bool, owners: &Owners) -> Rows {
             Some(at) => groups[at].barred.push(hit),
             None => groups.push(Group::of(hit)),
         }
+    }
+
+    // Their refs, id and words are those of the sources' own order.
+    for group in &mut groups {
+        group.members.sort_by_key(|hit| hit.service);
     }
 
     // The services take turns, as their own lists do.
@@ -205,8 +248,7 @@ fn hits(answers: &[&Results], fold: bool) -> Vec<Hit> {
 }
 
 /// The group `hit` belongs in, of those `open` to it: one the library holds as
-/// the same Track, or whose lead hit is the same song. Only the lead is
-/// compared, so that likeness does not chain from song to song.
+/// the same Track, else one that is the same song.
 fn group_of(
     groups: &[Group],
     hit: &Hit,
@@ -224,10 +266,9 @@ fn group_of(
             .position(|group| open(group) && group.members.iter().any(holds))
     });
     held.or_else(|| {
-        groups.iter().position(|group| {
-            let lead = group.members[0];
-            open(group) && !group.unplayable && alike(&lead.track, &hit.track)
-        })
+        groups
+            .iter()
+            .position(|group| open(group) && group.is_song_of(&hit.track))
     })
 }
 
@@ -302,9 +343,9 @@ fn row(group: &Group, id: Uuid, owners: &Owners) -> Row {
         track.album = track.album.or_else(|| other.album.clone());
         track.isrc = track.isrc.or_else(|| other.isrc.clone());
         track.artwork_url = track.artwork_url.or_else(|| other.artwork_url.clone());
-        if track.duration_ms == 0 {
-            track.duration_ms = other.duration_ms;
-        }
+    }
+    if track.duration_ms == 0 {
+        track.duration_ms = group.length;
     }
     let mut barred: Vec<SourceKind> = Vec::new();
     for kind in group.barred.iter().filter_map(|hit| hit.kind()) {
@@ -312,7 +353,20 @@ fn row(group: &Group, id: Uuid, owners: &Owners) -> Row {
             barred.push(kind);
         }
     }
+    // The members are in the sources' order: the first stream is the one tried.
+    let spotify = |hit: &Hit| hit.kind() == Some(SourceKind::Spotify);
+    let song = members.iter().find(|hit| spotify(hit));
+    let stream = members.iter().find(|hit| !spotify(hit));
+    let found_match = song.zip(stream).and_then(|(song, stream)| {
+        let found = Match {
+            from: song.track.sources.first()?.clone(),
+            to: stream.track.sources.first()?.clone(),
+            scores: compare(&WEIGHTS, &song.track, &stream.track),
+        };
+        Some((found, stream.track.clone()))
+    });
     Row {
+        found_match,
         track,
         barred,
         unplayable: group.unplayable,
@@ -499,6 +553,121 @@ mod tests {
         );
 
         assert_eq!(ids(&tracks(&state)), [1, 101, 201, 102, 103]);
+    }
+
+    /// A song as the unfiltered reply of YouTube Music lists it: no length.
+    fn unmeasured(n: u128, title: &str) -> Track {
+        hit(YT, n, title, 0)
+    }
+
+    #[test]
+    fn the_default_view_joins_a_song_youtube_music_gives_no_length_for() {
+        let state = answered(
+            vec![unmeasured(1, "Code Zwart")],
+            listing(vec![hit(SC, 101, "Brainkick - Code Zwart", 201)]),
+            vec![hit(SP, 201, "Code Zwart", 200)],
+        );
+
+        let rows = tracks(&state);
+
+        assert_eq!(ids(&rows), [1]);
+        assert_eq!(
+            badges(&rows[0]),
+            [("YT", false), ("SC", false), ("SP", false)]
+        );
+        // Spotify's length is the row's.
+        assert_eq!(rows[0].duration_ms, 200_000);
+    }
+
+    #[test]
+    fn a_row_offers_the_match_it_would_make_with_what_was_measured() {
+        let state = answered(
+            vec![unmeasured(1, "Code Zwart")],
+            listing(vec![hit(SC, 101, "Code Zwart", 201)]),
+            vec![hit(SP, 201, "Code Zwart", 200)],
+        );
+
+        let offers = state.row_matches();
+
+        let [(found, item)] = offers.as_slice() else {
+            panic!("expected one offer, got {offers:?}");
+        };
+        assert_eq!(found.from, reference(SP, 201));
+        assert_eq!(found.to, reference(YT, 1));
+        // YouTube Music gave no length to score.
+        let scores = found.scores;
+        assert_eq!((scores.artist, scores.title), (100.0, 100.0));
+        assert_eq!((scores.duration, scores.overall), (0.0, 100.0));
+        assert_eq!(item, &unmeasured(1, "Code Zwart"));
+    }
+
+    #[test]
+    fn two_edits_never_share_a_row_that_started_without_a_length() {
+        // SoundCloud's is the longer cut: Spotify's length is the row's.
+        let state = answered(
+            vec![unmeasured(1, "Code Zwart")],
+            listing(vec![hit(SC, 101, "Code Zwart", 260)]),
+            vec![hit(SP, 201, "Code Zwart", 200)],
+        );
+        let rows = tracks(&state);
+        assert_eq!(ids(&rows), [1, 101]);
+        assert_eq!(badges(&rows[0]), [("YT", false), ("SP", false)]);
+
+        // With no Spotify hit, SoundCloud's sets it.
+        let state = answered(
+            vec![unmeasured(1, "Code Zwart")],
+            listing(vec![hit(SC, 101, "Code Zwart", 260)]),
+            Vec::new(),
+        );
+        assert_eq!(ids(&tracks(&state)), [1]);
+        assert_eq!(tracks(&state)[0].duration_ms, 260_000);
+    }
+
+    #[test]
+    fn the_order_the_services_answer_in_changes_nothing() {
+        let answer = |service| match service {
+            0 => listing(vec![unmeasured(1, "Code Zwart"), unmeasured(2, "Harbor")]),
+            1 => listing(vec![
+                hit(SC, 101, "Code Zwart", 260),
+                hit(SC, 102, "Harbor", 180),
+            ]),
+            _ => listing(vec![hit(SP, 201, "Code Zwart", 200)]),
+        };
+        let mut seen = Vec::new();
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let (mut state, tickets) = searching();
+            for service in order {
+                state
+                    .finish_search(&tickets[service], answer(service))
+                    .unwrap();
+            }
+            seen.push(tracks(&state));
+        }
+
+        assert_eq!(ids(&seen[0]), [1, 101, 2]);
+        assert!(seen.iter().all(|rows| rows == &seen[0]), "{seen:?}");
+    }
+
+    #[test]
+    fn one_isrc_joins_a_hit_to_a_row_through_any_of_its_hits() {
+        let coded = |kind, n, title: &str, seconds| Track {
+            isrc: Some("NLF712100001".to_owned()),
+            ..hit(kind, n, title, seconds)
+        };
+        let state = answered(
+            vec![unmeasured(1, "Code Zwart")],
+            listing(vec![coded(SC, 101, "Zwarte code", 300)]),
+            vec![coded(SP, 201, "Code Zwart", 200)],
+        );
+
+        assert_eq!(ids(&tracks(&state)), [1]);
     }
 
     #[test]
@@ -710,8 +879,8 @@ mod tests {
     #[test]
     fn songs_the_library_holds_as_one_track_are_one_row() {
         let mut state = answered(
-            // The unfiltered reply gives no length, so no score can join it.
-            vec![hit(YT, 1, "Code Zwart", 0)],
+            // Words that differ, so only the library can join them.
+            vec![unmeasured(1, "Zwarte Code")],
             listing(vec![hit(SC, 101, "Code Zwart", 200)]),
             Vec::new(),
         );

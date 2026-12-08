@@ -27,7 +27,8 @@ pub fn play_collection<R: Runtime>(
     command(&player, &app, |p| p.play_collection(&id, index).map(Some))
 }
 
-/// Plays a result of the Search, from `source` if the user picked one.
+/// Plays a result of the Search, from `source` if the user picked one. Without
+/// a pick, a song the library has a Match or Source choice for plays that.
 #[tauri::command]
 pub async fn play_search_result<R: Runtime>(
     app: AppHandle<R>,
@@ -38,6 +39,16 @@ pub async fn play_search_result<R: Runtime>(
     source: Option<SourceKind>,
 ) -> Result<(), IpcError> {
     // The app's lock is released before the player's is taken.
+    if source.is_none() {
+        let known = lock(&state).known_track(track_id);
+        if let (Some(track), Ok(shared)) = (known, library.library()) {
+            let (player, shared, app) = (player.inner().clone(), Arc::clone(shared), app.clone());
+            let work = move || play_library_choice(&player, &shared, &app, &track);
+            if blocking(work).await? {
+                return Ok(());
+            }
+        }
+    }
     let on_spotify = {
         let state = lock(&state);
         match source {
@@ -67,6 +78,29 @@ pub async fn play_search_result<R: Runtime>(
         }
     });
     Ok(())
+}
+
+/// Plays a result the library already has a Match or Source choice for as a
+/// queued song plays, so that pressing it and queueing it play the same.
+/// `false`, with nothing changed, if it has neither or cannot be read.
+fn play_library_choice(
+    player: &PlayerHandle,
+    library: &Library,
+    sink: &impl EventSink,
+    track: &Track,
+) -> Result<bool, IpcError> {
+    if !library.has_choice(track).unwrap_or(false) {
+        return Ok(false);
+    }
+    let kept = library.keep(track)?;
+    let web_only = library
+        .track(kept)?
+        .is_some_and(|track| track.playable_source().is_none());
+    if web_only && player.web_off() {
+        return Err(PlayerError::WebPlaybackOff.into());
+    }
+    player.play_list(sink, vec![kept], 0, None)?;
+    Ok(true)
 }
 
 /// Keeps a search hit for the web player, and plays it there as a Queue of its
@@ -450,6 +484,45 @@ mod tests {
         row.sources.push(spotify.clone());
 
         play_on_spotify(&handle, &library, &sink, &row).unwrap();
+
+        let loaded: Vec<Media> = engine.fake().loads.iter().map(|l| l.0.clone()).collect();
+        assert_eq!(
+            loaded,
+            [Media::Spotify {
+                track_id: spotify.id,
+                title: held.title,
+            }]
+        );
+    }
+    #[test]
+    fn a_result_the_library_chose_a_source_for_plays_as_it_does_queued() {
+        let library = Arc::new(memory().0);
+        let engine = FakeEngine::default();
+        let handle = PlayerHandle::with_tracks(
+            Arc::new(Catalog::empty()),
+            Box::new(engine.clone()),
+            Box::new(LibraryTracks::new(
+                Arc::clone(&library),
+                Box::new(|| true),
+                Box::new(|| true),
+            )),
+        );
+        let sink = RecordingSink::default();
+        let spotify = SourceRef {
+            kind: SourceKind::Spotify,
+            id: "4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+        };
+        let mut row = FakeTracks::track(1);
+        row.sources.push(spotify.clone());
+        // Nothing chosen: the search's own hit is to play.
+        assert!(!play_library_choice(&handle, &library, &sink, &row).unwrap());
+        assert!(handle.state().current.is_none());
+        let mut held = FakeTracks::track(2);
+        held.sources = vec![spotify.clone()];
+        library.keep(&held).unwrap();
+        library.keep_spotify(held.id).unwrap();
+
+        assert!(play_library_choice(&handle, &library, &sink, &row).unwrap());
 
         let loaded: Vec<Media> = engine.fake().loads.iter().map(|l| l.0.clone()).collect();
         assert_eq!(

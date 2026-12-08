@@ -22,7 +22,7 @@ use crate::catalog::{
     Catalog, CollectionDetail, Hit, HitPageView, HitRow, Library, PageStatus, Results, SearchKind,
     SearchStatus, SearchView, SourceFilter, SourceKind, SourceRef, Track, TrackRow, TrackSlice,
 };
-use crate::library::Owner;
+use crate::library::{Match, Owner};
 use crate::sources::youtube::{GateError, Parsed, ServiceError, search_key};
 
 use history::{History, Visit};
@@ -454,6 +454,11 @@ impl AppState {
             })
             .flat_map(|track| track.sources.iter().cloned())
             .collect()
+    }
+
+    /// The Matches keeping a row would make, with what each stream's hit said.
+    pub fn row_matches(&self) -> Vec<(Match, Track)> {
+        self.search.rows.matches().collect()
     }
 
     /// Takes what the library holds of the refs `asked`: a row goes by the id

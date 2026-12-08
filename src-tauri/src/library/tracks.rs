@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
-use super::{Library, LibraryError, Match, MatchScores, matches, soundcloud};
+use super::{Library, LibraryError, matches, soundcloud};
 use crate::catalog::{SourceKind, SourceRef, Track, TrackRow};
 
 /// The Track that holds a ref.
@@ -49,6 +49,37 @@ impl Library {
         }
         Ok(owners)
     }
+
+    /// Whether the Track `track` would be kept as already has a Match or a
+    /// Source choice, which then says what it plays.
+    pub fn has_choice(&self, track: &Track) -> Result<bool, LibraryError> {
+        let conn = self.conn();
+        let id = kept_as(&conn, track)?;
+        let chosen = conn.query_row(
+            "SELECT EXISTS (
+                SELECT 1 FROM track_sources s
+                JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id
+                WHERE s.track_id = ?1
+             )",
+            [id.to_string()],
+            |row| row.get(0),
+        )?;
+        Ok(chosen)
+    }
+}
+
+/// The id `track` is kept under: its own if that Track holds one of its refs,
+/// else that of the first ref known, else its own.
+fn kept_as(conn: &Connection, track: &Track) -> Result<Uuid, LibraryError> {
+    let mut known = None;
+    for reference in &track.sources {
+        let held = holder(conn, reference)?;
+        if held == Some(track.id) {
+            return Ok(track.id);
+        }
+        known = known.or(held);
+    }
+    Ok(known.unwrap_or(track.id))
 }
 
 /// The id of the Track that holds `reference`.
@@ -66,16 +97,7 @@ fn holder(conn: &Connection, reference: &SourceRef) -> Result<Option<Uuid>, Libr
 /// already known by one of its refs keeps the id it had, so there is one Track
 /// per ref; its own id comes first, if that Track holds one of them.
 pub(super) fn ensure(conn: &Connection, track: &Track) -> Result<Uuid, LibraryError> {
-    let mut known = None;
-    for reference in &track.sources {
-        let held = holder(conn, reference)?;
-        if held == Some(track.id) {
-            known = held;
-            break;
-        }
-        known = known.or(held);
-    }
-    let id = known.unwrap_or(track.id);
+    let id = kept_as(conn, track)?;
     let artists = serde_json::to_string(&track.artists).unwrap_or_else(|_| "[]".to_owned());
     // What a later sighting leaves out does not wipe what was learned before.
     conn.execute(
@@ -136,33 +158,22 @@ pub(super) fn ensure(conn: &Connection, track: &Track) -> Result<Uuid, LibraryEr
 }
 
 /// A Spotify ref that comes with a stream, as a Search row of several services
-/// does, has that stream for its Match, so matching never searches for it. A
-/// Match or a Source choice it already has stays.
+/// does, has that stream for its Match if the Search offered one, so matching
+/// never searches for it. A Match or a Source choice it already has stays.
 fn match_its_stream(conn: &Connection, id: Uuid, track: &Track) -> Result<(), LibraryError> {
-    let stream = track.playable_source().filter(|stream| !stream.is_sample());
-    let Some(stream) = stream else {
+    let Some(stream) = track.playable_source() else {
         return Ok(());
     };
     for reference in &track.sources {
         if reference.kind != SourceKind::Spotify || holder(conn, reference)? != Some(id) {
             continue;
         }
-        let found = Match {
-            from: reference.clone(),
-            to: stream.clone(),
-            // The Search joined them: there is nothing to review.
-            scores: MatchScores {
-                artist: 100.0,
-                title: 100.0,
-                duration: 100.0,
-                overall: 100.0,
-            },
-        };
-        matches::keep(conn, &found, Some(track))?;
-        conn.execute(
-            "DELETE FROM spotify_unmatched WHERE source_id = ?1",
-            [&reference.id],
-        )?;
+        if matches::keep_offered(conn, &reference.id, stream)? {
+            conn.execute(
+                "DELETE FROM spotify_unmatched WHERE source_id = ?1",
+                [&reference.id],
+            )?;
+        }
     }
     Ok(())
 }
@@ -211,11 +222,20 @@ pub(super) fn find(conn: &Connection, id: Uuid) -> Result<Option<Track>, Library
     let Some((title, artists, album, duration_ms, artwork_url, isrc)) = row else {
         return Ok(None);
     };
-    // Its own refs, then what matches give it to play from.
+    // Its own refs, then what matches give it to play from. A stream of its
+    // own, as a Search row brings, gives way to a Match or Source choice that
+    // it would otherwise be played ahead of.
     let mut refs = conn.prepare_cached(
         "SELECT kind, source_id FROM (
             SELECT kind, source_id, 0 AS matched, rowid AS place
-            FROM track_sources WHERE track_id = ?1
+            FROM track_sources own WHERE track_id = ?1 AND (kind = 'spotify' OR NOT EXISTS (
+                SELECT 1 FROM track_sources s
+                JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id
+                WHERE s.track_id = ?1 AND s.kind = 'spotify'
+                AND (m.to_kind IN ('spotify', own.kind)
+                    OR (m.to_kind = 'soundcloud' AND own.kind = 'youtube'))
+                AND NOT (m.to_kind = own.kind AND m.to_id = own.source_id)
+            ))
             UNION ALL
             SELECT m.to_kind, m.to_id, 1, s.rowid
             FROM track_sources s
@@ -286,6 +306,31 @@ mod tests {
         track.map_or_else(Vec::new, |track| track.sources)
     }
 
+    fn scores(duration: f64) -> MatchScores {
+        MatchScores {
+            artist: 100.0,
+            title: 90.0,
+            duration,
+            overall: 95.0,
+        }
+    }
+
+    /// What a Search says of the Matches its rows would make.
+    fn offer(library: &Library, pairs: &[(SourceRef, SourceRef)]) {
+        let offers: Vec<(Match, Track)> = pairs
+            .iter()
+            .map(|(from, to)| {
+                let found = Match {
+                    from: from.clone(),
+                    to: to.clone(),
+                    scores: scores(0.0),
+                };
+                (found, with(9, std::slice::from_ref(to)))
+            })
+            .collect();
+        library.offer_matches(&offers).unwrap();
+    }
+
     fn matched_to(library: &Library, from: &SourceRef) -> Option<SourceRef> {
         library.match_for(from).unwrap().map(|found| found.to)
     }
@@ -312,6 +357,7 @@ mod tests {
         let (library, _) = memory();
         let merged = with(1, &[tube(1), cloud(1), spot(1)]);
         let list = library.create_playlist("Mix").unwrap();
+        offer(&library, &[(spot(1), tube(1))]);
 
         library.add_to_playlist(&list.id, &merged).unwrap();
         library.like(&merged).unwrap();
@@ -330,6 +376,7 @@ mod tests {
         library.like(&with(2, &[cloud(2)])).unwrap();
 
         // The row shows the liked one's id.
+        offer(&library, &[(spot(3), tube(1))]);
         let merged = with(2, &[tube(1), cloud(2), spot(3)]);
         assert_eq!(library.keep(&merged).unwrap(), Uuid::from_u128(2));
 
@@ -347,6 +394,7 @@ mod tests {
         let (library, _) = memory();
         library.keep(&with(1, &[spot(1)])).unwrap();
         library.give_up_matching(&spot(1).id).unwrap();
+        offer(&library, &[(spot(1), tube(1))]);
 
         library
             .keep(&with(1, &[tube(1), cloud(1), spot(1)]))
@@ -376,6 +424,7 @@ mod tests {
         library.keep(&with(2, &[spot(2)])).unwrap();
         library.keep_spotify(Uuid::from_u128(2)).unwrap();
 
+        offer(&library, &[(spot(1), tube(1)), (spot(2), tube(2))]);
         library.keep(&with(1, &[tube(1), spot(1)])).unwrap();
         library
             .keep(&with(2, &[tube(2), cloud(2), spot(2)]))
@@ -391,11 +440,66 @@ mod tests {
         let (library, _) = memory();
         library.keep(&with(1, &[spot(1)])).unwrap();
         library.like(&with(2, &[tube(2)])).unwrap();
+        offer(&library, &[(spot(1), tube(2))]);
 
         library.keep(&with(2, &[tube(2), spot(1)])).unwrap();
 
         assert_eq!(refs(&library, 1), [spot(1)]);
         assert_eq!(refs(&library, 2), [tube(2)]);
         assert_eq!(matched_to(&library, &spot(1)), None);
+    }
+
+    #[test]
+    fn a_match_is_made_of_what_the_search_measured_or_not_at_all() {
+        let (library, _) = memory();
+        // Offered for another stream, or not at all: matching has its turn.
+        offer(&library, &[(spot(1), tube(7))]);
+        library.keep(&with(1, &[tube(1), spot(1)])).unwrap();
+        library.keep(&with(2, &[tube(2), spot(2)])).unwrap();
+        assert_eq!(matched_to(&library, &spot(1)), None);
+        assert_eq!(matched_to(&library, &spot(2)), None);
+
+        offer(&library, &[(spot(3), tube(3))]);
+        library.keep(&with(3, &[tube(3), spot(3)])).unwrap();
+
+        let kept = library.match_for(&spot(3)).unwrap().unwrap();
+        assert_eq!((kept.to, kept.scores), (tube(3), scores(0.0)));
+    }
+
+    #[test]
+    fn a_choice_made_later_wins_over_the_streams_a_search_row_brought() {
+        let (library, _) = memory();
+        let merged = with(1, &[tube(1), cloud(1), spot(1)]);
+        offer(&library, &[(spot(1), tube(1))]);
+        library.keep(&merged).unwrap();
+        let id = Uuid::from_u128(1);
+
+        library.correct_match(id, &with(7, &[tube(7)])).unwrap();
+        // The video picked, not the one the row came with.
+        assert_eq!(refs(&library, 1), [cloud(1), spot(1), tube(7)]);
+
+        library.keep_spotify(id).unwrap();
+        assert_eq!(refs(&library, 1), [spot(1)]);
+        // Nothing left the Track: the Search still finds it by them.
+        let owners = library.owners(&[tube(1), cloud(1)]).unwrap();
+        assert!(owners.values().all(|owner| owner.track == id));
+        assert_eq!(owners.len(), 2);
+    }
+
+    #[test]
+    fn a_search_row_has_a_choice_if_the_track_it_would_be_kept_as_has_one() {
+        let (library, _) = memory();
+        let row = with(1, &[tube(1), spot(2)]);
+        assert!(!library.has_choice(&row).unwrap());
+        library.keep(&with(2, &[spot(2)])).unwrap();
+        // Waiting for matching is no choice.
+        assert!(!library.has_choice(&row).unwrap());
+
+        library.keep_spotify(Uuid::from_u128(2)).unwrap();
+
+        assert!(library.has_choice(&row).unwrap());
+        // Kept elsewhere, by the id it shows, it has none.
+        library.keep(&with(1, &[tube(1)])).unwrap();
+        assert!(!library.has_choice(&row).unwrap());
     }
 }

@@ -89,10 +89,13 @@ async fn answer<R: Runtime>(
         let wanted = || lock(state).is_newest_search(ticket);
         let outcome = spotify_search::search(app, &ticket.query, wanted).await;
         let library = super::library::open_shared(app);
-        if let (Some(library), Ok(Parsed::Found(results))) = (library, &outcome) {
-            note_owners(state, library, refs_of(results)).await;
+        if let (Some(library), Ok(Parsed::Found(results))) = (&library, &outcome) {
+            note_owners(state, Arc::clone(library), refs_of(results)).await;
         }
         let view = lock(state).finish_search(ticket, outcome);
+        if let Some(library) = library {
+            offer_matches(state, library).await;
+        }
         announce(app, view)
     };
     let (youtube, cloud, spotify) = tokio::join!(youtube, cloud, spotify);
@@ -120,12 +123,25 @@ async fn search_with(
     let outcome = source
         .search(&ticket.query, ticket.kind, SEARCH_LIMIT, wanted)
         .await;
-    if let (Some(library), Ok(results)) = (library, &outcome) {
-        clear_marks(Arc::clone(&library), results).await;
+    if let (Some(library), Ok(results)) = (&library, &outcome) {
+        clear_marks(Arc::clone(library), results).await;
         // Before the view is made, so its rows have their ids at once.
-        note_owners(state, library, refs_of(results)).await;
+        note_owners(state, Arc::clone(library), refs_of(results)).await;
     }
-    lock(state).finish_search(ticket, found(outcome))
+    let view = lock(state).finish_search(ticket, found(outcome));
+    // Before the view goes out, so no row is kept ahead of its offer.
+    if let Some(library) = library {
+        offer_matches(state, library).await;
+    }
+    view
+}
+
+/// Tells the library which Matches the rows would make, for when one is kept. A
+/// library that fails costs that and nothing else.
+async fn offer_matches(state: &SharedState, library: Arc<Library>) {
+    let offers = lock(state).row_matches();
+    let work = move || library.offer_matches(&offers);
+    let _ = tauri::async_runtime::spawn_blocking(work).await;
 }
 
 /// The refs of every song of a reply.
@@ -168,7 +184,8 @@ async fn renote_owners<R: Runtime>(
     let Some(library) = super::library::open_shared(app) else {
         return Ok(());
     };
-    let view = note_owners(state, library, Vec::new()).await;
+    let view = note_owners(state, Arc::clone(&library), Vec::new()).await;
+    offer_matches(state, library).await;
     announce(app, view)
 }
 
