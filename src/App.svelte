@@ -421,6 +421,7 @@
   <NowPlayingView
     {player}
     {queue}
+    {library}
     onclose={() => (nowPlayingOpen = false)}
   />
 {/if}

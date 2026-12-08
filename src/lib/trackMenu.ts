@@ -19,11 +19,14 @@ export interface TrackMenuOptions {
   isLiked?: boolean;
   onlike?: () => void;
   onremove?: () => void;
-  onplay?: (source?: SourceKind) => void;
+  /** What the remove item says; the default fits a playlist. */
+  removeLabel?: string;
+  /** Plays on one source. Only a list that honours the source passes it, else the "Play on" items are left out. */
+  onplay?: (source: SourceKind) => void;
 }
 
 export function buildTrackMenuItems(opts: TrackMenuOptions): MenuItem[] {
-  const { track, playable = true, connected = true, onqueue, onadd, radio, isLiked, onlike, onremove, onplay } = opts;
+  const { track, playable = true, connected = true, onqueue, onadd, radio, isLiked, onlike, onremove, removeLabel = 'Remove from playlist', onplay } = opts;
   const items: MenuItem[] = [];
   const choosable = playable ? playableSources(track, connected) : [];
 
@@ -40,13 +43,13 @@ export function buildTrackMenuItems(opts: TrackMenuOptions): MenuItem[] {
     });
   }
 
-  if (playable && choosable.length > 1) {
+  if (playable && onplay && choosable.length > 1) {
     let first = true;
     for (const tag of choosable) {
       items.push({
         label: `Play on ${SOURCE_NAMES[tag.source]}`,
         Icon: MusicNotesIcon,
-        onselect: () => onplay?.(tag.source),
+        onselect: () => onplay(tag.source),
         separated: first,
       });
       first = false;
@@ -73,7 +76,7 @@ export function buildTrackMenuItems(opts: TrackMenuOptions): MenuItem[] {
 
   if (onremove) {
     items.push({
-      label: 'Remove from playlist',
+      label: removeLabel,
       Icon: XIcon,
       onselect: onremove,
       separated: items.length === 0,

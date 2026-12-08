@@ -221,6 +221,7 @@
         title="Liked songs"
         songs={songs(home.liked)}
         {playing}
+        {library}
         onplay={(_, position) => play({ kind: 'liked' }, home.liked, position)}
         onplayall={() => playAll({ kind: 'liked' }, home.liked)}
         allLabel="More"
@@ -249,6 +250,7 @@
         title="More from artists you like"
         songs={songs(recommended.more)}
         {playing}
+        {library}
         onplay={(_, position) => play(null, recommended.more, position)}
         onplayall={() => playAll(null, recommended.more)}
       />

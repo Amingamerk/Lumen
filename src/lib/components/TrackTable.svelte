@@ -47,15 +47,9 @@
     onqueue?: (trackId: string, placement: QueuePlacement, title: string) => void;
     /** Called with a row's position and song. Without it, rows have no remove button. */
     onremove?: (position: number, track: TrackRow) => void;
-    /**
-     * Whether there is a "Date added" column. Left out, it appears once a row
-     * says when it was added.
-     */
-    dated?: boolean;
   }
 
-  let { tracks, labelledby, onplay, liked, onlike, onadd, onqueue, onremove, dated }: Props =
-    $props();
+  let { tracks, labelledby, onplay, liked, onlike, onadd, onqueue, onremove }: Props = $props();
 
   const connected = usePlayback();
   const radio = useRadio();
@@ -91,14 +85,14 @@
     Array.from({ length: range.end - range.start }, (_, at) => range.start + at),
   );
 
-  // Once a date has been seen the column stays, so scrolling cannot move it.
+  // The "Date added" column appears once a row says when it was added, and then stays, so scrolling cannot move it.
   let datesSeen = $state.raw(false);
   $effect(() => {
     if (!datesSeen && positions.some((at) => tracks.row(at)?.addedAt !== undefined)) {
       datesSeen = true;
     }
   });
-  const showDate = $derived(dated ?? datesSeen);
+  const showDate = $derived(datesSeen);
 
   // A window that is no longer shown stops asking for pages that failed.
   $effect(() => {

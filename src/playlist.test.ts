@@ -137,7 +137,7 @@ describe('playlist page', () => {
       main()
         .getAllByRole('columnheader')
         .map((cell) => cell.textContent?.trim()),
-    ).toEqual(['#', 'Title', 'Album', 'Date added', 'Source', 'Duration']);
+    ).toEqual(['#', 'Title', 'Album', 'Source', 'Duration']);
     for (const text of ['2', 'Track 2', 'Mira Sol, Juno Park', 'Low Tide', '3:21', 'YT']) {
       expect(inRow(2).getByText(text)).toBeTruthy();
     }

@@ -12,6 +12,7 @@
   import ContextMenu from './ContextMenu.svelte';
   import { buildTrackMenuItems } from '../../trackMenu';
   import { useRadio } from '../../radio';
+  import type { LibraryStore } from '../../stores/library.svelte';
 
   export interface ShelfSong {
     id: string;
@@ -34,6 +35,8 @@
     onall?: () => void;
     allLabel?: string;
     onplayall?: () => void;
+    /** Likes the songs from the menu, and learns which are liked. */
+    library?: LibraryStore;
   }
 
   let {
@@ -46,10 +49,15 @@
     onall,
     allLabel,
     onplayall,
+    library,
   }: Props = $props();
 
   const radio = useRadio();
   const shelfMenu = new MenuState();
+
+  $effect(() => {
+    if (library) void library.watch(songs.map((song) => song.id));
+  });
 </script>
 
 <Shelf {title} {eyebrow} {avatar} {onall} {allLabel} {onplayall} layout="songs">
@@ -79,7 +87,8 @@
           },
           playable: !song.off,
           radio: radio && !song.off ? (id) => radio(id) : undefined,
-          onplay: () => onplay(song, index),
+          isLiked: library?.isLiked(song.id),
+          onlike: library ? () => void library.toggle(song.id) : undefined,
         })) : {})}
       >
         <span class="song-tile-art">

@@ -4,8 +4,9 @@
 -->
 <script lang="ts">
   import XIcon from 'phosphor-svelte/lib/XIcon';
-  import { releasePointerFocus } from '../focus';
   import { useRadio } from '../radio';
+  import { dialogFocus, releasePointerFocus } from '../focus';
+  import type { LibraryStore } from '../stores/library.svelte';
   import type { PlayerStore } from '../stores/player.svelte';
   import type { QueueStore } from '../stores/queue.svelte';
   import CoverArt from './CoverArt.svelte';
@@ -15,32 +16,41 @@
   interface Props {
     player: PlayerStore;
     queue: QueueStore;
+    library: LibraryStore;
     onclose: () => void;
   }
 
-  let { player, queue, onclose }: Props = $props();
+  let { player, queue, library, onclose }: Props = $props();
+
+  /** How many upcoming rows the view lists. */
+  const UP_NEXT_ROWS = 50;
 
   let activeTab = $state<'queue' | 'related'>('queue');
 
   const current = $derived(player.state?.current ?? null);
   const radio = useRadio();
-  const queueItems = $derived(queue.slice?.items ?? []);
+  const queueRevision = $derived(player.state?.queueRevision);
+  const queueItems = $derived(queue.upNext?.items ?? []);
   const relatedTracks = $derived(queueItems.filter((item) => item.autoplay));
-</script>
 
-<svelte:window
-  onkeydown={(event) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      onclose();
-    }
-  }}
-/>
+  // The view loads its own window: the panel may be closed, and its window is its own.
+  $effect(() => {
+    if (queueRevision === undefined) return;
+    void queue.loadUpNext(UP_NEXT_ROWS);
+  });
+
+  $effect(() => {
+    const id = current?.track.id;
+    if (id) void library.watch([id]);
+  });
+</script>
 
 <div
   class="fixed inset-0 z-50 flex flex-col p-8 bg-night text-ink overflow-y-auto"
   role="dialog"
+  aria-modal="true"
   aria-label="Now playing view"
+  use:dialogFocus={{ onclose, initial: '[data-close]' }}
 >
   <div class="flex items-center justify-between mb-8">
     <div class="flex gap-6" role="tablist" aria-label="Now playing tabs">
@@ -70,6 +80,7 @@
     <button
       type="button"
       class="step"
+      data-close
       aria-label="Close now playing view"
       onclick={(event) => {
         releasePointerFocus(event);
@@ -93,7 +104,11 @@
         <p class="text-ink-faint truncate w-full text-center text-sm mb-4" title={artists}>{artists}</p>
         <div class="flex items-center gap-3">
           {#if track.sources.length > 0}
-            <LikeButton liked={false} title={track.title} ontoggle={() => {}} />
+            <LikeButton
+              liked={library.isLiked(track.id)}
+              title={track.title}
+              ontoggle={() => void library.toggle(track.id)}
+            />
           {/if}
           {#if track.sources.length > 0 && !track.unplayable && radio}
             <RadioButton title={track.title} onstart={() => radio(track.id)} />

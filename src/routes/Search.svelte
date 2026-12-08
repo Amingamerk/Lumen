@@ -96,6 +96,14 @@
   let dismissedSpotify = $state(false);
   let dismissedYoutube = $state(false);
 
+  // A notice closed for one search is back for the next: a different filter or query.
+  $effect.pre(() => {
+    void [results?.filter, results?.query];
+    dismissedSoundcloud = false;
+    dismissedSpotify = false;
+    dismissedYoutube = false;
+  });
+
   const youtubeBlock = $derived.by(() => {
     if (!asksYoutube) return null;
     if (account === 'disconnected' || account === 'expired') return account;
@@ -437,7 +445,7 @@
 <style>
   .inline-notice {
     background: var(--color-raise);
-    border-radius: var(--radius-content, 6px);
+    border-radius: var(--radius-card);
     padding: 16px 20px;
     margin-top: 16px;
     border: 1px solid var(--color-edge, rgba(255, 255, 255, 0.08));

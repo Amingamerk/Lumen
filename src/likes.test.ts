@@ -46,7 +46,8 @@ describe('hearts', () => {
 
     await waitFor(() => expect(pressed(heart(main(), 'Lamplighter'))).toBe('true'));
     expect(pressed(heart(main(), 'Harbor Lights'))).toBe('false');
-    expect(bridge.likedAsked).toEqual([['t1', 't2']]);
+    // Home's shelf asked about its own songs first; each song is asked about once.
+    expect(bridge.likedAsked.flat().sort()).toEqual(['t1', 't2']);
   });
 
   it('likes through Rust and shows it when the event arrives', async () => {

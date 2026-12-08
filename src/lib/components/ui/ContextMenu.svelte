@@ -41,6 +41,10 @@
 
   function onkeydown(event: KeyboardEvent) {
     const all = buttons();
+    if (all.length === 0) {
+      if (event.key === 'Escape' || event.key === 'Tab') close(true);
+      return;
+    }
     const at = all.indexOf(document.activeElement as HTMLButtonElement);
     const to = {
       ArrowDown: (at + 1) % all.length,

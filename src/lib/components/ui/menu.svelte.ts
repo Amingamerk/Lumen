@@ -31,6 +31,8 @@ export class MenuState {
       event.preventDefault();
     }
     const resolvedItems = typeof items === 'function' ? items() : items;
+    // A menu with nothing in it is not worth opening.
+    if (resolvedItems.length === 0) return;
     let x = (event as MouseEvent).clientX ?? 0;
     let y = (event as MouseEvent).clientY ?? 0;
     // A press from the keyboard has no pointer: open under the element.

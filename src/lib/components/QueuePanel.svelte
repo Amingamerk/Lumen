@@ -243,7 +243,7 @@
                 playable: !item.track.unplayable,
                 radio: !item.track.unplayable ? (id) => void player.startRadio(id) : undefined,
                 onremove: view === 'next' ? () => void player.removeQueueEntry(item.key) : undefined,
-                onplay: () => void player.jumpToQueueEntry(item.key),
+                removeLabel: 'Remove from queue',
               }))}
             >
               <div class="min-w-0 flex-1">

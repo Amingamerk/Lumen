@@ -236,7 +236,6 @@
         <TrackTable
           {tracks}
           labelledby="playlist-tracks"
-          dated={!playlist.importedFrom}
           onplay={play}
           liked={(trackId) => library.isLiked(trackId)}
           onlike={(trackId) => void library.toggle(trackId)}
