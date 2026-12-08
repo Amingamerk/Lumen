@@ -110,6 +110,6 @@ pub struct QueueSlice {
 /// Something to announce.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlayerEvent {
-    Changed(PlayerState),
+    Changed(Box<PlayerState>),
     Position(PlayerPosition),
 }

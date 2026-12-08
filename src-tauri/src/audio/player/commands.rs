@@ -450,7 +450,7 @@ impl<E: Engine> Player<E> {
                     direct.recovery.reconnecting = false;
                 }
                 self.watch_from_now();
-                Some(PlayerEvent::Changed(self.commit()))
+                Some(PlayerEvent::Changed(Box::new(self.commit())))
             }
             EngineEvent::Duration => {
                 if self.phase == Phase::Ended
@@ -458,7 +458,7 @@ impl<E: Engine> Player<E> {
                 {
                     return None;
                 }
-                Some(PlayerEvent::Changed(self.commit()))
+                Some(PlayerEvent::Changed(Box::new(self.commit())))
             }
             EngineEvent::Progress => {
                 self.watch_progress();
@@ -507,7 +507,7 @@ impl<E: Engine> Player<E> {
                     // Nothing to go on with: stay here, ready to play it again.
                     self.load(Duration::ZERO, false);
                 }
-                Some(PlayerEvent::Changed(self.commit()))
+                Some(PlayerEvent::Changed(Box::new(self.commit())))
             }
             EngineEvent::Failed => {
                 // A stream that has ended needs nothing more.
@@ -526,7 +526,7 @@ impl<E: Engine> Player<E> {
                     self.set_playing(false);
                     self.phase = self.failure(EngineError::Unplayable);
                 }
-                Some(PlayerEvent::Changed(self.commit()))
+                Some(PlayerEvent::Changed(Box::new(self.commit())))
             }
         }
     }

@@ -410,7 +410,7 @@ mod tests {
             position_ms: 3_000,
         };
 
-        announce(&PlayerEvent::Changed(state.clone()), &sink).unwrap();
+        announce(&PlayerEvent::Changed(Box::new(state.clone())), &sink).unwrap();
         announce(&PlayerEvent::Position(position), &sink).unwrap();
 
         assert_eq!(*sink.states.borrow(), [state]);

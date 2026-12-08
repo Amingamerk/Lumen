@@ -241,6 +241,7 @@ mod tests {
                     unmatched: false,
                     unplayable: None,
                     sources: Vec::new(),
+                    added_at: None,
                 },
                 autoplay: false,
                 alone: false,

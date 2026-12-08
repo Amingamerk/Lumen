@@ -39,6 +39,7 @@
   import { ReleaseStore } from './lib/stores/release.svelte';
   import { PanelsStore } from './lib/stores/panels.svelte';
   import { providePlayback, provideSwitchedOff } from './lib/playback';
+  import { provideNowPlaying } from './lib/nowPlaying';
   import { provideRadio } from './lib/radio';
   import { tauriBridge } from './lib/ipc';
 
@@ -67,6 +68,12 @@
   providePlayback(() => spotifyAccount.playable);
   provideSwitchedOff(() => spotifyAccount.webPlayback === false);
   provideRadio((trackId) => void player.startRadio(trackId));
+  provideNowPlaying(() => {
+    const state = player.state;
+    return state?.current
+      ? { trackId: state.current.track.id, playing: state.status === 'playing' }
+      : null;
+  });
 
   const route = $derived(store.navigation?.route);
   const pageKey = $derived(
@@ -365,6 +372,8 @@
         {library}
         {id}
         matched={spotify.matching?.matched ?? 0}
+        shuffle={player.state?.shuffle ?? false}
+        onshuffle={() => void player.toggleShuffle()}
         onqueue={queueTrack}
       />
     {:else if route?.view === 'hit'}

@@ -602,16 +602,41 @@
     text-wrap: balance;
   }
 
+  /* A playlist's name, very large; `cqi` is of the head it stands in. */
   .playlist-title {
     display: -webkit-box;
     overflow: hidden;
+    margin-block: 4px 0;
     padding-bottom: 0.08em;
-    font-size: clamp(2.25rem, 4.4vw, 3.5rem);
+    font-size: clamp(2.5rem, 9cqi, 6rem);
     line-height: 1.05;
     overflow-wrap: anywhere;
     -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  /* A long name steps down, so it still reads whole. */
+  .playlist-title[data-long] {
+    font-size: clamp(2rem, 5.5cqi, 3.5rem);
     -webkit-line-clamp: 3;
     line-clamp: 3;
+  }
+
+  .hero-label {
+    color: var(--color-ink);
+    font-size: var(--text-meta);
+    font-weight: 600;
+  }
+
+  /* Under a head: the play button, then what else can be done with the list. */
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px;
+    padding-block: 8px 16px;
+    user-select: none;
   }
 
   /* Holds the wash, which scrolls away with the page. */
@@ -1463,12 +1488,17 @@
     container-type: inline-size;
   }
 
+  /* `--end`, the width of the last column, comes from the buttons a table has. */
   .track-line {
     display: grid;
-    grid-template-columns: 48px minmax(0, 1.5fr) minmax(0, 1fr) 72px 240px;
+    grid-template-columns: 40px minmax(0, 1.6fr) minmax(0, 1fr) 64px var(--end);
     align-items: center;
     column-gap: 16px;
     padding-right: 8px;
+  }
+
+  .track-table[data-dated] .track-line {
+    grid-template-columns: 40px minmax(0, 1.6fr) minmax(0, 1fr) 104px 64px var(--end);
   }
 
   /*
@@ -1504,16 +1534,70 @@
     overflow-anchor: none;
   }
 
-  /* Up to six buttons and the length have to fit the last column. */
-  .track-row .track-end {
-    gap: 2px;
-  }
-
   .track-row {
     position: absolute;
     top: 0;
     right: 0;
     left: 0;
+    border-radius: var(--radius-row);
+  }
+
+  .track-row:is(:hover, :focus-within) {
+    background: var(--color-raise);
+  }
+
+  /* The whole row lights up, so its play button adds nothing of its own. */
+  .track-row .row-play:hover {
+    background: transparent;
+  }
+
+  .track-main {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .track-cover {
+    flex: none;
+    width: 40px;
+  }
+
+  /* Too small for a corner: the initials sit in the middle. */
+  .track-cover .art {
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .track-row:is([data-unmatched], [data-unplayable]) .track-cover {
+    opacity: 0.5;
+  }
+
+  .track-date {
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .track-source {
+    display: flex;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+
+  .track-row .row-action,
+  .track-row .like {
+    width: 28px;
+    height: 28px;
+  }
+
+  .track-time {
+    flex: none;
+    width: 44px;
+    color: var(--color-ink-faint);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
   }
 
   /* A song that cannot be played yet reads as switched off. */
@@ -1566,9 +1650,31 @@
     background: var(--color-raise);
   }
 
+  /* A narrower table gives up the date, then the album, then the sources. */
+  @container (max-width: 759px) {
+    .track-table .track-date {
+      display: none;
+    }
+
+    .track-table[data-dated] .track-line {
+      grid-template-columns: 40px minmax(0, 1.6fr) minmax(0, 1fr) 64px var(--end);
+    }
+  }
+
   @container (max-width: 599px) {
-    .track-line {
-      grid-template-columns: 48px minmax(0, 1fr) 72px 240px;
+    .track-table .track-line {
+      grid-template-columns: 40px minmax(0, 1fr) 64px var(--end);
+    }
+  }
+
+  @container (max-width: 499px) {
+    .track-table :is(.track-source, .track-cover) {
+      display: none;
+    }
+
+    .track-table .track-line {
+      grid-template-columns: 40px minmax(0, 1fr) var(--end);
+      column-gap: 8px;
     }
   }
 
@@ -2065,6 +2171,12 @@
   .icon-btn-lg {
     width: 48px;
     height: 48px;
+  }
+
+  /* The play button of a playlist's head is the largest on the page. */
+  .icon-btn.hero-play {
+    width: 56px;
+    height: 56px;
   }
 
   .icon-btn:hover {

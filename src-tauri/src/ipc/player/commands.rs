@@ -449,6 +449,7 @@ mod tests {
                 source: SourceKind::YouTube,
                 badge: "YT",
             }],
+            added_at: None,
         };
         let wire_track = serde_json::to_value(&track).unwrap();
         let state = PlayerState {

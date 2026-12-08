@@ -88,7 +88,7 @@ impl Rig {
             .unwrap();
         self.engine.fake().duration = Duration::from_secs(200);
         match self.player.on_engine_event(EngineEvent::Loaded) {
-            Some(PlayerEvent::Changed(state)) => state,
+            Some(PlayerEvent::Changed(state)) => *state,
             other => panic!("expected a change, got {other:?}"),
         }
     }
@@ -97,7 +97,7 @@ impl Rig {
     fn end(&mut self) -> PlayerState {
         self.engine.fake().position = Duration::from_secs(200);
         match self.player.on_engine_event(EngineEvent::Ended) {
-            Some(PlayerEvent::Changed(state)) => state,
+            Some(PlayerEvent::Changed(state)) => *state,
             other => panic!("expected a change, got {other:?}"),
         }
     }
