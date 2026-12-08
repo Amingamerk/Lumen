@@ -371,7 +371,7 @@ fn removable(row: &Value) -> Option<&str> {
 }
 
 /// A song row as a Track, under the id a search gives the same video. `None`
-/// without a title. A row without a length keeps 0, which reads as unknown.
+/// without a title, or without both an artist and a play button. A row without a length keeps 0, which reads as unknown.
 fn track(row: &Value, video: &str) -> Option<Track> {
     let columns = row["flexColumns"].as_array()?;
     let title: String = runs(columns.first()?).filter_map(text).collect();
@@ -390,7 +390,12 @@ fn track(row: &Value, video: &str) -> Option<Track> {
             artists.push(plain.trim().to_owned());
         }
     }
-    if title.trim().is_empty() {
+    let playable =
+        row["overlay"]["musicItemThumbnailOverlayRenderer"]["content"]["musicPlayButtonRenderer"]
+            .is_object();
+    // A row with neither an artist nor a play button may be a notice in a
+    // gone song's place, whose words must not become a song's title.
+    if title.trim().is_empty() || (artists.is_empty() && !playable) {
         return None;
     }
     let album =
@@ -737,6 +742,9 @@ mod tests {
     fn a_song_without_an_artist_is_kept() {
         let row = json!({ "musicResponsiveListItemRenderer": {
             "playlistItemData": { "videoId": "loneVideo01" },
+            "overlay": { "musicItemThumbnailOverlayRenderer": { "content": {
+                "musicPlayButtonRenderer": {}
+            } } },
             "flexColumns": [column("Field tape")]
         } });
 
@@ -747,6 +755,23 @@ mod tests {
         };
         assert_eq!(track.title, "Field tape");
         assert!(track.artists.is_empty());
+    }
+
+    #[test]
+    fn a_row_with_no_artist_and_no_play_button_is_not_a_song() {
+        let notice = json!({ "musicResponsiveListItemRenderer": {
+            "playlistItemData": { "videoId": "goneVideo10" },
+            "flexColumns": [column("Song deleted")]
+        } });
+
+        let page = songs(&page_of(&[song_row("songVideo01"), notice]), false, false).unwrap();
+
+        let songs = page
+            .entries
+            .iter()
+            .filter(|entry| matches!(entry, YoutubeEntry::Song(_)))
+            .count();
+        assert_eq!(songs, 1);
     }
 
     #[test]
