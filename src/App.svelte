@@ -383,6 +383,8 @@
         {library}
         {playlists}
         {id}
+        shuffle={player.state?.shuffle ?? false}
+        onshuffle={() => void player.toggleShuffle()}
         onplay={(trackId) => void player.playSearchResult(trackId)}
         onqueue={queueTrack}
         onback={() => void store.navigate({ view: 'search' })}
