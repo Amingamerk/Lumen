@@ -6,9 +6,12 @@ use std::future::Future;
 use crate::catalog::{Hit, Results, SearchKind, SourceRef, Track};
 
 mod headers;
+mod import;
 pub mod soundcloud;
 pub mod spotify;
 pub mod youtube;
+
+pub use import::{ImportState, ImportStatus, PlaylistProgress};
 
 /// Why a source gave no tracks. Fixed texts only.
 #[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]

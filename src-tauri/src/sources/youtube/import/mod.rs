@@ -1,0 +1,374 @@
+//! The import of the liked songs and the library's playlists: started by the
+//! user, one request at a time through the gate, stopped by anything that goes
+//! wrong, and taken up again where it was when the user asks.
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use self::requests::{Got, LIKED, Want};
+use super::client::Continuation;
+use super::gate::{GateClock, GateError};
+use super::service::{ServiceError, YouTube};
+use super::transport::Transport;
+use crate::library::{Library, LibraryError, YoutubeImport};
+use crate::secrets::SecretStore;
+use crate::sources::{ImportState, ImportStatus, PlaylistProgress};
+
+mod pages;
+mod requests;
+
+/// Pages of one list after which it is taken to have no end.
+const MAX_PAGES: usize = 500;
+/// Unreadable replies after which a playlist is left out.
+const MAX_PLAYLIST_TRIES: usize = 3;
+/// Unreadable replies after which the next try reads the list from its first
+/// page, in case the way on it was given no longer works.
+const REWIND_AFTER: usize = 2;
+/// Waited between two pages, on top of the gate's spacing, plus up to
+/// [`PAGE_SPREAD`] at random.
+const PAGE_PAUSE: Duration = Duration::from_secs(1);
+const PAGE_SPREAD: Duration = Duration::from_secs(1);
+
+const UNSAVED: &str = "Lumen could not save the songs in its library";
+
+type Announce = Box<dyn Fn(ImportStatus) + Send + Sync>;
+type Wrote = Box<dyn Fn(&str) + Send + Sync>;
+
+pub struct Import<S, T, C> {
+    account: Arc<YouTube<S, T, C>>,
+    library: Arc<Library>,
+    announce: Announce,
+    wrote_playlist: Wrote,
+    inner: Mutex<Inner>,
+}
+
+struct Inner {
+    revision: u64,
+    /// Rises when a run starts or is given up, so an older one stores nothing.
+    generation: u64,
+    running: bool,
+    state: ImportState,
+}
+
+impl<S: SecretStore, T: Transport, C: GateClock> Import<S, T, C> {
+    /// Sends nothing.
+    pub fn new(
+        account: Arc<YouTube<S, T, C>>,
+        library: Arc<Library>,
+        announce: impl Fn(ImportStatus) + Send + Sync + 'static,
+    ) -> Self {
+        let unfinished = matches!(
+            library.youtube_import(),
+            Ok(Some(YoutubeImport {
+                finished: false,
+                ..
+            }))
+        );
+        Self {
+            account,
+            library,
+            announce: Box::new(announce),
+            wrote_playlist: Box::new(|_| {}),
+            inner: Mutex::new(Inner {
+                revision: 0,
+                generation: 0,
+                running: false,
+                state: if unfinished {
+                    ImportState::Paused
+                } else {
+                    ImportState::Idle
+                },
+            }),
+        }
+    }
+
+    /// Told the id of every playlist the import writes.
+    pub fn on_playlist(mut self, wrote: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        self.wrote_playlist = Box::new(wrote);
+        self
+    }
+
+    pub fn status(&self) -> ImportStatus {
+        self.snapshot(&self.lock())
+    }
+
+    /// Takes up the unfinished import, or starts a new one, and runs it until it
+    /// is done or something stops it. Does nothing while one runs.
+    pub async fn run(&self) {
+        let generation = {
+            let mut inner = self.lock();
+            if inner.running {
+                return;
+            }
+            inner.running = true;
+            inner.generation += 1;
+            self.change(&mut inner, ImportState::Importing);
+            inner.generation
+        };
+        let outcome = self.drive(generation).await;
+        let mut inner = self.lock();
+        // Given up meanwhile.
+        if inner.generation != generation {
+            return;
+        }
+        inner.running = false;
+        let state = match outcome {
+            Ok(()) => ImportState::Done,
+            Err(message) => ImportState::Stopped { message },
+        };
+        self.change(&mut inner, state);
+    }
+
+    /// Gives up on the import. What it put in the library stays.
+    pub fn cancel(&self) {
+        let mut inner = self.lock();
+        inner.generation += 1;
+        inner.running = false;
+        let state = match self.library.end_youtube_import() {
+            Ok(()) => ImportState::Idle,
+            Err(error) => ImportState::Stopped {
+                message: unsaved(&error),
+            },
+        };
+        self.change(&mut inner, state);
+    }
+
+    /// Reads until nothing is left. The error is the text to show.
+    async fn drive(&self, generation: u64) -> Result<(), String> {
+        let wanted = || self.lock().generation == generation;
+        let (signed_in, login) = self.account.ready_login().map_err(why)?;
+        let mut import = self.keep(generation, |library| library.begin_youtube_import(&login))?;
+        let mut rest = false;
+        // Signed in anew since: it goes on only for the same account.
+        if import.login != login {
+            let owner = self
+                .account
+                .import_owner(signed_in, wanted)
+                .await
+                .map_err(why)?;
+            import = self.keep(generation, |library| {
+                library.take_up_youtube_import(&login, owner.as_deref())
+            })?;
+            rest = true;
+        }
+        while !import.finished {
+            let Some(want) = self.want(&import)? else {
+                return self.keep(generation, Library::end_youtube_import);
+            };
+            if rest {
+                self.account.gate().rest(PAGE_PAUSE, PAGE_SPREAD).await;
+            }
+            rest = true;
+            import = match self.account.import_page(signed_in, &want, wanted).await {
+                Ok(Some(got)) => self.store(generation, &import, &want, got)?,
+                Ok(None) => self.leave_out(generation, &import, &want)?,
+                Err(ServiceError::Unexpected) => self.stumble(generation, &import, &want)?,
+                Err(error) => return Err(why(error)),
+            };
+        }
+        Ok(())
+    }
+
+    /// What the import still has to read.
+    fn want(&self, import: &YoutubeImport) -> Result<Option<Want>, String> {
+        let from = import.next_page.as_deref().and_then(Continuation::read);
+        if !import.liked_done {
+            let list = LIKED.to_owned();
+            return Ok(Some(Want::Songs { list, from }));
+        }
+        if !import.list_done {
+            return Ok(Some(Want::Playlists { from }));
+        }
+        let next = self
+            .library
+            .next_youtube_playlist()
+            .map_err(|error| unsaved(&error))?;
+        Ok(next.map(|playlist| Want::Songs {
+            list: playlist.youtube_id,
+            from,
+        }))
+    }
+
+    /// Stores a page and the progress after it.
+    fn store(
+        &self,
+        generation: u64,
+        import: &YoutubeImport,
+        want: &Want,
+        got: Got,
+    ) -> Result<YoutubeImport, String> {
+        match (got, want) {
+            (Got::Songs(page), Want::Songs { list, .. }) => {
+                let Some(after) = turned(import, page.next, page.owner) else {
+                    return self.stumble(generation, import, want);
+                };
+                let last = after.next_page.is_none();
+                if !import.liked_done {
+                    let after = YoutubeImport {
+                        liked_done: last,
+                        ..after
+                    };
+                    return self.keep(generation, |library| {
+                        library.store_youtube_likes(&page.entries, &after)
+                    });
+                }
+                let (after, wrote) = self.keep(generation, |library| {
+                    library.store_youtube_entries(list, &page.entries, last, &after)
+                })?;
+                if let Some(id) = wrote {
+                    (self.wrote_playlist)(&id);
+                }
+                Ok(after)
+            }
+            (Got::Playlists(page), Want::Playlists { .. }) => {
+                let Some(after) = turned(import, page.next, page.owner) else {
+                    return self.stumble(generation, import, want);
+                };
+                let after = YoutubeImport {
+                    list_done: after.next_page.is_none(),
+                    ..after
+                };
+                self.keep(generation, |library| {
+                    library.store_youtube_list(&page.playlists, &after)
+                })
+            }
+            _ => Err(why(ServiceError::Unexpected)),
+        }
+    }
+
+    /// Leaves out a playlist that cannot be read. Its local copy stays.
+    fn leave_out(
+        &self,
+        generation: u64,
+        import: &YoutubeImport,
+        want: &Want,
+    ) -> Result<YoutubeImport, String> {
+        let Want::Songs { list, .. } = want else {
+            return Err(why(ServiceError::Unexpected));
+        };
+        let after = YoutubeImport {
+            next_page: None,
+            pages: 0,
+            failures: 0,
+            ..import.clone()
+        };
+        self.keep(generation, |library| {
+            library.drop_youtube_playlist(list, &after)
+        })
+    }
+
+    /// An unreadable reply, or a list that does not move on or has no end. It
+    /// stops the import, except that a playlist which stays so is left out.
+    fn stumble(
+        &self,
+        generation: u64,
+        import: &YoutubeImport,
+        want: &Want,
+    ) -> Result<YoutubeImport, String> {
+        let failures = import.failures + 1;
+        let playlist = import.liked_done && import.list_done;
+        if playlist && failures >= MAX_PLAYLIST_TRIES {
+            return self.leave_out(generation, import, want);
+        }
+        let after = YoutubeImport {
+            failures,
+            ..import.clone()
+        };
+        let rewind = failures >= REWIND_AFTER && import.next_page.is_some();
+        self.keep(generation, |library| {
+            if rewind {
+                library.rewind_youtube_list(&after)
+            } else {
+                library.keep_youtube_progress(&after)
+            }
+        })?;
+        Err(why(ServiceError::Unexpected))
+    }
+
+    /// Changes the library, unless the run has been given up.
+    fn keep<R>(
+        &self,
+        generation: u64,
+        change: impl FnOnce(&Library) -> Result<R, LibraryError>,
+    ) -> Result<R, String> {
+        let mut inner = self.lock();
+        if inner.generation != generation {
+            return Err(why(GateError::Superseded.into()));
+        }
+        let kept = change(&self.library).map_err(|error| unsaved(&error))?;
+        self.change(&mut inner, ImportState::Importing);
+        Ok(kept)
+    }
+
+    /// Announced under the lock, so events leave in the order of their revisions.
+    fn change(&self, inner: &mut Inner, state: ImportState) {
+        inner.state = state;
+        inner.revision += 1;
+        (self.announce)(self.snapshot(inner));
+    }
+
+    fn snapshot(&self, inner: &Inner) -> ImportStatus {
+        let import = self.library.youtube_import().ok().flatten();
+        let read = import.as_ref().map_or(0, |import| import.read);
+        ImportStatus {
+            revision: inner.revision,
+            state: inner.state.clone(),
+            imported: self.library.youtube_count().unwrap_or(0),
+            read,
+            playlists: import.filter(|import| import.list_done).map(|import| {
+                let queued = self.library.youtube_queued().unwrap_or(0);
+                PlaylistProgress {
+                    done: import.found.saturating_sub(queued),
+                    total: import.found,
+                }
+            }),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The progress after a page that names `next`. `None` for a list that does not
+/// move on, or has no end.
+fn turned(
+    import: &YoutubeImport,
+    next: Option<Continuation>,
+    owner: Option<String>,
+) -> Option<YoutubeImport> {
+    let pages = import.pages + 1;
+    let next_page = next.map(|next| next.stored());
+    if next_page.is_some() && (next_page == import.next_page || pages >= MAX_PAGES) {
+        return None;
+    }
+    let ended = next_page.is_none();
+    // A further page that is read, or a list's end, clears the count. A first
+    // page read again after a rewind does not.
+    let moved = ended || import.next_page.is_some();
+    Some(YoutubeImport {
+        // The next list starts its own pages.
+        pages: if ended { 0 } else { pages },
+        failures: if moved { 0 } else { import.failures },
+        owner: import.owner.clone().or(owner),
+        next_page,
+        ..import.clone()
+    })
+}
+
+/// The fixed text for why a request gave nothing.
+fn why(error: ServiceError) -> String {
+    match error {
+        // While the run is current, only a new sign-in replaces its requests.
+        ServiceError::Gate(GateError::Superseded) => "the YouTube Music sign-in changed".to_owned(),
+        other => other.to_string(),
+    }
+}
+
+fn unsaved(error: &LibraryError) -> String {
+    tracing::warn!("could not store the YouTube Music import: {error}");
+    UNSAVED.to_owned()
+}
+
+#[cfg(test)]
+mod tests;

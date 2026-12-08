@@ -448,6 +448,8 @@ pub enum PlayList {
     Spotify,
     /// The songs imported from the SoundCloud likes.
     Soundcloud,
+    /// The songs imported from the YouTube Music liked songs.
+    Youtube,
     /// One of Home's recommendation rows, by the songs it shows. Rust builds
     /// those anew for each visit, so the row says what it holds.
     Row {
@@ -469,6 +471,7 @@ fn list_ids(
         PlayList::Recent => library.recent_list()?,
         PlayList::Spotify => library.spotify_queue(playback)?,
         PlayList::Soundcloud => library.soundcloud_list()?,
+        PlayList::Youtube => library.youtube_list()?,
         PlayList::Row { ids } => ids.iter().take(HOME_SONGS).copied().collect(),
     })
 }
@@ -839,6 +842,7 @@ mod tests {
         assert_eq!(read(r#"{"kind":"recent"}"#), PlayList::Recent);
         assert_eq!(read(r#"{"kind":"spotify"}"#), PlayList::Spotify);
         assert_eq!(read(r#"{"kind":"soundcloud"}"#), PlayList::Soundcloud);
+        assert_eq!(read(r#"{"kind":"youtube"}"#), PlayList::Youtube);
         assert_eq!(
             read(r#"{"kind":"playlist","id":"p1"}"#),
             PlayList::Playlist {

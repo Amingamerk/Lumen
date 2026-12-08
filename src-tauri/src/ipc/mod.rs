@@ -31,6 +31,7 @@ pub mod spotify_player;
 pub mod spotify_search;
 pub mod window_state;
 pub mod youtube;
+pub mod youtube_import;
 pub mod ytdlp_update;
 
 use serde::{Serialize, Serializer};
