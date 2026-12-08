@@ -77,7 +77,7 @@ or `Playlists`). Rust does the searching and remembers the last query and chips.
   artists and playlists. The other type chips ask for one type only. Albums, artists and playlists are listed with
   their pictures. Unknown shelves in a reply are skipped. All but songs come from YouTube Music.
   A top result that is a song is shown only on its card (played there, its other actions in the card's menu),
-  and the next songs move up into the quick-play rows.
+  and the quick-play rows are filled from the Songs list, which keeps those songs too.
 - A YouTube Music album, artist or playlist (a row, or the top result card) can be opened: a **hit page** lists its
   songs, which play and queue like search results and stay playable while the page is open. A hit whose service has
   no page to open is plain text, not pressable. The page is asked for only by that click, with one request through

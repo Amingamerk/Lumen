@@ -85,7 +85,10 @@ function fits(element: Element, selector: string): boolean {
   }
 }
 
-/** What app.css says for this element in a list this wide: the last rule that fits wins. */
+/**
+ * What app.css says for this element in a list this wide: the last rule that fits wins.
+ * A stand-in for layout only: it ignores specificity and takes `min-width` blocks at every width.
+ */
 function declared(element: Element, property: string, listWidth: number): string {
   const css = appCss
     .replace(/\/\*[\s\S]*?\*\//g, '')
@@ -229,6 +232,15 @@ describe('A top result that is a song', () => {
       ['queueTrack', fourth.id, 'next'],
       ['queueTrack', lamp.id, 'last'],
     ]);
+  });
+
+  it("opens the card's context menu from the keyboard", async () => {
+    await openSongTop();
+
+    const card = section('Top result').getByRole('button', { name: playName(harbor) });
+    await fireEvent.keyDown(card, { key: 'F10', shiftKey: true });
+
+    expect(screen.getByRole('menu', { name: harbor.title })).toBeTruthy();
   });
 
   it("keeps the song's other actions in the card's context menu", async () => {
