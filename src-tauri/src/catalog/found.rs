@@ -177,15 +177,6 @@ pub struct TopView {
     pub songs: Vec<super::TrackRow>,
 }
 
-impl From<&Top> for TopView {
-    fn from(top: &Top) -> Self {
-        Self {
-            best: HitRow::from(&top.best),
-            songs: top.songs.iter().map(super::TrackRow::from).collect(),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;

@@ -2,6 +2,7 @@
 //! through IPC.
 
 mod history;
+mod merge;
 mod page;
 mod route;
 mod search;
@@ -11,6 +12,7 @@ pub use page::PageAsk;
 pub use route::{Route, wants_kept_list, wants_list};
 pub use search::{Cached, Service, Submitted, Ticket};
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -18,14 +20,15 @@ use uuid::Uuid;
 
 use crate::catalog::{
     Catalog, CollectionDetail, Hit, HitPageView, HitRow, Library, PageStatus, Results, SearchKind,
-    SearchStatus, SearchView, SourceFilter, SourceKind, SourceRef, TopView, Track, TrackRow,
-    TrackSlice,
+    SearchStatus, SearchView, SourceFilter, SourceKind, SourceRef, Track, TrackRow, TrackSlice,
 };
+use crate::library::Owner;
 use crate::sources::youtube::{GateError, Parsed, ServiceError, search_key};
 
 use history::{History, Visit};
+use merge::Row;
 use page::{FAILURES, OpenedPage};
-use search::{SERVICES, SearchState, Share, combined, in_turns};
+use search::{SERVICES, SearchState, combined};
 
 /// The current route plus a counter that grows with every change, so the UI can
 /// drop a snapshot that arrives after a newer event.
@@ -252,20 +255,40 @@ impl AppState {
     }
 
     /// What to resolve and the row to show when `track_id` is chosen among the
-    /// live results.
-    pub fn search_pick(&self, track_id: Uuid) -> Result<(SourceRef, TrackRow), StateError> {
+    /// live results, from the source the user asked for, if any. A Spotify song
+    /// is not resolved: [`Self::spotify_pick`] is for that.
+    pub fn search_pick(
+        &self,
+        track_id: Uuid,
+        from: Option<SourceKind>,
+    ) -> Result<(SourceRef, TrackRow), StateError> {
         let missing = StateError::NotInSearch { id: track_id };
         let track = self.found_track(track_id).ok_or(missing)?;
-        let source = track.playable_source().ok_or(StateError::NothingToPlay)?;
+        let source = match from {
+            None => track.playable_source(),
+            Some(SourceKind::Spotify) => None,
+            Some(kind) => track.sources.iter().find(|source| source.kind == kind),
+        };
+        let source = source.ok_or(StateError::NothingToPlay)?;
         Ok((source.clone(), TrackRow::from(track)))
+    }
+
+    /// The row of the Search that shows `id`, or that the hit `id` went into.
+    fn found_row(&self, id: Uuid) -> Option<&Row> {
+        let rows = &self.search.rows;
+        rows.shown(id).or_else(|| rows.of_hit(id))
     }
 
     fn found_track(&self, id: Uuid) -> Option<&Track> {
         let search = &self.search;
         let listed = self.opened.iter().flat_map(|page| &page.tracks);
-        SERVICES
-            .iter()
-            .find_map(|&service| search.share(service).found.track(id))
+        self.found_row(id)
+            .map(|row| &row.track)
+            .or_else(|| {
+                SERVICES
+                    .iter()
+                    .find_map(|&service| search.share(service).found.track(id))
+            })
             .or_else(|| listed.into_iter().find(|track| track.id == id))
     }
 
@@ -398,18 +421,59 @@ impl AppState {
 
     /// The live result `id` if only Spotify's web player can play it.
     pub fn web_pick(&self, id: Uuid) -> Option<Track> {
+        self.spotify_pick(id)
+            .filter(|track| track.playable_source().is_none())
+    }
+
+    /// The live result `id` if Spotify has it, for the web player.
+    pub fn spotify_pick(&self, id: Uuid) -> Option<Track> {
         let track = self.found_track(id)?;
         let on_spotify = track
             .sources
             .iter()
             .any(|source| source.kind == SourceKind::Spotify);
-        (on_spotify && track.playable_source().is_none()).then(|| track.clone())
+        on_spotify.then(|| track.clone())
     }
 
     /// Whether the playback account can be searched on. A search under way
     /// takes it up with the next change of the view.
     pub fn set_spotify_connected(&mut self, connected: bool) {
         self.search.spotify_connected = connected;
+        self.search.arrange();
+    }
+
+    /// The refs of every song the live search found, for the library to say
+    /// which of them it holds.
+    pub fn found_refs(&self) -> Vec<SourceRef> {
+        SERVICES
+            .iter()
+            .flat_map(|&service| {
+                let found = &self.search.share(service).found;
+                let card = found.top.iter().flat_map(|top| &top.songs);
+                found.songs.iter().chain(card)
+            })
+            .flat_map(|track| track.sources.iter().cloned())
+            .collect()
+    }
+
+    /// Takes what the library holds of the refs `asked`: a row goes by the id
+    /// its song is kept under. The view, if that changed any row.
+    pub fn note_owners(
+        &mut self,
+        asked: &[SourceRef],
+        owners: HashMap<SourceRef, Owner>,
+    ) -> Option<SearchView> {
+        for reference in asked {
+            self.search.owners.remove(reference);
+        }
+        self.search.owners.extend(owners);
+        let before = std::mem::take(&mut self.search.rows);
+        self.search.arrange();
+        if self.search.rows == before {
+            return None;
+        }
+        self.search.revision += 1;
+        Some(self.search_view())
     }
 
     /// The Track with this id, from the live results or the catalog.
@@ -426,9 +490,13 @@ impl AppState {
             hit.flatten()
                 .or_else(|| track.and_then(|track| track.artwork_url.as_deref()))
         });
-        SERVICES
-            .iter()
-            .find_map(|&service| self.search.share(service).found.artwork(id))
+        let row = self.found_row(id);
+        row.and_then(|row| row.track.artwork_url.as_deref())
+            .or_else(|| {
+                SERVICES
+                    .iter()
+                    .find_map(|&service| self.search.share(service).found.artwork(id))
+            })
             .or_else(|| opened.into_iter().next())
             .map(str::to_owned)
     }
@@ -450,6 +518,9 @@ impl AppState {
                 .any(|&s| search.includes(s) && in_flight(search, s))
         {
             return Submitted::default();
+        }
+        if search.query != query {
+            search.owners.clear();
         }
         search.query = query.to_owned();
         let blank = query.trim().is_empty();
@@ -618,12 +689,8 @@ impl AppState {
             spotify: statuses[2].unwrap_or_default(),
             top: found
                 .and_then(|found| found.top.as_ref())
-                .map(TopView::from),
-            tracks: in_turns(
-                shares
-                    .map(|share| share.into_iter().flat_map(Share::rows))
-                    .into(),
-            ),
+                .map(|top| search.top_view(top)),
+            tracks: search.rows.listed().map(Row::table_row).collect(),
             albums: hits(|found| &found.albums),
             artists: hits(|found| &found.artists),
             playlists: hits(|found| &found.playlists),
@@ -632,6 +699,7 @@ impl AppState {
 
     fn next_search_view(&mut self) -> SearchView {
         self.search.revision += 1;
+        self.search.arrange();
         self.search_view()
     }
 }

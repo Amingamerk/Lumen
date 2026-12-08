@@ -238,7 +238,8 @@ export function fakeBridge({ announce = true } = {}) {
       bridge.historyRequests.push({ offset, limit });
       return bridge.answerHistory(offset, limit);
     },
-    playSearchResult: (trackId: string) => command('playSearchResult', trackId),
+    playSearchResult: (trackId: string, source?: SourceKind) =>
+      command('playSearchResult', trackId, ...(source ? [source] : [])),
     togglePlay: () => command('togglePlay'),
     switchSource: (source: SourceKind) => command('switchSource', source),
     nextTrack: () => command('nextTrack'),

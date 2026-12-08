@@ -507,6 +507,13 @@
     letter-spacing: 0.04em;
   }
 
+  /* A service that has the song and will not play it. */
+  .badge[data-barred] {
+    background: transparent;
+    color: var(--color-ink-faint);
+    text-decoration: line-through;
+  }
+
   /* Main frame */
   .stage {
     grid-area: stage;
@@ -1457,6 +1464,16 @@
     display: flex;
     justify-content: flex-end;
     gap: 4px;
+  }
+
+  /* Three badges close up to fit the column. */
+  .track-sources:has(.badge:nth-child(3)) {
+    gap: 3px;
+  }
+
+  .track-sources:has(.badge:nth-child(3)) .badge {
+    padding-inline: 3px;
+    letter-spacing: 0;
   }
 
   /* Under 504px the full row would leave a title less than 160px: no badges, and

@@ -4,5 +4,5 @@
 mod score;
 mod service;
 
-pub use score::{WEIGHTS, best, measure, review_limits, words};
+pub use score::{WEIGHTS, best, measure, review_limits, same_song, words};
 pub use service::{MatchStatus, Matcher};

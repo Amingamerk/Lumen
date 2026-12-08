@@ -18,7 +18,7 @@ export const playerBridge: Pick<Bridge, 'getPlayerState' | 'getQueue' | 'getQueu
   getQueue: (offset, limit) => invoke<QueueSlice>('get_queue', { offset, limit }),
   getQueueHistory: (offset, limit) =>
     invoke<QueueSlice>('get_queue_history', { offset, limit }),
-  playSearchResult: (trackId) => invoke('play_search_result', { trackId }),
+  playSearchResult: (trackId, source) => invoke('play_search_result', { trackId, source }),
   togglePlay: () => invoke('toggle_play'),
   switchSource: (source) => invoke('switch_source', { source }),
   nextTrack: () => invoke('next_track'),

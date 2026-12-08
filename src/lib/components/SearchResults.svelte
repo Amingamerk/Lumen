@@ -8,7 +8,8 @@
   import { MenuState } from './ui/menu.svelte';
   import { releasePointerFocus } from '../focus';
   import { hitLabel, hitLine } from '../format';
-  import type { HitRow, QueuePlacement, SearchView, TrackRow } from '../ipc';
+  import type { HitRow, QueuePlacement, SearchView, SourceKind, TrackRow } from '../ipc';
+  import { usePlayback } from '../playback';
   import { useRadio } from '../radio';
   import type { LibraryStore } from '../stores/library.svelte';
   import type { PlaylistsStore } from '../stores/playlists.svelte';
@@ -19,8 +20,8 @@
     found: SearchView;
     library: LibraryStore;
     playlists: PlaylistsStore;
-    /** Plays the chosen result. */
-    onplay: (trackId: string) => void;
+    /** Plays the chosen result, from the source picked if one was. */
+    onplay: (trackId: string, source?: SourceKind) => void;
     onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
     /** Opens the page of an album, artist or playlist. */
     onopen: (hit: HitRow) => void;
@@ -58,6 +59,7 @@
   };
 
   const radio = useRadio();
+  const connected = usePlayback();
   const cardMenu = new MenuState();
 
   /** The card of a top song has no buttons of a row, so its menu holds them. */
@@ -65,6 +67,8 @@
     return cardMenu.handler(track.title, () =>
       buildTrackMenuItems({
         track,
+        connected: connected(),
+        onplay: (source) => onplay(track.id, source),
         radio,
         onqueue: (placement) => onqueue(track.id, placement, track.title),
         onadd: () => rowActions.onadd(track),

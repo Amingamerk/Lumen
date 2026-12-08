@@ -22,7 +22,7 @@
   } from '../lib/ipc';
   import type { CatalogStore } from '../lib/stores/catalog.svelte';
   import type { LibraryStore } from '../lib/stores/library.svelte';
-  import type { QueuePlacement } from '../lib/ipc';
+  import type { QueuePlacement, SourceKind } from '../lib/ipc';
   import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
 
   interface Props {
@@ -44,8 +44,8 @@
     onsoundcloudresume: () => void;
     /** Opens Settings, where the accounts are. */
     onsettings: () => void;
-    /** Plays the chosen result. */
-    onplay: (trackId: string) => void;
+    /** Plays the chosen result, from the source picked if one was. */
+    onplay: (trackId: string, source?: SourceKind) => void;
     onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
     /** Opens the page of an album, artist or playlist. */
     onopen: (hit: HitRow) => void;

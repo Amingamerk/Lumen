@@ -50,6 +50,7 @@ pub use soundcloud::{
 };
 pub use spotify::{QueuedPlaylist, SpotifyImport, SpotifyPlaylist};
 pub use streams::StoredStream;
+pub use tracks::Owner;
 pub use writer::HistoryWriter;
 pub use youtube::{YoutubeEntry, YoutubeImport, YoutubePlaylist};
 

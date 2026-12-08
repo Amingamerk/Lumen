@@ -1,5 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
+import type { TrackRow } from '../ipc';
+import { spotifyOnly } from '../sources';
 import { tracks } from '../testing';
 import WithSwitch from '../testing/WithSwitch.svelte';
 import TrackList from './TrackList.svelte';
@@ -64,6 +66,26 @@ describe('TrackList', () => {
     render(TrackList, { tracks: tracks().slice(0, 1), labelledby: 'heading', onplay: () => {} });
 
     expect(screen.queryByRole('button', { name: /to the queue$/ })).toBeNull();
+  });
+
+  it('marks the badge of a service that will not play, and counts it for nothing', () => {
+    const [row] = tracks();
+    const merged: TrackRow = {
+      ...row,
+      sources: [
+        { source: 'soundcloud', badge: 'SC', unplayable: true },
+        { source: 'spotify', badge: 'SP' },
+      ],
+    };
+    const { container } = render(TrackList, {
+      tracks: [merged],
+      labelledby: 'heading',
+      onplay: () => {},
+    });
+
+    const barred = [...container.querySelectorAll('.badge[data-barred]')];
+    expect(barred.map((badge) => badge.textContent?.trim())).toEqual(['SC']);
+    expect(spotifyOnly(merged)).toBe(true);
   });
 
   it('greys out a song with no match while the Spotify account cannot play it', () => {

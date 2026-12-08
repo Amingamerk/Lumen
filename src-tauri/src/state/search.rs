@@ -1,7 +1,10 @@
 use crate::catalog::{
-    Results, SearchKind, SearchStatus, SearchView, SourceFilter, TrackRow, Unplayable,
+    HitKind, HitRow, Results, SearchKind, SearchStatus, SearchView, SourceFilter, Top, TopView,
+    TrackRow,
 };
 use crate::sources::youtube::{Parsed, ServiceError, search_key};
+
+use super::merge::{self, Owners, Row, Rows};
 
 /// A service the live search asks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,17 +120,6 @@ impl Share {
             }
         }
     }
-
-    pub(super) fn rows(&self) -> impl Iterator<Item = TrackRow> {
-        self.found.songs.iter().map(|track| TrackRow {
-            unplayable: self
-                .found
-                .unplayable
-                .contains(&track.id)
-                .then_some(Unplayable::Refused),
-            ..TrackRow::from(track)
-        })
-    }
 }
 
 /// What was last submitted and chosen on the Search view, and what the live
@@ -146,6 +138,10 @@ pub(super) struct SearchState {
     pub(super) spotify: Share,
     /// Whether the playback account is connected.
     pub(super) spotify_connected: bool,
+    /// Which Tracks of the library hold the refs found.
+    pub(super) owners: Owners,
+    /// The songs of the shares the chips show, as [`Self::arrange`] left them.
+    pub(super) rows: Rows,
 }
 
 impl SearchState {
@@ -174,6 +170,36 @@ impl SearchState {
     /// The share the chips show, if the service is part of them.
     pub(super) fn shown(&self, service: Service) -> Option<&Share> {
         self.includes(service).then(|| self.share(service))
+    }
+
+    /// Makes the rows of what the chips show.
+    pub(super) fn arrange(&mut self) {
+        let answers: Vec<&Results> = SERVICES
+            .iter()
+            .filter_map(|&service| self.shown(service))
+            .map(|share| &share.found)
+            .collect();
+        let rows = merge::rows(&answers, self.filter == SourceFilter::All, &self.owners);
+        self.rows = rows;
+    }
+
+    /// The Top Result card, with the songs on it as their rows have them.
+    pub(super) fn top_view(&self, top: &Top) -> TopView {
+        let mut best = HitRow::from(&top.best);
+        let song = (top.best.kind == HitKind::Song).then(|| self.rows.of_hit(best.id));
+        if let Some(row) = song.flatten() {
+            best.id = row.track.id;
+            best.has_art = row.track.artwork_url.is_some();
+        }
+        let mut songs: Vec<TrackRow> = Vec::new();
+        for track in &top.songs {
+            let row = self.rows.of_hit(track.id);
+            let row = row.map_or_else(|| TrackRow::from(track), Row::table_row);
+            if !songs.iter().any(|song| song.id == row.id) {
+                songs.push(row);
+            }
+        }
+        TopView { best, songs }
     }
 
     /// The submitted query as this service's cache keys it.
@@ -227,20 +253,6 @@ pub(super) fn combined(shares: [Option<SearchStatus>; 3]) -> SearchStatus {
     .unwrap_or_default()
 }
 
-/// The lists taken in turns, so every service shows from the top.
-pub(super) fn in_turns<I: Iterator<Item = TrackRow>>(mut lists: Vec<I>) -> Vec<TrackRow> {
-    let mut rows = Vec::new();
-    loop {
-        let before = rows.len();
-        for list in &mut lists {
-            rows.extend(list.next());
-        }
-        if rows.len() == before {
-            return rows;
-        }
-    }
-}
-
 #[cfg(test)]
 mod search_tests {
     use serde_json::json;
@@ -283,7 +295,10 @@ mod search_tests {
         state.submit_search("night", SourceFilter::All);
         let id = Uuid::from_u128(999_999);
 
-        assert_eq!(state.search_pick(id), Err(StateError::NotInSearch { id }));
+        assert_eq!(
+            state.search_pick(id, None),
+            Err(StateError::NotInSearch { id })
+        );
     }
 
     #[test]
@@ -833,14 +848,17 @@ mod search_tests {
             state.finish_search(&tickets[0], songs("Live")).unwrap();
 
             assert_eq!(
-                state.search_pick(song("Live").id),
+                state.search_pick(song("Live").id, None),
                 Ok((
                     SourceRef::youtube("fakeVideo01"),
                     TrackRow::from(&song("Live"))
                 ))
             );
             let id = Uuid::from_u128(999);
-            assert_eq!(state.search_pick(id), Err(StateError::NotInSearch { id }));
+            assert_eq!(
+                state.search_pick(id, None),
+                Err(StateError::NotInSearch { id })
+            );
         }
     }
 
@@ -851,7 +869,7 @@ mod search_tests {
         let ticket = only(submitted.tickets);
         state.finish_search(&ticket, clouds(&["Rain"])).unwrap();
 
-        let (source, _) = state.search_pick(Uuid::from_u128(100)).unwrap();
+        let (source, _) = state.search_pick(Uuid::from_u128(100), None).unwrap();
         assert_eq!(source.kind, SourceKind::SoundCloud);
     }
 

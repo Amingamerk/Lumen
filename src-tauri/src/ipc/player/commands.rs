@@ -27,6 +27,7 @@ pub fn play_collection<R: Runtime>(
     command(&player, &app, |p| p.play_collection(&id, index).map(Some))
 }
 
+/// Plays a result of the Search, from `source` if the user picked one.
 #[tauri::command]
 pub async fn play_search_result<R: Runtime>(
     app: AppHandle<R>,
@@ -34,19 +35,27 @@ pub async fn play_search_result<R: Runtime>(
     player: State<'_, PlayerHandle>,
     library: State<'_, LibraryHandle>,
     track_id: Uuid,
+    source: Option<SourceKind>,
 ) -> Result<(), IpcError> {
     // The app's lock is released before the player's is taken.
-    let on_spotify = lock(&state).web_pick(track_id);
+    let on_spotify = {
+        let state = lock(&state);
+        match source {
+            Some(SourceKind::Spotify) => state.spotify_pick(track_id),
+            Some(_) => None,
+            None => state.web_pick(track_id),
+        }
+    };
     if let Some(track) = on_spotify {
         let (player, library) = (player.inner().clone(), library.inner().clone());
         return blocking(move || play_on_spotify(&player, library.library()?, &app, &track)).await;
     }
-    let (source, row, track) = {
+    let (picked, row, track) = {
         let state = lock(&state);
-        let (source, row) = state.search_pick(track_id)?;
-        (source, row, state.known_track(track_id))
+        let (picked, row) = state.search_pick(track_id, source)?;
+        (picked, row, state.known_track(track_id))
     };
-    play_stream(&app, &player, source, row)?;
+    play_stream(&app, &player, picked, row)?;
     // Kept as the results show it, picture included, so a restart can bring it
     // back. Off the way of the playback, which a failure here leaves alone.
     let library = library.inner().clone();
@@ -60,8 +69,8 @@ pub async fn play_search_result<R: Runtime>(
     Ok(())
 }
 
-/// Keeps a search hit that only Spotify plays, and plays it as a Queue of its
-/// own in the web player. With web playback off nothing changes.
+/// Keeps a search hit for the web player, and plays it there as a Queue of its
+/// own. With web playback off nothing changes.
 fn play_on_spotify(
     player: &PlayerHandle,
     library: &Library,
@@ -71,7 +80,14 @@ fn play_on_spotify(
     if player.web_off() {
         return Err(PlayerError::WebPlaybackOff.into());
     }
-    let kept = library.keep(track)?;
+    let mut kept = library.keep(track)?;
+    // Another Track may have held the Spotify song already: it is the one to
+    // play, as no ref is taken from it.
+    let spotify = track.sources.iter().find(|s| s.kind == SourceKind::Spotify);
+    if let Some(spotify) = spotify {
+        let owners = library.owners(std::slice::from_ref(spotify))?;
+        kept = owners.get(spotify).map_or(kept, |owner| owner.track);
+    }
     player.play_list(sink, vec![kept], 0, Some(SourceKind::Spotify))
 }
 
@@ -408,6 +424,43 @@ mod tests {
         assert_eq!(sink.states.borrow().len(), 1);
     }
     #[test]
+    fn a_spotify_song_another_track_holds_plays_as_that_track() {
+        let library = Arc::new(memory().0);
+        let engine = FakeEngine::default();
+        let handle = PlayerHandle::with_tracks(
+            Arc::new(Catalog::empty()),
+            Box::new(engine.clone()),
+            Box::new(LibraryTracks::new(
+                Arc::clone(&library),
+                Box::new(|| true),
+                Box::new(|| true),
+            )),
+        );
+        let sink = RecordingSink::default();
+        let spotify = SourceRef {
+            kind: SourceKind::Spotify,
+            id: "4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+        };
+        let mut held = FakeTracks::track(2);
+        held.sources = vec![spotify.clone()];
+        library.keep(&held).unwrap();
+        // A row of two services, of which the library knows each apart.
+        let mut row = FakeTracks::track(1);
+        library.keep(&row).unwrap();
+        row.sources.push(spotify.clone());
+
+        play_on_spotify(&handle, &library, &sink, &row).unwrap();
+
+        let loaded: Vec<Media> = engine.fake().loads.iter().map(|l| l.0.clone()).collect();
+        assert_eq!(
+            loaded,
+            [Media::Spotify {
+                track_id: spotify.id,
+                title: held.title,
+            }]
+        );
+    }
+    #[test]
     fn with_web_playback_off_a_spotify_hit_is_refused_and_the_queue_stays() {
         let library = Arc::new(memory().0);
         let engine = FakeEngine::default();
@@ -448,6 +501,7 @@ mod tests {
             sources: vec![SourceTag {
                 source: SourceKind::YouTube,
                 badge: "YT",
+                unplayable: false,
             }],
             added_at: None,
         };

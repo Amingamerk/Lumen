@@ -25,6 +25,9 @@ pub struct Weights {
     /// Words that mark another version, with what each takes off the title score
     /// when the Spotify title lacks it.
     pub versions: &'static [(&'static str, f64)],
+    /// Further words that mark another recording. Two search hits are one song
+    /// only if both titles have the same of these and of `versions`.
+    pub recordings: &'static [&'static str],
     /// How many of the best candidates may win on views.
     pub pool: usize,
     /// What the most viewed of them gets on top of the least viewed.
@@ -51,6 +54,44 @@ pub const WEIGHTS: Weights = Weights {
         ("cover", 15.0),
         ("sped up", 15.0),
     ],
+    recordings: &[
+        "8d",
+        "acapella",
+        "acoustic",
+        "bootleg",
+        "boosted",
+        "cappella",
+        "daycore",
+        "demo",
+        "dub",
+        "edit",
+        "extended",
+        "flip",
+        "ii",
+        "iii",
+        "instrumental",
+        "interlude",
+        "intro",
+        "iv",
+        "karaoke",
+        "mashup",
+        "mix",
+        "nightcore",
+        "orchestral",
+        "outro",
+        "part",
+        "piano",
+        "remixed",
+        "reprise",
+        "reverb",
+        "rework",
+        "rmx",
+        "slowed",
+        "spedup",
+        "speed up",
+        "unplugged",
+        "vip",
+    ],
     pool: 8,
     view_bonus: 15.0,
     official_audio: 5.0,
@@ -75,10 +116,20 @@ pub fn score(
     found: &SongHit,
 ) -> Option<MatchScores> {
     let scores = measure(weights, wanted, explicit, found);
+    cut(weights, wanted, &found.track, scores)
+}
+
+/// The scores, unless one of them is too low for a match.
+fn cut(
+    weights: &Weights,
+    wanted: &Track,
+    found: &Track,
+    scores: MatchScores,
+) -> Option<MatchScores> {
     if scores.artist < weights.min_artist || scores.title <= weights.max_rejected_title {
         return None;
     }
-    if wanted.duration_ms != 0 && found.track.duration_ms != 0 {
+    if wanted.duration_ms != 0 && found.duration_ms != 0 {
         let too_weak =
             scores.duration < weights.weak_duration && scores.overall < weights.weak_average;
         if scores.duration < weights.min_duration || too_weak {
@@ -97,14 +148,20 @@ pub fn measure(
     explicit: Option<bool>,
     found: &SongHit,
 ) -> MatchScores {
-    let artist = artist_score(&wanted.artists, &found.track.artists);
-    let title = title_score(weights, &wanted.title, &found.track.title);
-    let mut overall = (artist + title) / 2.0;
+    let mut scores = compare(weights, wanted, &found.track);
     if explicit.is_some_and(|explicit| explicit != found.explicit) {
-        overall -= weights.explicit_mismatch;
+        scores.overall -= weights.explicit_mismatch;
     }
+    scores
+}
+
+/// [`measure`] without what the explicit marks say.
+fn compare(weights: &Weights, wanted: &Track, found: &Track) -> MatchScores {
+    let artist = artist_score(&wanted.artists, &found.artists);
+    let title = title_score(weights, &wanted.title, &found.title);
+    let overall = (artist + title) / 2.0;
     let mut duration = 0.0;
-    let lengths = (wanted.duration_ms, found.track.duration_ms);
+    let lengths = (wanted.duration_ms, found.duration_ms);
     if lengths.0 != 0 && lengths.1 != 0 {
         let seconds_off = f64::from(lengths.0.abs_diff(lengths.1)) / 1_000.0;
         duration = 100.0 * (-weights.duration_decay * seconds_off).exp();
@@ -115,6 +172,69 @@ pub fn measure(
         duration,
         overall,
     }
+}
+
+/// Whether two search hits are one song: they have the same ISRC, or `found`
+/// scores as a Match of `wanted` that needs no review, both lengths known, and
+/// nothing in the titles says they are two. The roles are those of matching: a
+/// Spotify song is the one wanted.
+pub fn same_song(weights: &Weights, wanted: &Track, found: &Track) -> bool {
+    let isrc = isrc_of(wanted);
+    if isrc.is_some() && isrc == isrc_of(found) {
+        return true;
+    }
+    // The cheap questions first: most hits of a search are of another length.
+    if wanted.duration_ms == 0 || found.duration_ms == 0 {
+        return false;
+    }
+    let off = f64::from(wanted.duration_ms.abs_diff(found.duration_ms)) / 1_000.0;
+    if off > weights.review_seconds || other_title(weights, wanted, found) {
+        return false;
+    }
+    let scores = compare(weights, wanted, found);
+    cut(weights, wanted, found, scores)
+        .is_some_and(|scores| scores.overall >= weights.review_overall)
+}
+
+/// An ISRC as it is compared: its letters and digits, however it is written.
+fn isrc_of(track: &Track) -> Option<String> {
+    let written = track.isrc.as_deref()?.chars();
+    let plain: String = written
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    (!plain.is_empty()).then_some(plain)
+}
+
+/// Whether the titles are of two songs, however close their letters: each says
+/// a word the other does not, or one names a version or a number the other does
+/// not. Matching picks the best of many candidates, so it needs no such rule. A
+/// word of an artist's name says nothing, and "original mix" is the song itself.
+fn other_title(weights: &Weights, a: &Track, b: &Track) -> bool {
+    let artists = a.artists.iter().chain(&b.artists);
+    let names: Vec<String> = artists.flat_map(|name| words(name)).collect();
+    let told = |title: &str| -> Vec<String> {
+        let all = words(&without_features(title)).into_iter();
+        all.filter(|word| !names.contains(word)).collect()
+    };
+    let (a, b) = (told(&a.title), told(&b.title));
+    let adds = |one: &[String], other: &[String]| one.iter().any(|word| !other.contains(word));
+    let marks = |kept: &[String]| {
+        let spaced = format!(" {} ", kept.join(" ")).replace(" original mix ", " ");
+        let versions = weights.versions.iter().map(|(version, _)| *version);
+        let mut marks: Vec<String> = versions
+            .chain(weights.recordings.iter().copied())
+            .filter(|mark| spaced.contains(&format!(" {mark} ")))
+            .map(str::to_owned)
+            .collect();
+        let numbers = spaced
+            .split_whitespace()
+            .filter(|word| word.bytes().all(|b| b.is_ascii_digit()));
+        marks.extend(numbers.map(str::to_owned));
+        marks.sort_unstable();
+        marks
+    };
+    (adds(&a, &b) && adds(&b, &a)) || marks(&a) != marks(&b)
 }
 
 /// The candidate to play instead of `wanted`, with the scores to keep: the best

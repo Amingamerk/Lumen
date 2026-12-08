@@ -18,7 +18,8 @@ export const SOURCE_BADGES: Record<SourceKind, SourceTag['badge']> = {
  * an imported song that waits for its match does elsewhere.
  */
 export function spotifyOnly(track: TrackRow): boolean {
-  return track.sources.length > 0 && track.sources.every(({ source }) => source === 'spotify');
+  const streaming = track.sources.filter(({ unplayable }) => !unplayable);
+  return streaming.length > 0 && streaming.every(({ source }) => source === 'spotify');
 }
 
 /**
@@ -26,7 +27,8 @@ export function spotifyOnly(track: TrackRow): boolean {
  * connected, the others unless Rust says no service streams the song.
  */
 export function playableSources(track: TrackRow, spotifyConnected: boolean): SourceTag[] {
-  return track.sources.filter(({ source }) =>
-    source === 'spotify' ? spotifyConnected : !track.unplayable,
+  return track.sources.filter(
+    ({ source, unplayable }) =>
+      !unplayable && (source === 'spotify' ? spotifyConnected : !track.unplayable),
   );
 }

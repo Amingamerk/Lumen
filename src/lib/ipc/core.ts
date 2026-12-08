@@ -9,6 +9,8 @@ export type SourceKind = 'youtube' | 'soundcloud' | 'spotify';
 export interface SourceTag {
   source: SourceKind;
   badge: 'YT' | 'SC' | 'SP';
+  /** The service has the song of a Search row and will not stream it: a badge only. */
+  unplayable?: boolean;
 }
 
 /** A local playlist as the sidebar and its page show it. */
@@ -557,7 +559,8 @@ export interface Bridge {
   /** Up to `limit` entries played before the current one, the latest first. */
   getQueueHistory(offset: number, limit: number): Promise<QueueSlice>;
   // The answer to each of these arrives as an event.
-  playSearchResult(trackId: string): Promise<void>;
+  /** Without a `source`, the row plays from its usual one. */
+  playSearchResult(trackId: string, source?: SourceKind): Promise<void>;
   togglePlay(): Promise<void>;
   /** Goes on with the current song from another of its sources. */
   switchSource(source: SourceKind): Promise<void>;

@@ -266,3 +266,105 @@ fn nothing_that_survives_the_cuts_means_no_match() {
     assert_eq!(picked(&of, &[other]), None);
     assert_eq!(picked(&of, &[]), None);
 }
+
+/// Whether the two are one song, whichever of them is asked about.
+fn same(a: &Track, b: &Track) -> (bool, bool) {
+    (same_song(&WEIGHTS, a, b), same_song(&WEIGHTS, b, a))
+}
+
+#[test]
+fn a_search_hit_is_the_same_song_at_the_bar_a_match_needs_no_review_at() {
+    let of = wanted("Code Zwart", "Brainkick", 200);
+    for (title, artist, seconds) in [
+        ("Code Zwart", "Brainkick", 200),
+        ("CODE ZWART!", "brainkick", 197),
+        ("Brainkick - Code Zwart", "Brainkick", 203),
+        ("Code Zwart (feat. Nils Harbor)", "Brainkick", 200),
+        ("Code Zwart (Original Mix)", "Brainkick", 200),
+    ] {
+        let found = wanted(title, artist, seconds);
+
+        assert_eq!(same(&of, &found), (true, true), "{title}");
+    }
+    // The act's own name is no word for another version.
+    let of = wanted("Black Magic", "Little Mix", 200);
+    let found = wanted("Little Mix - Black Magic", "Little Mix", 200);
+    assert_eq!(same(&of, &found), (true, true));
+    // Both naming the version.
+    let of = wanted("Code Zwart (Remix)", "Brainkick", 200);
+    let found = wanted("Code Zwart - Remix", "Brainkick", 200);
+    assert_eq!(same(&of, &found), (true, true));
+}
+
+#[test]
+fn a_near_miss_is_another_song_whichever_side_is_asked_about() {
+    let of = wanted("Code Zwart", "Brainkick", 200);
+    for (title, artist, seconds) in [
+        ("Code Zwart (Remix)", "Brainkick", 200),
+        ("Code Zwart (Live)", "Brainkick", 200),
+        ("Code Zwart (Sped Up)", "Brainkick", 200),
+        ("Code Zwart (Instrumental)", "Brainkick", 200),
+        ("Code Zwart (Slowed + Reverb)", "Brainkick", 200),
+        ("Code Zwart (Acoustic)", "Brainkick", 200),
+        ("Code Zwart (Radio Edit)", "Brainkick", 200),
+        ("Code Zwart (Karaoke Version)", "Brainkick", 200),
+        ("Code Zwart (Extended Mix)", "Brainkick", 200),
+        ("Code Zwart (Cover)", "Brainkick", 200),
+        ("Code Zwart 2", "Brainkick", 200),
+        ("Code Zwart", "Nils Harbor", 200),
+        ("Harbor Night", "Brainkick", 200),
+        ("Code Zwart", "Brainkick", 204),
+        ("Code Zwart", "Brainkick", 196),
+        ("Code Zwart", "Brainkick", 0),
+    ] {
+        let found = wanted(title, artist, seconds);
+
+        assert_eq!(
+            same(&of, &found),
+            (false, false),
+            "{title} {artist} {seconds}"
+        );
+    }
+    let unknown = wanted("Code Zwart", "Brainkick", 0);
+    assert_eq!(same(&unknown, &unknown), (false, false));
+}
+
+#[test]
+fn two_titles_that_each_say_a_word_the_other_does_not_are_two_songs() {
+    // Close enough in their letters for the bar, by one artist and as long.
+    for (one, other) in [
+        ("Beta", "Delta"),
+        ("Rain", "Pain"),
+        ("Night Drive", "Night Dive"),
+        ("Code Zwart", "Code Zwart Part Two"),
+        ("Code Zwart", "Code Zwart (Reprise)"),
+    ] {
+        let one = wanted(one, "Brainkick", 200);
+        let found = wanted(other, "Brainkick", 200);
+
+        assert_eq!(same(&one, &found), (false, false), "{other}");
+    }
+    // Words only one of them adds are left to the score.
+    let of = wanted("Code Zwart", "Brainkick", 200);
+    let found = wanted("Code Zwart [Free DL]", "Brainkick", 200);
+    assert_eq!(same(&of, &found), (true, true));
+}
+
+#[test]
+fn one_isrc_is_one_song_whatever_else_the_hits_say() {
+    let with = |title: &str, seconds, isrc: &str| Track {
+        isrc: Some(isrc.to_owned()),
+        ..wanted(title, "Brainkick", seconds)
+    };
+    let of = with("Code Zwart", 200, "NLF712100001");
+
+    let named_apart = with("Zwarte Code (Radio Edit)", 0, "nl-f71-21-00001");
+    assert_eq!(same(&of, &named_apart), (true, true));
+    // Another ISRC does not keep apart what the score joins.
+    let again = with("Code Zwart", 200, "NLF712100002");
+    assert_eq!(same(&of, &again), (true, true));
+    // A blank one says nothing.
+    let blank = with("Harbor Night", 200, " ");
+    let other = with("Salt Road", 200, "  ");
+    assert_eq!(same(&blank, &other), (false, false));
+}
