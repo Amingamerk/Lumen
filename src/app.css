@@ -1449,15 +1449,6 @@
     border-radius: var(--radius-card);
   }
 
-  /* Quick-play songs on the Top Result card: cover, title and length only. */
-  .tracks-compact .track {
-    grid-template-columns: 40px minmax(0, 1fr) auto;
-  }
-
-  .tracks-compact .track-sources {
-    display: none;
-  }
-
   /* Albums, artists and playlists in search: the picture first, then two lines. */
   .hit {
     display: grid;

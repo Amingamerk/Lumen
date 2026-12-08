@@ -82,7 +82,7 @@
             {/if}
           </div>
           {#if top.songs.length}
-            <TrackList tracks={top.songs} labelledby="search-top" {onplay} compact />
+            <TrackList tracks={top.songs} labelledby="search-top" {onplay} />
           {/if}
         </div>
       </div>
