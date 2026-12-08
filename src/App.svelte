@@ -6,6 +6,7 @@
   import PlayerBar from './lib/components/PlayerBar.svelte';
   import PlaylistPicker from './lib/components/PlaylistPicker.svelte';
   import QueuePanel from './lib/components/QueuePanel.svelte';
+  import NowPlayingView from './lib/components/NowPlayingView.svelte';
   import Sidebar from './lib/components/Sidebar.svelte';
   import Toast from './lib/components/Toast.svelte';
   import TopBar from './lib/components/TopBar.svelte';
@@ -76,6 +77,7 @@
   });
 
   const route = $derived(store.navigation?.route);
+  let nowPlayingOpen = $state(false);
   const pageKey = $derived(
     route?.view === 'playlist' || route?.view === 'hit' ? `${route.view}/${route.id}` : route?.view,
   );
@@ -405,8 +407,23 @@
 {/snippet}
 
 {#snippet playerBar()}
-  <PlayerBar {player} {library} {queueOpen} ontogglequeue={() => void store.toggleQueue()} />
+  <PlayerBar
+    {player}
+    {library}
+    {queueOpen}
+    {nowPlayingOpen}
+    ontogglequeue={() => void store.toggleQueue()}
+    ontogglenowplaying={player.state?.current ? () => (nowPlayingOpen = !nowPlayingOpen) : undefined}
+  />
 {/snippet}
+
+{#if nowPlayingOpen}
+  <NowPlayingView
+    {player}
+    {queue}
+    onclose={() => (nowPlayingOpen = false)}
+  />
+{/if}
 
 <AppShell
   {panels}
