@@ -9,6 +9,8 @@ export type SourceKind = 'youtube' | 'soundcloud' | 'spotify';
 export interface SourceTag {
   source: SourceKind;
   badge: 'YT' | 'SC' | 'SP';
+  /** The service has the song of a Search row and will not stream it: a badge only. */
+  unplayable?: boolean;
 }
 
 /** A local playlist as the sidebar and its page show it. */
@@ -308,6 +310,7 @@ export type PlayList =
   | { kind: 'recent' }
   | { kind: 'spotify' }
   | { kind: 'soundcloud' }
+  | { kind: 'youtube' }
   /** One of Home's recommendation rows, by the songs it shows. */
   | { kind: 'row'; ids: string[] };
 
@@ -437,7 +440,7 @@ export interface PlaylistsChanged {
   changed: string | null;
 }
 
-// The SoundCloud import. Mirrors src-tauri/src/sources/soundcloud/import.rs.
+// The SoundCloud import. Mirrors src-tauri/src/sources/import.rs.
 
 /** Where the import of the SoundCloud likes and playlists stands. */
 export type SoundcloudImport = {
@@ -446,6 +449,23 @@ export type SoundcloudImport = {
   /** How many songs the imported list holds. */
   imported: number;
   /** How many likes the latest import has read. */
+  read: number;
+  /** How far the playlists have come, once all of them are known. */
+  playlists: { done: number; total: number } | null;
+} & (
+  | { state: 'idle' | 'importing' | 'paused' | 'done' }
+  | { state: 'stopped'; message: string }
+);
+
+// The YouTube Music import. Mirrors src-tauri/src/sources/import.rs.
+
+/** Where the import of the YouTube Music liked songs and playlists stands. */
+export type YoutubeImport = {
+  /** Rises with every change, so an older one can be dropped. */
+  revision: number;
+  /** How many songs the imported list holds. */
+  imported: number;
+  /** How many liked songs the latest import has read. */
   read: number;
   /** How far the playlists have come, once all of them are known. */
   playlists: { done: number; total: number } | null;
@@ -539,7 +559,8 @@ export interface Bridge {
   /** Up to `limit` entries played before the current one, the latest first. */
   getQueueHistory(offset: number, limit: number): Promise<QueueSlice>;
   // The answer to each of these arrives as an event.
-  playSearchResult(trackId: string): Promise<void>;
+  /** Without a `source`, the row plays from its usual one. */
+  playSearchResult(trackId: string, source?: SourceKind): Promise<void>;
   togglePlay(): Promise<void>;
   /** Goes on with the current song from another of its sources. */
   switchSource(source: SourceKind): Promise<void>;
@@ -674,6 +695,15 @@ export interface Bridge {
   /** Gives up on the import. The sign-in stays. */
   cancelSoundcloudImport(): Promise<void>;
   onSoundcloudImportChanged(handler: (status: SoundcloudImport) => void): Promise<() => void>;
+
+  getYoutubeImport(): Promise<YoutubeImport>;
+  /** Up to `limit` imported liked songs from `offset`, in YouTube Music's order. */
+  getYoutubeSlice(offset: number, limit: number): Promise<TrackSlice>;
+  /** Starts an import, or goes on with the unfinished one. */
+  importFromYoutube(): Promise<void>;
+  /** Gives up on the import. The sign-in stays. */
+  cancelYoutubeImport(): Promise<void>;
+  onYoutubeImportChanged(handler: (status: YoutubeImport) => void): Promise<() => void>;
 
   getSpotifyPlayback(): Promise<SpotifyPlayback>;
   /** Whether Spotify songs may play through Spotify's web player. */

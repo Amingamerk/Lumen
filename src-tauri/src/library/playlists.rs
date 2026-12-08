@@ -5,7 +5,9 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::{Library, LibraryError, SoundcloudPlaylist, SpotifyPlaylist, matches, tracks};
+use super::{
+    Library, LibraryError, SoundcloudPlaylist, SpotifyPlaylist, YoutubePlaylist, matches, tracks,
+};
 use crate::catalog::{MAX_SLICE, SourceKind, Track, TrackSlice};
 
 /// A playlist as the sidebar and its page show it.
@@ -67,6 +69,7 @@ fn editable(conn: &Connection, id: &str) -> Result<(), LibraryError> {
     let imported: Option<bool> = conn
         .query_row(
             "SELECT spotify_id IS NOT NULL OR soundcloud_id IS NOT NULL
+                OR youtube_id IS NOT NULL
              FROM playlists WHERE id = ?1",
             [id],
             |row| row.get(0),
@@ -168,9 +171,35 @@ pub(super) fn replace_from_soundcloud(
     Ok(id)
 }
 
+/// Like [`replace_imported`], for a playlist from YouTube Music.
+pub(super) fn replace_from_youtube(
+    tx: &Transaction<'_>,
+    from: &YoutubePlaylist,
+) -> Result<String, LibraryError> {
+    let id = format!("youtube-{}", from.youtube_id);
+    let cover_id = cover_id(from.cover_url.as_deref());
+    tx.execute(
+        "INSERT INTO playlists (id, name, youtube_id, cover_id, cover_url)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name, cover_id = excluded.cover_id, cover_url = excluded.cover_url",
+        params![id, from.name, from.youtube_id, cover_id, from.cover_url],
+    )?;
+    tx.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [&id])?;
+    // Songs left out leave no gaps: the staged places are counted anew.
+    tx.execute(
+        "INSERT INTO playlist_entries (playlist_id, position, track_id)
+         SELECT ?1, ROW_NUMBER() OVER (ORDER BY position) - 1, track_id
+         FROM youtube_staging WHERE youtube_id = ?2",
+        params![id, from.youtube_id],
+    )?;
+    Ok(id)
+}
+
 const PLAYLIST_HAS_SOURCE: &str = "CASE
         WHEN p.spotify_id IS NOT NULL THEN ?1 = 'spotify'
         WHEN p.soundcloud_id IS NOT NULL THEN ?1 = 'soundcloud'
+        WHEN p.youtube_id IS NOT NULL THEN ?1 = 'youtube'
         ELSE EXISTS (
             SELECT 1 FROM playlist_entries pe
             WHERE pe.playlist_id = p.id
@@ -194,7 +223,8 @@ const SUMMARY: &str = "SELECT p.id, p.name, COUNT(e.id), COALESCE(SUM(t.duration
                WHERE ce.playlist_id = p.id AND c.artwork_url IS NOT NULL
                ORDER BY ce.position LIMIT 1)),
             CASE WHEN p.spotify_id IS NOT NULL THEN 'spotify'
-                 WHEN p.soundcloud_id IS NOT NULL THEN 'soundcloud' END,
+                 WHEN p.soundcloud_id IS NOT NULL THEN 'soundcloud'
+                 WHEN p.youtube_id IS NOT NULL THEN 'youtube' END,
             COUNT(CASE WHEN e.id IS NOT NULL AND COALESCE(t.duration_ms, 0) = 0 THEN 1 END)
      FROM playlists p
      LEFT JOIN playlist_entries e ON e.playlist_id = p.id

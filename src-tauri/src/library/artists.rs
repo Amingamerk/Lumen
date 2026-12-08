@@ -25,6 +25,7 @@ const ARTISTS: &str = "WITH kept(id) AS (
         UNION SELECT track_id FROM playlist_entries
         UNION SELECT track_id FROM spotify_likes
         UNION SELECT track_id FROM soundcloud_likes
+        UNION SELECT track_id FROM youtube_likes
      )
      SELECT a.value, COUNT(DISTINCT t.id),
             MAX(CASE WHEN t.artwork_url IS NOT NULL THEN t.id END),

@@ -14,7 +14,7 @@ use super::client::{self, Fault};
 use super::gate::{Gate, GateClock, GateError, GateView, Kind, PauseReason, Verdict};
 use super::search::{Cache, Pages};
 use super::session::Session;
-use super::transport::{Request, Transport};
+use super::transport::{Request, Response, Transport, TransportError};
 use crate::library::Library;
 use crate::secrets::{SecretError, SecretStore};
 
@@ -347,8 +347,7 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
         Ok(outcome??)
     }
 
-    /// Builds one request, sends it once and judges the reply. The only place
-    /// a request goes out.
+    /// Builds one request, sends it once and judges the reply.
     pub(super) async fn send<R>(
         &self,
         name: &'static str,
@@ -356,13 +355,26 @@ impl<S: SecretStore, T: Transport, C: GateClock> YouTube<S, T, C> {
         build: impl FnOnce(&Session, u64) -> Option<Request>,
         parse: impl FnOnce(&Value) -> Option<R>,
     ) -> (Verdict, Result<R, Fault>) {
+        let judge = |sent| client::classify(sent, parse);
+        self.send_judged(name, session, build, judge).await
+    }
+
+    /// As [`Self::send`], with `judge` reading what came back. The only place
+    /// a request goes out.
+    pub(super) async fn send_judged<R>(
+        &self,
+        name: &'static str,
+        session: Session,
+        build: impl FnOnce(&Session, u64) -> Option<Request>,
+        judge: impl FnOnce(Result<Response, TransportError>) -> (Verdict, Result<R, Fault>),
+    ) -> (Verdict, Result<R, Fault>) {
         let Some(request) = build(&session, self.gate.now_ms()) else {
             // No cookie left to sign with: only a new login helps.
             return (Verdict::Rejected, Err(Fault::Rejected));
         };
         // Lets a development run count its requests. A fixed name, nothing else.
         tracing::debug!("youtube request: {name}");
-        client::classify(self.transport.post(request).await, parse)
+        judge(self.transport.post(request).await)
     }
 
     fn set_check(&self, generation: Generation, check: Check) {
@@ -395,7 +407,6 @@ mod tests {
     use crate::sources::youtube::gate::{FakeClock, TempDir};
     use crate::sources::youtube::session::fake::{music_page, signed_in_cookies};
     use crate::sources::youtube::transport::fake::FakeTransport;
-    use crate::sources::youtube::transport::{Response, TransportError};
 
     const NOW: u64 = 1_700_000_000_000;
     const BROWSE: &str = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false";

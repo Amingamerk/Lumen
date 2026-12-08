@@ -8,7 +8,9 @@ use uuid::Uuid;
 use super::account::AccountHandle;
 use super::soundcloud::SoundCloudHandle;
 use super::{EventSink, IpcError, SharedState, lock, spotify_player, spotify_search};
-use crate::catalog::{HitPageView, Results, SearchKind, SearchView, SourceFilter, SourceKind};
+use crate::catalog::{
+    HitPageView, Results, SearchKind, SearchView, SourceFilter, SourceKind, SourceRef,
+};
 use crate::library::Library;
 use crate::sources::youtube::{Parsed, ServiceError};
 use crate::sources::{Source, SourceError};
@@ -66,7 +68,8 @@ async fn answer<R: Runtime>(
             return Ok(());
         };
         let source = Arc::clone(account.youtube());
-        announce(app, search_with(&*source, state, ticket, None).await)
+        let library = super::library::open_shared(app);
+        announce(app, search_with(&*source, state, ticket, library).await)
     };
     let cloud = async {
         let Some(ticket) = ticket_of(Service::SoundCloud) else {
@@ -85,7 +88,14 @@ async fn answer<R: Runtime>(
         };
         let wanted = || lock(state).is_newest_search(ticket);
         let outcome = spotify_search::search(app, &ticket.query, wanted).await;
+        let library = super::library::open_shared(app);
+        if let (Some(library), Ok(Parsed::Found(results))) = (&library, &outcome) {
+            note_owners(state, Arc::clone(library), refs_of(results)).await;
+        }
         let view = lock(state).finish_search(ticket, outcome);
+        if let Some(library) = library {
+            offer_matches(state, library).await;
+        }
         announce(app, view)
     };
     let (youtube, cloud, spotify) = tokio::join!(youtube, cloud, spotify);
@@ -101,7 +111,8 @@ fn announce(sink: &impl EventSink, view: Option<SearchView>) -> Result<(), IpcEr
 
 /// Asks `source` for the ticket's query and chip and takes up the answer.
 /// Nothing is shown for a search that a newer one has replaced. The songs it
-/// calls playable lose the marks `library` holds on them.
+/// calls playable lose the marks `library` holds on them, and those it holds
+/// show under the ids it holds them by.
 async fn search_with(
     source: &impl Source,
     state: &SharedState,
@@ -112,10 +123,71 @@ async fn search_with(
     let outcome = source
         .search(&ticket.query, ticket.kind, SEARCH_LIMIT, wanted)
         .await;
-    if let (Some(library), Ok(results)) = (library, &outcome) {
-        clear_marks(library, results).await;
+    if let (Some(library), Ok(results)) = (&library, &outcome) {
+        clear_marks(Arc::clone(library), results).await;
+        // Before the view is made, so its rows have their ids at once.
+        note_owners(state, Arc::clone(library), refs_of(results)).await;
     }
-    lock(state).finish_search(ticket, found(outcome))
+    let view = lock(state).finish_search(ticket, found(outcome));
+    // Before the view goes out, so no row is kept ahead of its offer.
+    if let Some(library) = library {
+        offer_matches(state, library).await;
+    }
+    view
+}
+
+/// Tells the library which Matches the rows would make, for when one is kept. A
+/// library that fails costs that and nothing else.
+async fn offer_matches(state: &SharedState, library: Arc<Library>) {
+    // The three answers may get here out of order: the revision settles it.
+    let (revision, offers) = lock(state).row_matches();
+    let work = move || library.offer_matches(revision, &offers);
+    let _ = tauri::async_runtime::spawn_blocking(work).await;
+}
+
+/// The refs of every song of a reply.
+fn refs_of(results: &Results) -> Vec<SourceRef> {
+    let card = results.top.iter().flat_map(|top| &top.songs);
+    let songs = results.songs.iter().chain(card);
+    songs
+        .flat_map(|track| track.sources.iter().cloned())
+        .collect()
+}
+
+/// Asks the library which Tracks hold the songs found, and the `incoming` ones,
+/// and tells the state. The view, if that changed a row. A library that fails
+/// costs that and nothing else.
+async fn note_owners(
+    state: &SharedState,
+    library: Arc<Library>,
+    incoming: Vec<SourceRef>,
+) -> Option<SearchView> {
+    let mut asked = lock(state).found_refs();
+    asked.extend(incoming);
+    if asked.is_empty() {
+        return None;
+    }
+    let refs = asked.clone();
+    let work = move || library.owners(&refs);
+    let owners = tauri::async_runtime::spawn_blocking(work)
+        .await
+        .ok()?
+        .ok()?;
+    lock(state).note_owners(&asked, owners)
+}
+
+/// [`note_owners`] after a chip change, which may show songs that were kept
+/// since the library was last asked about them.
+async fn renote_owners<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &SharedState,
+) -> Result<(), IpcError> {
+    let Some(library) = super::library::open_shared(app) else {
+        return Ok(());
+    };
+    let view = note_owners(state, Arc::clone(&library), Vec::new()).await;
+    offer_matches(state, library).await;
+    announce(app, view)
 }
 
 /// Takes the marks off the SoundCloud songs of a reply that can be played. A
@@ -177,7 +249,8 @@ pub async fn set_search_filter<R: Runtime>(
     spotify_player::note_search(&app, &state);
     let cached = cached(&app, &account, &soundcloud, &query, kind);
     let view = lock(&state).set_search_filter(filter, &query, cached);
-    app.search_changed(&view)
+    app.search_changed(&view)?;
+    renote_owners(&app, &state).await
 }
 
 /// A type chip change. What the chip already found shows at once; otherwise
@@ -198,6 +271,7 @@ pub async fn set_search_kind<R: Runtime>(
     if let Some(view) = submitted.view {
         app.search_changed(&view)?;
     }
+    renote_owners(&app, &state).await?;
     answer(&app, &state, &account, &soundcloud, &submitted.tickets).await
 }
 
@@ -249,7 +323,7 @@ pub fn account_changed<R: Runtime>(app: &AppHandle<R>, service: Service) {
 mod tests {
     use super::super::tests::RecordingSink;
     use super::*;
-    use crate::catalog::SearchStatus;
+    use crate::catalog::{SearchStatus, Track};
     use crate::library::testing::{mark_soundcloud, memory, song};
     use crate::sources::testing::FakeSource;
 
@@ -319,6 +393,26 @@ mod tests {
 
         assert_eq!(library.unplayable(&whole).unwrap(), None);
         assert!(library.unplayable(&barred).unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_song_the_library_holds_shows_under_the_id_it_is_held_by() {
+        let library = Arc::new(memory().0);
+        library.keep(&song(1)).unwrap();
+        let state = SharedState::default();
+        let ticket = ticket(&state, "paper");
+        // The same video, under another id.
+        let found = Track {
+            id: Uuid::from_u128(99),
+            ..song(1)
+        };
+        let source = FakeSource::answering(Ok(Results::of_songs(vec![found])));
+
+        let view = search_with(&source, &state, &ticket, Some(library))
+            .await
+            .unwrap();
+
+        assert_eq!(view.tracks[0].id, song(1).id);
     }
 
     #[tokio::test]

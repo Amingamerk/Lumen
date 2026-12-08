@@ -280,6 +280,47 @@ const STEPS: &[&str] = &[
     "
     ALTER TABLE playlist_entries ADD COLUMN added_at INTEGER;
     ",
+    // 19: The songs imported from the YouTube Music liked songs, the playlists
+    // imported from YouTube Music, and the import's progress. The staged songs
+    // are those read so far of the playlist being read.
+    "
+    ALTER TABLE playlists ADD COLUMN youtube_id TEXT;
+    CREATE UNIQUE INDEX playlists_by_youtube ON playlists(youtube_id);
+    CREATE TABLE youtube_likes (
+        track_id TEXT PRIMARY KEY NOT NULL REFERENCES tracks(id),
+        run INTEGER NOT NULL,
+        position INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX youtube_likes_by_order ON youtube_likes(run DESC, position);
+    CREATE TABLE youtube_import (
+        id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+        run INTEGER NOT NULL,
+        login TEXT NOT NULL,
+        owner TEXT,
+        next_page TEXT,
+        pages INTEGER NOT NULL,
+        failures INTEGER NOT NULL,
+        failed_page INTEGER,
+        read INTEGER NOT NULL,
+        liked_done INTEGER NOT NULL,
+        list_done INTEGER NOT NULL,
+        found INTEGER NOT NULL,
+        finished INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE youtube_queue (
+        youtube_id TEXT PRIMARY KEY NOT NULL,
+        ordinal INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        cover_url TEXT
+    ) STRICT;
+    CREATE TABLE youtube_staging (
+        youtube_id TEXT NOT NULL
+            REFERENCES youtube_queue(youtube_id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        track_id TEXT NOT NULL REFERENCES tracks(id),
+        PRIMARY KEY (youtube_id, position)
+    ) STRICT;
+    ",
 ];
 
 /// The version a fresh database ends at.
@@ -476,5 +517,49 @@ mod tests {
             )
             .unwrap();
         assert_eq!(added_at, None);
+    }
+
+    #[test]
+    fn a_version_18_library_keeps_its_playlists_and_gains_the_youtube_import() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        make_at(&conn, 18);
+        conn.execute_batch(
+            "INSERT INTO tracks (id, title, artists, duration_ms) VALUES ('t', 'T', '[]', 1);
+             INSERT INTO likes (track_id, liked_at) VALUES ('t', 7);
+             INSERT INTO playlists (id, name, soundcloud_id) VALUES ('p', 'Mix', '9');
+             INSERT INTO playlist_entries (playlist_id, position, track_id, added_at)
+             VALUES ('p', 0, 't', 5);",
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+
+        let kept: (String, Option<String>, Option<String>, i64, i64) = conn
+            .query_row(
+                "SELECT p.name, p.soundcloud_id, p.youtube_id, e.added_at,
+                        (SELECT COUNT(*) FROM likes)
+                 FROM playlists p JOIN playlist_entries e ON e.playlist_id = p.id",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(kept, ("Mix".to_owned(), Some("9".to_owned()), None, 5, 1));
+        conn.execute_batch(
+            "INSERT INTO youtube_likes (track_id, run, position) VALUES ('t', 1, 0);
+             INSERT INTO youtube_queue (youtube_id, ordinal, name) VALUES ('PL1', 0, 'A');
+             INSERT INTO youtube_staging (youtube_id, position, track_id) VALUES ('PL1', 0, 't');
+             INSERT INTO youtube_import
+                (id, run, login, pages, failures, read, liked_done, list_done, found, finished)
+             VALUES (1, 1, 'l', 0, 0, 1, 1, 0, 0, 0);",
+        )
+        .unwrap();
     }
 }

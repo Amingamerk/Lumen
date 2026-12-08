@@ -266,3 +266,198 @@ fn nothing_that_survives_the_cuts_means_no_match() {
     assert_eq!(picked(&of, &[other]), None);
     assert_eq!(picked(&of, &[]), None);
 }
+
+/// A hit of a service that gives the length of every song it has.
+fn elsewhere(title: &str, artist: &str, seconds: u32) -> Track {
+    Track {
+        sources: vec![SourceRef::soundcloud("1")],
+        ..wanted(title, artist, seconds)
+    }
+}
+
+/// Whether the two are one song, whichever of them is asked about.
+fn same(a: &Track, b: &Track) -> (bool, bool) {
+    (same_song(&WEIGHTS, a, b), same_song(&WEIGHTS, b, a))
+}
+
+#[test]
+fn a_search_hit_is_the_same_song_at_the_bar_a_match_needs_no_review_at() {
+    let of = wanted("Code Zwart", "Brainkick", 200);
+    for (title, artist, seconds) in [
+        ("Code Zwart", "Brainkick", 200),
+        ("CODE ZWART!", "brainkick", 197),
+        ("Brainkick - Code Zwart", "Brainkick", 203),
+        ("Code Zwart (feat. Nils Harbor)", "Brainkick", 200),
+        ("Code Zwart (Original Mix)", "Brainkick", 200),
+    ] {
+        let found = wanted(title, artist, seconds);
+
+        assert_eq!(same(&of, &found), (true, true), "{title}");
+    }
+    // The act's own name is no word for another version.
+    let of = wanted("Black Magic", "Little Mix", 200);
+    let found = wanted("Little Mix - Black Magic", "Little Mix", 200);
+    assert_eq!(same(&of, &found), (true, true));
+    // Both naming the version.
+    let of = wanted("Code Zwart (Remix)", "Brainkick", 200);
+    let found = wanted("Code Zwart - Remix", "Brainkick", 200);
+    assert_eq!(same(&of, &found), (true, true));
+}
+
+#[test]
+fn a_near_miss_is_another_song_whichever_side_is_asked_about() {
+    let of = wanted("Code Zwart", "Brainkick", 200);
+    for (title, artist, seconds) in [
+        ("Code Zwart (Remix)", "Brainkick", 200),
+        ("Code Zwart (Live)", "Brainkick", 200),
+        ("Code Zwart (Sped Up)", "Brainkick", 200),
+        ("Code Zwart (Instrumental)", "Brainkick", 200),
+        ("Code Zwart (Slowed + Reverb)", "Brainkick", 200),
+        ("Code Zwart (Acoustic)", "Brainkick", 200),
+        ("Code Zwart (Radio Edit)", "Brainkick", 200),
+        ("Code Zwart (Karaoke Version)", "Brainkick", 200),
+        ("Code Zwart (Extended Mix)", "Brainkick", 200),
+        ("Code Zwart (Cover)", "Brainkick", 200),
+        ("Code Zwart 2", "Brainkick", 200),
+        ("Code Zwart", "Nils Harbor", 200),
+        ("Harbor Night", "Brainkick", 200),
+        ("Code Zwart", "Brainkick", 204),
+        ("Code Zwart", "Brainkick", 196),
+    ] {
+        let found = wanted(title, artist, seconds);
+
+        assert_eq!(
+            same(&of, &found),
+            (false, false),
+            "{title} {artist} {seconds}"
+        );
+    }
+    // Only YouTube Music may lack a length.
+    let unknown = elsewhere("Code Zwart", "Brainkick", 0);
+    assert_eq!(same(&of, &unknown), (false, false));
+    assert_eq!(same(&unknown, &unknown), (false, false));
+}
+
+#[test]
+fn upload_noise_is_not_scored_between_search_hits() {
+    let of = wanted("Code Zwart", "Brainkick", 200);
+    for title in [
+        "Code Zwart (Official Audio)",
+        "Code Zwart (Official Music Video)",
+        "Code Zwart [Free Download]",
+    ] {
+        let found = elsewhere(title, "Brainkick", 200);
+
+        assert_eq!(same(&of, &found), (true, true), "{title}");
+    }
+}
+
+#[test]
+fn titles_with_any_other_word_are_two_songs() {
+    // Close enough in their letters for the bar, by one artist and as long.
+    for (one, other) in [
+        ("Beta", "Delta"),
+        ("Rain", "Pain"),
+        ("Love", "Love You"),
+        ("Night Drive", "Night Dive"),
+        ("Code Zwart", "Code Zwart Part Two"),
+        ("Code Zwart", "Code Zwart (Reprise)"),
+        ("Code Zwart", "Code Zwart 2011"),
+        // A word of the noise list that is part of the title itself.
+        ("Love", "Love Music"),
+        ("Games", "Video Games"),
+        ("Love", "Free Love"),
+        // Part of an artist's name is not the name.
+        ("Rise", "Kick Rise"),
+    ] {
+        let one = wanted(one, "Brain Kick", 200);
+        let found = wanted(other, "Brain Kick", 200);
+
+        assert_eq!(same(&one, &found), (false, false), "{other}");
+    }
+}
+
+/// A hit of YouTube Music as the unfiltered reply lists it: no length.
+fn listed(title: &str, artist: &str) -> Track {
+    Track {
+        sources: vec![SourceRef::youtube("fakeVideo01")],
+        ..wanted(title, artist, 0)
+    }
+}
+
+#[test]
+fn without_a_length_on_youtube_music_the_words_have_to_be_the_same() {
+    let of = listed("Code Zwart", "Brainkick");
+    for title in [
+        "Code Zwart",
+        "CODE ZWART!",
+        "Brainkick - Code Zwart",
+        "Premiere: Brainkick - Code Zwart",
+        "Code Zwart (feat. Nils Harbor)",
+        "Code Zwart ft. Nils Harbor",
+        "Code Zwart (Original Mix)",
+        "Code Zwart (Official Music Video)",
+        "Code Zwart Official Audio",
+        "Code Zwart - Lyrics",
+        "Code Zwart [Free Download]",
+        "Code Zwart [HD]",
+        "Code Zwart (Visualizer)",
+        "Code Zwart (Remastered 2011)",
+        "Code Zwart - 2011 Remaster",
+    ] {
+        let found = elsewhere(title, "Brainkick", 200);
+
+        assert_eq!(same(&of, &found), (true, true), "{title}");
+    }
+}
+
+#[test]
+fn without_a_length_a_near_miss_is_another_song() {
+    let of = listed("Code Zwart", "Brainkick");
+    for (title, artist) in [
+        ("Code Zwart (Remix)", "Brainkick"),
+        ("Code Zwart (Live)", "Brainkick"),
+        ("Code Zwart (Sped Up)", "Brainkick"),
+        ("Code Zwart (Instrumental)", "Brainkick"),
+        ("Code Zwart (Radio Edit)", "Brainkick"),
+        ("Code Zwart 2", "Brainkick"),
+        ("Code Zwart You", "Brainkick"),
+        ("Code Zwarte", "Brainkick"),
+        // Alike is not enough for the artist.
+        ("Code Zwart", "Brainkicks"),
+        ("Code Zwart", "Brainkick Official"),
+        ("Code Zwart", "Nils Harbor"),
+    ] {
+        let found = elsewhere(title, artist, 200);
+
+        assert_eq!(same(&of, &found), (false, false), "{title} {artist}");
+    }
+    // Only YouTube Music is taken at its word without a length.
+    let known = listed("Code Zwart", "Brainkick");
+    let known = Track {
+        duration_ms: 200_000,
+        ..known
+    };
+    let other = elsewhere("Code Zwart", "Brainkick", 0);
+    assert_eq!(same(&known, &other), (false, false));
+    assert_eq!(same(&of, &other), (false, false));
+}
+
+#[test]
+fn one_isrc_is_one_song_whatever_else_the_hits_say() {
+    let with = |title: &str, seconds, isrc: &str| Track {
+        isrc: Some(isrc.to_owned()),
+        ..wanted(title, "Brainkick", seconds)
+    };
+    let of = with("Code Zwart", 200, "NLF712100001");
+
+    let named_apart = with("Zwarte Code (Radio Edit)", 0, "nl-f71-21-00001");
+    assert_eq!(same(&of, &named_apart), (true, true));
+    // Another ISRC does not keep apart what the score joins.
+    let again = with("Code Zwart", 200, "NLF712100002");
+    assert_eq!(same(&of, &again), (true, true));
+    // A blank one says nothing.
+    let blank = with("Harbor Night", 200, " ");
+    let other = with("Salt Road", 200, "  ");
+    assert_eq!(same(&blank, &other), (false, false));
+}

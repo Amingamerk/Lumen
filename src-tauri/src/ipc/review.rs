@@ -87,9 +87,11 @@ pub async fn play_match<R: Runtime>(
     track_id: Uuid,
     video: String,
 ) -> Result<(), IpcError> {
+    // Claimed before anything is awaited, so presses keep their order.
+    let press = player.claim_press();
     let handle = library.inner().clone();
     let (source, row) = blocking(move || shown(handle.library()?, track_id, &video)).await?;
-    playback::play_stream(&app, &player, source, row)
+    playback::play_stream(&app, &player, press, source, row)
 }
 
 /// Plays the Spotify version of a review row's song in Spotify's web player,
@@ -100,9 +102,10 @@ pub async fn play_spotify_match<R: Runtime>(
     player: State<'_, PlayerHandle>,
     track_id: Uuid,
 ) -> Result<(), IpcError> {
+    let press = player.claim_press();
     let player = player.inner().clone();
     // The player reads the song from the library.
-    blocking(move || player.play_spotify(&app, track_id)).await
+    blocking(move || player.if_latest(&app, press, |p| p.play_spotify(track_id))).await
 }
 
 /// Takes the song's match away and leaves it to Spotify for good.

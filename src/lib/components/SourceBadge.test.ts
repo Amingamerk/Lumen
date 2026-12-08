@@ -25,4 +25,11 @@ describe('SourceBadge', () => {
 
     expect(screen.getByText('SC')).toBeTruthy();
   });
+
+  it('says to a screen reader that a barred service cannot play the song', () => {
+    const { container } = render(SourceBadge, { source: 'soundcloud', badge: 'SC', unplayable: true });
+
+    expect(container.querySelector('.badge .sr-only')?.textContent).toBe(', cannot be played');
+    expect(screen.getByText('SC')).toBeTruthy();
+  });
 });

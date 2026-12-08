@@ -12,7 +12,7 @@ import type {
 import { TrackWindow } from './trackWindow.svelte';
 
 /** The tabs of the Library page. */
-export type LibraryPart = 'collections' | 'liked' | 'recent' | 'spotify' | 'soundcloud' | 'review';
+export type LibraryPart = 'collections' | 'liked' | 'recent' | 'spotify' | 'soundcloud' | 'youtube' | 'review';
 
 /**
  * A mirror of the liked songs and the history Rust keeps. Which songs are liked

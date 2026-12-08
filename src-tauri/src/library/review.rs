@@ -182,6 +182,20 @@ impl Library {
         Ok(())
     }
 
+    /// Whether the user chose Spotify's own version of the song.
+    pub fn kept_on_spotify(&self, track: Uuid) -> Result<bool, LibraryError> {
+        let kept = self.conn().query_row(
+            "SELECT EXISTS (
+                SELECT 1 FROM track_sources s
+                JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id
+                WHERE s.track_id = ?1 AND s.kind = 'spotify' AND m.to_kind = 'spotify'
+             )",
+            [track.to_string()],
+            |row| row.get(0),
+        )?;
+        Ok(kept)
+    }
+
     /// Some consecutive rows of the review list: the doubtful matches, then the
     /// songs without one, each part by title.
     pub fn review_slice(

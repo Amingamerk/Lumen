@@ -209,7 +209,7 @@ mod page_tests {
         state.page_for(id, false).unwrap();
         state.finish_page(id, Ok(album_songs())).unwrap();
 
-        let (source, row) = state.search_pick(Uuid::from_u128(62)).unwrap();
+        let (source, row) = state.search_pick(Uuid::from_u128(62), None).unwrap();
         assert_eq!(source.kind, SourceKind::YouTube);
         assert_eq!(row.title, "Second");
         assert_eq!(
@@ -238,7 +238,7 @@ mod page_tests {
         state.submit_search("something else", SourceFilter::All);
 
         assert!(matches!(state.page_for(id, false), Ok(PageAsk::Done(_))));
-        assert!(state.search_pick(Uuid::from_u128(61)).is_ok());
+        assert!(state.search_pick(Uuid::from_u128(61), None).is_ok());
     }
 
     #[test]
@@ -267,7 +267,7 @@ mod page_tests {
             state.finish_page(first, Ok(album_songs())),
             Err(StateError::NoPage { id: first })
         );
-        assert!(state.search_pick(Uuid::from_u128(61)).is_err());
+        assert!(state.search_pick(Uuid::from_u128(61), None).is_err());
         assert!(state.is_page_wanted(other));
     }
 

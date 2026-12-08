@@ -64,6 +64,10 @@ mod tests {
                 "DROP TABLE spotify_gate; DROP TABLE radios; DROP TABLE saved_queue;
                  DROP TABLE saved_queue_state; ALTER TABLE playlists DROP COLUMN played_at;
                  ALTER TABLE playlist_entries DROP COLUMN added_at;
+                 DROP TABLE youtube_likes; DROP TABLE youtube_import;
+                 DROP TABLE youtube_staging; DROP TABLE youtube_queue;
+                 DROP INDEX playlists_by_youtube;
+                 ALTER TABLE playlists DROP COLUMN youtube_id;
                  PRAGMA user_version = 12;",
             )
             .unwrap();

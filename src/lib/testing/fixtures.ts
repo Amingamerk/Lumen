@@ -7,6 +7,7 @@ import type {
   ServiceStatus,
   SoundcloudStatus,
   SoundcloudImport,
+  YoutubeImport,
   SpotifyImport,
   SpotifyPlayback,
   TrackRow,
@@ -17,6 +18,12 @@ export function soundcloudImport(
   change: Partial<SoundcloudImport> & Pick<SoundcloudImport, 'state'> = { state: 'idle' },
 ): SoundcloudImport {
   return { revision: 0, imported: 0, read: 0, playlists: null, ...change } as SoundcloudImport;
+}
+
+export function youtubeImport(
+  change: Partial<YoutubeImport> & Pick<YoutubeImport, 'state'> = { state: 'idle' },
+): YoutubeImport {
+  return { revision: 0, imported: 0, read: 0, playlists: null, ...change } as YoutubeImport;
 }
 
 export function spotifyImport(

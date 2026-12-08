@@ -13,6 +13,7 @@ import type { QueueStore } from './stores/queue.svelte';
 import type { ReleaseStore } from './stores/release.svelte';
 import type { SoundcloudStore } from './stores/soundcloud.svelte';
 import type { SoundcloudImportStore } from './stores/soundcloudImport.svelte';
+import type { YoutubeImportStore } from './stores/youtubeImport.svelte';
 import type { SpotifyStore } from './stores/spotify.svelte';
 import type { SpotifyPlaybackStore } from './stores/spotifyPlayback.svelte';
 import type { UpdatesStore } from './stores/updates.svelte';
@@ -32,6 +33,7 @@ export interface AppProps {
   spotify?: SpotifyStore;
   spotifyAccount?: SpotifyPlaybackStore;
   soundcloudImport?: SoundcloudImportStore;
+  youtubeImport?: YoutubeImportStore;
   updates?: UpdatesStore;
   backups?: BackupsStore;
   logs?: LogsStore;

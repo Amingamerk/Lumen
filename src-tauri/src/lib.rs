@@ -117,6 +117,8 @@ fn build_and_run(
                 ipc::spotify_playback::start(app.handle(), list)?;
                 ipc::spotify_player::start(app.handle());
                 ipc::soundcloud::start(app.handle(), list)?;
+                // After the account and the library, which it uses.
+                ipc::youtube_import::start(app.handle());
                 ipc::matching::start(app.handle());
                 app.manage(ipc::review::ReviewHandle::default());
                 ipc::playback::start(app.handle())?;
@@ -203,6 +205,10 @@ fn build_and_run(
             ipc::disconnect_all::disconnect_all_services,
             ipc::youtube::get_youtube_status,
             ipc::youtube::resume_youtube,
+            ipc::youtube_import::get_youtube_import,
+            ipc::youtube_import::import_from_youtube,
+            ipc::youtube_import::cancel_youtube_import,
+            ipc::youtube_import::get_youtube_slice,
             ipc::ytdlp_update::get_ytdlp_auto_update,
             ipc::ytdlp_update::set_ytdlp_auto_update,
             ipc::spotify_player::get_spotify_web_playback,

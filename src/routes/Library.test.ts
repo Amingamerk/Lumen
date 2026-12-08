@@ -6,6 +6,7 @@ import { LibraryStore } from '../lib/stores/library.svelte';
 import { PlaylistsStore } from '../lib/stores/playlists.svelte';
 import { SoundcloudImportStore } from '../lib/stores/soundcloudImport.svelte';
 import { SpotifyStore } from '../lib/stores/spotify.svelte';
+import { YoutubeImportStore } from '../lib/stores/youtubeImport.svelte';
 import type { LibraryArtist } from '../lib/ipc';
 
 function artist(name: string, trackCount: number): LibraryArtist {
@@ -24,7 +25,8 @@ function open(artists: LibraryArtist[]) {
   playlists.playlists = [];
   const spotify = new SpotifyStore(bridge);
   const soundcloudImport = new SoundcloudImportStore(bridge);
-  render(LibraryPage, { playlists, library, spotify, soundcloudImport });
+  const youtubeImport = new YoutubeImportStore(bridge);
+  render(LibraryPage, { playlists, library, spotify, soundcloudImport, youtubeImport });
   const asks = () => bridge.calls.filter((call) => call === 'getLibraryArtists').length;
   return { bridge, library, asks };
 }

@@ -32,6 +32,7 @@ import type {
   HomeView,
   SourceFilter,
   SoundcloudImport,
+  YoutubeImport,
   SpotifyImport,
   SourceKind,
   SpotifyPlayback,
@@ -44,6 +45,7 @@ import {
   snapshot,
   spotifyImport,
   soundcloudImport,
+  youtubeImport,
   spotifyPlayback,
   matching,
   serviceStatus,
@@ -121,6 +123,7 @@ export function fakeBridge({ announce = true } = {}) {
   let libraryRevision = 0;
   const spotifyHandlers = new Set<(status: SpotifyImport) => void>();
   const soundcloudImportHandlers = new Set<(status: SoundcloudImport) => void>();
+  const youtubeImportHandlers = new Set<(status: YoutubeImport) => void>();
   const matchingHandlers = new Set<(status: Matching) => void>();
 
   function summaryOf(list: List): PlaylistSummary {
@@ -235,7 +238,8 @@ export function fakeBridge({ announce = true } = {}) {
       bridge.historyRequests.push({ offset, limit });
       return bridge.answerHistory(offset, limit);
     },
-    playSearchResult: (trackId: string) => command('playSearchResult', trackId),
+    playSearchResult: (trackId: string, source?: SourceKind) =>
+      command('playSearchResult', trackId, ...(source ? [source] : [])),
     togglePlay: () => command('togglePlay'),
     switchSource: (source: SourceKind) => command('switchSource', source),
     nextTrack: () => command('nextTrack'),
@@ -772,6 +776,33 @@ export function fakeBridge({ announce = true } = {}) {
       soundcloudImportHandlers.add(handler);
       return () => {
         soundcloudImportHandlers.delete(handler);
+      };
+    },
+    /** What `getYoutubeImport` answers. */
+    youtubeImported: youtubeImport(),
+    /** The rows `getYoutubeSlice` answers from. */
+    youtubeSongs: [] as TrackRow[],
+    failYoutubeImport: null as string | null,
+    emitYoutubeImport(status: YoutubeImport) {
+      for (const handler of youtubeImportHandlers) handler(status);
+    },
+    async getYoutubeImport(): Promise<YoutubeImport> {
+      bridge.calls.push('getYoutubeImport');
+      if (bridge.failYoutubeImport) throw bridge.failYoutubeImport;
+      return bridge.youtubeImported;
+    },
+    async getYoutubeSlice(offset: number, limit: number): Promise<TrackSlice> {
+      bridge.calls.push('getYoutubeSlice');
+      const rows = bridge.youtubeSongs;
+      return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
+    },
+    importFromYoutube: () => command('importFromYoutube'),
+    cancelYoutubeImport: () => command('cancelYoutubeImport'),
+    async onYoutubeImportChanged(handler: (status: YoutubeImport) => void) {
+      bridge.calls.push('onYoutubeImportChanged');
+      youtubeImportHandlers.add(handler);
+      return () => {
+        youtubeImportHandlers.delete(handler);
       };
     },
     /** What `getSpotifyImport` answers. */

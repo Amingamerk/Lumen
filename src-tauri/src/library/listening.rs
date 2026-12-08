@@ -11,13 +11,14 @@ use super::{EndReason, Library, LibraryError, damaged, tracks};
 use crate::catalog::{SourceKind, SourceRef, Track};
 
 /// The tables [`Library::listening`] reads.
-const TABLES: [&str; 8] = [
+const TABLES: [&str; 9] = [
     "tracks",
     "track_sources",
     "matches",
     "likes",
     "spotify_likes",
     "soundcloud_likes",
+    "youtube_likes",
     "soundcloud_playability",
     "history",
 ];
@@ -98,7 +99,8 @@ fn songs(conn: &Connection) -> Result<Vec<LibrarySong>, LibraryError> {
         conn,
         "SELECT track_id FROM likes
          UNION SELECT track_id FROM spotify_likes
-         UNION SELECT track_id FROM soundcloud_likes",
+         UNION SELECT track_id FROM soundcloud_likes
+         UNION SELECT track_id FROM youtube_likes",
     )?;
     let barred: HashSet<String> = conn
         .prepare("SELECT source_id FROM soundcloud_playability WHERE unplayable IS NOT NULL")?
@@ -145,16 +147,19 @@ fn songs(conn: &Connection) -> Result<Vec<LibrarySong>, LibraryError> {
     Ok(songs)
 }
 
-/// Each song's own refs, then what matches give it to play from.
+/// Each song's own refs, then what matches give it to play from, as
+/// [`tracks::find`] does.
 fn sources(conn: &Connection) -> Result<HashMap<Uuid, Vec<SourceRef>>, LibraryError> {
-    let mut ask = conn.prepare(
-        "SELECT track_id, kind, source_id, 0 AS matched, rowid AS place FROM track_sources
+    let mut ask = conn.prepare(&format!(
+        "SELECT track_id, kind, source_id, 0 AS matched, rowid AS place
+         FROM track_sources own WHERE NOT {}
          UNION ALL
          SELECT s.track_id, m.to_kind, m.to_id, 1, s.rowid
          FROM track_sources s
          JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id
          ORDER BY matched, place",
-    )?;
+        tracks::OUTRANKS_THE_CHOICE
+    ))?;
     let rows = ask.query_map([], |row| {
         Ok((
             row.get::<_, String>(0)?,

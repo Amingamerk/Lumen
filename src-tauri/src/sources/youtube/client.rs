@@ -16,7 +16,7 @@ const CLIENT_NAME: &str = "WEB_REMIX";
 /// `WEB_REMIX` as the number the headers use.
 const CLIENT_NAME_ID: &str = "67";
 /// The library's playlists.
-const BROWSE_ID: &str = "FEmusic_liked_playlists";
+pub const LIBRARY_PLAYLISTS: &str = "FEmusic_liked_playlists";
 /// The search filter of each chip, as ytmusicapi builds it:
 /// `get_search_params(filter, None, False)` in `ytmusicapi/parsers/search.py`
 /// of sigma67/ytmusicapi at commit 28e00ddc0fffb69d65656d18af35845d656b3096.
@@ -50,13 +50,73 @@ pub enum Fault {
 /// The library-playlists browse that confirms a session. `None` when no cookie
 /// that applies to it can sign it.
 pub fn browse(session: &Session, now_ms: u64) -> Option<Request> {
-    request(session, "browse", json!({ "browseId": BROWSE_ID }), now_ms)
+    browse_page(session, LIBRARY_PLAYLISTS, now_ms)
 }
 
 /// The browse page of an album, artist or playlist, as the web client asks
 /// when its page opens. `None` as for [`browse`].
 pub fn browse_page(session: &Session, browse_id: &str, now_ms: u64) -> Option<Request> {
     request(session, "browse", json!({ "browseId": browse_id }), now_ms)
+}
+
+/// How a browse list says where it goes on. YouTube Music uses both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Continuation {
+    /// The older kind: named in the address, beside the page's own body.
+    Address(String),
+    /// The newer kind: the whole body.
+    Body(String),
+}
+
+impl Continuation {
+    /// As the library keeps it.
+    pub fn stored(&self) -> String {
+        match self {
+            Self::Address(token) => format!("a:{token}"),
+            Self::Body(token) => format!("b:{token}"),
+        }
+    }
+
+    pub fn read(stored: &str) -> Option<Self> {
+        match stored.split_once(':')? {
+            ("a", token) => Some(Self::Address(token.to_owned())),
+            ("b", token) => Some(Self::Body(token.to_owned())),
+            _ => None,
+        }
+    }
+}
+
+/// The next page of the list `browse_id`, as ytmusicapi asks for it
+/// (`ytmusicapi/continuations.py`). `None` as for [`browse`].
+pub fn browse_next(
+    session: &Session,
+    browse_id: &str,
+    from: &Continuation,
+    now_ms: u64,
+) -> Option<Request> {
+    match from {
+        Continuation::Body(token) => {
+            request(session, "browse", json!({ "continuation": token }), now_ms)
+        }
+        Continuation::Address(token) => {
+            let mut next = browse_page(session, browse_id, now_ms)?;
+            let token = escaped(token);
+            next.url = format!("{}&ctoken={token}&continuation={token}", next.url);
+            Some(next)
+        }
+    }
+}
+
+/// A value of an address. A token comes percent-encoded already, so `%` stays.
+fn escaped(value: &str) -> String {
+    value.bytes().fold(String::new(), |mut out, byte| {
+        if byte.is_ascii_alphanumeric() || b"-_.~%".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out += &format!("%{byte:02X}");
+        }
+        out
+    })
 }
 
 /// A search for `query`, narrowed to one type by the chip. `None` as for
@@ -156,6 +216,23 @@ pub fn classify<T>(
     sent: Result<Response, TransportError>,
     parse: impl FnOnce(&Value) -> Option<T>,
 ) -> (Verdict, Result<T, Fault>) {
+    judge(sent, false, parse)
+}
+
+/// As [`classify`], for a further page of a list, which need not say whether
+/// the session is signed in. One that says it is not still counts.
+pub fn classify_continuation<T>(
+    sent: Result<Response, TransportError>,
+    parse: impl FnOnce(&Value) -> Option<T>,
+) -> (Verdict, Result<T, Fault>) {
+    judge(sent, true, parse)
+}
+
+fn judge<T>(
+    sent: Result<Response, TransportError>,
+    continued: bool,
+    parse: impl FnOnce(&Value) -> Option<T>,
+) -> (Verdict, Result<T, Fault>) {
     let unusable = (Verdict::Failure, Err(Fault::Unexpected));
     let refused = (Verdict::Rejected, Err(Fault::Rejected));
     let response = match sent {
@@ -183,11 +260,11 @@ pub fn classify<T>(
             let Some(reply) = reply else { return unusable };
             match logged_in(&reply) {
                 Some(false) => refused,
-                Some(true) => match parse(&reply) {
+                None if !continued => unusable,
+                _ => match parse(&reply) {
                     Some(parsed) => (Verdict::Success, Ok(parsed)),
                     None => unusable,
                 },
-                None => unusable,
             }
         }
     }
@@ -307,6 +384,65 @@ mod tests {
                 },
                 "browseId": "FEmusic_liked_playlists"
             })
+        );
+    }
+
+    #[test]
+    fn a_further_page_is_asked_for_in_the_way_its_list_named() {
+        let token = Continuation::Body("4qmFsgJ_token".to_owned());
+        let request = browse_next(&session("da-DK"), "VLLM", &token, NOW_MS).unwrap();
+
+        assert_eq!(
+            request.url,
+            "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false"
+        );
+        let body: Value = serde_json::from_str(&request.body).unwrap();
+        assert_eq!(body["continuation"], "4qmFsgJ_token");
+        assert_eq!(body.get("browseId"), None);
+
+        let token = Continuation::Address("4qm%3D%3D&x=y".to_owned());
+        let request = browse_next(&session("da-DK"), "VLLM", &token, NOW_MS).unwrap();
+
+        assert_eq!(
+            request.url,
+            "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false\
+             &ctoken=4qm%3D%3D%26x%3Dy&continuation=4qm%3D%3D%26x%3Dy"
+        );
+        let body: Value = serde_json::from_str(&request.body).unwrap();
+        assert_eq!(body["browseId"], "VLLM");
+        assert_eq!(
+            request.headers,
+            browse(&session("da-DK"), NOW_MS).unwrap().headers
+        );
+    }
+
+    #[test]
+    fn a_continuation_is_kept_and_read_back() {
+        for from in [
+            Continuation::Address("a:b%3D".to_owned()),
+            Continuation::Body("token".to_owned()),
+        ] {
+            assert_eq!(Continuation::read(&from.stored()), Some(from));
+        }
+        assert_eq!(Continuation::read("token"), None);
+        assert_eq!(Continuation::read("x:token"), None);
+    }
+
+    #[test]
+    fn only_a_further_page_may_leave_out_whether_it_is_signed_in() {
+        let silent = json!({ "contents": { "title": "More" } });
+
+        assert_eq!(
+            classify(Ok(reply(200, &silent)), page),
+            (Verdict::Failure, Err(Fault::Unexpected))
+        );
+        assert_eq!(
+            classify_continuation(Ok(reply(200, &silent)), page),
+            (Verdict::Success, Ok(()))
+        );
+        assert_eq!(
+            classify_continuation(Ok(reply(200, answered("0", "More"))), page),
+            (Verdict::Rejected, Err(Fault::Rejected))
         );
     }
 

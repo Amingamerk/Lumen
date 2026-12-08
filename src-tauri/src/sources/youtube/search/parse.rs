@@ -119,7 +119,7 @@ pub(super) fn song(row: &Value, typed: bool) -> Option<(String, Track)> {
 }
 
 /// The video a row plays.
-pub(super) fn video_of(row: &Value) -> Option<&str> {
+pub(crate) fn video_of(row: &Value) -> Option<&str> {
     let video = row["playlistItemData"]["videoId"].as_str().or_else(|| {
         row["overlay"]["musicItemThumbnailOverlayRenderer"]["content"]["musicPlayButtonRenderer"]
             ["playNavigationEndpoint"]["watchEndpoint"]["videoId"]
@@ -183,7 +183,7 @@ pub(crate) fn track(
 }
 
 /// The largest picture of a row or card.
-pub(super) fn artwork(item: &Value) -> Option<String> {
+pub(crate) fn artwork(item: &Value) -> Option<String> {
     item["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"]
         .as_array()
         // The last one is the largest.
@@ -200,7 +200,7 @@ pub(crate) fn is_video_id(id: &str) -> bool {
 }
 
 /// The pieces of text in a flex column.
-pub(super) fn runs(column: &Value) -> impl Iterator<Item = &Value> {
+pub(crate) fn runs(column: &Value) -> impl Iterator<Item = &Value> {
     column["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"]
         .as_array()
         .into_iter()
@@ -212,7 +212,7 @@ pub(crate) fn text(run: &Value) -> Option<&str> {
 }
 
 /// The texts that link to a page whose type ends in `kind`.
-pub(super) fn linked<'a>(runs: &[&'a Value], kind: &str) -> impl Iterator<Item = &'a str> {
+pub(crate) fn linked<'a>(runs: &[&'a Value], kind: &str) -> impl Iterator<Item = &'a str> {
     runs.iter().filter_map(move |&run| {
         let page = run["navigationEndpoint"]["browseEndpoint"]
             ["browseEndpointContextSupportedConfigs"]["browseEndpointContextMusicConfig"]
@@ -223,7 +223,7 @@ pub(super) fn linked<'a>(runs: &[&'a Value], kind: &str) -> impl Iterator<Item =
 }
 
 /// `m:ss` or `h:mm:ss`; some languages write full stops instead of colons.
-pub(super) fn duration_ms(text: &str) -> Option<u32> {
+pub(crate) fn duration_ms(text: &str) -> Option<u32> {
     let separator = if text.contains(':') { ':' } else { '.' };
     let parts: Vec<&str> = text.split(separator).collect();
     if !(2..=3).contains(&parts.len()) {

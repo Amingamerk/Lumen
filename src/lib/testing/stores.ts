@@ -17,6 +17,7 @@ import { BackupsStore } from '../stores/backups.svelte';
 import { UpdatesStore } from '../stores/updates.svelte';
 import { ReleaseStore } from '../stores/release.svelte';
 import { YoutubeStore } from '../stores/youtube.svelte';
+import { YoutubeImportStore } from '../stores/youtubeImport.svelte';
 
 /** Every store the app takes, mirroring the same fake. */
 export function appStores(bridge: Bridge) {
@@ -34,6 +35,7 @@ export function appStores(bridge: Bridge) {
     spotify: new SpotifyStore(bridge),
     spotifyAccount: new SpotifyPlaybackStore(bridge),
     soundcloudImport: new SoundcloudImportStore(bridge),
+    youtubeImport: new YoutubeImportStore(bridge),
     updates: new UpdatesStore(bridge),
     backups: new BackupsStore(bridge),
     release: new ReleaseStore(bridge),

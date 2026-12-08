@@ -124,6 +124,9 @@ pub struct Player<E: Engine> {
     /// Songs passed over one after the other.
     skips: usize,
     phase: Phase,
+    /// Numbers the play commands: one that has to wait for something first
+    /// plays only if none was made after it.
+    presses: u64,
     /// Numbers the radios asked for: a newer one, or a new list, ends the one
     /// that waits.
     radio: u64,

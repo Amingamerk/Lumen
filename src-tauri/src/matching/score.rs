@@ -2,7 +2,7 @@
 //! (docs/PROJECT.md, "Spotify -> YouTube Music matching"). Pure: it asks
 //! nothing of any service.
 
-use crate::catalog::Track;
+use crate::catalog::{SourceKind, Track};
 use crate::library::{MatchScores, ReviewLimits};
 use crate::sources::youtube::SongHit;
 
@@ -25,6 +25,11 @@ pub struct Weights {
     /// Words that mark another version, with what each takes off the title score
     /// when the Spotify title lacks it.
     pub versions: &'static [(&'static str, f64)],
+    /// Words an upload adds to a title that say nothing of the recording.
+    pub noise: &'static [&'static str],
+    /// Those of them that are noise even on their own. The others may be part
+    /// of a title, as in "Video Games".
+    pub lone_noise: &'static [&'static str],
     /// How many of the best candidates may win on views.
     pub pool: usize,
     /// What the most viewed of them gets on top of the least viewed.
@@ -51,6 +56,30 @@ pub const WEIGHTS: Weights = Weights {
         ("cover", 15.0),
         ("sped up", 15.0),
     ],
+    noise: &[
+        "audio",
+        "download",
+        "free",
+        "hd",
+        "hq",
+        "lyric",
+        "lyrics",
+        "music",
+        "official",
+        "premiere",
+        "remaster",
+        "remastered",
+        "video",
+        "visualizer",
+    ],
+    lone_noise: &[
+        "hd",
+        "hq",
+        "premiere",
+        "remaster",
+        "remastered",
+        "visualizer",
+    ],
     pool: 8,
     view_bonus: 15.0,
     official_audio: 5.0,
@@ -75,10 +104,20 @@ pub fn score(
     found: &SongHit,
 ) -> Option<MatchScores> {
     let scores = measure(weights, wanted, explicit, found);
+    cut(weights, wanted, &found.track, scores)
+}
+
+/// The scores, unless one of them is too low for a match.
+fn cut(
+    weights: &Weights,
+    wanted: &Track,
+    found: &Track,
+    scores: MatchScores,
+) -> Option<MatchScores> {
     if scores.artist < weights.min_artist || scores.title <= weights.max_rejected_title {
         return None;
     }
-    if wanted.duration_ms != 0 && found.track.duration_ms != 0 {
+    if wanted.duration_ms != 0 && found.duration_ms != 0 {
         let too_weak =
             scores.duration < weights.weak_duration && scores.overall < weights.weak_average;
         if scores.duration < weights.min_duration || too_weak {
@@ -97,14 +136,20 @@ pub fn measure(
     explicit: Option<bool>,
     found: &SongHit,
 ) -> MatchScores {
-    let artist = artist_score(&wanted.artists, &found.track.artists);
-    let title = title_score(weights, &wanted.title, &found.track.title);
-    let mut overall = (artist + title) / 2.0;
+    let mut scores = compare(weights, wanted, &found.track);
     if explicit.is_some_and(|explicit| explicit != found.explicit) {
-        overall -= weights.explicit_mismatch;
+        scores.overall -= weights.explicit_mismatch;
     }
+    scores
+}
+
+/// [`measure`] without what the explicit marks say.
+pub fn compare(weights: &Weights, wanted: &Track, found: &Track) -> MatchScores {
+    let artist = artist_score(&wanted.artists, &found.artists);
+    let title = title_score(weights, &wanted.title, &found.title);
+    let overall = (artist + title) / 2.0;
     let mut duration = 0.0;
-    let lengths = (wanted.duration_ms, found.track.duration_ms);
+    let lengths = (wanted.duration_ms, found.duration_ms);
     if lengths.0 != 0 && lengths.1 != 0 {
         let seconds_off = f64::from(lengths.0.abs_diff(lengths.1)) / 1_000.0;
         duration = 100.0 * (-weights.duration_decay * seconds_off).exp();
@@ -115,6 +160,164 @@ pub fn measure(
         duration,
         overall,
     }
+}
+
+/// Whether two search hits are one song. One ISRC says so by itself. Otherwise
+/// their titles have to be the same ([`plain_title`]), and then either both
+/// lengths are known and `found` scores as a Match of `wanted` that needs no
+/// review, or only a YouTube Music hit lacks its length and the first artists
+/// are the same. The roles are those of matching: a Spotify song is the one
+/// wanted.
+pub fn same_song(weights: &Weights, wanted: &Track, found: &Track) -> bool {
+    if same_isrc(wanted, found) {
+        return true;
+    }
+    let artists = wanted.artists.iter().chain(&found.artists);
+    let names: Vec<Vec<String>> = artists.map(|name| words(name)).collect();
+    let title = plain_title(weights, &wanted.title, &names);
+    if title != plain_title(weights, &found.title, &names) {
+        return false;
+    }
+    if wanted.duration_ms != 0 && found.duration_ms != 0 {
+        if !close_in_length(weights, wanted.duration_ms, found.duration_ms) {
+            return false;
+        }
+        // Scored on what the titles say, so an upload's noise costs nothing.
+        let plain = |track: &Track| Track {
+            title: title.clone(),
+            ..track.clone()
+        };
+        let (wanted, found) = (plain(wanted), plain(found));
+        let scores = compare(weights, &wanted, &found);
+        return cut(weights, &wanted, &found, scores)
+            .is_some_and(|scores| scores.overall >= weights.review_overall);
+    }
+    // Without a length the words carry it all, and only YouTube Music, whose
+    // unfiltered reply gives none, is taken at them.
+    let may_lack = |track: &Track| {
+        let youtube = track.sources.iter().any(|s| s.kind == SourceKind::YouTube);
+        track.duration_ms != 0 || youtube
+    };
+    let first = |track: &Track| track.artists.first().map(|name| words(name));
+    may_lack(wanted)
+        && may_lack(found)
+        && first(wanted).is_some_and(|name| !name.is_empty() && Some(name) == first(found))
+}
+
+/// Whether both hits give one ISRC.
+pub fn same_isrc(a: &Track, b: &Track) -> bool {
+    let isrc = isrc_of(a);
+    isrc.is_some() && isrc == isrc_of(b)
+}
+
+/// Whether two lengths are near enough to be of one recording.
+pub fn close_in_length(weights: &Weights, a_ms: u32, b_ms: u32) -> bool {
+    f64::from(a_ms.abs_diff(b_ms)) / 1_000.0 <= weights.review_seconds
+}
+
+/// An ISRC as it is compared: its letters and digits, however it is written.
+fn isrc_of(track: &Track) -> Option<String> {
+    let written = track.isrc.as_deref()?.chars();
+    let plain: String = written
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    (!plain.is_empty()).then_some(plain)
+}
+
+/// What a title says of its song: its words, in order, without the features, an
+/// artist's name put before it, "original mix" and what an upload adds. A title
+/// that is nothing but such words stands for itself. `names` are the words of
+/// each artist's name.
+fn plain_title(weights: &Weights, title: &str, names: &[Vec<String>]) -> String {
+    let written = without_features(title)
+        .to_lowercase()
+        .replace(" ft. ", " feat ")
+        .replace(" - ", "|")
+        .replace(" – ", "|")
+        .replace(" — ", "|")
+        .replace("//", "|")
+        .replace(':', "|");
+    let mut kept: Vec<String> = Vec::new();
+    // Each part with whether a bracket opened it.
+    let mut parts = Vec::new();
+    let (mut from, mut bracketed) = (0, false);
+    for (at, mark) in written.match_indices(['(', ')', '[', ']', '{', '}', '|']) {
+        parts.push((&written[from..at], bracketed));
+        from = at + mark.len();
+        bracketed = matches!(mark, "(" | "[" | "{");
+    }
+    parts.push((&written[from..], bracketed));
+    for (part, bracketed) in parts {
+        let mut said = words(part);
+        let feature = said
+            .iter()
+            .position(|word| word == "feat" || word == "featuring");
+        if let Some(at) = feature.filter(|&at| at > 0 || !kept.is_empty()) {
+            said.truncate(at);
+        }
+        if !bracketed && kept.is_empty() && only_names(&said, names) {
+            continue;
+        }
+        kept.extend(without_noise(weights, said, bracketed || !kept.is_empty()));
+    }
+    let spaced = format!(" {} ", kept.join(" ")).replace(" original mix ", " ");
+    match spaced.trim() {
+        "" => title.trim().to_lowercase(),
+        told => told.to_owned(),
+    }
+}
+
+/// Whether `said` is nothing but artists' whole names.
+fn only_names(said: &[String], names: &[Vec<String>]) -> bool {
+    let mut rest = said;
+    while let Some(word) = rest.first() {
+        let name = names
+            .iter()
+            .filter(|name| !name.is_empty() && rest.starts_with(name))
+            .map(Vec::len)
+            .max();
+        let joins = matches!(word.as_str(), "and" | "x" | "vs" | "feat");
+        match name.or(joins.then_some(1)) {
+            Some(length) => rest = &rest[length..],
+            None => return false,
+        }
+    }
+    true
+}
+
+/// The words of one part of a title without the upload's noise: a part that is
+/// all noise where it is a `tag`, and else the noise at its ends, one word of it
+/// only if it says nothing on its own. A year beside "remaster" is noise too.
+fn without_noise(weights: &Weights, said: Vec<String>, tag: bool) -> Vec<String> {
+    let remaster = |word: Option<&String>| word.is_some_and(|w| w.starts_with("remaster"));
+    let noisy: Vec<bool> = said
+        .iter()
+        .enumerate()
+        .map(|(at, word)| {
+            let year = word.len() == 4
+                && (word.starts_with("19") || word.starts_with("20"))
+                && word.bytes().all(|b| b.is_ascii_digit());
+            let before = at.checked_sub(1).and_then(|at| said.get(at));
+            weights.noise.contains(&word.as_str())
+                || (year && (remaster(before) || remaster(said.get(at + 1))))
+        })
+        .collect();
+    let lone = |word: &String| weights.lone_noise.contains(&word.as_str());
+    let leading = noisy.iter().take_while(|&&noise| noise).count();
+    if leading == said.len() {
+        let drop = tag || said.iter().all(lone);
+        return if drop { Vec::new() } else { said };
+    }
+    let trailing = noisy.iter().rev().take_while(|&&noise| noise).count();
+    let cut = |run: usize, at: usize| match run {
+        0 => 0,
+        1 if !lone(&said[at]) => 0,
+        run => run,
+    };
+    let from = cut(leading, 0);
+    let to = said.len() - cut(trailing, said.len() - 1);
+    said[from..to].to_vec()
 }
 
 /// The candidate to play instead of `wanted`, with the scores to keep: the best

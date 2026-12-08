@@ -40,7 +40,7 @@ function open({
     oncreate,
     collapsed,
     ontoggle,
-    liked: { lumen: 0, spotify: 0, soundcloud: 0, ...liked },
+    liked: { lumen: 0, spotify: 0, soundcloud: 0, youtube: 0, ...liked },
     artists,
     onwantartists,
     onartist,

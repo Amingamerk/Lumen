@@ -138,7 +138,7 @@
   // Asked for only while on show, and again when the songs kept have changed.
   $effect(() => {
     if (shownKind !== 'artists') return;
-    void [playlists, liked.lumen, liked.spotify, liked.soundcloud];
+    void [playlists, liked.lumen, liked.spotify, liked.soundcloud, liked.youtube];
     untrack(() => onwantartists());
   });
 
