@@ -26,6 +26,12 @@ describe('VolumeSlider', () => {
     expect(slider().getAttribute('aria-valuetext')).toBe('80%');
   });
 
+  it('fills the bar as far as the volume', () => {
+    const { slider } = open();
+
+    expect(slider().style.getPropertyValue('--fill')).toBe('80%');
+  });
+
   it('cannot be dragged while disabled', () => {
     const { slider } = open({ disabled: true });
 

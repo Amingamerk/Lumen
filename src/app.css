@@ -1558,11 +1558,38 @@
   .player {
     grid-area: player;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr);
+    /* The sides are equal, so the transport stays in the middle of the window. */
+    grid-template-columns: minmax(270px, 1fr) minmax(0, 1.3fr) minmax(270px, 1fr);
     align-items: center;
-    gap: 24px;
+    gap: 16px;
     padding-inline: 16px;
+    background: var(--color-night);
     user-select: none;
+  }
+
+  .player-now {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .player-centre {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-self: center;
+    gap: 4px;
+    width: 100%;
+    max-width: 720px;
+  }
+
+  .player-end {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    min-width: 0;
   }
 
   .art-slot {
@@ -1573,42 +1600,29 @@
     height: 56px;
     border-radius: var(--radius-card);
     background: var(--color-raise);
-    box-shadow: inset 0 0 0 1px var(--color-edge);
     color: var(--color-ink-faint);
   }
 
-  .transport {
-    display: grid;
-    place-items: center;
-    width: 32px;
-    height: 32px;
-    border-radius: 999px;
+  /* A button that cannot act does not light up under the pointer. */
+  .player .icon-btn:is(:disabled, [aria-disabled='true']):hover {
     color: var(--color-ink-soft);
   }
 
-  .transport-play {
-    width: 40px;
-    height: 40px;
-    background: var(--color-lume-hi);
+  .player .icon-btn-accent:is(:disabled, :disabled:hover) {
+    background: var(--color-lume);
     color: var(--color-night);
   }
 
-  .transport:disabled,
-  .transport[aria-disabled='true'] {
-    opacity: 0.38;
-    cursor: default;
-  }
-
-  /* Shuffle and repeat. On shows as light and a dot, not by colour alone. */
-  .transport-mode {
-    position: relative;
-  }
-
-  .transport-mode[aria-pressed='true'] {
+  .player .icon-btn[aria-expanded='true'] {
     color: var(--color-lume-hi);
   }
 
-  .transport-mode[aria-pressed='true']::after {
+  /* Shuffle and repeat. On shows as light and a dot, not by colour alone. */
+  .player-mode {
+    position: relative;
+  }
+
+  .player-mode[aria-pressed='true']::after {
     content: '';
     position: absolute;
     bottom: 1px;
@@ -1633,19 +1647,57 @@
   .seek {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     width: 100%;
     color: var(--color-ink-faint);
     font-size: 12px;
     font-variant-numeric: tabular-nums;
   }
 
+  .seek > span {
+    min-width: 36px;
+  }
+
+  .seek > span:first-child {
+    text-align: right;
+  }
+
+  /* A thin bar, lit as far as --fill. Pointing at it or reaching it with the
+     keyboard thickens it and shows its thumb. */
   .slider {
+    --track: 4px;
+    --thumb: 0;
     flex: 1;
     min-width: 0;
     height: 16px;
-    accent-color: var(--color-lume-hi);
+    appearance: none;
+    background: transparent;
     cursor: pointer;
+  }
+
+  .slider::-webkit-slider-runnable-track {
+    height: var(--track);
+    border-radius: 999px;
+    background: linear-gradient(
+      to right,
+      var(--color-lume) var(--fill, 0%),
+      var(--color-lit) var(--fill, 0%)
+    );
+  }
+
+  .slider::-webkit-slider-thumb {
+    appearance: none;
+    width: 12px;
+    height: 12px;
+    margin-top: calc((var(--track) - 12px) / 2);
+    border-radius: 999px;
+    background: var(--color-ink);
+    opacity: var(--thumb);
+  }
+
+  .slider:not(:disabled):is(:hover, :focus-visible, :active) {
+    --track: 6px;
+    --thumb: 1;
   }
 
   .slider:disabled {
@@ -1658,7 +1710,13 @@
     flex: 0 1 140px;
     align-items: center;
     gap: 8px;
+    min-width: 0;
+    margin-left: 4px;
     color: var(--color-ink-faint);
+  }
+
+  .volume > svg {
+    flex: none;
   }
 
   /* Primitives: lib/components/ui/ */
@@ -1961,6 +2019,16 @@
 
   .shelf-row {
     scroll-behavior: smooth;
+  }
+
+  .slider::-webkit-slider-runnable-track {
+    transition: height var(--duration-hover) var(--ease-glide);
+  }
+
+  .slider::-webkit-slider-thumb {
+    transition:
+      margin-top var(--duration-hover) var(--ease-glide),
+      opacity var(--duration-hover) var(--ease-glide);
   }
 
   .beam {

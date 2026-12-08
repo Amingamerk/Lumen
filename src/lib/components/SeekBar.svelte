@@ -15,6 +15,8 @@
   let draft = $state.raw<number | null>(null);
 
   const shown = $derived(draft ?? positionMs);
+  /** How much of the bar is lit. */
+  const fill = $derived(durationMs > 0 ? Math.max(0, Math.min(100, (shown / durationMs) * 100)) : 0);
 
   async function release(target: number) {
     draft = target;
@@ -29,6 +31,7 @@
   <input
     type="range"
     class="slider"
+    style:--fill="{fill}%"
     aria-label="Seek"
     aria-valuetext="{formatDuration(shown)} of {formatDuration(durationMs)}"
     min="0"

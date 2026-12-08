@@ -38,6 +38,21 @@ describe('SeekBar', () => {
     expect(screen.getByText('3:21')).toBeTruthy();
   });
 
+  it('fills the bar as far as the thumb is', async () => {
+    const { slider } = open({ positionMs: 30_000, durationMs: 120_000 });
+    expect(slider().style.getPropertyValue('--fill')).toBe('25%');
+
+    await fireEvent.input(slider(), { target: { value: '60000' } });
+
+    expect(slider().style.getPropertyValue('--fill')).toBe('50%');
+  });
+
+  it('leaves the bar empty when there is no duration', () => {
+    const { slider } = open({ positionMs: 0, durationMs: 0, disabled: true });
+
+    expect(slider().style.getPropertyValue('--fill')).toBe('0%');
+  });
+
   it('cannot be dragged while disabled', () => {
     const { slider } = open({ disabled: true });
 
