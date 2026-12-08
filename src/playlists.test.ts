@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import { appStores, fakeBridge } from './lib/testing';
+import { appStores, fakeBridge, showSearch } from './lib/testing';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
@@ -57,7 +57,7 @@ describe('adding songs', () => {
     bridge.accountStatus = 'connected';
     bridge.remembered = { query: '', filter: 'all', kind: 'all' };
     await openApp(bridge);
-    await fireEvent.click(sidebar().getByRole('link', { name: 'Search' }));
+    await showSearch();
     await main().findByRole('region', { name: 'Songs' });
     return bridge;
   }
@@ -125,6 +125,12 @@ describe('adding songs', () => {
   });
 });
 
+/** Picks from the menu behind the "more" button of the playlist's head. */
+async function chooseMore(item: string) {
+  await fireEvent.click(main().getByRole('button', { name: /^More options for/ }));
+  await fireEvent.click(main().getByRole('menuitem', { name: item }));
+}
+
 describe('a playlist page', () => {
   it('plays the playlist from the row, by its place and id', async () => {
     const bridge = await openNightShift();
@@ -150,7 +156,7 @@ describe('a playlist page', () => {
   it('renames the playlist', async () => {
     const bridge = await openNightShift();
 
-    await fireEvent.click(main().getByRole('button', { name: 'Rename' }));
+    await chooseMore('Rename');
     const box = main().getByRole<HTMLInputElement>('textbox', { name: 'Playlist name' });
     await fireEvent.input(box, { target: { value: 'Late shift' } });
     await fireEvent.submit(box.closest('form') as HTMLFormElement);
@@ -163,11 +169,11 @@ describe('a playlist page', () => {
   it('asks before deleting, then returns to the Library', async () => {
     const bridge = await openNightShift();
 
-    await fireEvent.click(main().getByRole('button', { name: 'Delete playlist' }));
+    await chooseMore('Delete playlist');
     expect(bridge.commands).toEqual([]);
     await fireEvent.click(main().getByRole('button', { name: 'Keep it' }));
     expect(bridge.commands).toEqual([]);
-    await fireEvent.click(main().getByRole('button', { name: 'Delete playlist' }));
+    await chooseMore('Delete playlist');
     await fireEvent.click(main().getByRole('button', { name: /^Delete the playlist/ }));
 
     await waitFor(() => expect(pageTitle()).toBe('Library'));

@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
 import type { Candidate, ReviewRow } from './lib/ipc';
-import { appStores, fakeBridge, matching, spotifyPlayback, tracks } from './lib/testing';
+import { appStores, fakeBridge, matching, spotifyImport, spotifyPlayback, tracks } from './lib/testing';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
@@ -39,11 +39,13 @@ const song = (id: string, title: string, found: Candidate | null): ReviewRow => 
 async function openReview(rows: ReviewRow[], { connected = false } = {}) {
   const bridge = fakeBridge();
   bridge.review = rows;
+  bridge.spotify = spotifyImport({ state: 'done', imported: 1 });
   bridge.spotifyPlayback = spotifyPlayback({ connected });
   render(App, { props: appStores(bridge) });
   await waitFor(() => expect(bridge.calls).toContain('getSpotifyImport'));
   await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
-  await fireEvent.click(await screen.findByRole('radio', { name: 'Review matches' }));
+  await fireEvent.click(await main().findByRole('button', { name: 'Spotify' }));
+  await fireEvent.click(await main().findByRole('button', { name: 'Review matches' }));
   return bridge;
 }
 

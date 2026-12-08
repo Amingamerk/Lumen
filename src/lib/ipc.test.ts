@@ -33,7 +33,14 @@ type InvokeCase = [
 const invokeCases: InvokeCase[] = [
   ['getAppState', 'getAppState', [], 'get_app_state', undefined, { navigation: {} }],
   ['navigate', 'navigate', [{ view: 'home' }], 'navigate', [{ route: { view: 'home' } }]],
-  ['getHome', 'getHome', [], 'get_home', undefined, { recent: [], liked: [], playlists: [] }],
+  [
+    'getHome',
+    'getHome',
+    ['soundcloud'],
+    'get_home',
+    [{ source: 'soundcloud' }],
+    { source: 'soundcloud', quick: [], recent: [], liked: [], playlists: [] },
+  ],
   [
     'getHomeRecs',
     'getHomeRecs',
@@ -245,7 +252,7 @@ describe('tauriBridge invoke wrappers', () => {
     const error = new Error('backend failed');
     mockedInvoke.mockRejectedValue(error);
 
-    await expect(tauriBridge.getHome()).rejects.toBe(error);
+    await expect(tauriBridge.getHome(null)).rejects.toBe(error);
   });
 });
 

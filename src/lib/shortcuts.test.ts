@@ -69,6 +69,17 @@ describe('shortcuts', () => {
     expect(press(ctrl('ArrowRight'), element('<button></button>'))).toEqual({ action: 'next' });
   });
 
+  it('walks the history with Alt and an arrow, from a text field too', () => {
+    const alt = (key: string) => ({ key, altKey: true });
+    expect(press(alt('ArrowLeft'))).toEqual({ action: 'back' });
+    expect(press(alt('ArrowRight'), element('<input type="search">'))).toEqual({
+      action: 'forward',
+    });
+    expect(press({ ...alt('ArrowLeft'), repeat: true })).toEqual({ action: 'swallow' });
+    expect(press({ ...alt('ArrowLeft'), ctrlKey: true })).toBeNull();
+    expect(press(alt('ArrowUp'))).toBeNull();
+  });
+
   it('ignores other modifiers, composing and handled keys', () => {
     for (const init of [
       { ...space, altKey: true },

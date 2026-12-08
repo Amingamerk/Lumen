@@ -478,8 +478,17 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
 
 ## 5. UI layout (Spotify / YouTube Music style)
 
-- **Dark theme**, own accent color, rounded corners, subtle hover states.
-- **Left sidebar**: Home, Search, Library, Settings, list of playlists (with source badges). No account controls.
+The 2026-12 redesign is specified in [design/redesign.md](design/redesign.md); where it differs from the list below, it wins.
+
+- **Dark theme**, own accent color, rounded cards and rows, subtle hover states.
+- **Shell**: the library panel (left), the main view and a right panel over a full-width player bar, as one
+  continuous surface set apart by tone alone. The two side panels are resizable (drag, or the arrow keys on their
+  edge); Rust keeps their widths.
+- **Top bar** (sticky, in the main view): back and forward through the route history, which Rust keeps; the search
+  field, which opens Search as soon as something is typed and submits on Enter; a gear for Settings. It fades in
+  as the page scrolls, in the colour of the page's header.
+- **Left sidebar**: Home, Library, New playlist, list of playlists (each with its source and track count). Search
+  is the top bar's field. No account controls.
 - **Main view**:
   - Home: horizontal rows of song and playlist cards (responsive grid), then the recommendation rows.
   - Search: source chips (All / YouTube / SoundCloud / Spotify) and type chips (All / Songs / Albums / Artists /
@@ -497,12 +506,13 @@ Last.fm is dropped to avoid needing an API key; it can return later as an option
 - **Queue panel** (right side, toggle) with drag-to-reorder.
 - Small **source badge** (YT / SC / SP) on each track.
 - Keyboard: Space play/pause, Ctrl+F search, Ctrl+Left/Right prev/next, Shift+Left/Right seek 5 s back or
-  forward, Ctrl+Up/Down volume. Media keys work globally.
+  forward, Ctrl+Up/Down volume, Alt+Left/Right (or the mouse's side buttons) back and forward. Media keys work
+  globally.
 - Mini-player mode later.
 
 ## 6. Project structure
 
-The layout is summarized in [CLAUDE.md](../CLAUDE.md) under "Repo layout". Rust code lives in `src-tauri/src/` (`main.rs` entrypoint, `lib.rs` Tauri setup and command/protocol registration, `shell.rs` for safe Windows shell executable paths, `guard.rs` for keeping a long-running loop alive across a panic in one of its steps, `state/` for navigation/search/catalog state, `secrets.rs` for chunked Credential Manager storage via `keyring-core`, `startup.rs` for the message box shown when Lumen cannot start, `release/` for the daily check for a newer Lumen release, with its commands in `ipc/release.rs`), split into `ipc/`, `catalog/`, `audio/`, `queue/`, `sources/`, `resolver/`, `library/`, `matching/`, `recs/`, `art/` and `media/` and `logging/` (the log file). The Svelte 5 app lives in `src/` (`routes/`: `Home`, `Search`, `Library`, `Playlist`, `HitPage`; `lib/stores/` mirroring Rust events; `lib/components/` including `Sidebar`, `PlayerBar`, `TrackList`, `TrackTable`, `PlaylistCard`, `TrackCard`, `Shelf`, `QueuePanel`, `HitList`, `ReviewMatches`). Spikes live in `spikes/`, developer scripts in `scripts/`, and docs in `docs/`. `catalog/` holds the domain
+The layout is summarized in [CLAUDE.md](../CLAUDE.md) under "Repo layout". Rust code lives in `src-tauri/src/` (`main.rs` entrypoint, `lib.rs` Tauri setup and command/protocol registration, `shell.rs` for safe Windows shell executable paths, `guard.rs` for keeping a long-running loop alive across a panic in one of its steps, `state/` for navigation/search/catalog state, `secrets.rs` for chunked Credential Manager storage via `keyring-core`, `startup.rs` for the message box shown when Lumen cannot start, `release/` for the daily check for a newer Lumen release, with its commands in `ipc/release.rs`), split into `ipc/`, `catalog/`, `audio/`, `queue/`, `sources/`, `resolver/`, `library/`, `matching/`, `recs/`, `art/` and `media/` and `logging/` (the log file). The Svelte 5 app lives in `src/` (`routes/`: `Home`, `Search`, `Library`, `Playlist`, `HitPage`; `lib/stores/` mirroring Rust events; `lib/components/` including `Sidebar`, `PlayerBar`, `TrackList`, `TrackTable`, `PlaylistCard`, `TrackCard`, `Shelf`, `QueuePanel`, `ReviewMatches`). Spikes live in `spikes/`, developer scripts in `scripts/`, and docs in `docs/` (the redesign spec in `docs/design/`). `catalog/` holds the domain
 shapes, the views built from them, search and Track slices; its static fixtures (sample playlists and albums,
 and a generated 5,000-Track playlist) are used by tests and, through `--list`, to fill a throwaway library. The
 app itself starts with an empty catalog. `library/` keeps Tracks, likes, history (`listening.rs`), Home data (`home.rs`), local playlists
@@ -510,6 +520,13 @@ app itself starts with an empty catalog. `library/` keeps Tracks, likes, history
 `ipc/playlists.rs` run every database command on a blocking thread, and `--list` opens its library in the temp
 folder, never the user's own. It marks the sample songs as having no match, so the matching queue asks no
 service about them; `--list --keep-list` reopens that library as the last run left it.
+
+In `src/`, `lib/components/ui/` holds the shared primitives every screen is built from (`Button`, `IconButton`,
+`Chip`, `Card`, `Shelf`, `SongShelf`, the track row blocks `TrackIndex`, `TrackTitle`, `PlayingBars` and `RowActions`,
+`ContextMenu` with `menu.svelte.ts`, and `Tooltip`). `AppShell`, `MainFrame` and `TopBar` are the shell; a page
+with a tinted header tells the top bar its colour through `lib/pageTint.svelte.ts`. The tokens and the styles of
+all of these are in `app.css`. `state/history.rs` keeps the back and forward history, and `library/panels.rs`
+the panel widths.
 
 `art/` serves artwork. The webview asks for `lumen://art/<64 or 300>/<track id>` (on Windows WebView2 reaches
 it as `http://lumen.localhost/art/...`, which the CSP's `img-src` allows) and never sees a remote address: a Track

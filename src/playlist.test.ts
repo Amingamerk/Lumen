@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import { appStores, deferred, fakeBridge, trackSlice } from './lib/testing';
+import { appStores, deferred, fakeBridge, playerState, trackSlice } from './lib/testing';
 
 /** Matches ROW_HEIGHT; the viewport fits ten rows. */
 const ROW = 56;
@@ -18,6 +18,12 @@ function inMain(selector: string): HTMLElement {
   return found;
 }
 
+/** The line under the title, its parts spaced as the eye sees them. */
+const meta = () =>
+  [...inMain('.hero-meta').children]
+    .map((part) => part.textContent?.trim().replace(/\s+/g, ' '))
+    .join(' ');
+
 async function openPlaylist(count: number, bridge = fakeBridge(), durationMs = 201_000) {
   bridge.lists[0].entries = trackSlice(0, count, count).tracks.map((track) => ({
     ...track,
@@ -27,7 +33,7 @@ async function openPlaylist(count: number, bridge = fakeBridge(), durationMs = 2
     props: appStores(bridge),
   });
   await fireEvent.click(
-    await screen.findByRole('link', { name: /^night shift, playlist$/i }),
+    await screen.findByRole('link', { name: /^night shift, playlist/i }),
   );
   await main().findByRole('heading', { level: 1, name: 'Night shift' });
   return { ...view, bridge };
@@ -68,8 +74,8 @@ describe('playlist page', () => {
   it('leaves out the total length when every song length is unknown', async () => {
     await openPlaylist(2, fakeBridge(), 0);
 
-    const text = inMain('header p').textContent?.replace(/\s+/g, ' ').trim();
-    expect(text).toBe('Playlist 2 tracks');
+    expect(inMain('.hero-label').textContent?.trim()).toBe('Playlist');
+    expect(meta()).toBe('2 tracks');
   });
 
   it('marks the total as partial when some song lengths are unknown', async () => {
@@ -82,8 +88,7 @@ describe('playlist page', () => {
     await fireEvent.click(await screen.findByRole('link', { name: /^night shift, playlist$/i }));
     await main().findByRole('heading', { level: 1, name: 'Night shift' });
 
-    const text = inMain('header p').textContent?.replace(/\s+/g, ' ').trim();
-    expect(text).toBe('Playlist 3 tracks at least 7 min');
+    expect(meta()).toBe('3 tracks · at least 7 min');
   });
 
   it('lights the backdrop with the colour of the cover', async () => {
@@ -132,7 +137,7 @@ describe('playlist page', () => {
       main()
         .getAllByRole('columnheader')
         .map((cell) => cell.textContent?.trim()),
-    ).toEqual(['#', 'Title', 'Album', 'Source', 'Time']);
+    ).toEqual(['#', 'Title', 'Album', 'Source', 'Duration']);
     for (const text of ['2', 'Track 2', 'Mira Sol, Juno Park', 'Low Tide', '3:21', 'YT']) {
       expect(inRow(2).getByText(text)).toBeTruthy();
     }
@@ -192,7 +197,7 @@ describe('playlist page', () => {
   it('says so when a playlist is empty and asks for no rows', async () => {
     const { bridge } = await openPlaylist(0);
 
-    expect(inMain('header p').textContent?.replace(/\s+/g, ' ').trim()).toBe('Playlist 0 tracks');
+    expect(meta()).toBe('0 tracks');
     expect(main().getByRole('heading', { name: 'No songs here yet' })).toBeTruthy();
     expect(main().queryByRole('table')).toBeNull();
     expect(bridge.slices).toEqual([]);
@@ -263,5 +268,76 @@ describe('playlist page', () => {
     await waitFor(() => expect(bridge.slices.at(-1)?.id).toBe('p2'));
     expect(bridge.slices.at(-1)?.offset).toBe(0);
     await waitFor(() => expect(rows()).toHaveLength(2));
+  });
+
+  it('plays from the first song with the large button of its head', async () => {
+    const { bridge } = await openPlaylist(2);
+    const play = main().getByRole('button', { name: 'Play Night shift' });
+    await waitFor(() => expect(play.getAttribute('aria-disabled')).toBe('false'));
+
+    await fireEvent.click(play);
+
+    const first = bridge.lists[0].entries[0].id;
+    expect(bridge.commands).toEqual([['playList', { kind: 'playlist', id: 'night-shift' }, 0, first]]);
+  });
+
+  it('turns shuffle on from its head and shows what Rust says', async () => {
+    const { bridge } = await openPlaylist(2);
+    const shuffle = () => main().getByRole('button', { name: 'Shuffle' });
+
+    await fireEvent.click(shuffle());
+    expect(bridge.commands).toEqual([['toggleShuffle']]);
+    expect(shuffle().getAttribute('aria-pressed')).toBe('false');
+
+    bridge.emitPlayer(playerState({ revision: 5, shuffle: true }));
+    await waitFor(() => expect(shuffle().getAttribute('aria-pressed')).toBe('true'));
+  });
+
+  it('marks the row of the current song, moving while it plays', async () => {
+    const { bridge } = await openPlaylist(2);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const track = bridge.lists[0].entries[1];
+    const now = { key: 1, track, autoplay: false, alone: false };
+
+    bridge.emitPlayer(playerState({ revision: 5, status: 'playing', current: now }));
+
+    await waitFor(() => expect(row(2)?.getAttribute('aria-current')).toBe('true'));
+    expect(inRow(2).getByRole('img', { name: 'Playing' })).toBeTruthy();
+    expect(row(1)?.getAttribute('aria-current')).toBeNull();
+
+    bridge.emitPlayer(playerState({ revision: 6, status: 'paused', current: now }));
+    await waitFor(() => expect(inRow(2).getByRole('img', { name: 'Paused' })).toBeTruthy());
+  });
+
+  it('likes a song from its row', async () => {
+    const { bridge } = await openPlaylist(2);
+
+    await fireEvent.click(await main().findByRole('button', { name: 'Like Track 1' }));
+
+    expect(bridge.commands).toEqual([['likeTrack', bridge.lists[0].entries[0].id]]);
+    await waitFor(() =>
+      expect(main().getByRole('button', { name: 'Like Track 1' }).getAttribute('aria-pressed')).toBe(
+        'true',
+      ),
+    );
+  });
+
+  it('says when each song was added, where that is known', async () => {
+    const bridge = fakeBridge();
+    const [first, second] = trackSlice(0, 2, 2).tracks;
+    bridge.lists[0].entries = [{ ...first, addedAt: Date.UTC(2026, 9, 14, 12) }, second];
+    render(App, { props: appStores(bridge) });
+    await fireEvent.click(await screen.findByRole('link', { name: /^night shift, playlist$/i }));
+
+    expect(await main().findByText('Oct 14, 2026')).toBeTruthy();
+  });
+
+  it('has no date column for an imported playlist', async () => {
+    const bridge = fakeBridge();
+    bridge.lists[0].importedFrom = 'spotify';
+    await openPlaylist(2, bridge);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+
+    expect(main().queryByRole('columnheader', { name: 'Date added' })).toBeNull();
   });
 });

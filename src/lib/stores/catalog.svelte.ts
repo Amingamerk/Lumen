@@ -15,9 +15,15 @@ import type {
  */
 export class CatalogStore {
   home = $state.raw<HomeView | null>(null);
+  /** The source chip chosen on Home. Rust filters the shelves by it. */
+  homeSource = $state.raw<SourceFilter>('all');
   /** Home's recommendation rows, as they were when this visit began. */
   recs = $state.raw<HomeRecs | null>(null);
   search = $state.raw<SearchView | null>(null);
+  /** What is typed in the search field during this visit. Rust remembers what was submitted. */
+  typed = $state.raw<string | null>(null);
+  /** The source chip chosen during this visit. */
+  chosenFilter = $state.raw<SourceFilter | null>(null);
   /** The page the last opened search hit has, as Rust answered. */
   hitPage = $state.raw<HitPage | null>(null);
   /** Why the last request to Rust failed, if it did. */
@@ -54,12 +60,18 @@ export class CatalogStore {
   loadHome(): Promise<void> {
     const ask = ++this.#homeAsks;
     return this.#ask(
-      () => this.#bridge.getHome(),
+      () => this.#bridge.getHome(this.homeSource === 'all' ? null : this.homeSource),
       // An answer to an older question does not replace a newer one.
       (home) => {
         if (ask === this.#homeAsks) this.home = home;
       },
     );
+  }
+
+  /** Home's source chip: Rust is asked for the shelves of that source. */
+  setHomeSource(source: SourceFilter): Promise<void> {
+    this.homeSource = source;
+    return this.loadHome();
   }
 
   /**
@@ -99,6 +111,24 @@ export class CatalogStore {
       () => this.#bridge.getSearch(),
       (view) => this.#applySearch(view),
     );
+  }
+
+  /** The source chip on show. */
+  get filter(): SourceFilter {
+    return this.chosenFilter ?? this.search?.filter ?? 'all';
+  }
+
+  /** Submits what the search field holds, under the chip on show. */
+  async submitDraft(): Promise<void> {
+    // Without the search Rust remembers, its chip would be overridden with All.
+    if (!this.search) await this.openSearch();
+    await this.submitSearch(this.typed ?? this.search?.query ?? '', this.filter);
+  }
+
+  /** A visit to Search is over: the field and the chips follow Rust again. */
+  forgetDraft(): void {
+    this.typed = null;
+    this.chosenFilter = null;
   }
 
   submitSearch(query: string, filter: SourceFilter): Promise<void> {

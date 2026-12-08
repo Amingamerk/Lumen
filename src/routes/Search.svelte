@@ -1,10 +1,13 @@
 <script lang="ts">
   import MagnifyingGlassIcon from 'phosphor-svelte/lib/MagnifyingGlassIcon';
+  import XIcon from 'phosphor-svelte/lib/XIcon';
   import { onMount } from 'svelte';
   import ConnectNoticeDialog from '../lib/components/ConnectNoticeDialog.svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';
   import GateNotice from '../lib/components/GateNotice.svelte';
   import SearchResults from '../lib/components/SearchResults.svelte';
+  import Chip from '../lib/components/ui/Chip.svelte';
+  import IconButton from '../lib/components/ui/IconButton.svelte';
   import { releasePointerFocus } from '../lib/focus';
   import { countLabel, formatClock } from '../lib/format';
   import type {
@@ -46,9 +49,6 @@
     onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
     /** Opens the page of an album, artist or playlist. */
     onopen: (hit: HitRow) => void;
-    /** Ctrl+F asked for the search box. */
-    focusWanted: boolean;
-    onfocused: () => void;
   }
 
   let {
@@ -68,11 +68,7 @@
     onplay,
     onqueue,
     onopen,
-    focusWanted,
-    onfocused,
   }: Props = $props();
-
-  let box = $state<HTMLInputElement>();
 
   const chips: { value: SourceFilter; label: string }[] = [
     { value: 'all', label: 'All' },
@@ -89,41 +85,43 @@
     { value: 'playlists', label: 'Playlists' },
   ];
 
-  /** What is typed and chosen during this visit. Rust remembers what was submitted. */
-  let typed = $state.raw<string | null>(null);
-  let chosen = $state.raw<SourceFilter | null>(null);
   let chosenKind = $state.raw<SearchKind | null>(null);
   const results = $derived(catalog.search);
-  const query = $derived(typed ?? results?.query ?? '');
-  const filter = $derived(chosen ?? results?.filter ?? 'all');
+  const filter = $derived(catalog.filter);
   const kind = $derived(chosenKind ?? results?.kind ?? 'all');
-  /** Whether this search would ask YouTube Music. */
   const asksYoutube = $derived(results?.filter === 'all' || results?.filter === 'youtube');
-  /** Whose type chips show: SoundCloud and Spotify find songs only. */
   const typedSearch = $derived(asksYoutube);
 
-  /** Why YouTube Music cannot be asked, if this search would ask it. */
+  let dismissedSoundcloud = $state(false);
+  let dismissedSpotify = $state(false);
+  let dismissedYoutube = $state(false);
+
+  // A notice closed for one search is back for the next: a different filter or query.
+  $effect.pre(() => {
+    void [results?.filter, results?.query];
+    dismissedSoundcloud = false;
+    dismissedSpotify = false;
+    dismissedYoutube = false;
+  });
+
   const youtubeBlock = $derived.by(() => {
     if (!asksYoutube) return null;
     if (account === 'disconnected' || account === 'expired') return account;
     return youtube && youtube.gate.state !== 'ready' ? 'gate' : null;
   });
 
-  /** The same for SoundCloud, under its own chip. */
   const soundcloudBlock = $derived.by(() => {
     if (results?.filter !== 'soundcloud' || !soundcloud) return null;
     if (soundcloud.account !== 'connected') return soundcloud.account;
     return soundcloud.gate.state !== 'ready' ? 'gate' : null;
   });
 
-  /** The same for Spotify, which is searched on the playback account. */
   const spotifyBlock = $derived.by(() => {
     if (results?.filter !== 'spotify' || !spotifyPlayback) return null;
     if (!spotifyPlayback.connected) return 'disconnected';
     return spotifyPlayback.paused ? 'paused' : null;
   });
 
-  /** Why Spotify search stands still. The pause is playback's too. */
   const spotifyPause = $derived.by(() => {
     const paused = spotifyPlayback?.paused;
     switch (paused?.kind) {
@@ -138,16 +136,13 @@
     }
   });
 
-  /** Where the services besides YouTube Music stand. */
   const others = $derived(results ? [results.soundcloud, results.spotify] : []);
-  /** Their songs keep the page while YouTube Music cannot be asked. */
   const youtubeAlone = $derived(youtubeBlock !== null && !others.includes('results'));
   const found = $derived(
     results?.status === 'results' && !soundcloudBlock && !spotifyBlock && !youtubeAlone
       ? results
       : null,
   );
-  /** A block fills the page unless another service still has something to say. */
   const youtubeFills = $derived(
     youtubeBlock !== null &&
       !found &&
@@ -157,16 +152,13 @@
 
   type Service = 'youtube' | 'soundcloud' | 'spotify-playback';
 
-  /** The service the page offers to connect for the first time, if any. */
   const offered = $derived.by((): Service | null => {
     if (soundcloudBlock) return soundcloudBlock === 'disconnected' ? 'soundcloud' : null;
     if (spotifyBlock) return spotifyBlock === 'disconnected' ? 'spotify-playback' : null;
     return youtubeFills && youtubeBlock === 'disconnected' ? 'youtube' : null;
   });
-  /** Whose notice is open. */
   let asking = $state.raw<Service | null>(null);
 
-  // A notice whose offer left the page does not come back with it.
   $effect(() => {
     if (asking !== offered) asking = null;
   });
@@ -185,7 +177,6 @@
     else onspotifyconnect();
   }
 
-  /** The service whose answer the one status is. */
   const speaker = $derived.by(() => {
     if (results?.youtube === results?.status) return 'YouTube Music';
     return results?.soundcloud === results?.status ? 'SoundCloud' : 'Spotify';
@@ -194,12 +185,10 @@
   const SETTINGS_SAYS = 'Settings says why.';
   const SPOTIFY_CHANGED = 'Spotify changed how its web player works; Lumen needs an update';
 
-  /** What one service's trouble adds to a page that shows the other's answer. */
   function trouble(service: string, status: SearchStatus, silent: boolean): string | null {
     if (status === 'loading') return `Searching ${service}…`;
     if (status === 'offline') return `Could not reach ${service}.`;
     if (status === 'unexpected') return `${service} gave an unexpected answer.`;
-    // Only Spotify's web player is reported as changed.
     if (status === 'changed') return `${SPOTIFY_CHANGED}.`;
     if (status === 'paused') {
       return `${service} search is paused after repeated errors. Restart Lumen to search again.`;
@@ -213,13 +202,11 @@
     if (results?.filter !== 'all' || !(found || results.status === 'noResults')) return [];
     return [
       trouble('YouTube Music', youtubeBlock ? 'blocked' : results.youtube, false),
-      // An account that was never connected is not missed.
       trouble('SoundCloud', results.soundcloud, soundcloud?.account === 'disconnected'),
       trouble('Spotify', results.spotify, spotifyPlayback?.connected === false),
     ].filter((note) => note !== null);
   });
 
-  /** What the list says to a screen reader once it arrives: `2 songs, 1 album`. */
   const summary = $derived(
     found
       ? [
@@ -235,27 +222,14 @@
 
   onMount(() => void catalog.openSearch());
 
-  // Asks Rust which of the songs on show are liked.
   $effect(() => {
     if (found) {
       void library.watch([...found.tracks, ...(found.top?.songs ?? [])].map((track) => track.id));
     }
   });
 
-  $effect(() => {
-    if (!focusWanted || !box) return;
-    box.focus();
-    box.select();
-    onfocused();
-  });
-
-  function submit(event: SubmitEvent) {
-    event.preventDefault();
-    void catalog.submitSearch(query, filter);
-  }
-
   function choose(next: SourceFilter) {
-    chosen = next;
+    catalog.chosenFilter = next;
     void catalog.setSearchFilter(next);
   }
 
@@ -272,76 +246,55 @@
 <div class="page">
   <h1 class="page-title">Search</h1>
 
-  <form class="mt-8" role="search" onsubmit={submit}>
-    <div class="search-field">
-      <MagnifyingGlassIcon size={20} aria-hidden="true" />
-      <input
-        bind:this={box}
-        type="search"
-        name="query"
-        aria-label="Search for songs"
-        placeholder="Search for songs, then press Enter…"
-        autocomplete="off"
-        spellcheck="false"
-        enterkeyhint="search"
-        value={query}
-        oninput={(event) => (typed = event.currentTarget.value)}
-      />
-    </div>
+  <fieldset class="mt-6 flex flex-wrap gap-2">
+    <legend class="sr-only">Source</legend>
+    {#each chips as { value, label } (value)}
+      <Chip name="source" {value} selected={filter === value} onselect={() => choose(value)}>
+        <span translate={value === 'all' ? undefined : 'no'}>{label}</span>
+      </Chip>
+    {/each}
+  </fieldset>
 
-    <fieldset class="mt-4 flex flex-wrap gap-2">
-      <legend class="sr-only">Source</legend>
-      {#each chips as { value, label } (value)}
-        <label class="chip">
-          <input
-            class="sr-only"
-            type="radio"
-            name="source"
-            {value}
-            checked={filter === value}
-            onchange={() => choose(value)}
-          />
-          <span translate={value === 'all' ? undefined : 'no'}>{label}</span>
-        </label>
+  {#if typedSearch}
+    <fieldset class="mt-3 flex flex-wrap gap-2">
+      <legend class="sr-only">Type</legend>
+      {#each kinds as { value, label } (value)}
+        <Chip name="type" {value} selected={kind === value} onselect={() => chooseKind(value)}>
+          <span>{label}</span>
+        </Chip>
       {/each}
     </fieldset>
-
-    {#if typedSearch}
-      <fieldset class="mt-3 flex flex-wrap gap-2">
-        <legend class="sr-only">Type</legend>
-        {#each kinds as { value, label } (value)}
-          <label class="chip">
-            <input
-              class="sr-only"
-              type="radio"
-              name="type"
-              {value}
-              checked={kind === value}
-              onchange={() => chooseKind(value)}
-            />
-            <span>{label}</span>
-          </label>
-        {/each}
-      </fieldset>
-    {/if}
-  </form>
+  {/if}
 
   <p class="sr-only" role="status">{summary}</p>
 
-  <!-- Always there, so what appears in it is announced. -->
   <div aria-live="polite">
-    {#if soundcloudBlock === 'disconnected'}
-      <EmptyState Icon={MagnifyingGlassIcon} title="Connect SoundCloud to search it">
-        Sign in with email, Google, Apple or Facebook.
-        <br />
-        {@render action('Connect', ask('soundcloud'))}
-      </EmptyState>
-    {:else if soundcloudBlock === 'expired'}
-      <EmptyState Icon={MagnifyingGlassIcon} title="Your SoundCloud session expired">
-        Log in again to search SoundCloud.
-        <br />
-        {@render action('Log in again', onsoundcloudlogin)}
-      </EmptyState>
+    {#if soundcloudBlock === 'disconnected' && !dismissedSoundcloud}
+      <div class="inline-notice">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <h2 class="font-semibold text-lg">Connect SoundCloud to search it</h2>
+            <p class="text-ink-faint text-sm mt-1">Sign in with email, Google, Apple or Facebook.</p>
+            {@render action('Connect', ask('soundcloud'))}
+          </div>
+          <IconButton label="Dismiss SoundCloud notice" size="sm" onclick={() => dismissedSoundcloud = true}>
+            <XIcon size={16} aria-hidden="true" />
+          </IconButton>
+        </div>
+      </div>
+    {:else if soundcloudBlock === 'expired' && !dismissedSoundcloud}
+      <div class="inline-notice">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <h2 class="font-semibold text-lg">Your SoundCloud session expired</h2>
+            <p class="text-ink-faint text-sm mt-1">Log in again to search SoundCloud.</p>
+            {@render action('Log in again', onsoundcloudlogin)}
+          </div>
+          <IconButton label="Dismiss SoundCloud notice" size="sm" onclick={() => dismissedSoundcloud = true}>
+            <XIcon size={16} aria-hidden="true" />
+          </IconButton>
+        </div>
+      </div>
     {:else if soundcloudBlock === 'gate'}
       <div class="mt-8 max-w-xl">
         <GateNotice
@@ -349,42 +302,95 @@
           gate={soundcloud?.gate}
           check={undefined}
           onresume={onsoundcloudresume}
+          closable
         />
       </div>
-    {:else if spotifyBlock === 'disconnected'}
-      <EmptyState Icon={MagnifyingGlassIcon} title="Connect Spotify playback to search it">
-        Use a separate free Spotify account, never your main one.
-        <br />
-        {@render action('Connect', ask('spotify-playback'))}
-      </EmptyState>
+    {:else if spotifyBlock === 'disconnected' && !dismissedSpotify}
+      <div class="inline-notice">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <h2 class="font-semibold text-lg">Connect Spotify playback to search it</h2>
+            <p class="text-ink-faint text-sm mt-1">Use a separate free Spotify account, never your main one.</p>
+            {@render action('Connect', ask('spotify-playback'))}
+          </div>
+          <IconButton label="Dismiss Spotify notice" size="sm" onclick={() => dismissedSpotify = true}>
+            <XIcon size={16} aria-hidden="true" />
+          </IconButton>
+        </div>
+      </div>
     {:else if spotifyBlock === 'paused'}
-      <EmptyState Icon={MagnifyingGlassIcon} title="Spotify search is paused">
-        {spotifyPause}
-        {#if spotifyPlayback?.paused?.kind === 'login'}
-          <br />
-          {@render action('Log in again', onspotifyconnect)}
-        {/if}
-      </EmptyState>
-    {:else if youtubeFills && youtubeBlock === 'disconnected'}
-      <EmptyState Icon={MagnifyingGlassIcon} title="Sign in to search YouTube Music">
-        Lumen searches with your own account.
-        <br />
-        {@render action('Sign in', ask('youtube'))}
-      </EmptyState>
-    {:else if youtubeFills && youtubeBlock === 'expired'}
-      <EmptyState Icon={MagnifyingGlassIcon} title="Your session expired">
-        Log in again to search YouTube Music.
-        <br />
-        {@render action('Log in again', onsignin)}
-      </EmptyState>
+      <div class="inline-notice">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <h2 class="font-semibold text-lg">Spotify search is paused</h2>
+            <p class="text-ink-faint text-sm mt-1">{spotifyPause}</p>
+            {#if spotifyPlayback?.paused?.kind === 'login'}
+              {@render action('Log in again', onspotifyconnect)}
+            {/if}
+          </div>
+          <IconButton label="Dismiss Spotify notice" size="sm" onclick={() => dismissedSpotify = true}>
+            <XIcon size={16} aria-hidden="true" />
+          </IconButton>
+        </div>
+      </div>
+    {:else if youtubeFills && youtubeBlock === 'disconnected' && !dismissedYoutube}
+      <div class="inline-notice">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <h2 class="font-semibold text-lg">Sign in to search YouTube Music</h2>
+            <p class="text-ink-faint text-sm mt-1">Lumen searches with your own account.</p>
+            {@render action('Sign in', ask('youtube'))}
+          </div>
+          <IconButton label="Dismiss YouTube notice" size="sm" onclick={() => dismissedYoutube = true}>
+            <XIcon size={16} aria-hidden="true" />
+          </IconButton>
+        </div>
+      </div>
+    {:else if youtubeFills && youtubeBlock === 'expired' && !dismissedYoutube}
+      <div class="inline-notice">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <h2 class="font-semibold text-lg">Your session expired</h2>
+            <p class="text-ink-faint text-sm mt-1">Log in again to search YouTube Music.</p>
+            {@render action('Log in again', onsignin)}
+          </div>
+          <IconButton label="Dismiss YouTube notice" size="sm" onclick={() => dismissedYoutube = true}>
+            <XIcon size={16} aria-hidden="true" />
+          </IconButton>
+        </div>
+      </div>
     {:else if youtubeFills}
       <div class="mt-8 max-w-xl">
-        <GateNotice gate={youtube?.gate} check={undefined} {onresume} />
+        <GateNotice gate={youtube?.gate} check={undefined} {onresume} closable />
       </div>
     {:else if results?.status === 'idle' || results?.status === 'blocked'}
-      <EmptyState Icon={MagnifyingGlassIcon} title="Press Enter to search">
-        Type a song or an artist.
-      </EmptyState>
+      <div class="inline-notice mt-6">
+        <h2 class="font-semibold text-lg">Press Enter to search</h2>
+        <p class="text-ink-faint text-sm mt-1">Type a song or an artist.</p>
+        <div class="grid grid-cols-3 gap-4 mt-4">
+          <button
+            type="button"
+            class="bg-raise/40 hover:bg-raise flex flex-col items-center justify-center rounded-card p-4 text-center cursor-pointer border border-edge"
+            onclick={() => choose('youtube')}
+          >
+            <span class="font-display font-semibold text-sm">YouTube Music</span>
+          </button>
+          <button
+            type="button"
+            class="bg-raise/40 hover:bg-raise flex flex-col items-center justify-center rounded-card p-4 text-center cursor-pointer border border-edge"
+            onclick={() => choose('soundcloud')}
+          >
+            <span class="font-display font-semibold text-sm">SoundCloud</span>
+          </button>
+          <button
+            type="button"
+            class="bg-raise/40 hover:bg-raise flex flex-col items-center justify-center rounded-card p-4 text-center cursor-pointer border border-edge"
+            onclick={() => choose('spotify')}
+          >
+            <span class="font-display font-semibold text-sm">Spotify</span>
+          </button>
+        </div>
+      </div>
     {:else if results?.status === 'loading'}
       <EmptyState Icon={MagnifyingGlassIcon} title="Searching {speaker}…">
         This takes a moment.
@@ -406,7 +412,6 @@
         {@render action('Try again', () => void catalog.submitSearch(results.query, results.filter))}
       </EmptyState>
     {:else if results?.status === 'paused'}
-      <!-- Only Spotify search stands still like this. -->
       <EmptyState Icon={MagnifyingGlassIcon} title="Spotify search is paused">
         It gave an unexpected answer three times. Songs still play. Restart Lumen to search again.
       </EmptyState>
@@ -436,3 +441,22 @@
     />
   {/if}
 </div>
+
+<style>
+  .inline-notice {
+    background: var(--color-raise);
+    border-radius: var(--radius-card);
+    padding: 16px 20px;
+    margin-top: 16px;
+    border: 1px solid var(--color-edge, rgba(255, 255, 255, 0.08));
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+</style>

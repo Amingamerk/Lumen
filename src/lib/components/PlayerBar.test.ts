@@ -4,12 +4,16 @@ import type { PlayerState, TrackRow } from '../ipc';
 import { appStores, fakeBridge, playerState, tracks } from '../testing';
 import PlayerBar from './PlayerBar.svelte';
 
-function open(state: PlayerState | null = null, queueOpen = false) {
+function open(
+  state: PlayerState | null = null,
+  queueOpen = false,
+  nowPlaying: { nowPlayingOpen?: boolean; ontogglenowplaying?: () => void } = {},
+) {
   const bridge = fakeBridge();
   const { player, library } = appStores(bridge);
   player.state = state;
   const ontogglequeue = vi.fn();
-  const view = render(PlayerBar, { player, library, queueOpen, ontogglequeue });
+  const view = render(PlayerBar, { player, library, queueOpen, ontogglequeue, ...nowPlaying });
   const bar = () => within(screen.getByRole('region', { name: 'Player' }));
   const button = (name: string) => bar().getByRole<HTMLButtonElement>('button', { name });
   const slider = (name: string) => bar().getByRole<HTMLInputElement>('slider', { name });
@@ -171,5 +175,47 @@ describe('PlayerBar', () => {
     first.view.unmount();
     const second = open(null, true);
     expect(second.button('Queue').getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('offers no now playing view until there is one to open', () => {
+    const { bar } = open(playerState());
+
+    expect(bar().queryByRole('button', { name: 'Now playing view' })).toBeNull();
+  });
+
+  it('toggles the now playing view and says whether it is open', async () => {
+    const ontogglenowplaying = vi.fn();
+    const { button } = open(playerState(), false, { nowPlayingOpen: true, ontogglenowplaying });
+
+    expect(button('Now playing view').getAttribute('aria-pressed')).toBe('true');
+    await fireEvent.click(button('Now playing view'));
+
+    expect(ontogglenowplaying).toHaveBeenCalledTimes(1);
+  });
+
+  it('puts like beside the song, and radio, queue and volume at the right end', () => {
+    const { button, slider } = open(playerState());
+    const radio = button('Start radio from Harbor Lights');
+    const order = [
+      button('Like Harbor Lights'),
+      button('Shuffle'),
+      slider('Seek'),
+      radio,
+      button('Queue'),
+      slider('Volume'),
+    ];
+
+    for (let i = 1; i < order.length; i += 1) {
+      const after = order[i - 1].compareDocumentPosition(order[i]);
+      expect(after & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  it('starts a radio from the current song', async () => {
+    const { bridge, button } = open(playerState());
+
+    await fireEvent.click(button('Start radio from Harbor Lights'));
+
+    expect(bridge.commands).toEqual([['startRadio', tracks()[0].id]]);
   });
 });

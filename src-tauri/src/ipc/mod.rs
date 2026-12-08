@@ -15,6 +15,7 @@ pub mod library;
 mod login_window;
 pub mod matching;
 pub mod media;
+pub mod panels;
 pub mod playback;
 pub mod player;
 pub mod playlists;
@@ -36,13 +37,13 @@ use serde::{Serialize, Serializer};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::audio::{PlayerError, PlayerPosition, PlayerState};
-use crate::catalog::{CollectionDetail, Library, SearchView, TrackSlice};
+use crate::catalog::{CollectionDetail, Library, SearchView, SourceKind, TrackSlice};
 use crate::library::HomeView;
 use crate::library::LibraryError;
 use crate::secrets::SecretError;
 use crate::sources::spotify::{ImportError, PlaybackError};
 use crate::sources::youtube::ServiceError;
-use crate::state::{AppSnapshot, AppState, NavigationState, Route, StateError};
+use crate::state::{AppSnapshot, AppState, NavigationState, Route, StateError, Step};
 
 /// The label of the app's own window, set in `tauri.conf.json`.
 pub const MAIN_WINDOW: &str = "main";
@@ -176,6 +177,30 @@ pub fn toggle_queue<R: Runtime>(
     toggle_queue_and_notify(&state, &app)
 }
 
+fn step_and_notify(state: &SharedState, way: Step, sink: &impl EventSink) -> Result<(), IpcError> {
+    let changed = lock(state).step(way);
+    if let Some(navigation) = changed {
+        sink.navigation_changed(&navigation)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn go_back<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, SharedState>,
+) -> Result<(), IpcError> {
+    step_and_notify(&state, Step::Back, &app)
+}
+
+#[tauri::command]
+pub fn go_forward<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, SharedState>,
+) -> Result<(), IpcError> {
+    step_and_notify(&state, Step::Forward, &app)
+}
+
 #[tauri::command]
 pub fn get_app_state(state: State<'_, SharedState>) -> AppSnapshot {
     lock(&state).snapshot()
@@ -202,9 +227,12 @@ pub async fn navigate<R: Runtime>(
 }
 
 #[tauri::command]
-pub async fn get_home(library: State<'_, library::LibraryHandle>) -> Result<HomeView, IpcError> {
+pub async fn get_home(
+    library: State<'_, library::LibraryHandle>,
+    source: Option<SourceKind>,
+) -> Result<HomeView, IpcError> {
     let handle = library.inner().clone();
-    library::blocking(move || Ok(handle.library()?.home()?)).await
+    library::blocking(move || Ok(handle.library()?.home(source)?)).await
 }
 
 #[tauri::command]
@@ -305,6 +333,8 @@ mod tests {
             [NavigationState {
                 route: Route::Search,
                 queue_open: false,
+                can_go_back: true,
+                can_go_forward: false,
                 revision: 1
             }]
         );
@@ -349,9 +379,31 @@ mod tests {
             [NavigationState {
                 route: Route::Home,
                 queue_open: true,
+                can_go_back: false,
+                can_go_forward: false,
                 revision: 1
             }]
         );
+    }
+
+    #[test]
+    fn a_step_back_is_announced_and_a_step_to_nowhere_is_not() {
+        let state = SharedState::default();
+        let sink = RecordingSink::default();
+
+        step_and_notify(&state, Step::Back, &sink).unwrap();
+        assert!(sink.navigations.borrow().is_empty());
+
+        navigate_and_notify(&state, Route::Search, &sink).unwrap();
+        step_and_notify(&state, Step::Back, &sink).unwrap();
+
+        let routes: Vec<_> = sink
+            .navigations
+            .borrow()
+            .iter()
+            .map(|navigation| navigation.route.clone())
+            .collect();
+        assert_eq!(routes, [Route::Search, Route::Home]);
     }
 
     #[test]
@@ -373,6 +425,8 @@ mod tests {
                 id: "p1".to_owned(),
             },
             queue_open: true,
+            can_go_back: true,
+            can_go_forward: false,
             revision: 3,
         };
 
@@ -381,6 +435,8 @@ mod tests {
             json!({
                 "route": { "view": "playlist", "id": "p1" },
                 "queueOpen": true,
+                "canGoBack": true,
+                "canGoForward": false,
                 "revision": 3
             })
         );

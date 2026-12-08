@@ -7,7 +7,7 @@ import { appStores, fakeBridge, soundcloudImport, tracks } from './lib/testing';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
-const button = (name: string) => main().getByRole('button', { name });
+const button = (name: string | RegExp) => main().getByRole('button', { name });
 const noButton = (name: string | RegExp) => main().queryByRole('button', { name });
 
 const liked = (title: string, id: string): TrackRow => ({
@@ -21,7 +21,7 @@ async function openImport(bridge = fakeBridge()) {
   render(App, { props: appStores(bridge) });
   await waitFor(() => expect(bridge.calls).toContain('getSoundcloudImport'));
   await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
-  await fireEvent.click(await screen.findByRole('radio', { name: 'Imported from SoundCloud' }));
+  await fireEvent.click(await main().findByRole('button', { name: 'SoundCloud' }));
   return bridge;
 }
 
@@ -140,12 +140,13 @@ describe('the SoundCloud import', () => {
     const link = await sidebar().findByRole('link', {
       name: 'Night shift, playlist from SoundCloud',
     });
-    expect(within(link).getByTitle('SoundCloud')).toBeTruthy();
+    expect(link.textContent).toContain('Playlist · SoundCloud');
     await fireEvent.click(link);
 
     expect(await main().findByText('Playlist from SoundCloud')).toBeTruthy();
-    expect(noButton('Rename')).toBeNull();
-    expect(button('Delete playlist')).toBeTruthy();
+    await fireEvent.click(button(/^More options for/));
+    expect(main().queryByRole('menuitem', { name: 'Rename' })).toBeNull();
+    expect(main().getByRole('menuitem', { name: 'Delete playlist' })).toBeTruthy();
   });
 
   it('says why when Rust has no import', async () => {

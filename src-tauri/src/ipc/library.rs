@@ -13,8 +13,8 @@ use super::{EventSink, IpcError, SharedState, lock, spotify_player};
 use crate::audio::PlayerError;
 use crate::catalog::{Catalog, LONG_PLAYLIST_ID, SourceKind, Track, TrackSlice};
 use crate::library::{
-    Backups, HOME_CARDS, HistoryChange, HistoryWriter, Library, LibraryError, LikeChange, Opened,
-    QueueSnapshot, SavedQueueWriter,
+    Backups, HOME_SONGS, HistoryChange, HistoryWriter, Library, LibraryArtist, LibraryError,
+    LikeChange, Opened, QueueSnapshot, SavedQueueWriter,
 };
 use crate::sources::youtube::SystemClock;
 
@@ -415,6 +415,15 @@ pub async fn get_liked_slice(
     blocking(move || Ok(handle.library()?.liked_slice(offset, limit)?)).await
 }
 
+/// The artists of the songs kept, asked for while the library panel shows them.
+#[tauri::command]
+pub async fn get_library_artists(
+    library: State<'_, LibraryHandle>,
+) -> Result<Vec<LibraryArtist>, IpcError> {
+    let handle = library.inner().clone();
+    blocking(move || Ok(handle.library()?.artists()?)).await
+}
+
 /// The visible window of the songs played, the latest first.
 #[tauri::command]
 pub async fn get_recent_slice(
@@ -460,7 +469,7 @@ fn list_ids(
         PlayList::Recent => library.recent_list()?,
         PlayList::Spotify => library.spotify_queue(playback)?,
         PlayList::Soundcloud => library.soundcloud_list()?,
-        PlayList::Row { ids } => ids.iter().take(HOME_CARDS).copied().collect(),
+        PlayList::Row { ids } => ids.iter().take(HOME_SONGS).copied().collect(),
     })
 }
 
@@ -492,6 +501,9 @@ pub async fn play_list<R: Runtime>(
     let (ids, start) = blocking(move || {
         let ids = list_ids(&handle, &list, playback)?;
         let start = start_of(&ids, position, track_id)?;
+        if let PlayList::Playlist { id } = &list {
+            handle.library()?.mark_playlist_played(id)?;
+        }
         Ok((ids, start))
     })
     .await?;
@@ -528,12 +540,14 @@ mod tests {
     #[test]
     fn a_home_row_plays_the_songs_it_shows_a_row_at_most() {
         let handle = handle();
-        let ids: Vec<Uuid> = (1..=20).map(Uuid::from_u128).collect();
+        let ids: Vec<Uuid> = (1..=(HOME_SONGS as u128 + 5))
+            .map(Uuid::from_u128)
+            .collect();
         let row: PlayList = serde_json::from_value(json!({ "kind": "row", "ids": ids })).unwrap();
 
         let queued = list_ids(&handle, &row, false).unwrap();
 
-        assert_eq!(queued, ids[..HOME_CARDS]);
+        assert_eq!(queued, ids[..HOME_SONGS]);
         assert_eq!(start_of(&queued, 2, ids[2]).unwrap(), 2);
     }
 

@@ -52,6 +52,8 @@ export interface TrackRow {
   /** Why no service lets Lumen play the song, if none does. */
   unplayable?: Unplayable;
   sources: SourceTag[];
+  /** When the song was put into the list, in Unix milliseconds, if that list knows. */
+  addedAt?: number;
 }
 
 /** Some consecutive rows of a Collection. The rest stay in Rust. */
@@ -87,8 +89,17 @@ export interface ReviewSlice {
   tracks: ReviewRow[];
 }
 
-/** The shelves on Home, one row of cards for each shelf. A shelf with nothing is empty. */
+/** One compact tile at the top of Home. */
+export type QuickPick =
+  | { kind: 'playlist'; playlist: PlaylistSummary }
+  | { kind: 'song'; track: TrackRow };
+
+/** The shelves on Home, each bounded. A shelf with nothing is empty. */
 export interface HomeView {
+  /** The source these shelves are filtered by, or `null` for all of them. */
+  source: SourceKind | null;
+  /** Playlists played lately, then songs played lately: eight at most. */
+  quick: QuickPick[];
   /** Songs played, the latest first, each once. */
   recent: TrackRow[];
   /** Liked songs, the newest like first. */
@@ -187,7 +198,25 @@ export type Route =
 export interface NavigationState {
   route: Route;
   queueOpen: boolean;
+  /** Whether there is an earlier place to go back to. */
+  canGoBack: boolean;
+  canGoForward: boolean;
   revision: number;
+}
+
+/** How wide the side panels are, in CSS pixels. Mirrors src-tauri/src/library/panels.rs. */
+export interface PanelWidths {
+  left: number;
+  right: number;
+}
+
+/** An artist of the songs kept. Mirrors src-tauri/src/library/artists.rs. */
+export interface LibraryArtist {
+  name: string;
+  trackCount: number;
+  /** The track whose picture stands for the artist. */
+  coverTrack: string | null;
+  sources: SourceKind[];
 }
 
 export interface AppSnapshot {
@@ -468,9 +497,20 @@ export interface DisconnectFailure {
 }
 
 export interface Bridge {
+  /** Whether the library panel is a rail of icons. */
+  getSidebarCollapsed(): Promise<boolean>;
+  setSidebarCollapsed(collapsed: boolean): Promise<boolean>;
+  /** The artists of the songs liked, in a playlist or imported, by name. */
+  getLibraryArtists(): Promise<LibraryArtist[]>;
   getAppState(): Promise<AppSnapshot>;
   navigate(route: Route): Promise<void>;
-  getHome(): Promise<HomeView>;
+  // Rust keeps the route history; the new route arrives as a navigation event.
+  goBack(): Promise<void>;
+  goForward(): Promise<void>;
+  getPanelWidths(): Promise<PanelWidths>;
+  /** Answers with the widths Rust kept, brought inside each panel's range. */
+  setPanelWidths(widths: PanelWidths): Promise<PanelWidths>;
+  getHome(source: SourceKind | null): Promise<HomeView>;
   /** Builds the recommendation rows from what the library holds. Sends nothing to a service. */
   getHomeRecs(): Promise<HomeRecs>;
   /** The search Rust remembers, with its results. */
@@ -689,7 +729,14 @@ const SEARCH_CHANGED = 'search-changed';
 export const tauriBridge: Bridge = {
   getAppState: () => invoke<AppSnapshot>('get_app_state'),
   navigate: (route) => invoke('navigate', { route }),
-  getHome: () => invoke<HomeView>('get_home'),
+  goBack: () => invoke('go_back'),
+  goForward: () => invoke('go_forward'),
+  getPanelWidths: () => invoke<PanelWidths>('get_panel_widths'),
+  setPanelWidths: (widths) => invoke<PanelWidths>('set_panel_widths', { widths }),
+  getHome: (source) => invoke<HomeView>('get_home', { source }),
+  getSidebarCollapsed: () => invoke<boolean>('get_sidebar_collapsed'),
+  setSidebarCollapsed: (collapsed) => invoke<boolean>('set_sidebar_collapsed', { collapsed }),
+  getLibraryArtists: () => invoke<LibraryArtist[]>('get_library_artists'),
   getHomeRecs: () => invoke<HomeRecs>('get_home_recs'),
   getSearch: () => invoke<SearchView>('get_search'),
   submitSearch: (query, filter) => invoke('submit_search', { query, filter }),

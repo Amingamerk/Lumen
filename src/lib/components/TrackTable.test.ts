@@ -87,4 +87,47 @@ describe('TrackTable', () => {
     expect(scroller.querySelector('[title^="Turn it on in Settings"]') !== null).toBe(off);
     scroller.remove();
   });
+
+  it.each([
+    [Date.UTC(2026, 0, 2, 12), 1],
+    [undefined, 0],
+  ])('shows a date column only once a row says when it was added: %s', async (addedAt, headers) => {
+    const tracks = new TrackWindow(async (offset, limit) => {
+      const slice = trackSlice(offset, limit, 1);
+      return { ...slice, tracks: slice.tracks.map((row) => ({ ...row, addedAt })) };
+    }, 1);
+    const scroller = document.createElement('div');
+    scroller.setAttribute('data-scroller', '');
+    document.body.append(scroller);
+    render(TrackTable, {
+      target: scroller,
+      props: { tracks, labelledby: 'heading', onplay: () => {} },
+    });
+
+    await within(scroller).findByText('Track 1');
+
+    await waitFor(() =>
+      expect(within(scroller).queryAllByRole('columnheader', { name: 'Date added' })).toHaveLength(
+        headers,
+      ),
+    );
+    scroller.remove();
+  });
+
+  it('opens context menu on right-click on a track row', async () => {
+    const tracks = new TrackWindow(async (offset, limit) => trackSlice(offset, limit, 1), 1);
+    const scroller = document.createElement('div');
+    scroller.setAttribute('data-scroller', '');
+    document.body.append(scroller);
+    render(TrackTable, {
+      target: scroller,
+      props: { tracks, labelledby: 'heading', onplay: () => {}, onqueue: () => {} },
+    });
+
+    const row = await within(scroller).findByRole('row', { name: /Track 1/ });
+    await fireEvent.contextMenu(row);
+    expect(within(scroller).getByRole('menu', { name: 'Track 1' })).toBeTruthy();
+    expect(within(scroller).getByRole('menuitem', { name: 'Play next' })).toBeTruthy();
+    scroller.remove();
+  });
 });

@@ -80,12 +80,23 @@ fn editable(conn: &Connection, id: &str) -> Result<(), LibraryError> {
 }
 
 /// Puts the Track at the end of the playlist and gives its position.
-fn append(tx: &Transaction<'_>, id: &str, track: &Track) -> Result<usize, LibraryError> {
+fn append(
+    tx: &Transaction<'_>,
+    id: &str,
+    track: &Track,
+    added_at: Option<u64>,
+) -> Result<usize, LibraryError> {
     let track_id = tracks::ensure(tx, track)?;
     let position = count_entries(tx, id)?;
     tx.execute(
-        "INSERT INTO playlist_entries (playlist_id, position, track_id) VALUES (?1, ?2, ?3)",
-        params![id, super::sql_int(position), track_id.to_string()],
+        "INSERT INTO playlist_entries (playlist_id, position, track_id, added_at)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![
+            id,
+            super::sql_int(position),
+            track_id.to_string(),
+            added_at.map(super::sql_int),
+        ],
     )?;
     Ok(position)
 }
@@ -157,6 +168,26 @@ pub(super) fn replace_from_soundcloud(
     Ok(id)
 }
 
+const PLAYLIST_HAS_SOURCE: &str = "CASE
+        WHEN p.spotify_id IS NOT NULL THEN ?1 = 'spotify'
+        WHEN p.soundcloud_id IS NOT NULL THEN ?1 = 'soundcloud'
+        ELSE EXISTS (
+            SELECT 1 FROM playlist_entries pe
+            WHERE pe.playlist_id = p.id
+              AND (
+                  EXISTS (
+                      SELECT 1 FROM track_sources ts
+                      WHERE ts.track_id = pe.track_id AND ts.kind = ?1
+                  )
+                  OR EXISTS (
+                      SELECT 1 FROM track_sources ts
+                      JOIN matches m ON m.from_kind = ts.kind AND m.from_id = ts.source_id
+                      WHERE ts.track_id = pe.track_id AND m.to_kind = ?1
+                  )
+              )
+        )
+    END";
+
 const SUMMARY: &str = "SELECT p.id, p.name, COUNT(e.id), COALESCE(SUM(t.duration_ms), 0),
             COALESCE(p.cover_id,
              (SELECT c.id FROM playlist_entries ce JOIN tracks c ON c.id = ce.track_id
@@ -217,6 +248,7 @@ impl Library {
         tracks: &[Track],
     ) -> Result<PlaylistSummary, LibraryError> {
         let name = clean(name)?;
+        let now = self.now_ms();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute(
@@ -224,7 +256,7 @@ impl Library {
             params![id, name],
         )?;
         for track in tracks {
-            append(&tx, id, track)?;
+            append(&tx, id, track, Some(now))?;
         }
         tx.commit()?;
         summary(&conn, id)
@@ -262,16 +294,83 @@ impl Library {
         Ok(all)
     }
 
-    /// The first `limit` playlists, in the order they were made.
-    pub fn first_playlists(&self, limit: usize) -> Result<Vec<PlaylistSummary>, LibraryError> {
+    /// Records that `id` was played now, so Home can offer recently played
+    /// playlists as quick picks. An unknown id is ignored.
+    pub fn mark_playlist_played(&self, id: &str) -> Result<(), LibraryError> {
+        let now = super::sql_int(self.now_ms());
+        self.conn().execute(
+            "UPDATE playlists SET played_at = ?2 WHERE id = ?1",
+            params![id, now],
+        )?;
+        Ok(())
+    }
+
+    /// Up to `limit` playlists, narrowed to `source` when given, in the order
+    /// they were made.
+    pub(super) fn playlists_for(
+        &self,
+        source: Option<SourceKind>,
+        limit: usize,
+    ) -> Result<Vec<PlaylistSummary>, LibraryError> {
         let conn = self.conn();
-        let mut ask = conn.prepare_cached(&format!(
-            "{SUMMARY} GROUP BY p.id ORDER BY p.rowid LIMIT ?1"
-        ))?;
-        let found = ask
-            .query_map([super::sql_int(limit)], summary_of)?
-            .collect::<Result<_, _>>()?;
-        Ok(found)
+        match source {
+            None => {
+                let mut ask = conn.prepare_cached(&format!(
+                    "{SUMMARY} GROUP BY p.id ORDER BY p.rowid LIMIT ?1"
+                ))?;
+                let found = ask
+                    .query_map([super::sql_int(limit)], summary_of)?
+                    .collect::<Result<_, _>>()?;
+                Ok(found)
+            }
+            Some(kind) => {
+                let mut ask = conn.prepare_cached(&format!(
+                    "{SUMMARY} WHERE {PLAYLIST_HAS_SOURCE} GROUP BY p.id ORDER BY p.rowid LIMIT ?2"
+                ))?;
+                let found = ask
+                    .query_map(
+                        params![tracks::kind_name(kind), super::sql_int(limit)],
+                        summary_of,
+                    )?
+                    .collect::<Result<_, _>>()?;
+                Ok(found)
+            }
+        }
+    }
+
+    /// Up to `limit` playlists that have been played, the latest first,
+    /// narrowed to `source` when given.
+    pub(super) fn played_playlists_for(
+        &self,
+        source: Option<SourceKind>,
+        limit: usize,
+    ) -> Result<Vec<PlaylistSummary>, LibraryError> {
+        let conn = self.conn();
+        match source {
+            None => {
+                let mut ask = conn.prepare_cached(&format!(
+                    "{SUMMARY} WHERE p.played_at IS NOT NULL
+                     GROUP BY p.id ORDER BY p.played_at DESC, p.rowid DESC LIMIT ?1"
+                ))?;
+                let found = ask
+                    .query_map([super::sql_int(limit)], summary_of)?
+                    .collect::<Result<_, _>>()?;
+                Ok(found)
+            }
+            Some(kind) => {
+                let mut ask = conn.prepare_cached(&format!(
+                    "{SUMMARY} WHERE p.played_at IS NOT NULL AND {PLAYLIST_HAS_SOURCE}
+                     GROUP BY p.id ORDER BY p.played_at DESC, p.rowid DESC LIMIT ?2"
+                ))?;
+                let found = ask
+                    .query_map(
+                        params![tracks::kind_name(kind), super::sql_int(limit)],
+                        summary_of,
+                    )?
+                    .collect::<Result<_, _>>()?;
+                Ok(found)
+            }
+        }
     }
 
     pub fn playlist(&self, id: &str) -> Result<PlaylistSummary, LibraryError> {
@@ -281,11 +380,12 @@ impl Library {
     /// Puts `track` at the end of the playlist, storing it first. The same
     /// Track added again is a second entry. Gives its position.
     pub fn add_to_playlist(&self, id: &str, track: &Track) -> Result<usize, LibraryError> {
+        let now = self.now_ms();
         let mut conn = self.conn();
         editable(&conn, id)?;
         let tx = conn.transaction()?;
         matches::skip_lookup_unless_imported(&tx, tracks::ensure(&tx, track)?)?;
-        let position = append(&tx, id, track)?;
+        let position = append(&tx, id, track, Some(now))?;
         tx.commit()?;
         Ok(position)
     }
@@ -345,23 +445,34 @@ impl Library {
         let conn = self.conn();
         require(&conn, id)?;
         let mut ask = conn.prepare_cached(
-            "SELECT track_id FROM playlist_entries WHERE playlist_id = ?1
+            "SELECT track_id, added_at FROM playlist_entries WHERE playlist_id = ?1
              ORDER BY position LIMIT ?2 OFFSET ?3",
         )?;
-        let ids: Vec<String> = ask
+        let entries: Vec<(String, Option<i64>)> = ask
             .query_map(
                 params![
                     id,
                     super::sql_int(limit.min(MAX_SLICE)),
                     super::sql_int(offset)
                 ],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )?
             .collect::<Result<_, _>>()?;
-        let rows = ids
+        let rows = entries
             .iter()
-            .filter_map(|track| Uuid::parse_str(track).ok())
-            .filter_map(|track| tracks::find_row(&conn, track).transpose())
+            .filter_map(|(track, added_at)| {
+                Uuid::parse_str(track).ok().map(|uuid| (uuid, *added_at))
+            })
+            .filter_map(|(track, added_at)| {
+                tracks::find_row(&conn, track)
+                    .map(|found| {
+                        found.map(|mut row| {
+                            row.added_at = added_at.and_then(|ts| u64::try_from(ts).ok());
+                            row
+                        })
+                    })
+                    .transpose()
+            })
             .collect::<Result<_, _>>()?;
         Ok(TrackSlice {
             total: count_entries(&conn, id)?,
@@ -373,8 +484,25 @@ impl Library {
 
 #[cfg(test)]
 mod tests {
-    use crate::library::testing::{library_at, memory, reopen, song};
+    use std::time::Duration;
+
+    use crate::library::testing::{START_MS, library_at, memory, reopen, song};
     use crate::library::{EndReason, LibraryError, SpotifyPlaylist};
+
+    #[test]
+    fn a_playlist_row_says_when_its_song_was_added() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, clock) = library_at(&dir.path().join("lumen.db"));
+        let playlist = library.create_playlist("Dated").unwrap();
+        library.add_to_playlist(&playlist.id, &song(1)).unwrap();
+        clock.advance(Duration::from_secs(60));
+        library.add_to_playlist(&playlist.id, &song(2)).unwrap();
+
+        let slice = library.playlist_slice(&playlist.id, 0, 10).unwrap();
+
+        let added: Vec<_> = slice.tracks.iter().map(|row| row.added_at).collect();
+        assert_eq!(added, [Some(START_MS), Some(START_MS + 60_000)]);
+    }
 
     #[test]
     fn a_playlist_is_covered_by_its_first_song_with_a_picture() {

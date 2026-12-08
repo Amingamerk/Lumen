@@ -4,11 +4,10 @@ import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
 import type { HitRow, TrackRow } from './lib/ipc';
-import { appStores, fakeBridge, searchView, tracks } from './lib/testing';
+import { appStores, fakeBridge, searchView, tracks, showSearch } from './lib/testing';
 
 const main = () => within(screen.getByRole('main'));
 const section = (name: string) => within(main().getByRole('region', { name }));
-const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 
 const ROW = 64;
 const VIEWPORT = 10 * ROW;
@@ -31,20 +30,20 @@ const hits = (kind: HitRow['kind'], count: number): HitRow[] =>
     openable: false,
   }));
 
-async function openSearch(count = 500) {
+async function openSearch(count = 500, hitCount = count) {
   const bridge = fakeBridge();
   bridge.accountStatus = 'connected';
   bridge.answer = (query, filter) =>
     searchView(query, filter, {
       tracks: songs(count),
-      albums: hits('album', count),
-      artists: hits('artist', count),
-      playlists: hits('playlist', count),
+      albums: hits('album', hitCount),
+      artists: hits('artist', hitCount),
+      playlists: hits('playlist', hitCount),
     });
   bridge.remembered = { query: 'ada', filter: 'all', kind: 'all' };
   render(App, { props: appStores(bridge) });
   await screen.findByRole('link', { name: 'Night shift, playlist' });
-  await fireEvent.click(sidebar().getByRole('link', { name: 'Search' }));
+  await showSearch();
   await screen.findByRole('region', { name: 'Songs' });
   return bridge;
 }
@@ -59,18 +58,24 @@ async function scrollList(name: string, scrolled: number) {
 }
 
 describe('Search lists', () => {
-  it.each(['Songs', 'Albums', 'Artists', 'Playlists'])(
-    'draws a bounded number of %s rows from a long list',
+  it('draws a bounded number of Songs rows from a long list', async () => {
+    await openSearch(500, 10);
+
+    expect(section('Songs').getAllByRole('listitem').length).toBeLessThanOrEqual(MOST_ROWS);
+
+    await scrollList('Songs', 300 * ROW);
+    const rows = section('Songs').getAllByRole('listitem');
+    expect(rows.length).toBeLessThanOrEqual(MOST_ROWS);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(section('Songs').getByRole('list').getAttribute('style')).toContain(`${500 * ROW}px`);
+  });
+
+  it.each(['Albums', 'Artists', 'Playlists'])(
+    'draws %s cards in a horizontal shelf',
     async (name) => {
-      await openSearch();
-
-      expect(section(name).getAllByRole('listitem').length).toBeLessThanOrEqual(MOST_ROWS);
-
-      await scrollList(name, 300 * ROW);
+      await openSearch(20);
       const rows = section(name).getAllByRole('listitem');
-      expect(rows.length).toBeLessThanOrEqual(MOST_ROWS);
       expect(rows.length).toBeGreaterThan(0);
-      expect(section(name).getByRole('list').getAttribute('style')).toContain(`${500 * ROW}px`);
     },
   );
 

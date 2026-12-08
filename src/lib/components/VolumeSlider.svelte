@@ -28,10 +28,11 @@
 </script>
 
 <div class="volume">
-  <SpeakerHighIcon size={18} aria-hidden="true" />
+  <SpeakerHighIcon size={20} aria-hidden="true" />
   <input
     type="range"
     class="slider"
+    style:--fill="{shown}%"
     aria-label="Volume"
     aria-valuetext="{shown}%"
     min="0"

@@ -5,7 +5,9 @@
 <script lang="ts">
   import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircleIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
+  import { escapeCloses, useDismissals } from '../dismissed.svelte';
   import { releasePointerFocus } from '../focus';
+  import IconButton from './ui/IconButton.svelte';
 
   /** A store that says why its last request failed. */
   interface Source {
@@ -37,12 +39,15 @@
   );
 
   const message = $derived(failed[0]?.error);
+
+  const dismissals = useDismissals();
+  const closeLogin = (service: string) => dismissals.close(`login:${service}`, 'expired');
 </script>
 
 <!-- Always there, so a notice that appears is announced. -->
 <div aria-live="polite">
-  {#each expired as { service, onlogin } (service)}
-    <div class="alert">
+  {#each expired.filter((e) => !dismissals.has(`login:${e.service}`, 'expired')) as { service, onlogin } (service)}
+    <div class="alert items-center" {@attach escapeCloses(() => closeLogin(service))}>
       <div class="alert-message items-center">
         <WarningCircleIcon size={20} weight="fill" aria-hidden="true" />
         <p class="flex-1">{service} needs a new login.</p>
@@ -58,12 +63,19 @@
       >
         Log in again
       </button>
+      <IconButton
+        label="Dismiss the {service} login notice"
+        size="sm"
+        onclick={() => closeLogin(service)}
+      >
+        <XIcon size={16} aria-hidden="true" />
+      </IconButton>
     </div>
   {/each}
 </div>
 
 {#if message}
-  <div class="alert">
+  <div class="alert" {@attach escapeCloses(ondismiss)}>
     <!-- A new error is a new element, so it is announced again. -->
     {#key message}
       <div class="alert-message" role="alert">
@@ -75,16 +87,8 @@
         {/if}
       </div>
     {/key}
-    <button
-      type="button"
-      class="step"
-      aria-label="Dismiss the error"
-      onclick={(event) => {
-        releasePointerFocus(event);
-        ondismiss();
-      }}
-    >
+    <IconButton label="Dismiss the error" size="sm" onclick={() => ondismiss()}>
       <XIcon size={16} aria-hidden="true" />
-    </button>
+    </IconButton>
   </div>
 {/if}

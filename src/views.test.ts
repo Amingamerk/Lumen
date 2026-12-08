@@ -3,7 +3,15 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it, vi } from 'vitest';
 import App from './App.svelte';
 import type { SearchStatus, SourceFilter } from './lib/ipc';
-import { appStores, fakeBridge, searchView, serviceStatus, tracks } from './lib/testing';
+import {
+  appStores,
+  fakeBridge,
+  searchView,
+  serviceStatus,
+  titled,
+  tracks,
+  showSearch,
+} from './lib/testing';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
@@ -15,13 +23,21 @@ async function openApp(bridge = fakeBridge()) {
   const view = render(App, {
     props: appStores(bridge),
   });
-  await screen.findByRole('link', { name: 'Night shift, playlist' });
+  await screen.findByRole('link', { name: /^Night shift, playlist/ });
   return { ...view, bridge };
 }
 
 async function go(name: 'Home' | 'Search' | 'Library' | 'Settings') {
-  await fireEvent.click(sidebar().getByRole('link', { name }));
-  await waitFor(() => expect(pageTitle()).toBe(name));
+  // Search and Settings are in the top bar; the rest are in the sidebar.
+  if (name === 'Search') await showSearch();
+  else {
+    await fireEvent.click(
+      name === 'Settings'
+        ? screen.getByRole('button', { name })
+        : sidebar().getByRole('link', { name }),
+    );
+  }
+  await waitFor(() => expect(pageTitle()).toMatch(titled(name)));
 }
 
 describe('Home', () => {
@@ -37,22 +53,119 @@ describe('Home', () => {
     return bridge;
   }
 
+  const names = (name: string) =>
+    section(name)
+      .getAllByRole('button', { name: /^Play (?!all)/ })
+      .map((button) => button.getAttribute('aria-label'));
+  const source = (name: string) =>
+    within(main().getByRole('group', { name: 'Source' })).getByRole<HTMLInputElement>('radio', {
+      name,
+    });
+
+  it('greets by the time of day instead of naming the page', async () => {
+    await openApp(listener());
+
+    expect(pageTitle()).toMatch(/^Good (morning|afternoon|evening)$/);
+    expect(main().queryByRole('heading', { name: 'Home' })).toBeNull();
+  });
+
+  it('offers a chip for All and each source, with All chosen first', async () => {
+    await openApp(listener());
+    await shelf('Listen again');
+
+    expect(
+      within(main().getByRole('group', { name: 'Source' }))
+        .getAllByRole<HTMLInputElement>('radio')
+        .map((radio) => [radio.labels?.[0]?.textContent?.trim(), radio.checked]),
+    ).toEqual([
+      ['All', true],
+      ['YouTube\u00a0Music', false],
+      ['SoundCloud', false],
+      ['Spotify', false],
+    ]);
+  });
+
+  it('asks Rust for the shelves of the chosen source and says when it has none', async () => {
+    const bridge = listener();
+    await openApp(bridge);
+    await shelf('Listen again');
+
+    await fireEvent.click(source('SoundCloud'));
+
+    expect(await screen.findByText('Nothing from SoundCloud here yet.')).toBeTruthy();
+    expect(bridge.homeSources.at(-1)).toBe('soundcloud');
+    expect(main().queryByRole('region', { name: 'Listen again' })).toBeNull();
+    expect(source('SoundCloud').checked).toBe(true);
+
+    await fireEvent.click(source('All'));
+
+    await shelf('Listen again');
+    expect(bridge.homeSources.at(-1)).toBeNull();
+  });
+
+  it('filters the recommendation rows by the chip too', async () => {
+    const bridge = listener();
+    const [first, second] = tracks();
+    const cloud = {
+      ...second,
+      id: 'sc',
+      title: 'Cloud Song',
+      sources: [{ source: 'soundcloud' as const, badge: 'SC' as const }],
+    };
+    bridge.homeRecs = { because: null, more: [], rediscover: [first, cloud] };
+    await openApp(bridge);
+    await shelf('Rediscover');
+
+    await fireEvent.click(source('SoundCloud'));
+
+    await waitFor(() => expect(names('Rediscover')).toEqual(['Play Cloud Song, Juno Park']));
+    // The shelf is queued as it is shown.
+    await fireEvent.click(section('Rediscover').getByRole('button', { name: /cloud song/i }));
+    expect(bridge.commands).toContainEqual(['playList', { kind: 'row', ids: ['sc'] }, 0, 'sc']);
+  });
+
+  it('has a grid of quick picks: playlists played lately, then songs', async () => {
+    const bridge = listener();
+    bridge.playedLists = ['night-shift'];
+    await openApp(bridge);
+
+    const picks = within(await screen.findByRole('list', { name: 'Quick picks' }));
+
+    expect(picks.getAllByRole('listitem')).toHaveLength(3);
+    await fireEvent.click(picks.getByRole('button', { name: 'Play Harbor Lights, Mira Sol, Juno Park' }));
+    expect(bridge.commands).toContainEqual(['playList', { kind: 'recent' }, 1, 't1']);
+    await fireEvent.click(picks.getByRole('link', { name: 'Open playlist Night shift' }));
+    await waitFor(() => expect(pageTitle()).toBe('Night shift'));
+  });
+
+  it('shows liked songs as a song grid that can be played whole', async () => {
+    const bridge = listener();
+    await openApp(bridge);
+    const liked = within(await shelf('Liked songs'));
+
+    expect(liked.getByRole('list').getAttribute('data-layout')).toBe('songs');
+    await fireEvent.click(liked.getByRole('button', { name: /^Play all/ }));
+
+    expect(bridge.commands).toContainEqual(['playList', { kind: 'liked' }, 0, 't1']);
+  });
+
   it('shows the recent songs, likes and playlists of the library', async () => {
     await openApp(listener());
 
-    const recent = within(await shelf('Recently played'));
-    expect(recent.getAllByRole('button', { name: /^Play/ }).map((b) => b.getAttribute('aria-label'))).toEqual([
+    await shelf('Listen again');
+    expect(names('Listen again')).toEqual([
       'Play Lamplighter, Juno Park',
       'Play Harbor Lights, Mira Sol, Juno Park',
     ]);
-    expect(section('Liked songs').getAllByRole('button', { name: /^Play/ })).toHaveLength(1);
+    expect(names('Liked songs')).toHaveLength(1);
     expect(section('Your playlists').getAllByRole('link')).toHaveLength(1);
   });
 
   it('puts a lazy local cover on a card', async () => {
     await openApp(listener());
 
-    const card = within(await shelf('Recently played')).getByRole('button', { name: /harbor/i });
+    const press = within(await shelf('Listen again')).getByRole('button', { name: /harbor/i });
+    const card = press.closest('.card') as HTMLElement;
 
     expect(card.querySelector('img')?.getAttribute('loading')).toBe('lazy');
     expect(card.querySelector('img')?.getAttribute('src')).toContain('art/300/t1');
@@ -63,7 +176,7 @@ describe('Home', () => {
     await openApp(bridge);
 
     await fireEvent.click(
-      within(await shelf('Recently played')).getByRole('button', { name: /harbor/i }),
+      within(await shelf('Listen again')).getByRole('button', { name: /harbor/i }),
     );
 
     expect(bridge.commands).toContainEqual(['playList', { kind: 'recent' }, 1, 't1']);
@@ -81,10 +194,10 @@ describe('Home', () => {
     expect(bridge.requested).toEqual([{ view: 'playlist', id: 'night-shift' }]);
   });
 
-  it('links Show all to the matching Library tab', async () => {
+  it('links More to the matching Library tab', async () => {
     await openApp(listener());
 
-    await fireEvent.click(within(await shelf('Liked songs')).getByRole('button', { name: /show all/i }));
+    await fireEvent.click(within(await shelf('Liked songs')).getByRole('button', { name: /^More/ }));
 
     await waitFor(() => expect(pageTitle()).toBe('Library'));
     expect(main().getByRole<HTMLInputElement>('radio', { name: 'Liked songs' }).checked).toBe(true);
@@ -134,23 +247,18 @@ describe('Home', () => {
       return bridge;
     }
 
-    const cards = (name: string) =>
-      section(name)
-        .getAllByRole('button', { name: /^Play/ })
-        .map((card) => card.getAttribute('aria-label'));
-
     it('show each row under its title', async () => {
       await openApp(recommended());
 
       await shelf('Because you played Harbor Lights');
-      expect(cards('Because you played Harbor Lights')).toEqual([
+      expect(names('Because you played Harbor Lights')).toEqual([
         'Play Lamplighter, Juno Park',
         'Play Harbor Lights, Mira Sol, Juno Park',
       ]);
-      expect(cards('More from artists you like')).toHaveLength(1);
-      expect(cards('Rediscover')).toHaveLength(1);
-      // A row is all there is of it, so there is nothing to show all of.
-      expect(section('Rediscover').queryByRole('button', { name: /show all/i })).toBeNull();
+      expect(names('More from artists you like')).toHaveLength(1);
+      expect(names('Rediscover')).toHaveLength(1);
+      // A row is all there is of it, so there is nothing more to open.
+      expect(section('Rediscover').queryByRole('button', { name: /^More/ })).toBeNull();
     });
 
     it('are hidden when they have nothing to show', async () => {
@@ -498,6 +606,66 @@ describe('Library', () => {
 
     expect(await screen.findByText('Your library is empty')).toBeTruthy();
   });
+
+  it('offers chips for the kinds and the sources, a sort and a layout choice', async () => {
+    await openLibrary();
+
+    expect(screen.getAllByRole('radio', { name: 'All' }).at(-1)).toBeTruthy();
+    const checked = screen
+      .getAllByRole('radio')
+      .filter((radio) => (radio as HTMLInputElement).checked);
+    expect(checked).toHaveLength(1);
+    expect((checked.at(-1) as HTMLElement).getAttribute('value')).toBe('all');
+    expect(main().getByRole('group', { name: 'Show your library' })).toBeTruthy();
+    expect(main().getByRole('group', { name: 'Filter by source' })).toBeTruthy();
+    for (const name of [/YouTube\s+Music/, 'SoundCloud', 'Spotify']) {
+      expect(main().getByRole('button', { name }).getAttribute('aria-pressed')).toBe('false');
+    }
+    expect(main().getByRole('button', { name: 'Sort: Recent' })).toBeTruthy();
+    expect(main().getByRole('button', { name: 'Show the library as a list' })).toBeTruthy();
+  });
+
+  it('switches between the grid and the list, and takes a new sort', async () => {
+    const bridge = fakeBridge();
+    bridge.lists.push({ id: 'p2', name: 'Tunnel mixes', entries: [] });
+    await openLibrary(bridge);
+
+    // In the grid every playlist is a card.
+    expect(within(await screen.findByRole('region', { name: 'Playlists' })).getAllByRole('link')).toHaveLength(
+      2,
+    );
+
+    // The list view keeps the links.
+    await fireEvent.click(main().getByRole('button', { name: 'Show the library as a list' }));
+    expect(within(await screen.findByRole('region', { name: 'Playlists' })).getAllByRole('link')).toHaveLength(
+      2,
+    );
+    expect(main().getByRole('button', { name: 'Show the library as a grid' })).toBeTruthy();
+
+    // The sort menu opens from the button and closes when a sort is chosen.
+    await fireEvent.click(main().getByRole('button', { name: 'Sort: Recent' }));
+    await main().findByRole('menuitem', { name: 'Alphabetical' });
+    await fireEvent.click(main().getByRole('menuitem', { name: 'Alphabetical' }));
+    expect(main().queryByRole('menuitem')).toBeNull();
+    expect(main().getByRole('button', { name: 'Sort: Alphabetical' })).toBeTruthy();
+  });
+
+  it('filters its sections by the source chip, with the import along', async () => {
+    const bridge = fakeBridge();
+    bridge.lists[0].importedFrom = 'soundcloud';
+    await openLibrary(bridge);
+
+    await fireEvent.click(main().getByRole('button', { name: /YouTube\s+Music/ }));
+    expect(
+      main().getByRole('button', { name: /YouTube\s+Music/ }).getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(main().queryByRole('region', { name: 'Playlists' })).toBeNull();
+
+    await fireEvent.click(main().getByRole('button', { name: 'SoundCloud' }));
+    expect(main().getByRole('button', { name: 'SoundCloud' }).getAttribute('aria-pressed')).toBe('true');
+    expect(main().queryByText('Import from SoundCloud')).toBeTruthy();
+    expect(await screen.findByRole('link', { name: 'Night shift, playlist from SoundCloud' })).toBeTruthy();
+  });
 });
 
 describe('catalog views', () => {
@@ -517,7 +685,7 @@ describe('catalog views', () => {
 });
 
 describe('Settings', () => {
-  it('opens from the sidebar through Rust with its sections', async () => {
+  it('opens from the top bar through Rust with its sections', async () => {
     const { bridge } = await openApp();
 
     await go('Settings');

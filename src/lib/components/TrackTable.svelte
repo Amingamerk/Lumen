@@ -4,21 +4,30 @@
 -->
 <script lang="ts">
   import type { Attachment } from 'svelte/attachments';
+  import ClockIcon from 'phosphor-svelte/lib/ClockIcon';
   import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
   import { releasePointerFocus } from '../focus';
-  import { formatDuration, formatNumber, UNPLAYABLE } from '../format';
+  import { formatDate, formatDuration, formatNumber, UNPLAYABLE } from '../format';
   import type { QueuePlacement, SourceKind, TrackRow } from '../ipc';
+  import { useNowPlaying } from '../nowPlaying';
   import { usePlayback } from '../playback';
   import { useRadio } from '../radio';
   import { playableSources, SOURCE_NAMES } from '../sources';
   import type { TrackWindow } from '../stores/trackWindow.svelte';
   import { rowRange } from '../virtual';
+  import CoverArt from './CoverArt.svelte';
   import LikeButton from './LikeButton.svelte';
   import QueueButtons from './QueueButtons.svelte';
   import RadioButton from './RadioButton.svelte';
   import UnmatchedLabel from './UnmatchedLabel.svelte';
   import SourceBadge from './SourceBadge.svelte';
+  import RowActions from './ui/RowActions.svelte';
+  import TrackIndex from './ui/TrackIndex.svelte';
+  import TrackTitle from './ui/TrackTitle.svelte';
+  import { MenuState } from './ui/menu.svelte';
+  import ContextMenu from './ui/ContextMenu.svelte';
+  import { buildTrackMenuItems } from '../trackMenu';
 
   interface Props {
     tracks: TrackWindow;
@@ -44,6 +53,20 @@
 
   const connected = usePlayback();
   const radio = useRadio();
+  const nowPlaying = useNowPlaying();
+  const now = $derived(nowPlaying());
+  const rowMenu = new MenuState();
+
+  /** How wide the last column is: the most buttons a row can have, and the length. */
+  const endWidth = $derived(
+    56 +
+      30 *
+        ((liked && onlike ? 1 : 0) +
+          (onqueue ? 2 : 0) +
+          (radio ? 1 : 0) +
+          (onadd ? 1 : 0) +
+          (onremove ? 1 : 0)),
+  );
 
   const ROW_HEIGHT = 56;
   const OVERSCAN = 8;
@@ -62,6 +85,15 @@
     Array.from({ length: range.end - range.start }, (_, at) => range.start + at),
   );
 
+  // The "Date added" column appears once a row says when it was added, and then stays, so scrolling cannot move it.
+  let datesSeen = $state.raw(false);
+  $effect(() => {
+    if (!datesSeen && positions.some((at) => tracks.row(at)?.addedAt !== undefined)) {
+      datesSeen = true;
+    }
+  });
+  const showDate = $derived(datesSeen);
+
   // A window that is no longer shown stops asking for pages that failed.
   $effect(() => {
     const shown = tracks;
@@ -78,7 +110,10 @@
       const { top } = scroller.getBoundingClientRect();
       scrolled = top - list.getBoundingClientRect().top;
       viewport = scroller.clientHeight;
-      stuck = head !== undefined && head.getBoundingClientRect().top - top < 1;
+      // The column names stick below the top bar, as far down as their `top` says.
+      stuck =
+        head !== undefined &&
+        head.getBoundingClientRect().top - top < (parseFloat(getComputedStyle(head).top) || 0) + 1;
     };
     scroller.addEventListener('scroll', measure, { passive: true });
     // Also measures once as soon as it starts watching.
@@ -97,14 +132,20 @@
   role="table"
   aria-labelledby={labelledby}
   aria-rowcount={tracks.total === null ? -1 : total + 1}
+  data-dated={showDate || undefined}
+  style:--end="{endWidth}px"
 >
   <div class="track-head" role="rowgroup" data-stuck={stuck} bind:this={head}>
     <div class="track-line" role="row" aria-rowindex="1">
       <span class="track-number" role="columnheader">#</span>
       <span role="columnheader">Title</span>
       <span class="track-album" role="columnheader">Album</span>
-      <span class="text-right" role="columnheader">Source</span>
-      <span class="text-right" role="columnheader">Time</span>
+      {#if showDate}<span class="track-date" role="columnheader">Date added</span>{/if}
+      <span class="track-source" role="columnheader"><span class="sr-only">Source</span></span>
+      <span class="track-end" role="columnheader">
+        <ClockIcon size={16} aria-hidden="true" />
+        <span class="sr-only">Duration</span>
+      </span>
     </div>
   </div>
 
@@ -114,30 +155,50 @@
       {@const track = tracks.row(position)}
       <!-- A song waiting for its match plays only on the Spotify playback account. -->
       {@const waiting = track?.unmatched === true && !connected()}
+      {@const playable = track !== undefined && !waiting && !track.unplayable}
+      {@const current =
+        track && now?.trackId === track.id ? (now.playing ? 'playing' : 'paused') : undefined}
       <div
         class="track-line track-row"
         role="row"
         aria-rowindex={position + 2}
+        aria-current={current ? 'true' : undefined}
         style:height="{ROW_HEIGHT}px"
         style:transform="translateY({position * ROW_HEIGHT}px)"
+        data-track-row
         data-unmatched={waiting || undefined}
         data-unplayable={track?.unplayable}
+        {...rowMenu.handler(track?.title ?? '', () => track ? buildTrackMenuItems({
+          track,
+          playable,
+          connected: connected(),
+          onqueue: onqueue ? (placement) => onqueue(track.id, placement, track.title) : undefined,
+          onadd: onadd ? () => onadd(track) : undefined,
+          radio,
+          isLiked: liked ? liked(track.id) : undefined,
+          onlike: onlike ? () => onlike(track.id) : undefined,
+          onremove: onremove ? () => onremove(position, track) : undefined,
+          onplay: (source) => onplay(position, source),
+        }) : [])}
       >
-        <span class="track-number" role="cell">{formatNumber(position + 1)}</span>
+        <span class="track-number" role="cell">
+          <TrackIndex number={formatNumber(position + 1)} {current} {playable} />
+        </span>
         {#if track}
           {@const artists = track.artists.join(', ')}
-          {@const playable = !waiting && !track.unplayable}
           {@const choosable = playable ? playableSources(track, connected()) : []}
-          <span class="min-w-0" role="cell">
-            <span class="block truncate text-[15px] font-semibold" title={track.title}>
-              {track.title}
+          <span class="track-main" role="cell">
+            <span class="track-cover">
+              <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} />
             </span>
-            <span class="text-ink-faint block truncate text-[13px]" title={artists}>
-              {#if waiting}<UnmatchedLabel /> ·
-              {:else if track.unplayable}<span class="font-semibold"
-                  >{UNPLAYABLE[track.unplayable]}</span
-                > ·
-              {/if}{artists}
+            <span class="min-w-0">
+              <TrackTitle title={track.title} playing={current !== undefined} metaTitle={artists}>
+                {#if waiting}<UnmatchedLabel /> ·
+                {:else if track.unplayable}<span class="font-semibold"
+                    >{UNPLAYABLE[track.unplayable]}</span
+                  > ·
+                {/if}{artists}
+              </TrackTitle>
             </span>
             {#if playable}
               <!-- Lies over the whole row. -->
@@ -152,10 +213,15 @@
               ></button>
             {/if}
           </span>
-          <span class="track-album text-ink-soft truncate" role="cell" title={track.album}>
+          <span class="track-album text-ink-faint truncate" role="cell" title={track.album}>
             {track.album}
           </span>
-          <span class="flex justify-end gap-1" role="cell">
+          {#if showDate}
+            <span class="track-date text-ink-faint truncate" role="cell">
+              {track.addedAt === undefined ? '' : formatDate(track.addedAt)}
+            </span>
+          {/if}
+          <span class="track-source" role="cell">
             {#each track.sources as tag (tag.source)}
               {#if choosable.length > 1 && choosable.includes(tag)}
                 <button
@@ -176,49 +242,54 @@
             {/each}
           </span>
           <span class="track-end" role="cell">
-            {#if liked && onlike}
-              <LikeButton
-                liked={liked(track.id)}
-                title={track.title}
-                ontoggle={() => onlike(track.id)}
-              />
-            {/if}
-            {#if onqueue && playable}
-              <QueueButtons
-                title={track.title}
-                onqueue={(placement) => onqueue(track.id, placement, track.title)}
-              />
-            {/if}
-            {#if radio && playable}
-              <RadioButton title={track.title} onstart={() => radio(track.id)} />
-            {/if}
-            {#if onadd}
-              <button
-                type="button"
-                class="row-action"
-                aria-label="Add {track.title} to a playlist"
-                onclick={(event) => {
-                  releasePointerFocus(event);
-                  onadd(track);
-                }}
-              >
-                <PlusIcon size={18} aria-hidden="true" />
-              </button>
-            {/if}
-            {#if onremove}
-              <button
-                type="button"
-                class="row-action"
-                aria-label="Remove {track.title} from this playlist"
-                onclick={(event) => {
-                  releasePointerFocus(event);
-                  onremove(position, track);
-                }}
-              >
-                <XIcon size={18} aria-hidden="true" />
-              </button>
-            {/if}
-            <span class="text-ink-faint text-right text-[13px] tabular-nums">
+            <RowActions>
+              {#if onqueue && playable}
+                <QueueButtons
+                  title={track.title}
+                  onqueue={(placement) => onqueue(track.id, placement, track.title)}
+                />
+              {/if}
+              {#if radio && playable}
+                <RadioButton title={track.title} onstart={() => radio(track.id)} />
+              {/if}
+              {#if onadd}
+                <button
+                  type="button"
+                  class="row-action"
+                  aria-label="Add {track.title} to a playlist"
+                  title="Add to playlist"
+                  onclick={(event) => {
+                    releasePointerFocus(event);
+                    onadd(track);
+                  }}
+                >
+                  <PlusIcon size={18} aria-hidden="true" />
+                </button>
+              {/if}
+              {#if onremove}
+                <button
+                  type="button"
+                  class="row-action"
+                  aria-label="Remove {track.title} from this playlist"
+                  title="Remove from this playlist"
+                  onclick={(event) => {
+                    releasePointerFocus(event);
+                    onremove(position, track);
+                  }}
+                >
+                  <XIcon size={18} aria-hidden="true" />
+                </button>
+              {/if}
+              <!-- Last, so a liked song's heart stands beside its length. -->
+              {#if liked && onlike}
+                <LikeButton
+                  liked={liked(track.id)}
+                  title={track.title}
+                  ontoggle={() => onlike(track.id)}
+                />
+              {/if}
+            </RowActions>
+            <span class="track-time">
               {track.durationMs > 0 ? formatDuration(track.durationMs) : ''}
             </span>
           </span>
@@ -228,10 +299,14 @@
             <span class="sr-only">Loading…</span>
           </span>
           <span class="track-album" role="cell"></span>
-          <span role="cell"></span>
+          {#if showDate}<span class="track-date" role="cell"></span>{/if}
+          <span class="track-source" role="cell"></span>
           <span role="cell"></span>
         {/if}
       </div>
     {/each}
   </div>
+  {#if rowMenu.open}
+    <ContextMenu {...rowMenu.open} onclose={() => rowMenu.close()} />
+  {/if}
 </div>

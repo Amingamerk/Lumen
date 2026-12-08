@@ -1,6 +1,6 @@
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { setFailure } from '../errors';
-import type { Bridge, PlaylistsChanged, PlaylistSummary } from '../ipc';
+import type { Bridge, PlaylistsChanged, PlaylistSummary, TrackRow } from '../ipc';
 import { TrackWindow } from './trackWindow.svelte';
 
 /** The song a person is choosing a playlist for. */
@@ -53,14 +53,22 @@ export class PlaylistsStore {
     return this.#versions.get(id) ?? 0;
   }
 
-  /** A new window onto one playlist's entries, for one version of it. */
-  windowOf(id: string, total: number | null = null): TrackWindow {
+  /**
+   * A new window onto one playlist's entries, for one version of it. `learn` is
+   * told the rows of each slice that arrives.
+   */
+  windowOf(
+    id: string,
+    total: number | null = null,
+    learn?: (held: TrackRow[]) => void,
+  ): TrackWindow {
     const failedOffsets = new SvelteSet<number>();
     return new TrackWindow(async (offset, limit) => {
       try {
         const slice = await this.#bridge.getPlaylistSlice(id, offset, limit);
         failedOffsets.delete(offset);
         this.error = null;
+        learn?.(slice.tracks);
         return slice;
       } catch (error) {
         if (!failedOffsets.has(offset)) {

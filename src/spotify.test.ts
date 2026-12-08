@@ -29,7 +29,7 @@ async function openImport(bridge = fakeBridge()) {
   render(App, { props: appStores(bridge) });
   await waitFor(() => expect(bridge.calls).toContain('getSpotifyImport'));
   await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
-  await fireEvent.click(await screen.findByRole('radio', { name: 'Imported from Spotify' }));
+  await fireEvent.click(await main().findByRole('button', { name: 'Spotify' }));
   return bridge;
 }
 
@@ -93,11 +93,11 @@ describe('the Spotify import', () => {
     render(App, { props: appStores(bridge) });
 
     const link = await sidebar().findByRole('link', { name: 'Night shift, playlist from Spotify' });
-    expect(within(link).getByTitle('Spotify')).toBeTruthy();
+    expect(link.textContent).toContain('Playlist · Spotify');
     await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
 
     const card = await main().findByRole('link', { name: /^Night shift, playlist from Spotify,/ });
-    expect(within(card).getByTitle('Spotify')).toBeTruthy();
+    expect(within(card.parentElement as HTMLElement).getByTitle('Spotify')).toBeTruthy();
   });
 
   it('lists imported songs as not matched yet, with nothing that plays them', async () => {
@@ -333,9 +333,10 @@ describe('an imported playlist', () => {
     const bridge = await openIt();
     await main().findAllByRole('button', { name: /to a playlist$/ });
 
-    expect(noButton(/rename/i)).toBeNull();
     expect(noButton(/from this playlist$/)).toBeNull();
-    await fireEvent.click(button('Delete playlist'));
+    await fireEvent.click(button('More options for Night shift'));
+    expect(main().queryByRole('menuitem', { name: /rename/i })).toBeNull();
+    await fireEvent.click(main().getByRole('menuitem', { name: 'Delete playlist' }));
     await fireEvent.click(button('Delete the playlist Night shift'));
     expect(bridge.commands).toEqual([['deletePlaylist', 'night-shift']]);
   });

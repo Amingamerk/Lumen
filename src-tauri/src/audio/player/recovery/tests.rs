@@ -83,14 +83,14 @@ impl Rig {
 
     fn fail(&mut self) -> PlayerState {
         match self.player.on_engine_event(EngineEvent::Failed) {
-            Some(PlayerEvent::Changed(state)) => state,
+            Some(PlayerEvent::Changed(state)) => *state,
             other => panic!("expected a change, got {other:?}"),
         }
     }
 
     fn end(&mut self) -> PlayerState {
         match self.player.on_engine_event(EngineEvent::Ended) {
-            Some(PlayerEvent::Changed(state)) => state,
+            Some(PlayerEvent::Changed(state)) => *state,
             other => panic!("expected a change, got {other:?}"),
         }
     }

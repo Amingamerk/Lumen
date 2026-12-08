@@ -12,6 +12,8 @@ import type {
   LikesChanged,
   Matching,
   NavigationState,
+  LibraryArtist,
+  PanelWidths,
   PlayerPosition,
   PlayerState,
   PlayList,
@@ -75,6 +77,36 @@ export function fakeBridge({ announce = true } = {}) {
   const updateHandlers = new Set<(update: AvailableUpdate) => void>();
   let revision = 0;
   let current: Route = { view: 'home' };
+  // The route history, as Rust keeps it: the nearest place is last.
+  const behind: Route[] = [];
+  const ahead: Route[] = [];
+
+  /** Announces `current` the way Rust does. */
+  function show() {
+    bridge.emit({
+      route: current,
+      queueOpen: false,
+      canGoBack: behind.length > 0,
+      canGoForward: ahead.length > 0,
+      revision: ++revision,
+    });
+  }
+
+  function goTo(route: Route) {
+    if (JSON.stringify(route) !== JSON.stringify(current)) {
+      behind.push(current);
+      ahead.length = 0;
+      current = route;
+    }
+  }
+
+  function step(from: Route[], to: Route[]) {
+    const next = from.pop();
+    if (!next) return;
+    to.push(current);
+    current = next;
+    show();
+  }
   let searchRevision = 0;
   const searchHandlers = new Set<(view: SearchView) => void>();
   const accountHandlers = new Set<(status: AccountStatus) => void>();
@@ -539,17 +571,77 @@ export function fakeBridge({ announce = true } = {}) {
       if (route.view === 'playlist' && !bridge.lists.some((list) => list.id === route.id)) {
         throw `there is no playlist with the id “${route.id}”`;
       }
-      current = route;
-      if (announce) bridge.emit({ route, queueOpen: false, revision: ++revision });
+      goTo(route);
+      if (announce) show();
+    },
+    async goBack() {
+      await command('goBack');
+      step(behind, ahead);
+    },
+    async goForward() {
+      await command('goForward');
+      step(ahead, behind);
+    },
+    /** What `getPanelWidths` answers, and what `setPanelWidths` keeps. */
+    panelWidths: { left: 264, right: 320 } as PanelWidths,
+    savedPanelWidths: [] as PanelWidths[],
+    failPanelWidths: null as string | null,
+    async getPanelWidths(): Promise<PanelWidths> {
+      bridge.calls.push('getPanelWidths');
+      if (bridge.failPanelWidths) throw bridge.failPanelWidths;
+      return bridge.panelWidths;
+    },
+    async setPanelWidths(widths: PanelWidths): Promise<PanelWidths> {
+      bridge.savedPanelWidths.push(widths);
+      if (bridge.failPanelWidths) throw bridge.failPanelWidths;
+      bridge.panelWidths = widths;
+      return widths;
+    },
+    /** The source of every `getHome`, in order. */
+    homeSources: [] as (SourceKind | null)[],
+    /** The playlists played, the latest first. */
+    playedLists: [] as string[],
+    sidebarCollapsed: false,
+    async getSidebarCollapsed(): Promise<boolean> {
+      bridge.calls.push('getSidebarCollapsed');
+      return bridge.sidebarCollapsed;
+    },
+    async setSidebarCollapsed(collapsed: boolean): Promise<boolean> {
+      bridge.calls.push('setSidebarCollapsed');
+      bridge.sidebarCollapsed = collapsed;
+      return collapsed;
+    },
+    libraryArtists: [] as LibraryArtist[],
+    async getLibraryArtists(): Promise<LibraryArtist[]> {
+      bridge.calls.push('getLibraryArtists');
+      return bridge.libraryArtists;
     },
     /** Like Rust: a few of each, from the same lists the library views read. */
-    async getHome(): Promise<HomeView> {
+    async getHome(source: SourceKind | null): Promise<HomeView> {
       catalogCall('getHome');
-      const liked = bridge.likedIds.map((id) => bridge.rowsById.get(id) ?? { ...tracks()[0], id });
+      bridge.homeSources.push(source);
+      const has = (row: TrackRow) => !source || row.sources.some((tag) => tag.source === source);
+      const listHas = (list: PlaylistSummary) =>
+        !source ||
+        (list.importedFrom
+          ? list.importedFrom === source
+          : listOf(list.id).entries.some(has));
+      const recent = bridge.played.filter(has).slice(0, 8);
+      const liked = bridge.likedIds
+        .map((id) => bridge.rowsById.get(id) ?? { ...tracks()[0], id })
+        .filter(has);
+      const lists = summaries().filter(listHas);
+      const played = bridge.playedLists.flatMap((id) => lists.find((list) => list.id === id) ?? []);
+      const first = played.slice(0, Math.max(4, 8 - recent.length));
       return {
-        recent: bridge.played.slice(0, 8),
-        liked: liked.slice(0, 8),
-        playlists: summaries().slice(0, 8),
+        source,
+        quick: [
+          ...first.map((playlist) => ({ kind: 'playlist' as const, playlist })),
+          ...recent.slice(0, 8 - first.length).map((track) => ({ kind: 'song' as const, track })),
+        ],
+        recent,
+        liked: liked.slice(0, 24),
+        playlists: lists.slice(0, 8),
       };
     },
     /** What `getHomeRecs` answers. */
@@ -591,7 +683,7 @@ export function fakeBridge({ announce = true } = {}) {
       // Like Rust: a page whose playlist is gone gives way to the Library.
       if (current.view === 'playlist' && current.id === id) {
         current = { view: 'library' };
-        bridge.emit({ route: current, queueOpen: false, revision: ++revision });
+        show();
       }
     },
     async addToPlaylist(id: string, trackId: string) {

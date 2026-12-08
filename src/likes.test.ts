@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import { appStores, deferred, fakeBridge, playerState, tracks } from './lib/testing';
+import { appStores, deferred, fakeBridge, playerState, tracks, showSearch } from './lib/testing';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
@@ -22,7 +22,7 @@ async function openApp(bridge = connected()) {
 }
 
 async function go(name: 'Search' | 'Library') {
-  await fireEvent.click(sidebar().getByRole('link', { name }));
+  await (name === 'Search' ? showSearch() : fireEvent.click(sidebar().getByRole('link', { name })));
   await waitFor(() => expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(name));
 }
 
@@ -46,7 +46,8 @@ describe('hearts', () => {
 
     await waitFor(() => expect(pressed(heart(main(), 'Lamplighter'))).toBe('true'));
     expect(pressed(heart(main(), 'Harbor Lights'))).toBe('false');
-    expect(bridge.likedAsked).toEqual([['t1', 't2']]);
+    // Home's shelf asked about its own songs first; each song is asked about once.
+    expect(bridge.likedAsked.flat().sort()).toEqual(['t1', 't2']);
   });
 
   it('likes through Rust and shows it when the event arrives', async () => {
@@ -160,17 +161,22 @@ describe('Library', () => {
 
   it('lists the songs played, the latest first, and says so when there are none', async () => {
     const bridge = connected();
-    await openLibrary(bridge);
-    await fireEvent.click(part('Recently played'));
-    expect(await main().findByText('Nothing played yet')).toBeTruthy();
-
     bridge.played = [tracks()[1], tracks()[0]];
-    bridge.emitHistory({ revision: 1, playedCount: 2 });
+    await openApp(bridge);
+
+    // Home's Listen again shelf is the way to the library's full list.
+    const listenAgain = await screen.findByRole('region', { name: 'Listen again' });
+    await fireEvent.click(within(listenAgain).getByRole('button', { name: /^More/ }));
 
     const table = await main().findByRole('table', { name: /Recently played/ });
     await within(table).findByText('Lamplighter');
     expect(within(table).getAllByRole('row')).toHaveLength(3);
     expect(bridge.calls).toContain('getRecentSlice');
+
+    // With none played, the list says so.
+    bridge.played = [];
+    bridge.emitHistory({ revision: 1, playedCount: 0 });
+    expect(await main().findByText('Nothing played yet')).toBeTruthy();
   });
 
   it.each([
@@ -183,8 +189,16 @@ describe('Library', () => {
     bridge.likedIds = ids;
     bridge.played = ids.map((id) => ({ ...tracks()[0], id, title: `Song ${id}` }));
     for (const row of bridge.played) bridge.rowsById.set(row.id, row);
-    await openLibrary(bridge);
-    await fireEvent.click(part(name));
+    await openApp(bridge);
+    if (name === 'Liked songs') {
+      // The library grid is on the Library page, behind the chips.
+      await go('Library');
+      await fireEvent.click(part(name));
+    } else {
+      // Home's Listen again shelf is the way into the full recent list.
+      const listenAgain = await screen.findByRole('region', { name: 'Listen again' });
+      await fireEvent.click(within(listenAgain).getByRole('button', { name: /^More/ }));
+    }
     await within(await main().findByRole('table')).findByText('Song s0');
     const scroller = screen.getByRole('main').querySelector('[data-scroller]') as HTMLElement;
     const table = () => within(main().getByRole('table'));

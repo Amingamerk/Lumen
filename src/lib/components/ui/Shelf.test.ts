@@ -44,6 +44,36 @@ describe('Shelf', () => {
     expect(screen.queryByRole('button', { name: /Show all/ })).toBeNull();
   });
 
+  it('can carry a line above the title, a picture and its own button label', () => {
+    const avatar = createRawSnippet(() => ({ render: () => '<span>avatar</span>' }));
+    render(Shelf, {
+      props: {
+        title: 'Listen again',
+        eyebrow: 'Your library',
+        avatar,
+        allLabel: 'More',
+        onall: () => {},
+        children: cards('A'),
+      },
+    });
+
+    expect(screen.getByText('Your library')).toBeTruthy();
+    expect(screen.getByText('avatar')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^More ?Listen again$/ })).toBeTruthy();
+  });
+
+  it('can play everything it holds, beside the other button', async () => {
+    const onplayall = vi.fn();
+    render(Shelf, {
+      props: { title: 'Liked songs', onplayall, onall: () => {}, children: cards('A') },
+    });
+
+    await fireEvent.click(screen.getByRole('button', { name: /^Play all ?Liked songs$/ }));
+
+    expect(onplayall).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: /^Show all ?Liked songs$/ })).toBeTruthy();
+  });
+
   it('does not show scroll controls when the row does not overflow', () => {
     render(Shelf, { props: { title: 'Playlists', children: cards('A', 'B') } });
 

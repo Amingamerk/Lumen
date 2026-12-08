@@ -270,6 +270,16 @@ const STEPS: &[&str] = &[
         position_ms INTEGER NOT NULL CHECK (position_ms >= 0)
     ) STRICT;
     ",
+    // 17: When a playlist was last played, so Home can show recently played
+    // playlists as quick picks. NULL means it has not been played yet.
+    "
+    ALTER TABLE playlists ADD COLUMN played_at INTEGER;
+    ",
+    // 18: When a song was put into a playlist, so the playlist table can show
+    // Date added. NULL for older or imported entries without a date.
+    "
+    ALTER TABLE playlist_entries ADD COLUMN added_at INTEGER;
+    ",
 ];
 
 /// The version a fresh database ends at.
@@ -424,5 +434,47 @@ mod tests {
             )
             .unwrap();
         assert_eq!(saved, ("t".to_owned(), 1000));
+    }
+
+    #[test]
+    fn a_version_16_library_keeps_its_playlists_and_gains_played_at() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        make_at(&conn, 16);
+        conn.execute_batch("INSERT INTO playlists (id, name) VALUES ('p', 'Mix');")
+            .unwrap();
+
+        migrate(&mut conn).unwrap();
+
+        let played_at: Option<i64> = conn
+            .query_row(
+                "SELECT played_at FROM playlists WHERE id = 'p'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(played_at, None);
+    }
+
+    #[test]
+    fn a_version_17_library_keeps_its_entries_and_gains_added_at() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        make_at(&conn, 17);
+        conn.execute_batch(
+            "INSERT INTO tracks (id, title, artists, duration_ms) VALUES ('t', 'T', '[]', 1);
+             INSERT INTO playlists (id, name) VALUES ('p', 'Mix');
+             INSERT INTO playlist_entries (playlist_id, position, track_id) VALUES ('p', 0, 't');",
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+
+        let added_at: Option<i64> = conn
+            .query_row(
+                "SELECT added_at FROM playlist_entries WHERE playlist_id = 'p' AND position = 0",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(added_at, None);
     }
 }

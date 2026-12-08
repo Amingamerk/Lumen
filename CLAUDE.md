@@ -82,12 +82,13 @@ lumen/
 │  │  └─ logging/        rotating log file (tracing), scrubber for secrets
 │  └─ binaries/          libmpv, yt-dlp and Deno sidecars (not committed; fetched via scripts/fetch-pinned-binaries.ps1)
 ├─ src/                  Svelte 5 app
-│  ├─ lib/components/    Sidebar, PlayerBar, TrackList, TrackTable, PlaylistCard, TrackCard, Shelf, QueuePanel, HitList, ReviewMatches, dialogs
+│  ├─ lib/components/    AppShell, TopBar, MainFrame, Sidebar, PlayerBar, TrackList, TrackTable, PlaylistCard, TrackCard, QueuePanel, ReviewMatches, dialogs
+│  ├─ lib/components/ui/ shared primitives: Button, IconButton, Chip, Card, Shelf, SongShelf, track row blocks, ContextMenu, Tooltip
 │  ├─ lib/stores/        state mirrored from Rust events
 │  └─ routes/            Home, Search, Library, Playlist, HitPage
 ├─ spikes/               Milestone 0 and #79 spike records
 ├─ scripts/              binary fetcher, RAM measurement (ram-run, measure-ram), milestone checks
-├─ docs/                 PROJECT.md (spec), CONTEXT.md (glossary), ram-baseline.md, adr/, agents/
+├─ docs/                 PROJECT.md (spec), CONTEXT.md (glossary), ram-baseline.md, design/, adr/, agents/
 └─ .github/              CI, release workflow, PR and issue templates
 ```
 

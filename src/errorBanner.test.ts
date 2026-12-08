@@ -1,12 +1,10 @@
 // The global error banner, driven through the whole app against the fake Rust side.
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
 import { setFailure } from './lib/errors';
-import { appStores, fakeBridge } from './lib/testing';
+import { appStores, fakeBridge, showSearch } from './lib/testing';
 
-const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
-const open = (name: string) => fireEvent.click(sidebar().getByRole('link', { name }));
 const dismiss = () => fireEvent.click(screen.getByRole('button', { name: 'Dismiss the error' }));
 const alertText = () => screen.queryByRole('alert')?.textContent ?? '';
 
@@ -27,7 +25,7 @@ describe('the error banner', () => {
     const { bridge } = await openApp();
     bridge.failNavigate = 'could not notify the window';
 
-    await open('Search');
+    await showSearch();
 
     await waitFor(() => expect(alertText()).toContain('could not notify the window'));
     expect(alertText()).not.toMatch(/restart/i);
@@ -36,14 +34,14 @@ describe('the error banner', () => {
   it('can be closed, and shows the same failure again if it happens again', async () => {
     const { bridge } = await openApp();
     bridge.failNavigate = 'could not notify the window';
-    await open('Search');
+    await showSearch();
     await screen.findByRole('alert');
 
     await dismiss();
 
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
 
-    await open('Search');
+    await showSearch();
 
     await waitFor(() => expect(alertText()).toContain('could not notify the window'));
   });
@@ -54,7 +52,7 @@ describe('the error banner', () => {
     fail(stores.store, 'the same failure');
     await waitFor(() => expect(alertText()).toContain('the same failure'));
 
-    await open('Search');
+    await showSearch();
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
 
     fail(stores.queue, 'a later failure');
@@ -119,7 +117,7 @@ describe('the error banner', () => {
     stores.queue.error = 'queue unavailable';
     await screen.findByRole('alert');
 
-    await open('Search');
+    await showSearch();
 
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });

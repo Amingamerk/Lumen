@@ -1,13 +1,17 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import AppShell from './lib/components/AppShell.svelte';
   import ErrorBanner from './lib/components/ErrorBanner.svelte';
   import MainFrame from './lib/components/MainFrame.svelte';
   import PlayerBar from './lib/components/PlayerBar.svelte';
   import PlaylistPicker from './lib/components/PlaylistPicker.svelte';
   import QueuePanel from './lib/components/QueuePanel.svelte';
+  import NowPlayingView from './lib/components/NowPlayingView.svelte';
   import Sidebar from './lib/components/Sidebar.svelte';
   import Toast from './lib/components/Toast.svelte';
+  import TopBar from './lib/components/TopBar.svelte';
   import UpdateNotice from './lib/components/UpdateNotice.svelte';
+  import { gateCause, provideDismissals } from './lib/dismissed.svelte';
   import { shortcutFor } from './lib/shortcuts';
   import Home from './routes/Home.svelte';
   import Library from './routes/Library.svelte';
@@ -21,7 +25,7 @@
   import { AboutStore } from './lib/stores/about.svelte';
   import { BackupsStore } from './lib/stores/backups.svelte';
   import { CatalogStore } from './lib/stores/catalog.svelte';
-  import { LibraryStore } from './lib/stores/library.svelte';
+  import { LibraryStore, type LibraryPart } from './lib/stores/library.svelte';
   import { PlayerStore } from './lib/stores/player.svelte';
   import { PlaylistsStore } from './lib/stores/playlists.svelte';
   import { QueueStore } from './lib/stores/queue.svelte';
@@ -34,7 +38,9 @@
   import { LogsStore } from './lib/stores/logs.svelte';
   import { UpdatesStore } from './lib/stores/updates.svelte';
   import { ReleaseStore } from './lib/stores/release.svelte';
+  import { PanelsStore } from './lib/stores/panels.svelte';
   import { providePlayback, provideSwitchedOff } from './lib/playback';
+  import { provideNowPlaying } from './lib/nowPlaying';
   import { provideRadio } from './lib/radio';
   import { tauriBridge } from './lib/ipc';
 
@@ -56,14 +62,22 @@
     backups = new BackupsStore(tauriBridge),
     logs = new LogsStore(tauriBridge),
     release = new ReleaseStore(tauriBridge),
+    panels = new PanelsStore(tauriBridge),
   }: AppProps = $props();
 
   // With it, songs still waiting for a match can be played.
   providePlayback(() => spotifyAccount.playable);
   provideSwitchedOff(() => spotifyAccount.webPlayback === false);
   provideRadio((trackId) => void player.startRadio(trackId));
+  provideNowPlaying(() => {
+    const state = player.state;
+    return state?.current
+      ? { trackId: state.current.track.id, playing: state.status === 'playing' }
+      : null;
+  });
 
   const route = $derived(store.navigation?.route);
+  let nowPlayingOpen = $state(false);
   const pageKey = $derived(
     route?.view === 'playlist' || route?.view === 'hit' ? `${route.view}/${route.id}` : route?.view,
   );
@@ -84,6 +98,7 @@
     logs,
     about,
     release,
+    panels,
   ]);
 
   /** Sessions that are over, each with its own login. Never the Spotify import. */
@@ -98,6 +113,28 @@
       ? [{ service: 'Spotify playback' as const, onlogin: () => void spotifyAccount.logIn() }]
       : []),
   ]);
+
+  const dismissals = provideDismissals();
+
+  // A closed notice returns when its cause does. Watched here, because the
+  // notices themselves come and go with the pages.
+  $effect(() => {
+    const logins = new Set<string>(expired.map((e) => e.service));
+    const causes: [string, string | null][] = [
+      ...['YouTube Music', 'SoundCloud', 'Spotify playback'].map(
+        (service): [string, string | null] => [
+          `login:${service}`,
+          logins.has(service) ? 'expired' : null,
+        ],
+      ),
+      ['gate:YouTube Music', gateCause(youtube.status?.gate)],
+      ['gate:SoundCloud', gateCause(soundcloud.status?.gate)],
+      ['library:problem', library.summary?.problem ?? null],
+    ];
+    untrack(() => {
+      for (const [key, cause] of causes) dismissals.keep(key, cause);
+    });
+  });
 
   /** All of them, so no older error takes the place of a closed one. */
   function clearErrors() {
@@ -126,8 +163,55 @@
   /** Where every service is connected; prompts elsewhere send the user here. */
   const openSettings = () => void store.navigate({ view: 'settings' });
 
-  /** Set by Ctrl+F until the search box has taken the focus. */
-  let searchFocusWanted = $state(false);
+  /** How many songs each list of liked songs holds, for the library panel. */
+  const liked = $derived({
+    lumen: library.summary?.likedCount ?? 0,
+    spotify: spotify.status?.imported ?? 0,
+    soundcloud: soundcloudImport.status?.imported ?? 0,
+  });
+
+  /** Opens one tab of the Library page. */
+  function showLibrary(part: LibraryPart) {
+    library.go(part);
+    void store.navigate({ view: 'library' });
+  }
+
+  let searchbar = $state<TopBar>();
+  /** Search and the page one of its hits opened are one visit. */
+  const searching = $derived(route?.view === 'search' || route?.view === 'hit');
+
+  // The search field is on every page, so what a visit typed is dropped when it ends.
+  $effect(() => {
+    const view = route?.view;
+    untrack(() => {
+      if (view && !searching) catalog.forgetDraft();
+    });
+  });
+
+  function openSearch() {
+    if (route?.view !== 'search') void store.navigate({ view: 'search' });
+  }
+
+  /** Typing in the search field opens Search from wherever the user is. */
+  function type(value: string) {
+    catalog.typed = value;
+    if (value) openSearch();
+  }
+
+  function search() {
+    // Elsewhere an empty field only opens Search, and leaves its last results.
+    if (searching || catalog.typed) void catalog.submitDraft();
+    openSearch();
+  }
+
+  /** The side buttons of a mouse walk the route history too. */
+  function onmouseup(event: MouseEvent) {
+    if (event.button !== 3 && event.button !== 4) return;
+    event.preventDefault();
+    // A dialog keeps the page behind it where it is, as the keyboard shortcuts do.
+    if (document.querySelector('[aria-modal="true"]')) return;
+    void (event.button === 3 ? store.back() : store.forward());
+  }
 
   function onkeydown(event: KeyboardEvent) {
     const shortcut = shortcutFor(event);
@@ -150,8 +234,14 @@
         void player.changeVolume(shortcut.delta);
         break;
       case 'focus-search':
-        searchFocusWanted = true;
-        if (route?.view !== 'search') void store.navigate({ view: 'search' });
+        searchbar?.focusSearch();
+        openSearch();
+        break;
+      case 'back':
+        void store.back();
+        break;
+      case 'forward':
+        void store.forward();
         break;
     }
   }
@@ -170,6 +260,7 @@
       spotifyAccount.connect(),
       soundcloudImport.connect(),
       release.connect(),
+      panels.connect(),
       backups.connect({ say: (message) => player.say(message), warn: (message) => player.warn(message) }),
     ];
     return () => {
@@ -178,19 +269,46 @@
   });
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} {onmouseup} />
 
 <a class="skip-link" href="#main">Skip to content</a>
 
-<div class="shell" data-queue={queueOpen ? 'open' : undefined}>
+{#snippet sidebar()}
   <Sidebar
     playlists={playlists.playlists}
     {route}
     onnavigate={(next) => store.navigate(next)}
     oncreate={(name) => void createAndOpen(name)}
+    collapsed={panels.collapsed}
+    ontoggle={() => void panels.toggleCollapsed()}
+    {liked}
+    artists={library.artists}
+    onwantartists={() => void library.loadArtists()}
+    onartist={(name) => {
+      catalog.typed = name;
+      search();
+    }}
+    onliked={showLibrary}
   />
+{/snippet}
 
+{#snippet mainView()}
   <MainFrame view={route?.view} {pageKey}>
+    {#snippet topbar()}
+      <TopBar
+        bind:this={searchbar}
+        canGoBack={store.navigation?.canGoBack ?? false}
+        canGoForward={store.navigation?.canGoForward ?? false}
+        onback={() => void store.back()}
+        onforward={() => void store.forward()}
+        query={catalog.typed ?? (searching ? (catalog.search?.query ?? '') : '')}
+        ontype={type}
+        onsubmit={search}
+        inSettings={route?.view === 'settings'}
+        onsettings={openSettings}
+      />
+    {/snippet}
+
     <ErrorBanner
       sources={failable}
       {expired}
@@ -213,12 +331,10 @@
         soundcloud={soundcloud.status}
         spotify={spotify.status}
         spotifyPlayback={spotifyAccount.status}
+        playing={player.state?.current?.track.id ?? null}
         onsettings={openSettings}
         onopen={openPlaylist}
-        onshowall={(part) => {
-          library.part = part;
-          void store.navigate({ view: 'library' });
-        }}
+        onshowall={showLibrary}
       />
     {:else if route?.view === 'search'}
       <Search
@@ -238,8 +354,6 @@
         onplay={(trackId) => void player.playSearchResult(trackId)}
         onqueue={queueTrack}
         onopen={(hit) => void store.navigate({ view: 'hit', id: hit.id })}
-        focusWanted={searchFocusWanted}
-        onfocused={() => (searchFocusWanted = false)}
       />
     {:else if route?.view === 'library'}
       <Library
@@ -247,6 +361,12 @@
           {library}
           {spotify}
           {soundcloudImport}
+          artists={library.artists}
+          onwantartists={() => void library.loadArtists()}
+          onartist={(name) => {
+            catalog.typed = name;
+            search();
+          }}
           onopen={openPlaylist}
           onqueue={queueTrack}
           onsettings={openSettings}
@@ -260,6 +380,8 @@
         {library}
         {id}
         matched={spotify.matching?.matched ?? 0}
+        shuffle={player.state?.shuffle ?? false}
+        onshuffle={() => void player.toggleShuffle()}
         onqueue={queueTrack}
       />
     {:else if route?.view === 'hit'}
@@ -269,6 +391,8 @@
         {library}
         {playlists}
         {id}
+        shuffle={player.state?.shuffle ?? false}
+        onshuffle={() => void player.toggleShuffle()}
         onplay={(trackId) => void player.playSearchResult(trackId)}
         onqueue={queueTrack}
         onback={() => void store.navigate({ view: 'search' })}
@@ -276,13 +400,39 @@
       />
     {/if}
   </MainFrame>
+{/snippet}
 
-  {#if queueOpen}
-    <QueuePanel {player} {queue} onclose={() => void store.toggleQueue()} />
-  {/if}
+{#snippet queuePanel()}
+  <QueuePanel {player} {queue} onclose={() => void store.toggleQueue()} />
+{/snippet}
 
-  <PlayerBar {player} {library} {queueOpen} ontogglequeue={() => void store.toggleQueue()} />
-</div>
+{#snippet playerBar()}
+  <PlayerBar
+    {player}
+    {library}
+    {queueOpen}
+    {nowPlayingOpen}
+    ontogglequeue={() => void store.toggleQueue()}
+    ontogglenowplaying={player.state?.current ? () => (nowPlayingOpen = !nowPlayingOpen) : undefined}
+  />
+{/snippet}
+
+{#if nowPlayingOpen}
+  <NowPlayingView
+    {player}
+    {queue}
+    {library}
+    onclose={() => (nowPlayingOpen = false)}
+  />
+{/if}
+
+<AppShell
+  {panels}
+  left={sidebar}
+  main={mainView}
+  right={queueOpen ? queuePanel : undefined}
+  player={playerBar}
+/>
 
 {#if playlists.picking}
   <PlaylistPicker

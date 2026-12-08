@@ -1,6 +1,14 @@
 import { SvelteSet } from 'svelte/reactivity';
 import { setFailure } from '../errors';
-import type { Bridge, LibrarySummary, PlayList, SourceKind, TrackRow, TrackSlice } from '../ipc';
+import type {
+  Bridge,
+  LibraryArtist,
+  LibrarySummary,
+  PlayList,
+  SourceKind,
+  TrackRow,
+  TrackSlice,
+} from '../ipc';
 import { TrackWindow } from './trackWindow.svelte';
 
 /** The tabs of the Library page. */
@@ -13,10 +21,12 @@ export type LibraryPart = 'collections' | 'liked' | 'recent' | 'spotify' | 'soun
  */
 export class LibraryStore {
   summary = $state.raw<LibrarySummary | null>(null);
-  /** The Library tab on show, so Home can open the one it links to. */
+  /** The Library tab Home last asked for, held until the Library page takes it. */
   part = $state<LibraryPart>('collections');
   /** Rises when a like or a play changes what the lists hold. */
   revision = $state.raw(0);
+  /** The artists of the songs kept; `null` until asked for. */
+  artists = $state.raw<LibraryArtist[] | null>(null);
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
   failedAt = $state.raw(0);
@@ -25,6 +35,8 @@ export class LibraryStore {
   readonly #liked = new SvelteSet<string>();
   /** Songs whose like is known, so they are not asked about again. */
   readonly #known = new SvelteSet<string>();
+  /** So only the latest ask for the artists is taken. */
+  #artistAsks = 0;
   /** The newest library event heard of. */
   #seen = 0;
 
@@ -55,6 +67,17 @@ export class LibraryStore {
       setFailure(this, error);
     }
     return () => stops.forEach((stop) => stop());
+  }
+
+  /** Asks Rust for the artists again, when a view shows them. */
+  async loadArtists(): Promise<void> {
+    const asked = ++this.#artistAsks;
+    try {
+      const artists = await this.#bridge.getLibraryArtists();
+      if (asked === this.#artistAsks) this.artists = artists;
+    } catch (error) {
+      setFailure(this, error);
+    }
   }
 
   /**
@@ -98,6 +121,11 @@ export class LibraryStore {
   /** Queues the whole list and plays from one of its rows, from `source` if one was picked. */
   play(list: PlayList, position: number, trackId: string, source?: SourceKind): Promise<void> {
     return this.#send(() => this.#bridge.playList(list, position, trackId, source));
+  }
+
+  /** The Library tab on show, so Home can open the one it links to. */
+  go(part: LibraryPart): void {
+    this.part = part;
   }
 
   /** A new window onto the liked songs. `total` is the length already known. */

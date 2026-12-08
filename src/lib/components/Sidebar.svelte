@@ -1,14 +1,41 @@
+<!--
+  The library panel: the logo, Home and Library, "New playlist", then the
+  library's lists and artists with their filters. Collapsed, it is a rail of icons
+  and covers.
+-->
 <script lang="ts">
+  import ArrowsDownUpIcon from 'phosphor-svelte/lib/ArrowsDownUpIcon';
   import BooksIcon from 'phosphor-svelte/lib/BooksIcon';
-  import GearSixIcon from 'phosphor-svelte/lib/GearSixIcon';
+  import CheckIcon from 'phosphor-svelte/lib/CheckIcon';
+  import HeartIcon from 'phosphor-svelte/lib/HeartIcon';
   import HouseIcon from 'phosphor-svelte/lib/HouseIcon';
   import MagnifyingGlassIcon from 'phosphor-svelte/lib/MagnifyingGlassIcon';
   import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
-  import { tick } from 'svelte';
-  import type { PlaylistSummary, Route } from '../ipc';
+  import SidebarSimpleIcon from 'phosphor-svelte/lib/SidebarSimpleIcon';
+  import { tick, untrack } from 'svelte';
+  import type { LibraryArtist, PlaylistSummary, Route, SourceKind } from '../ipc';
+  import {
+    artistItems,
+    itemLabel,
+    itemLine,
+    likedItems,
+    playlistItems,
+    SORT_NAMES,
+    sortItems,
+    type ItemKind,
+    type LibraryItem,
+    type LibrarySort,
+    type LikedCounts,
+  } from '../libraryItems';
+  import { SOURCE_NAMES } from '../sources';
+  import type { LibraryPart } from '../stores/library.svelte';
   import BrandMark from './BrandMark.svelte';
-  import { SOURCE_BADGES, SOURCE_NAMES } from '../sources';
-  import SourceBadge from './SourceBadge.svelte';
+  import CoverArt from './CoverArt.svelte';
+  import Chip from './ui/Chip.svelte';
+  import ContextMenu from './ui/ContextMenu.svelte';
+  import IconButton from './ui/IconButton.svelte';
+  import { MenuState } from './ui/menu.svelte';
+  import Tooltip from './ui/Tooltip.svelte';
   import VirtualRows from './VirtualRows.svelte';
 
   interface Props {
@@ -18,30 +45,118 @@
     onnavigate: (route: Route) => void;
     /** Makes a playlist with this name and opens it. */
     oncreate: (name: string) => void;
+    collapsed: boolean;
+    ontoggle: () => void;
+    liked: LikedCounts;
+    /** `null` until asked for and answered. */
+    artists: LibraryArtist[] | null;
+    /** Asks for the artists, while they are on show. */
+    onwantartists: () => void;
+    onartist: (name: string) => void;
+    /** Opens the Library tab that holds a list of liked songs. */
+    onliked: (part: LibraryPart) => void;
   }
 
-  let { playlists, route, onnavigate, oncreate }: Props = $props();
+  let {
+    playlists,
+    route,
+    onnavigate,
+    oncreate,
+    collapsed,
+    ontoggle,
+    liked,
+    artists,
+    onwantartists,
+    onartist,
+    onliked,
+  }: Props = $props();
 
   const destinations = [
     { view: 'home', label: 'Home', Icon: HouseIcon },
-    { view: 'search', label: 'Search', Icon: MagnifyingGlassIcon },
     { view: 'library', label: 'Library', Icon: BooksIcon },
-    { view: 'settings', label: 'Settings', Icon: GearSixIcon },
   ] as const;
 
-  const activePlaylistIndex = $derived.by(() => {
-    if (route?.view !== 'playlist' || !playlists) return undefined;
-    const index = playlists.findIndex((playlist) => playlist.id === route.id);
+  const KINDS: { value: ItemKind; label: string }[] = [
+    { value: 'playlists', label: 'Playlists' },
+    { value: 'artists', label: 'Artists' },
+    { value: 'liked', label: 'Liked songs' },
+  ];
+
+  let kind = $state<ItemKind | null>(null);
+  let source = $state<SourceKind | null>(null);
+  let sort = $state<LibrarySort>('added');
+  let filtering = $state(false);
+  let typed = $state('');
+  const sortMenu = new MenuState();
+
+  /** The rail has no filters, so it shows the lists unfiltered. */
+  const shownKind = $derived(collapsed ? null : kind);
+
+  // Artists have no date of their own: they come by name unless counted.
+  const sorts = $derived<LibrarySort[]>(
+    shownKind === 'artists' ? ['name', 'songs'] : ['added', 'newest', 'name', 'songs'],
+  );
+  const shownSort = $derived(sorts.includes(sort) ? sort : sorts[0]);
+
+  /** Everything of the kind on show, the lists of liked songs first. */
+  const ofKind = $derived.by((): LibraryItem[] => {
+    if (shownKind === 'artists') return sortItems(artistItems(artists ?? []), shownSort);
+    const pinned = shownKind === 'playlists' ? [] : likedItems(liked);
+    const rest = shownKind === 'liked' ? [] : playlistItems(playlists ?? []);
+    return [...pinned, ...sortItems(rest, shownSort)];
+  });
+
+  const sources = $derived(
+    (Object.keys(SOURCE_NAMES) as SourceKind[]).filter((name) =>
+      ofKind.some((item) => item.sources.includes(name)),
+    ),
+  );
+  /** A source nothing here comes from filters nothing. */
+  const shownSource = $derived(source && sources.includes(source) ? source : null);
+
+  const items = $derived.by(() => {
+    if (collapsed) return ofKind;
+    const wanted = typed.trim().toLocaleLowerCase();
+    return ofKind.filter(
+      (item) =>
+        (!shownSource || item.sources.includes(shownSource)) &&
+        (!wanted || item.name.toLocaleLowerCase().includes(wanted)),
+    );
+  });
+
+  const listName = $derived(KINDS.find(({ value }) => value === shownKind)?.label ?? 'Playlists');
+
+  /** What to say of an empty list; nothing while Rust has not answered. */
+  const nothing = $derived.by(() => {
+    if (shownKind === 'artists' ? !artists : !playlists) return null;
+    if (ofKind.length > 0) return 'Nothing matches';
+    if (shownKind === 'artists') return 'No artists yet';
+    if (shownKind === 'liked') return 'No liked songs yet';
+    return 'No playlists yet';
+  });
+
+  // Asked for only while on show, and again when the songs kept have changed.
+  $effect(() => {
+    if (shownKind !== 'artists') return;
+    void [playlists, liked.lumen, liked.spotify, liked.soundcloud];
+    untrack(() => onwantartists());
+  });
+
+  const activeIndex = $derived.by(() => {
+    if (route?.view !== 'playlist') return undefined;
+    const index = items.findIndex((item) => item.kind === 'playlists' && item.id === route.id);
     return index >= 0 ? index : undefined;
   });
 
   let naming = $state(false);
   let name = $state('');
   let box = $state<HTMLInputElement>();
-  let playlistNav = $state<HTMLDivElement>();
+  let nameFilter = $state<HTMLInputElement>();
+  let list = $state<HTMLDivElement>();
   let createButton = $state<HTMLButtonElement>();
 
   async function startNaming() {
+    if (collapsed) ontoggle();
     naming = true;
     await tick();
     box?.focus();
@@ -54,13 +169,51 @@
     name = '';
     naming = false;
     await tick();
-    const currentPlaylistLink = playlistNav?.querySelector<HTMLAnchorElement>('a[aria-current="page"]');
-    (currentPlaylistLink ?? createButton)?.focus();
+    const current = list?.querySelector<HTMLAnchorElement>('a[aria-current="page"]');
+    (current ?? createButton)?.focus();
   }
 
   function cancelNaming() {
     name = '';
     naming = false;
+  }
+
+  /** A newly filtered list starts at its top. */
+  function toTop() {
+    if (list) list.scrollTop = 0;
+  }
+
+  function pickKind(value: ItemKind) {
+    kind = kind === value ? null : value;
+    toTop();
+  }
+
+  function pickSource(value: SourceKind) {
+    source = shownSource === value ? null : value;
+    toTop();
+  }
+
+  async function toggleFiltering() {
+    filtering = !filtering;
+    typed = '';
+    if (!filtering) return;
+    await tick();
+    nameFilter?.focus();
+  }
+
+  function showSorts(event: MouseEvent) {
+    sortMenu.show(
+      event,
+      'Sort your library',
+      sorts.map((value) => ({
+        label: SORT_NAMES[value],
+        Icon: value === shownSort ? CheckIcon : ArrowsDownUpIcon,
+        onselect: () => {
+          sort = value;
+          toTop();
+        },
+      })),
+    );
   }
 
   /** Rust owns the route, so the link never changes the page by itself. */
@@ -70,84 +223,187 @@
   }
 </script>
 
-<nav class="sidebar surface scroller" aria-label="Main">
+{#snippet face(item: LibraryItem)}
+  <span class="library-cover" data-round={item.kind === 'artists' ? '' : undefined}>
+    {#if item.kind === 'liked'}
+      <span class="liked-cover" data-source={item.from ?? undefined}>
+        <HeartIcon size={18} weight="fill" aria-hidden="true" />
+      </span>
+    {:else}
+      <CoverArt title={item.name} trackId={item.cover} />
+    {/if}
+  </span>
+  {#if !collapsed}
+    <span class="flex min-w-0 flex-col">
+      <span class="text-ink truncate font-semibold">{item.name}</span>
+      <span class="text-ink-faint truncate text-[13px]">{itemLine(item)}</span>
+    </span>
+  {/if}
+{/snippet}
+
+<nav class="sidebar scroller" aria-label="Main" data-rail={collapsed ? '' : undefined}>
   <div class="brand">
-    <BrandMark />
+    <BrandMark compact={collapsed} />
+    <Tooltip label={collapsed ? 'Expand' : 'Collapse'}>
+      <IconButton
+        label={collapsed ? 'Expand the library panel' : 'Collapse the library panel'}
+        onclick={ontoggle}
+      >
+        <SidebarSimpleIcon size={20} aria-hidden="true" />
+      </IconButton>
+    </Tooltip>
   </div>
 
   <ul class="flex flex-col gap-1">
     {#each destinations as { view, label, Icon }, order (view)}
-      {@const current = route?.view === view || (view === 'search' && route?.view === 'hit')}
+      {@const current = route?.view === view}
       <li class="rise" style:--order={order}>
         <a
           class="nav-link h-11 gap-3 text-[15px] font-semibold"
           href="#{view}"
           draggable="false"
+          title={collapsed ? label : undefined}
+          aria-label={collapsed ? label : undefined}
           aria-current={current ? 'page' : undefined}
           onclick={(event) => open(event, { view })}
         >
           <Icon size={22} weight={current ? 'fill' : 'regular'} aria-hidden="true" />
-          {label}
+          {#if !collapsed}{label}{/if}
         </a>
       </li>
     {/each}
   </ul>
 
-  <h2 id="playlists-title" class="section-title">Playlists</h2>
-  <div bind:this={playlistNav} class="scroller playlist-nav" data-scroller>
-    {#if naming}
-      <form class="px-1 py-1" onsubmit={finishNaming}>
+  <div class="sidebar-rule"></div>
+  <h2 id="library-list-title" class="sr-only">{listName}</h2>
+  {#if naming && !collapsed}
+    <form class="mb-3 shrink-0 px-1 py-0.5" onsubmit={finishNaming}>
+      <input
+        bind:this={box}
+        bind:value={name}
+        class="picker-name w-full"
+        type="text"
+        name="new-playlist"
+        aria-label="Name of the new playlist"
+        placeholder="Name, then Enter"
+        autocomplete="off"
+        spellcheck="false"
+        onkeydown={(event) => event.key === 'Escape' && cancelNaming()}
+        onblur={() => !name.trim() && cancelNaming()}
+      />
+    </form>
+  {:else}
+    <button
+      bind:this={createButton}
+      type="button"
+      class="new-playlist"
+      title={collapsed ? 'New playlist' : undefined}
+      aria-label={collapsed ? 'New playlist' : undefined}
+      onclick={startNaming}
+    >
+      <PlusIcon size={16} weight="bold" aria-hidden="true" />
+      {#if !collapsed}New playlist{/if}
+    </button>
+  {/if}
+
+  {#if !collapsed}
+    <div class="library-chips" role="group" aria-label="Filter your library">
+      {#each KINDS as { value, label } (value)}
+        <Chip selected={kind === value} onselect={() => pickKind(value)}>{label}</Chip>
+      {/each}
+      {#each sources as value (value)}
+        <Chip selected={shownSource === value} onselect={() => pickSource(value)}>
+          {SOURCE_NAMES[value]}
+        </Chip>
+      {/each}
+    </div>
+
+    <div class="library-tools">
+      <IconButton
+        label="Search your library"
+        size="sm"
+        aria-expanded={filtering}
+        onclick={() => void toggleFiltering()}
+      >
+        <MagnifyingGlassIcon size={16} aria-hidden="true" />
+      </IconButton>
+      {#if filtering}
         <input
-          bind:this={box}
-          bind:value={name}
-          class="picker-name w-full"
+          bind:this={nameFilter}
+          bind:value={typed}
+          class="library-search"
           type="text"
-          name="new-playlist"
-          aria-label="Name of the new playlist"
-          placeholder="Name, then Enter"
+          name="library-search"
+          aria-label="Name in your library"
+          placeholder="Name"
           autocomplete="off"
           spellcheck="false"
-          onkeydown={(event) => event.key === 'Escape' && cancelNaming()}
-          onblur={() => !name.trim() && cancelNaming()}
+          oninput={toTop}
+          onkeydown={(event) => event.key === 'Escape' && void toggleFiltering()}
         />
-      </form>
-    {:else}
-      <button bind:this={createButton} type="button" class="nav-link h-10 w-full gap-3" onclick={startNaming}>
-        <PlusIcon size={18} aria-hidden="true" />
-        New playlist
+      {/if}
+      <button type="button" class="library-sort" aria-haspopup="menu" onclick={showSorts}>
+        <span class="sr-only">Sort:</span>
+        {SORT_NAMES[shownSort]}
+        <ArrowsDownUpIcon size={14} aria-hidden="true" />
       </button>
-    {/if}
-    {#if playlists?.length}
+    </div>
+  {/if}
+
+  <div bind:this={list} class="scroller playlist-nav" data-scroller>
+    {#if items.length}
       <VirtualRows
-        items={playlists}
-        rowHeight={40}
-        scrollToIndex={activePlaylistIndex}
-        labelledby="playlists-title"
-        key={(playlist) => playlist.id}
+        {items}
+        rowHeight={52}
+        scrollToIndex={activeIndex}
+        labelledby="library-list-title"
+        key={(item) => item.key}
         class="playlist-nav-rows"
         rowClass="playlist-nav-row"
       >
-        {#snippet row(playlist)}
-          <a
-            class="nav-link h-10 justify-between gap-3"
-            href="#playlist/{playlist.id}"
-            draggable="false"
-            title={playlist.name}
-            aria-label="{playlist.name}, playlist{playlist.importedFrom
-              ? ` from ${SOURCE_NAMES[playlist.importedFrom]}`
-              : ''}"
-            aria-current={route?.view === 'playlist' && route.id === playlist.id ? 'page' : undefined}
-            onclick={(event) => open(event, { view: 'playlist', id: playlist.id })}
-          >
-            <span class="min-w-0 truncate">{playlist.name}</span>
-            {#if playlist.importedFrom}
-              <SourceBadge source={playlist.importedFrom} badge={SOURCE_BADGES[playlist.importedFrom]} />
-            {/if}
-          </a>
+        {#snippet row(item)}
+          {#if item.kind === 'artists'}
+            <button
+              type="button"
+              class="nav-link library-item"
+              title={item.name}
+              aria-label={itemLabel(item)}
+              onclick={() => onartist(item.name)}
+            >
+              {@render face(item)}
+            </button>
+          {:else}
+            <a
+              class="nav-link library-item"
+              href={item.kind === 'liked' ? '#library' : `#playlist/${item.id}`}
+              draggable="false"
+              title={item.name}
+              aria-label={itemLabel(item)}
+              aria-current={item.kind === 'playlists' &&
+              route?.view === 'playlist' &&
+              route.id === item.id
+                ? 'page'
+                : undefined}
+              onclick={(event) => {
+                if (item.kind === 'liked') {
+                  event.preventDefault();
+                  onliked(item.part);
+                } else {
+                  open(event, { view: 'playlist', id: item.id });
+                }
+              }}
+            >
+              {@render face(item)}
+            </a>
+          {/if}
         {/snippet}
       </VirtualRows>
-    {:else if playlists}
-      <p class="text-ink-faint px-3 py-2">No playlists yet</p>
+    {:else if nothing && !collapsed}
+      <p class="text-ink-faint px-3 py-2">{nothing}</p>
     {/if}
   </div>
 </nav>
+
+{#if sortMenu.open}
+  <ContextMenu {...sortMenu.open} onclose={() => sortMenu.close()} />
+{/if}

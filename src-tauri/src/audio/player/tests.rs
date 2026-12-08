@@ -96,7 +96,7 @@ fn upcoming(player: &TestPlayer) -> Vec<(u128, bool)> {
 
 fn changed(event: Option<PlayerEvent>) -> PlayerState {
     match event {
-        Some(PlayerEvent::Changed(state)) => state,
+        Some(PlayerEvent::Changed(state)) => *state,
         other => panic!("expected a change, got {other:?}"),
     }
 }

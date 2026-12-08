@@ -1,5 +1,6 @@
 <!-- The player's controls. It shows what Rust says and asks Rust for changes. -->
 <script lang="ts">
+  import ArrowsOutSimpleIcon from 'phosphor-svelte/lib/ArrowsOutSimpleIcon';
   import MusicNoteIcon from 'phosphor-svelte/lib/MusicNoteIcon';
   import PauseIcon from 'phosphor-svelte/lib/PauseIcon';
   import PlayIcon from 'phosphor-svelte/lib/PlayIcon';
@@ -12,13 +13,16 @@
   import { releasePointerFocus } from '../focus';
   import type { PlaybackStatus, RepeatMode } from '../ipc';
   import { usePlayback } from '../playback';
-  import { playableSources, SOURCE_NAMES } from '../sources';
+  import { playableSources, SOURCE_BADGES, SOURCE_NAMES } from '../sources';
   import type { LibraryStore } from '../stores/library.svelte';
   import type { PlayerStore } from '../stores/player.svelte';
   import CoverArt from './CoverArt.svelte';
   import LikeButton from './LikeButton.svelte';
   import RadioButton from './RadioButton.svelte';
   import SeekBar from './SeekBar.svelte';
+  import SourceBadge from './SourceBadge.svelte';
+  import IconButton from './ui/IconButton.svelte';
+  import Tooltip from './ui/Tooltip.svelte';
   import VolumeSlider from './VolumeSlider.svelte';
 
   interface Props {
@@ -26,9 +30,19 @@
     library: LibraryStore;
     queueOpen: boolean;
     ontogglequeue: () => void;
+    nowPlayingOpen?: boolean;
+    /** Without it there is no now playing view, and no button for one. */
+    ontogglenowplaying?: () => void;
   }
 
-  let { player, library, queueOpen, ontogglequeue }: Props = $props();
+  let {
+    player,
+    library,
+    queueOpen,
+    ontogglequeue,
+    nowPlayingOpen = false,
+    ontogglenowplaying,
+  }: Props = $props();
 
   /** The statuses the controls alone do not tell apart. */
   const WORDS: Partial<Record<PlaybackStatus, string>> = {
@@ -81,41 +95,31 @@
   }
 </script>
 
-<section class="player surface" aria-label="Player">
-  <div class="flex min-w-0 items-center gap-3">
+<section class="player" aria-label="Player">
+  <div class="player-now">
     {#if current}
       {@const track = current.track}
       {@const artists = track.artists.join(', ')}
-      <div class="now-art">
+      <button
+        type="button"
+        class="now-art cursor-pointer p-0 border-0 bg-transparent text-left"
+        disabled={!ontogglenowplaying}
+        aria-label={ontogglenowplaying ? 'Open now playing view' : undefined}
+        onclick={(event) => {
+          if (ontogglenowplaying) press(event, () => ontogglenowplaying());
+        }}
+      >
         <CoverArt title={track.album ?? track.title} trackId={track.hasArt ? track.id : null} />
-      </div>
+      </button>
       <div class="min-w-0">
-        <p class="truncate text-[15px] font-semibold" title={track.title}>{track.title}</p>
+        <p class="truncate font-semibold" title={track.title}>{track.title}</p>
         {#if artists}
-          <p class="text-ink-faint truncate text-[13px]" title={artists}>{artists}</p>
+          <p class="text-ink-faint text-meta truncate" title={artists}>{artists}</p>
         {/if}
         <div class="flex items-center gap-2">
-          <p class="text-ink-soft text-[12px]" role="status">{WORDS[status]}</p>
-          {#if choices.length > 1}
-            <div class="flex gap-1" role="group" aria-label="Source">
-              {#each choices as tag (tag.source)}
-                <button
-                  type="button"
-                  class="source-pill"
-                  data-source={tag.source}
-                  aria-label="Play from {SOURCE_NAMES[tag.source]}"
-                  aria-pressed={tag.source === service}
-                  title="Play from {SOURCE_NAMES[tag.source]}"
-                  translate="no"
-                  onclick={(event) => press(event, () => player.switchSource(tag.source))}
-                >
-                  {tag.badge}
-                </button>
-              {/each}
-            </div>
-          {:else if service}
-            <p class="text-ink-soft truncate text-[12px]">From {SOURCE_NAMES[service]}</p>
-          {/if}
+          <p class="text-ink-soft truncate text-[12px] empty:-mr-2" role="status">
+            {WORDS[status]}
+          </p>
           {#if status === 'error'}
             <button
               type="button"
@@ -130,87 +134,108 @@
           {/if}
         </div>
       </div>
-      <!-- A local file belongs to no service: nothing to keep or start from. -->
+      <!-- A local file belongs to no service: nothing to keep. -->
       {#if track.sources.length > 0}
         <LikeButton
           liked={library.isLiked(track.id)}
           title={track.title}
           ontoggle={() => void library.toggle(track.id)}
         />
-        {#if !track.unplayable}
-          <RadioButton title={track.title} onstart={() => void player.startRadio(track.id)} />
-        {/if}
+      {/if}
+      {#if choices.length > 1}
+        <div class="flex flex-none gap-1" role="group" aria-label="Source">
+          {#each choices as tag (tag.source)}
+            <button
+              type="button"
+              class="source-pill"
+              data-source={tag.source}
+              aria-label="Play from {SOURCE_NAMES[tag.source]}"
+              aria-pressed={tag.source === service}
+              title="Play from {SOURCE_NAMES[tag.source]}"
+              translate="no"
+              onclick={(event) => press(event, () => player.switchSource(tag.source))}
+            >
+              {tag.badge}
+            </button>
+          {/each}
+        </div>
+      {:else if service}
+        <span class="sr-only">From {SOURCE_NAMES[service]}</span>
+        <span class="flex flex-none" aria-hidden="true">
+          <SourceBadge source={service} badge={SOURCE_BADGES[service]} />
+        </span>
       {/if}
     {:else}
       <div class="art-slot" aria-hidden="true">
-        <MusicNoteIcon size={22} />
+        <MusicNoteIcon size={24} />
       </div>
       <p class="text-ink-soft min-w-0 truncate">Nothing is playing</p>
     {/if}
   </div>
 
-  <div class="flex flex-col items-center gap-2">
-    <div class="flex items-center gap-4">
-      <button
-        type="button"
-        class="transport transport-mode"
-        disabled={player.state === null}
-        aria-label="Shuffle"
-        aria-pressed={shuffle}
-        title="Shuffle"
-        onclick={(event) => press(event, () => player.toggleShuffle())}
-      >
-        <ShuffleIcon size={18} weight="bold" aria-hidden="true" />
-      </button>
+  <div class="player-centre">
+    <div class="flex items-center gap-2">
+      <Tooltip label="Shuffle" side="top">
+        <IconButton
+          label="Shuffle"
+          class="player-mode"
+          disabled={player.state === null}
+          aria-pressed={shuffle}
+          onclick={() => void player.toggleShuffle()}
+        >
+          <ShuffleIcon size={20} aria-hidden="true" />
+        </IconButton>
+      </Tooltip>
       <!-- aria-disabled here and on Next, so losing one does not throw the focus away. -->
-      <button
-        type="button"
-        class="transport"
-        disabled={idle}
-        aria-disabled={!canPrevious}
-        aria-label="Previous"
-        onclick={(event) => press(event, () => canPrevious && player.previous())}
-      >
-        <SkipBackIcon size={20} weight="fill" aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        class="transport transport-play"
-        disabled={idle}
-        aria-label={playing ? 'Pause' : 'Play'}
-        onclick={(event) => press(event, () => player.togglePlay())}
-      >
-        {#if playing}
-          <PauseIcon size={18} weight="fill" aria-hidden="true" />
-        {:else}
-          <PlayIcon size={18} weight="fill" aria-hidden="true" />
-        {/if}
-      </button>
-      <button
-        type="button"
-        class="transport"
-        disabled={idle}
-        aria-disabled={!canNext}
-        aria-label="Next"
-        onclick={(event) => press(event, () => canNext && player.next())}
-      >
-        <SkipForwardIcon size={20} weight="fill" aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        class="transport transport-mode"
-        disabled={player.state === null}
-        aria-label={REPEAT_LABELS[repeat]}
-        aria-pressed={repeat !== 'off'}
-        title={REPEAT_LABELS[repeat]}
-        onclick={(event) => press(event, () => player.cycleRepeat())}
-      >
-        {#if repeat === 'one'}
-          <RepeatOnceIcon size={18} weight="bold" aria-hidden="true" />
-        {:else}
-          <RepeatIcon size={18} weight="bold" aria-hidden="true" />
-        {/if}
-      </button>
+      <Tooltip label="Previous" side="top">
+        <IconButton
+          label="Previous"
+          disabled={idle}
+          aria-disabled={!canPrevious}
+          onclick={() => void player.previous()}
+        >
+          <SkipBackIcon size={20} weight="fill" aria-hidden="true" />
+        </IconButton>
+      </Tooltip>
+      <Tooltip label={playing ? 'Pause' : 'Play'} side="top">
+        <IconButton
+          label={playing ? 'Pause' : 'Play'}
+          variant="accent"
+          disabled={idle}
+          onclick={() => void player.togglePlay()}
+        >
+          {#if playing}
+            <PauseIcon size={16} weight="fill" aria-hidden="true" />
+          {:else}
+            <PlayIcon size={16} weight="fill" aria-hidden="true" />
+          {/if}
+        </IconButton>
+      </Tooltip>
+      <Tooltip label="Next" side="top">
+        <IconButton
+          label="Next"
+          disabled={idle}
+          aria-disabled={!canNext}
+          onclick={() => void player.next()}
+        >
+          <SkipForwardIcon size={20} weight="fill" aria-hidden="true" />
+        </IconButton>
+      </Tooltip>
+      <Tooltip label={REPEAT_LABELS[repeat]} side="top">
+        <IconButton
+          label={REPEAT_LABELS[repeat]}
+          class="player-mode"
+          disabled={player.state === null}
+          aria-pressed={repeat !== 'off'}
+          onclick={() => void player.cycleRepeat()}
+        >
+          {#if repeat === 'one'}
+            <RepeatOnceIcon size={20} aria-hidden="true" />
+          {:else}
+            <RepeatIcon size={20} aria-hidden="true" />
+          {/if}
+        </IconButton>
+      </Tooltip>
     </div>
     <!-- A new track drops a half-made drag. -->
     {#key current?.key}
@@ -223,21 +248,37 @@
     {/key}
   </div>
 
-  <div class="flex items-center justify-end gap-3">
+  <div class="player-end">
+    <!-- A local file belongs to no service: nothing to start a radio from. -->
+    {#if current && current.track.sources.length > 0 && !current.track.unplayable}
+      {@const track = current.track}
+      <RadioButton title={track.title} onstart={() => void player.startRadio(track.id)} />
+    {/if}
+    {#if ontogglenowplaying}
+      <Tooltip label="Now playing view" side="top">
+        <IconButton
+          label="Now playing view"
+          aria-pressed={nowPlayingOpen}
+          onclick={() => ontogglenowplaying()}
+        >
+          <ArrowsOutSimpleIcon size={20} aria-hidden="true" />
+        </IconButton>
+      </Tooltip>
+    {/if}
+    <Tooltip label="Queue" side="top">
+      <IconButton
+        label="Queue"
+        aria-expanded={queueOpen}
+        aria-controls="queue-panel"
+        onclick={() => ontogglequeue()}
+      >
+        <QueueIcon size={20} weight={queueOpen ? 'fill' : 'regular'} aria-hidden="true" />
+      </IconButton>
+    </Tooltip>
     <VolumeSlider
       volume={player.state?.volume ?? 0}
       disabled={player.state === null}
       onvolume={(volume) => player.setVolume(volume)}
     />
-    <button
-      type="button"
-      class="transport"
-      aria-label="Queue"
-      aria-expanded={queueOpen}
-      aria-controls="queue-panel"
-      onclick={(event) => press(event, ontogglequeue)}
-    >
-      <QueueIcon size={20} weight={queueOpen ? 'fill' : 'regular'} aria-hidden="true" />
-    </button>
   </div>
 </section>

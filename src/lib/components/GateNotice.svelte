@@ -1,15 +1,26 @@
 <script lang="ts">
+  import XIcon from 'phosphor-svelte/lib/XIcon';
+  import { escapeCloses, gateCause, useDismissals } from '../dismissed.svelte';
   import { formatDateTime, formatTotalDuration } from '../format';
   import type { GateView, PauseReason, SessionCheck } from '../ipc';
+  import IconButton from './ui/IconButton.svelte';
 
   interface Props {
     service?: 'YouTube Music' | 'SoundCloud';
     gate: GateView | undefined;
     check: SessionCheck | undefined;
     onresume: () => void;
+    /** Whether it can be closed. Settings keeps it: it is the account's state there. */
+    closable?: boolean;
   }
 
-  let { service = 'YouTube Music', gate, check, onresume }: Props = $props();
+  let { service = 'YouTube Music', gate, check, onresume, closable = false }: Props = $props();
+
+  const dismissals = useDismissals();
+  const key = $derived(`gate:${service}`);
+  const cause = $derived(gateCause(gate, check));
+  const closed = $derived(closable && cause !== null && dismissals.has(key, cause));
+  const close = () => cause && dismissals.close(key, cause);
 
   const short = $derived(service === 'YouTube Music' ? 'YouTube' : service);
   const paused: Record<PauseReason, string> = $derived({
@@ -37,20 +48,38 @@
   const problem = $derived(check && PROBLEMS[check]);
 </script>
 
+{#snippet closeButton()}
+  {#if closable}
+    <IconButton
+      label="Dismiss the {service} notice"
+      size="sm"
+      class="float-right -mt-1 -mr-1 ml-2"
+      onclick={close}
+    >
+      <XIcon size={16} aria-hidden="true" />
+    </IconButton>
+  {/if}
+{/snippet}
+
 <!-- Always there, so a notice that appears is announced. -->
 <div aria-live="polite">
-  {#if gate?.state === 'paused'}
-    <div class="gate-notice" data-blocked>
+  {#if gate?.state === 'paused' && !closed}
+    <div class="gate-notice" data-blocked {@attach closable && escapeCloses(close)}>
+      {@render closeButton()}
       <p>{paused[gate.reason]}</p>
       <p>Check your account in a browser first, then resume.</p>
       <button type="button" class="chip" onclick={onresume}>Resume</button>
     </div>
-  {:else if gate?.state === 'coolingDown'}
-    <div class="gate-notice" data-blocked>
+  {:else if gate?.state === 'coolingDown' && !closed}
+    <div class="gate-notice" data-blocked {@attach closable && escapeCloses(close)}>
+      {@render closeButton()}
       <p>{service} asked Lumen to slow down.</p>
       <p>{waiting(gate.untilMs)}</p>
     </div>
-  {:else if problem}
-    <p class="gate-notice">{problem}</p>
+  {:else if !closed && problem}
+    <div class="gate-notice" {@attach closable && escapeCloses(close)}>
+      {@render closeButton()}
+      <p>{problem}</p>
+    </div>
   {/if}
 </div>
