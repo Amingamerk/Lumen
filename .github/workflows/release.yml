@@ -67,7 +67,8 @@ jobs:
           New-Item -ItemType Directory -Force release | Out-Null
           Copy-Item $installers[0] release/
           $hash = (Get-FileHash $installers[0] -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $($installers[0].Name)" | Set-Content release/SHA256SUMS.txt
+          $line = "$hash  $($installers[0].Name)`n"
+          [IO.File]::WriteAllText("$PWD/release/SHA256SUMS.txt", $line, [Text.UTF8Encoding]::new($false))
       - name: Create the draft release
         shell: pwsh
         env:
