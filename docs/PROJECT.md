@@ -221,6 +221,9 @@ ordinary user's client and stay quiet.
   an hour, and sends nothing for a page that is held, that is no longer wanted at its turn, or while the gate or the
   account lets nothing through. Nothing is retried.
 - **Spotify import is paced.** Fetch pages slowly, once, and cache. Re-import only on request.
+- **YouTube Music import is paced.** It starts only on request and reads one `browse` page at a time through the
+  YouTube Music gate, with a further 1-2 s (random) between pages, so a search or a song can go in between. A `429`,
+  a refused session or a failed request stops it, and nothing is retried until the user asks.
 - **Spotify search is one query per search**, on the playback account only, after whatever of the token flow is
   missing (tokens are reused). It is sent on Enter or a type chip, never retried, cached for an hour, at least 1 s
   after the one before, and after failures later each time (2 s doubling to 60 s). After 3 unexpected answers with
@@ -434,7 +437,7 @@ played in the last N tracks, down-rank skipped tracks. Home screen = "Because yo
 
 **Autoplay** (the first part built) uses the own history only. Per song: play count, finished plays, skips (a play
 moved on from with under 30 s listened; a replaced, failed, interrupted or app-closed play never is), likes
-(Lumen's own and the imported Spotify and SoundCloud ones), when it was last played and the time of day it is
+(Lumen's own and the imported Spotify, SoundCloud and YouTube Music ones), when it was last played and the time of day it is
 played. Liked, often-finished and rested songs and those heard at about this time of day rank up, skipped ones
 down; the weights are data. Copies of one song (a shared ref or ISRC, or the same title and artist within 3 s)
 count and are picked as one. None of the last 50 different songs played repeats, unless nothing else is left (then
@@ -551,6 +554,16 @@ transport, still defined under `sources/youtube/`, with a gate state of its own.
 `hits.rs` for albums, artists, playlists and the Top Result card; rows are told apart by where they lead, never by
 their words, and a shelf or row of an unknown shape is skipped) and keeps recent results in memory, one entry per
 query and chip.
+
+`sources/youtube/import/` reads the liked songs, the library's list of playlists and then each playlist, one
+`browse` page at a time: `requests.rs` asks (in both kinds of continuation YouTube Music uses), `pages.rs` reads the
+replies and `mod.rs` runs it. `library/youtube.rs` keeps the imported list, the progress, the playlists still to be
+read and the songs of the one being read; its last page writes the local playlist (`library/playlists.rs`) in one
+step, in place on a re-import. A reply of an unknown shape is a failure, never an empty list, so it writes nothing.
+A list whose way on stops working is read from its first page again, and a playlist that is gone, or stays
+unreadable for three tries, is left out; its local copy stays. A sign-in made since goes on only for the same
+account. `ipc/youtube_import.rs` owns the commands and the progress event. What both this and the SoundCloud import
+tell the UI is `sources/import.rs`.
 
 `sources/mod.rs` holds the `Source` trait, `sources/headers.rs` builds consistent web-client headers, and `sources/youtube/source.rs` implements `Source` over the service.
 
