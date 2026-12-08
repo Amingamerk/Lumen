@@ -1449,13 +1449,32 @@
     border-radius: var(--radius-card);
   }
 
-  /* Quick-play songs on the Top Result card: cover, title and length only. */
-  .tracks-compact .track {
-    grid-template-columns: 40px minmax(0, 1fr) auto;
+  .track-sources {
+    display: flex;
+    justify-content: flex-end;
+    gap: 4px;
   }
 
-  .tracks-compact .track-sources {
-    display: none;
+  /* Under 504px the full row would leave a title less than 160px: no badges, and
+     smaller buttons. */
+  @container (max-width: 503px) {
+    .track {
+      grid-template-columns: 40px minmax(0, 1fr) auto;
+    }
+
+    .track-sources {
+      display: none;
+    }
+
+    .track .track-end {
+      gap: 2px;
+    }
+
+    .track .row-action,
+    .track .like {
+      width: 28px;
+      height: 28px;
+    }
   }
 
   /* Albums, artists and playlists in search: the picture first, then two lines. */

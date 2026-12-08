@@ -31,11 +31,9 @@
     onadd?: (track: TrackRow) => void;
     /** Without it, rows have no buttons for the queue. */
     onqueue?: (trackId: string, placement: QueuePlacement, title: string) => void;
-    /** Cover and title line only, for a small space such as the Top Result card. */
-    compact?: boolean;
   }
 
-  let { tracks, labelledby, onplay, liked, onlike, onadd, onqueue, compact = false }: Props = $props();
+  let { tracks, labelledby, onplay, liked, onlike, onadd, onqueue }: Props = $props();
   const connected = usePlayback();
 
   const radio = useRadio();
@@ -47,7 +45,7 @@
   rowHeight={64}
   {labelledby}
   key={(track) => track.id}
-  class={compact ? 'tracks tracks-compact' : 'tracks'}
+  class="tracks"
   rowClass="track"
 >
   {#snippet row(track)}
@@ -79,7 +77,7 @@
           {/if}{[artists, track.album, track.durationMs > 0 ? formatDuration(track.durationMs) : ''].filter(Boolean).join(' · ')}
         </TrackTitle>
       </div>
-      <div class="track-sources flex justify-end gap-1">
+      <div class="track-sources">
         {#each track.sources as tag (tag.source)}
           <SourceBadge source={tag.source} badge={tag.badge} />
         {/each}
