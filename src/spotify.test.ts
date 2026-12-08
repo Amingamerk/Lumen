@@ -29,7 +29,7 @@ async function openImport(bridge = fakeBridge()) {
   render(App, { props: appStores(bridge) });
   await waitFor(() => expect(bridge.calls).toContain('getSpotifyImport'));
   await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
-  await fireEvent.click(await screen.findByRole('radio', { name: 'Imported from Spotify' }));
+  await fireEvent.click(await main().findByRole('button', { name: 'Spotify' }));
   return bridge;
 }
 

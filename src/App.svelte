@@ -170,7 +170,7 @@
 
   /** Opens one tab of the Library page. */
   function showLibrary(part: LibraryPart) {
-    library.part = part;
+    library.go(part);
     void store.navigate({ view: 'library' });
   }
 
@@ -359,6 +359,12 @@
           {library}
           {spotify}
           {soundcloudImport}
+          artists={library.artists}
+          onwantartists={() => void library.loadArtists()}
+          onartist={(name) => {
+            catalog.typed = name;
+            search();
+          }}
           onopen={openPlaylist}
           onqueue={queueTrack}
           onsettings={openSettings}

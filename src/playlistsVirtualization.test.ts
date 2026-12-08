@@ -71,11 +71,11 @@ describe('playlist virtualization', () => {
     expect(playlistList.children.length).toBeLessThan(30);
 
     await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
-    const firstCard = await main().findByRole('link', { name: /^Playlist 1,/ });
+    const firstCard = await main().findByRole('link', { name: /^Playlist 500,/ });
     await fireEvent.click(firstCard);
 
     await waitFor(() => {
-      expect(within(playlistList).getByRole('link', { name: 'Playlist 1, playlist' }).getAttribute('aria-current')).toBe(
+      expect(within(playlistList).getByRole('link', { name: 'Playlist 500, playlist' }).getAttribute('aria-current')).toBe(
         'page',
       );
     });
@@ -94,11 +94,11 @@ describe('playlist virtualization', () => {
 
       const playlistList = await main().findByRole('list', { name: 'Playlists' });
       expect(playlistList.children.length).toBeLessThan(80);
-      const first = within(playlistList).getByRole('link', { name: /^Playlist 1,/ });
+      const first = within(playlistList).getByRole('link', { name: /^Playlist 500,/ });
       const firstRow = first.closest('li');
       expect(firstRow?.getAttribute('aria-posinset')).toBe('1');
       expect(firstRow?.getAttribute('aria-setsize')).toBe('500');
-      expect(within(playlistList).queryByRole('link', { name: /^Playlist 500,/ })).toBeNull();
+      expect(within(playlistList).queryByRole('link', { name: /^Playlist 1,/ })).toBeNull();
 
       const secondRow = playlistList.children[1];
       const thirdRow = playlistList.children[2];
@@ -129,11 +129,11 @@ describe('playlist virtualization', () => {
       await fireEvent.scroll(scroller);
 
       await waitFor(() => {
-        const target = within(playlistList).getByRole('link', { name: /^Playlist 200,/ });
+        const target = within(playlistList).getByRole('link', { name: /^Playlist 301,/ });
         expect(target.closest('li')?.getAttribute('aria-posinset')).toBe('200');
         expect(target.closest('li')?.getAttribute('aria-setsize')).toBe('500');
       });
-      expect(within(playlistList).queryByRole('link', { name: /^Playlist 1,/ })).toBeNull();
+      expect(within(playlistList).queryByRole('link', { name: /^Playlist 500,/ })).toBeNull();
       expect(playlistList.children.length).toBeLessThan(80);
     } finally {
       clientWidth.mockRestore();

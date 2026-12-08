@@ -21,7 +21,7 @@ async function openImport(bridge = fakeBridge()) {
   render(App, { props: appStores(bridge) });
   await waitFor(() => expect(bridge.calls).toContain('getSoundcloudImport'));
   await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
-  await fireEvent.click(await screen.findByRole('radio', { name: 'Imported from SoundCloud' }));
+  await fireEvent.click(await main().findByRole('button', { name: 'SoundCloud' }));
   return bridge;
 }
 
