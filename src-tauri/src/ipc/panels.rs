@@ -1,5 +1,5 @@
-//! The side panels' widths, kept in the library's settings. The window is the
-//! only one that changes them, so no event is sent.
+//! How the side panels were left, kept in the library's settings. The window is
+//! the only one that changes them, so no event is sent.
 
 use tauri::State;
 
@@ -21,4 +21,23 @@ pub async fn set_panel_widths(
 ) -> Result<PanelWidths, IpcError> {
     let handle = library.inner().clone();
     library::blocking(move || Ok(handle.library()?.set_panel_widths(widths)?)).await
+}
+
+#[tauri::command]
+pub async fn get_sidebar_collapsed(library: State<'_, LibraryHandle>) -> Result<bool, IpcError> {
+    let handle = library.inner().clone();
+    library::blocking(move || Ok(handle.library()?.sidebar_collapsed()?)).await
+}
+
+#[tauri::command]
+pub async fn set_sidebar_collapsed(
+    library: State<'_, LibraryHandle>,
+    collapsed: bool,
+) -> Result<bool, IpcError> {
+    let handle = library.inner().clone();
+    library::blocking(move || {
+        handle.library()?.set_sidebar_collapsed(collapsed)?;
+        Ok(collapsed)
+    })
+    .await
 }

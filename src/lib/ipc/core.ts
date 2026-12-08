@@ -208,6 +208,15 @@ export interface PanelWidths {
   right: number;
 }
 
+/** An artist of the songs kept. Mirrors src-tauri/src/library/artists.rs. */
+export interface LibraryArtist {
+  name: string;
+  trackCount: number;
+  /** The track whose picture stands for the artist. */
+  coverTrack: string | null;
+  sources: SourceKind[];
+}
+
 export interface AppSnapshot {
   navigation: NavigationState;
 }
@@ -486,6 +495,11 @@ export interface DisconnectFailure {
 }
 
 export interface Bridge {
+  /** Whether the library panel is a rail of icons. */
+  getSidebarCollapsed(): Promise<boolean>;
+  setSidebarCollapsed(collapsed: boolean): Promise<boolean>;
+  /** The artists of the songs liked, in a playlist or imported, by name. */
+  getLibraryArtists(): Promise<LibraryArtist[]>;
   getAppState(): Promise<AppSnapshot>;
   navigate(route: Route): Promise<void>;
   // Rust keeps the route history; the new route arrives as a navigation event.
@@ -718,6 +732,9 @@ export const tauriBridge: Bridge = {
   getPanelWidths: () => invoke<PanelWidths>('get_panel_widths'),
   setPanelWidths: (widths) => invoke<PanelWidths>('set_panel_widths', { widths }),
   getHome: (source) => invoke<HomeView>('get_home', { source }),
+  getSidebarCollapsed: () => invoke<boolean>('get_sidebar_collapsed'),
+  setSidebarCollapsed: (collapsed) => invoke<boolean>('set_sidebar_collapsed', { collapsed }),
+  getLibraryArtists: () => invoke<LibraryArtist[]>('get_library_artists'),
   getHomeRecs: () => invoke<HomeRecs>('get_home_recs'),
   getSearch: () => invoke<SearchView>('get_search'),
   submitSearch: (query, filter) => invoke('submit_search', { query, filter }),

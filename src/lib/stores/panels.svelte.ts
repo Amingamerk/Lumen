@@ -18,6 +18,8 @@ export class PanelsStore {
     left: PANEL_LIMITS.left.default,
     right: PANEL_LIMITS.right.default,
   });
+  /** Whether the library panel is a rail of icons. */
+  collapsed = $state.raw(false);
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
   failedAt = $state.raw(0);
@@ -25,15 +27,28 @@ export class PanelsStore {
   readonly #bridge: Bridge;
   /** Grows with every resize, so an older answer does not undo a newer drag. */
   #changes = 0;
+  /** The same for folding the library panel. */
+  #toggles = 0;
 
   constructor(bridge: Bridge) {
     this.#bridge = bridge;
   }
 
-  /** Asks Rust for the widths once. There is nothing to stop. */
+  /** Asks Rust once for how the panels were left. There is nothing to stop. */
   async connect(): Promise<() => void> {
-    await this.#ask(() => this.#bridge.getPanelWidths());
+    await Promise.all([
+      this.#ask(() => this.#bridge.getPanelWidths()),
+      this.#askCollapsed(() => this.#bridge.getSidebarCollapsed()),
+    ]);
     return () => {};
+  }
+
+  /** Folds the library panel into its rail, or opens it again. Rust keeps which. */
+  toggleCollapsed(): Promise<void> {
+    const collapsed = !this.collapsed;
+    this.#toggles += 1;
+    this.collapsed = collapsed;
+    return this.#askCollapsed(() => this.#bridge.setSidebarCollapsed(collapsed));
   }
 
   /** Shows a new width, held inside the panel's range. `commit` keeps it. */
@@ -47,6 +62,16 @@ export class PanelsStore {
 
   commit(): Promise<void> {
     return this.#ask(() => this.#bridge.setPanelWidths(this.widths));
+  }
+
+  async #askCollapsed(request: () => Promise<boolean>): Promise<void> {
+    const asked = this.#toggles;
+    try {
+      const collapsed = await request();
+      if (asked === this.#toggles) this.collapsed = collapsed;
+    } catch (error) {
+      setFailure(this, error);
+    }
   }
 
   async #ask(request: () => Promise<PanelWidths>): Promise<void> {

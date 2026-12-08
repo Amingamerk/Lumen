@@ -19,23 +19,29 @@
   }
 
   let { panels, left, main, right, player }: Props = $props();
+
+  /** The library panel folded into its icons: 40 px covers and their padding. */
+  const RAIL = 72;
 </script>
 
 <div
   class="shell"
   data-right={right ? 'open' : undefined}
-  style:--panel-left="{panels.widths.left}px"
+  style:--panel-left="{panels.collapsed ? RAIL : panels.widths.left}px"
+  style:--panel-left-min={panels.collapsed ? `${RAIL}px` : undefined}
   style:--panel-right="{panels.widths.right}px"
 >
   <div class="shell-left">
     {@render left()}
-    <PanelResizer
-      side="left"
-      label="Resize the library panel"
-      width={panels.widths.left}
-      onresize={(width) => panels.resize('left', width)}
-      oncommit={() => void panels.commit()}
-    />
+    {#if !panels.collapsed}
+      <PanelResizer
+        side="left"
+        label="Resize the library panel"
+        width={panels.widths.left}
+        onresize={(width) => panels.resize('left', width)}
+        oncommit={() => void panels.commit()}
+      />
+    {/if}
   </div>
 
   {@render main()}

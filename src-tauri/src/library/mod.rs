@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::catalog::Track;
 use crate::sources::youtube::GateClock;
 
+mod artists;
 mod backup;
 mod history;
 mod home;
@@ -31,6 +32,7 @@ mod streams;
 mod tracks;
 mod writer;
 
+pub use artists::LibraryArtist;
 pub use backup::{BackupError, Backups};
 pub use history::{EndReason, HistoryChange, NoLog, PlayId, PlayLog};
 pub use home::{HOME_CARDS, HOME_SONGS, HomeView};

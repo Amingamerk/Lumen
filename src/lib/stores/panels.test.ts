@@ -53,4 +53,18 @@ describe('PanelsStore', () => {
     expect(store.widths.left).toBe(350);
     expect(store.error).toContain('the library is unavailable');
   });
+
+  it('takes the folded library panel Rust kept, and tells Rust of a toggle', async () => {
+    const bridge = fakeBridge();
+    bridge.sidebarCollapsed = true;
+    const store = new PanelsStore(bridge);
+    expect(store.collapsed).toBe(false);
+
+    await store.connect();
+    expect(store.collapsed).toBe(true);
+
+    await store.toggleCollapsed();
+    expect(store.collapsed).toBe(false);
+    expect(bridge.sidebarCollapsed).toBe(false);
+  });
 });

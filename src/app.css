@@ -123,7 +123,7 @@
     grid-template-areas:
       'sidebar stage'
       'player player';
-    grid-template-columns: minmax(220px, var(--panel-left)) minmax(440px, 1fr);
+    grid-template-columns: minmax(var(--panel-left-min, 220px), var(--panel-left)) minmax(440px, 1fr);
     grid-template-rows: minmax(0, 1fr) 92px;
     height: 100dvh;
   }
@@ -135,7 +135,7 @@
       'sidebar stage queue'
       'player player player';
     grid-template-columns:
-      minmax(220px, var(--panel-left)) minmax(440px, 1fr)
+      minmax(var(--panel-left-min, 220px), var(--panel-left)) minmax(440px, 1fr)
       minmax(280px, var(--panel-right));
   }
 
@@ -226,14 +226,16 @@
 
   .brand {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
-    gap: 10px;
-    padding: 8px 10px 22px;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 0 16px 10px;
   }
 
   .sidebar-rule {
     flex-shrink: 0;
-    margin: 16px 12px;
+    margin: 12px;
     border-top: 1px solid var(--color-edge);
   }
 
@@ -284,6 +286,131 @@
 
   .nav-link[aria-current='page'] > svg {
     color: var(--color-lume);
+  }
+
+  .library-chips {
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-inline: 2px;
+  }
+
+  .library-chips .chip {
+    height: 28px;
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+
+  /* The name search on the left, the sort order on the right. */
+  .library-tools {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 2px 4px;
+  }
+
+  .library-search {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    padding-inline: 8px;
+    border-radius: var(--radius-card);
+    background: var(--color-raise);
+    color: var(--color-ink);
+    font-size: 13px;
+  }
+
+  .library-sort {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    margin-left: auto;
+    padding-inline: 8px;
+    border-radius: var(--radius-row);
+    color: var(--color-ink-faint);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .library-sort:hover {
+    background: var(--color-raise);
+    color: var(--color-ink);
+  }
+
+  .library-item {
+    width: 100%;
+    height: 52px;
+    gap: 12px;
+    padding-inline: 8px;
+    text-align: left;
+  }
+
+  .library-cover {
+    flex: none;
+    width: 40px;
+    height: 40px;
+  }
+
+  /* Too small for a corner: the initials sit in the middle. */
+  .library-cover .art {
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    padding: 0;
+    border-radius: var(--radius-card);
+  }
+
+  .library-cover[data-round] .art {
+    border-radius: 999px;
+  }
+
+  /* A list of liked songs has a heart for a cover, tinted by where it is from. */
+  .liked-cover {
+    --source: var(--color-lume);
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    border-radius: var(--radius-card);
+    background: color-mix(in oklab, var(--source) 22%, var(--color-raise));
+    color: var(--source);
+  }
+
+  .liked-cover[data-source='spotify'] {
+    --source: var(--color-spotify);
+  }
+
+  .liked-cover[data-source='soundcloud'] {
+    --source: var(--color-soundcloud);
+  }
+
+  /* The rail: icons and covers, centred, with no scrollbar to squeeze them. */
+  .sidebar[data-rail],
+  .sidebar[data-rail] .playlist-nav {
+    scrollbar-width: none;
+  }
+
+  .sidebar[data-rail] .brand {
+    flex-direction: column;
+    padding-left: 0;
+  }
+
+  .sidebar[data-rail] .nav-link {
+    justify-content: center;
+  }
+
+  .sidebar[data-rail] .library-item {
+    padding-inline: 4px;
+  }
+
+  .sidebar[data-rail] .new-playlist {
+    width: 40px;
+    height: 40px;
+    margin: 0 auto 12px;
   }
 
   /* The playlists take what is left, but keep two rows: in a low window the
@@ -1595,7 +1722,7 @@
       grid-template-areas:
         'sidebar stage'
         'player player';
-      grid-template-columns: minmax(220px, var(--panel-left)) minmax(440px, 1fr);
+      grid-template-columns: minmax(var(--panel-left-min, 220px), var(--panel-left)) minmax(440px, 1fr);
     }
 
     .shell-right {
@@ -2121,6 +2248,8 @@
   }
 
   .nav-link,
+  .new-playlist,
+  .library-sort,
   .card,
   .chip,
   .step,

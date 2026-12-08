@@ -93,7 +93,7 @@ describe('the Spotify import', () => {
     render(App, { props: appStores(bridge) });
 
     const link = await sidebar().findByRole('link', { name: 'Night shift, playlist from Spotify' });
-    expect(link.textContent).toContain('Spotify · ');
+    expect(link.textContent).toContain('Playlist · Spotify');
     await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
 
     const card = await main().findByRole('link', { name: /^Night shift, playlist from Spotify,/ });
