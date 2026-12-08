@@ -100,9 +100,17 @@
     {#if current}
       {@const track = current.track}
       {@const artists = track.artists.join(', ')}
-      <div class="now-art">
+      <button
+        type="button"
+        class="now-art cursor-pointer p-0 border-0 bg-transparent text-left"
+        disabled={!ontogglenowplaying}
+        aria-label={ontogglenowplaying ? 'Open now playing view' : undefined}
+        onclick={(event) => {
+          if (ontogglenowplaying) press(event, () => ontogglenowplaying());
+        }}
+      >
         <CoverArt title={track.album ?? track.title} trackId={track.hasArt ? track.id : null} />
-      </div>
+      </button>
       <div class="min-w-0">
         <p class="truncate font-semibold" title={track.title}>{track.title}</p>
         {#if artists}
