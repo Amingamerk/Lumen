@@ -24,7 +24,7 @@
   import { AboutStore } from './lib/stores/about.svelte';
   import { BackupsStore } from './lib/stores/backups.svelte';
   import { CatalogStore } from './lib/stores/catalog.svelte';
-  import { LibraryStore } from './lib/stores/library.svelte';
+  import { LibraryStore, type LibraryPart } from './lib/stores/library.svelte';
   import { PlayerStore } from './lib/stores/player.svelte';
   import { PlaylistsStore } from './lib/stores/playlists.svelte';
   import { QueueStore } from './lib/stores/queue.svelte';
@@ -154,6 +154,19 @@
   /** Where every service is connected; prompts elsewhere send the user here. */
   const openSettings = () => void store.navigate({ view: 'settings' });
 
+  /** How many songs each list of liked songs holds, for the library panel. */
+  const liked = $derived({
+    lumen: library.summary?.likedCount ?? 0,
+    spotify: spotify.status?.imported ?? 0,
+    soundcloud: soundcloudImport.status?.imported ?? 0,
+  });
+
+  /** Opens one tab of the Library page. */
+  function showLibrary(part: LibraryPart) {
+    library.part = part;
+    void store.navigate({ view: 'library' });
+  }
+
   let searchbar = $state<TopBar>();
   /** Search and the page one of its hits opened are one visit. */
   const searching = $derived(route?.view === 'search' || route?.view === 'hit');
@@ -257,6 +270,16 @@
     {route}
     onnavigate={(next) => store.navigate(next)}
     oncreate={(name) => void createAndOpen(name)}
+    collapsed={panels.collapsed}
+    ontoggle={() => void panels.toggleCollapsed()}
+    {liked}
+    artists={library.artists}
+    onwantartists={() => void library.loadArtists()}
+    onartist={(name) => {
+      catalog.typed = name;
+      search();
+    }}
+    onliked={showLibrary}
   />
 {/snippet}
 
@@ -302,10 +325,7 @@
         playing={player.state?.current?.track.id ?? null}
         onsettings={openSettings}
         onopen={openPlaylist}
-        onshowall={(part) => {
-          library.part = part;
-          void store.navigate({ view: 'library' });
-        }}
+        onshowall={showLibrary}
       />
     {:else if route?.view === 'search'}
       <Search

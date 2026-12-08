@@ -12,6 +12,7 @@ import type {
   LikesChanged,
   Matching,
   NavigationState,
+  LibraryArtist,
   PanelWidths,
   PlayerPosition,
   PlayerState,
@@ -600,6 +601,21 @@ export function fakeBridge({ announce = true } = {}) {
     homeSources: [] as (SourceKind | null)[],
     /** The playlists played, the latest first. */
     playedLists: [] as string[],
+    sidebarCollapsed: false,
+    async getSidebarCollapsed(): Promise<boolean> {
+      bridge.calls.push('getSidebarCollapsed');
+      return bridge.sidebarCollapsed;
+    },
+    async setSidebarCollapsed(collapsed: boolean): Promise<boolean> {
+      bridge.calls.push('setSidebarCollapsed');
+      bridge.sidebarCollapsed = collapsed;
+      return collapsed;
+    },
+    libraryArtists: [] as LibraryArtist[],
+    async getLibraryArtists(): Promise<LibraryArtist[]> {
+      bridge.calls.push('getLibraryArtists');
+      return bridge.libraryArtists;
+    },
     /** Like Rust: a few of each, from the same lists the library views read. */
     async getHome(source: SourceKind | null): Promise<HomeView> {
       catalogCall('getHome');

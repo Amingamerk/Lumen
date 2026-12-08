@@ -13,8 +13,8 @@ use super::{EventSink, IpcError, SharedState, lock, spotify_player};
 use crate::audio::PlayerError;
 use crate::catalog::{Catalog, LONG_PLAYLIST_ID, SourceKind, Track, TrackSlice};
 use crate::library::{
-    Backups, HOME_SONGS, HistoryChange, HistoryWriter, Library, LibraryError, LikeChange, Opened,
-    QueueSnapshot, SavedQueueWriter,
+    Backups, HOME_SONGS, HistoryChange, HistoryWriter, Library, LibraryArtist, LibraryError,
+    LikeChange, Opened, QueueSnapshot, SavedQueueWriter,
 };
 use crate::sources::youtube::SystemClock;
 
@@ -413,6 +413,15 @@ pub async fn get_liked_slice(
 ) -> Result<TrackSlice, IpcError> {
     let handle = library.inner().clone();
     blocking(move || Ok(handle.library()?.liked_slice(offset, limit)?)).await
+}
+
+/// The artists of the songs kept, asked for while the library panel shows them.
+#[tauri::command]
+pub async fn get_library_artists(
+    library: State<'_, LibraryHandle>,
+) -> Result<Vec<LibraryArtist>, IpcError> {
+    let handle = library.inner().clone();
+    blocking(move || Ok(handle.library()?.artists()?)).await
 }
 
 /// The visible window of the songs played, the latest first.

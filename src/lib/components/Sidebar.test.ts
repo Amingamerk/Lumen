@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
-import type { PlaylistSummary, Route } from '../ipc';
+import type { LibraryArtist, PlaylistSummary, Route } from '../ipc';
+import type { LikedCounts } from '../libraryItems';
 import Sidebar from './Sidebar.svelte';
 
 function summary(
@@ -14,23 +15,60 @@ function summary(
 interface Options {
   playlists?: PlaylistSummary[] | null;
   route?: Route;
+  collapsed?: boolean;
+  liked?: Partial<LikedCounts>;
+  artists?: LibraryArtist[] | null;
 }
 
 function open({
   playlists = [summary('night-shift', 'Night shift')],
   route = { view: 'home' },
+  collapsed = false,
+  liked = {},
+  artists = null,
 }: Options = {}) {
   const onnavigate = vi.fn();
   const oncreate = vi.fn();
+  const ontoggle = vi.fn();
+  const onwantartists = vi.fn();
+  const onartist = vi.fn();
+  const onliked = vi.fn();
   const view = render(Sidebar, {
     playlists,
     route,
     onnavigate,
     oncreate,
+    collapsed,
+    ontoggle,
+    liked: { lumen: 0, spotify: 0, soundcloud: 0, ...liked },
+    artists,
+    onwantartists,
+    onartist,
+    onliked,
   });
   const nav = () => screen.getByRole('navigation', { name: 'Main' });
   const link = (name: string) => within(nav()).getByRole('link', { name });
-  return { view, onnavigate, oncreate, nav, link };
+  const press = (name: string) => fireEvent.click(within(nav()).getByRole('button', { name }));
+  const rows = () =>
+    within(nav())
+      .queryAllByRole('listitem')
+      .flatMap((item) => {
+        const row = item.querySelector('.library-item');
+        return row ? [row.getAttribute('aria-label')] : [];
+      });
+  return {
+    view,
+    onnavigate,
+    oncreate,
+    ontoggle,
+    onwantartists,
+    onartist,
+    onliked,
+    nav,
+    link,
+    press,
+    rows,
+  };
 }
 
 function formOf(box: HTMLElement): HTMLFormElement {
@@ -85,13 +123,131 @@ describe('Sidebar', () => {
     expect(onnavigate).toHaveBeenCalledWith({ view: 'playlist', id: 'chill' });
   });
 
-  it('says under each name where it came from and how long it is', () => {
+  it('says under each name what it is, with its source or how long it is', () => {
     const { link } = open({
       playlists: [summary('chill', 'Chill', 'spotify'), summary('night-shift', 'Night shift')],
     });
 
-    expect(link('Chill, playlist from Spotify').textContent).toContain('Spotify · 2 tracks');
-    expect(link('Night shift, playlist').textContent).toContain('2 tracks');
+    expect(link('Chill, playlist from Spotify').textContent).toContain('Playlist · Spotify');
+    expect(link('Night shift, playlist').textContent).toContain('Playlist · 2 songs');
+  });
+
+  it('asks for each cover through lumen://art, never from a service', () => {
+    const { nav } = open({
+      playlists: [{ ...summary('night-shift', 'Night shift'), coverTrack: 'track-1' }],
+    });
+
+    const picture = nav().querySelector('.library-item img');
+    expect(picture?.getAttribute('src')).toContain('lumen');
+    expect(picture?.getAttribute('src')).toContain('track-1');
+  });
+
+  it('puts the lists of liked songs first, and opens the tab that holds one', async () => {
+    const { rows, link, onliked } = open({ liked: { lumen: 3, spotify: 1 } });
+
+    expect(rows()).toEqual([
+      'Liked songs, 3 songs',
+      'Spotify liked songs, 1 song',
+      'Night shift, playlist',
+    ]);
+
+    await fireEvent.click(link('Spotify liked songs, 1 song'));
+
+    expect(onliked).toHaveBeenCalledWith('spotify');
+  });
+
+  it('narrows the list to playlists or liked songs, and back', async () => {
+    const { rows, press } = open({ liked: { lumen: 3 } });
+
+    await press('Playlists');
+    expect(rows()).toEqual(['Night shift, playlist']);
+
+    await press('Liked songs');
+    expect(rows()).toEqual(['Liked songs, 3 songs']);
+
+    await press('Liked songs');
+    expect(rows()).toEqual(['Liked songs, 3 songs', 'Night shift, playlist']);
+  });
+
+  it('offers only the sources something comes from, and filters by one', async () => {
+    const { nav, rows, press } = open({
+      playlists: [summary('chill', 'Chill', 'spotify'), summary('night-shift', 'Night shift')],
+    });
+    expect(within(nav()).queryByRole('button', { name: 'SoundCloud' })).toBeNull();
+
+    await press('Spotify');
+
+    expect(rows()).toEqual(['Chill, playlist from Spotify']);
+  });
+
+  it('asks for the artists only once they are on show, and searches for one', async () => {
+    const { press, onwantartists, onartist, rows } = open({
+      artists: [
+        {
+          name: 'Mira Sol',
+          trackCount: 2,
+          coverTrack: null,
+          sources: ['youtube'],
+        },
+      ],
+    });
+    expect(onwantartists).not.toHaveBeenCalled();
+
+    await press('Artists');
+
+    expect(onwantartists).toHaveBeenCalled();
+    expect(rows()).toEqual(['Mira Sol, artist']);
+    await press('Mira Sol, artist');
+    expect(onartist).toHaveBeenCalledWith('Mira Sol');
+  });
+
+  it('searches the list by name', async () => {
+    const { nav, press, rows } = open({
+      playlists: [summary('chill', 'Chill'), summary('night-shift', 'Night shift')],
+    });
+
+    await press('Search your library');
+    const box = within(nav()).getByRole('textbox', { name: 'Name in your library' });
+    await fireEvent.input(box, { target: { value: 'NIGHT' } });
+    expect(rows()).toEqual(['Night shift, playlist']);
+
+    await fireEvent.input(box, { target: { value: 'nothing' } });
+    expect(within(nav()).getByText('Nothing matches')).toBeTruthy();
+
+    await fireEvent.keyDown(box, { key: 'Escape' });
+    expect(rows()).toHaveLength(2);
+  });
+
+  it('sorts by name from the sort menu', async () => {
+    const { rows, press } = open({
+      playlists: [summary('b', 'Beta'), summary('a', 'Alpha')],
+    });
+    expect(rows()).toEqual(['Beta, playlist', 'Alpha, playlist']);
+
+    await press('Sort: Date added');
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'A to Z' }));
+
+    expect(rows()).toEqual(['Alpha, playlist', 'Beta, playlist']);
+  });
+
+  it('keeps names on its icons when collapsed, and hides the filters', async () => {
+    const { nav, link, press, ontoggle } = open({ collapsed: true });
+
+    expect(link('Home').textContent?.trim()).toBe('');
+    expect(link('Night shift, playlist').textContent).not.toContain('Playlist ·');
+    expect(within(nav()).queryByRole('button', { name: 'Artists' })).toBeNull();
+
+    await press('Expand the library panel');
+
+    expect(ontoggle).toHaveBeenCalled();
+  });
+
+  it('opens up to name a new playlist from the rail', async () => {
+    const { press, ontoggle } = open({ collapsed: true });
+
+    await press('New playlist');
+
+    expect(ontoggle).toHaveBeenCalled();
   });
 
   it('marks the open playlist as the current page', () => {

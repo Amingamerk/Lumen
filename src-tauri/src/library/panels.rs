@@ -1,10 +1,12 @@
-//! How wide the user left the two side panels, in CSS pixels.
+//! How the user left the side panels: their widths in CSS pixels, and whether
+//! the library panel is folded into its rail of icons.
 
 use serde::{Deserialize, Serialize};
 
 use super::{Library, LibraryError};
 
 const SETTING: &str = "panel_widths";
+const COLLAPSED: &str = "sidebar_collapsed";
 
 /// The range and starting width of one panel. Mirrored in
 /// `src/lib/stores/panels.svelte.ts`.
@@ -72,6 +74,15 @@ impl Library {
         let value = serde_json::json!(kept).to_string();
         self.set_setting(SETTING, &value)?;
         Ok(kept)
+    }
+
+    /// Whether the library panel was left folded. It starts open.
+    pub fn sidebar_collapsed(&self) -> Result<bool, LibraryError> {
+        Ok(self.setting(COLLAPSED)?.as_deref() == Some("true"))
+    }
+
+    pub fn set_sidebar_collapsed(&self, collapsed: bool) -> Result<(), LibraryError> {
+        self.set_setting(COLLAPSED, if collapsed { "true" } else { "false" })
     }
 }
 
@@ -142,5 +153,30 @@ mod tests {
             .set_setting("panel_widths", r#"{"left":900,"right":320}"#)
             .unwrap();
         assert_eq!(library.panel_widths().unwrap(), widths(420, 320));
+    }
+
+    #[test]
+    fn the_library_panel_starts_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, _) = library_at(&dir.path().join("lumen.db"));
+
+        assert!(!library.sidebar_collapsed().unwrap());
+    }
+
+    #[test]
+    fn a_collapsed_library_panel_stays_collapsed_between_launches() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lumen.db");
+        let (library, _) = library_at(&path);
+
+        library.set_sidebar_collapsed(true).unwrap();
+        drop(library);
+        let library = reopen(&path);
+        assert!(library.sidebar_collapsed().unwrap());
+
+        library.set_sidebar_collapsed(false).unwrap();
+        assert!(!library.sidebar_collapsed().unwrap());
+        // Collapsing says nothing about how wide the panel opens again.
+        assert_eq!(library.panel_widths().unwrap(), widths(264, 320));
     }
 }
