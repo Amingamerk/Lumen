@@ -18,6 +18,25 @@ interface Slice<Row> {
   tracks: Row[];
 }
 
+/** What a table needs from the rows it lists. */
+export interface TrackList<Row = TrackRow> {
+  /** How many rows the list has, once known. */
+  readonly total: number | null;
+  row(position: number): Row | undefined;
+  show(start: number, end: number): void;
+  stop(): void;
+}
+
+/** A list whose rows are all here already. */
+export function trackList<Row = TrackRow>(items: readonly Row[]): TrackList<Row> {
+  return {
+    total: items.length,
+    row: (position) => items[position],
+    show: () => {},
+    stop: () => {},
+  };
+}
+
 /**
  * The part of one Collection's Tracks the UI holds. The whole list stays in Rust;
  * this asks for the pages the list is showing and keeps the last few.

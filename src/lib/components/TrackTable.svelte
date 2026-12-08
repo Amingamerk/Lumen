@@ -14,7 +14,7 @@
   import { usePlayback } from '../playback';
   import { useRadio } from '../radio';
   import { playableSources, SOURCE_NAMES } from '../sources';
-  import type { TrackWindow } from '../stores/trackWindow.svelte';
+  import type { TrackList } from '../stores/trackWindow.svelte';
   import { rowRange } from '../virtual';
   import CoverArt from './CoverArt.svelte';
   import LikeButton from './LikeButton.svelte';
@@ -30,7 +30,12 @@
   import { buildTrackMenuItems } from '../trackMenu';
 
   interface Props {
-    tracks: TrackWindow;
+    tracks: TrackList;
+    /**
+     * A slim list for a few songs: no column names, album, date or source, and
+     * every row drawn.
+     */
+    compact?: boolean;
     /** The id of the heading that names the list. */
     labelledby: string;
     /**
@@ -49,7 +54,7 @@
     onremove?: (position: number, track: TrackRow) => void;
   }
 
-  let { tracks, labelledby, onplay, liked, onlike, onadd, onqueue, onremove }: Props = $props();
+  let { tracks, labelledby, compact = false, onplay, liked, onlike, onadd, onqueue, onremove }: Props = $props();
 
   const connected = usePlayback();
   const radio = useRadio();
@@ -79,7 +84,9 @@
 
   const total = $derived(tracks.total ?? 0);
   const range = $derived(
-    rowRange({ scrolled, viewport, rowHeight: ROW_HEIGHT, total, overscan: OVERSCAN }),
+    compact
+      ? { start: 0, end: total }
+      : rowRange({ scrolled, viewport, rowHeight: ROW_HEIGHT, total, overscan: OVERSCAN }),
   );
   const positions = $derived(
     Array.from({ length: range.end - range.start }, (_, at) => range.start + at),
@@ -92,7 +99,7 @@
       datesSeen = true;
     }
   });
-  const showDate = $derived(datesSeen);
+  const showDate = $derived(datesSeen && !compact);
 
   // A window that is no longer shown stops asking for pages that failed.
   $effect(() => {
@@ -131,10 +138,12 @@
   class="track-table"
   role="table"
   aria-labelledby={labelledby}
-  aria-rowcount={tracks.total === null ? -1 : total + 1}
+  aria-rowcount={tracks.total === null ? -1 : total + (compact ? 0 : 1)}
   data-dated={showDate || undefined}
+  data-compact={compact || undefined}
   style:--end="{endWidth}px"
 >
+  {#if !compact}
   <div class="track-head" role="rowgroup" data-stuck={stuck} bind:this={head}>
     <div class="track-line" role="row" aria-rowindex="1">
       <span class="track-number" role="columnheader">#</span>
@@ -148,6 +157,7 @@
       </span>
     </div>
   </div>
+  {/if}
 
   <!-- As tall as the whole list, so the scrollbar is true. Rows are placed in it. -->
   <div class="track-body" role="rowgroup" style:height="{total * ROW_HEIGHT}px" {@attach follow}>
@@ -161,7 +171,7 @@
       <div
         class="track-line track-row"
         role="row"
-        aria-rowindex={position + 2}
+        aria-rowindex={position + (compact ? 1 : 2)}
         aria-current={current ? 'true' : undefined}
         style:height="{ROW_HEIGHT}px"
         style:transform="translateY({position * ROW_HEIGHT}px)"
@@ -213,14 +223,17 @@
               ></button>
             {/if}
           </span>
+          {#if !compact}
           <span class="track-album text-ink-faint truncate" role="cell" title={track.album}>
             {track.album}
           </span>
+          {/if}
           {#if showDate}
             <span class="track-date text-ink-faint truncate" role="cell">
               {track.addedAt === undefined ? '' : formatDate(track.addedAt)}
             </span>
           {/if}
+          {#if !compact}
           <span class="track-source" role="cell">
             {#each track.sources as tag (tag.source)}
               {#if choosable.length > 1 && choosable.includes(tag)}
@@ -241,6 +254,7 @@
               {/if}
             {/each}
           </span>
+          {/if}
           <span class="track-end" role="cell">
             <RowActions>
               {#if onqueue && playable}
@@ -298,9 +312,9 @@
             <span class="track-blank" aria-hidden="true"></span>
             <span class="sr-only">Loading…</span>
           </span>
-          <span class="track-album" role="cell"></span>
+          {#if !compact}<span class="track-album" role="cell"></span>{/if}
           {#if showDate}<span class="track-date" role="cell"></span>{/if}
-          <span class="track-source" role="cell"></span>
+          {#if !compact}<span class="track-source" role="cell"></span>{/if}
           <span role="cell"></span>
         {/if}
       </div>

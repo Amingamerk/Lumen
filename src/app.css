@@ -1681,6 +1681,16 @@
     }
   }
 
+  /* A slim list: the number, the title and the buttons, at any width. */
+  .track-table[data-compact] .track-line {
+    grid-template-columns: 40px minmax(0, 1fr) var(--end);
+    column-gap: 16px;
+  }
+
+  .track-table[data-compact] .track-cover {
+    display: block;
+  }
+
   .lamp {
     display: grid;
     flex: none;

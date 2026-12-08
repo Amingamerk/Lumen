@@ -2,7 +2,7 @@ import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { trackSlice } from '../testing';
 import WithSwitch from '../testing/WithSwitch.svelte';
-import { TrackWindow } from '../stores/trackWindow.svelte';
+import { TrackWindow, trackList } from '../stores/trackWindow.svelte';
 import TrackTable from './TrackTable.svelte';
 
 const ROW = 56;
@@ -128,6 +128,27 @@ describe('TrackTable', () => {
     await fireEvent.contextMenu(row);
     expect(within(scroller).getByRole('menu', { name: 'Track 1' })).toBeTruthy();
     expect(within(scroller).getByRole('menuitem', { name: 'Play next' })).toBeTruthy();
+    scroller.remove();
+  });
+
+  it('lists plain rows, all drawn and slim, in compact mode', async () => {
+    const rows = trackSlice(0, 12, 12).tracks;
+    const onplay = vi.fn();
+    const scroller = document.createElement('div');
+    scroller.setAttribute('data-scroller', '');
+    document.body.append(scroller);
+    render(TrackTable, {
+      target: scroller,
+      props: { tracks: trackList(rows), labelledby: 'heading', compact: true, onplay },
+    });
+
+    // No column names, and every row is in the DOM though the viewport is empty.
+    expect(within(scroller).queryAllByRole('columnheader')).toHaveLength(0);
+    expect(within(scroller).getAllByRole('row')).toHaveLength(12);
+    expect(within(scroller).getByRole('table').getAttribute('aria-rowcount')).toBe('12');
+
+    await fireEvent.click(within(scroller).getAllByRole('button', { name: /^Play Track 3 by / })[0]);
+    expect(onplay).toHaveBeenCalledWith(2);
     scroller.remove();
   });
 });
