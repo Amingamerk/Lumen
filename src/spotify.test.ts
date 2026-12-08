@@ -333,9 +333,10 @@ describe('an imported playlist', () => {
     const bridge = await openIt();
     await main().findAllByRole('button', { name: /to a playlist$/ });
 
-    expect(noButton(/rename/i)).toBeNull();
     expect(noButton(/from this playlist$/)).toBeNull();
-    await fireEvent.click(button('Delete playlist'));
+    await fireEvent.click(button('More options for Night shift'));
+    expect(main().queryByRole('menuitem', { name: /rename/i })).toBeNull();
+    await fireEvent.click(main().getByRole('menuitem', { name: 'Delete playlist' }));
     await fireEvent.click(button('Delete the playlist Night shift'));
     expect(bridge.commands).toEqual([['deletePlaylist', 'night-shift']]);
   });

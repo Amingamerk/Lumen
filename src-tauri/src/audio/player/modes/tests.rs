@@ -53,7 +53,7 @@ fn title(state: &PlayerState) -> &str {
 
 fn changed(event: Option<PlayerEvent>) -> PlayerState {
     match event {
-        Some(PlayerEvent::Changed(state)) => state,
+        Some(PlayerEvent::Changed(state)) => *state,
         other => panic!("expected a change, got {other:?}"),
     }
 }

@@ -52,6 +52,8 @@ export interface TrackRow {
   /** Why no service lets Lumen play the song, if none does. */
   unplayable?: Unplayable;
   sources: SourceTag[];
+  /** When the song was put into the list, in Unix milliseconds, if that list knows. */
+  addedAt?: number;
 }
 
 /** Some consecutive rows of a Collection. The rest stay in Rust. */

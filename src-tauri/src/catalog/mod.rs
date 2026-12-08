@@ -185,6 +185,10 @@ pub struct TrackRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unplayable: Option<Unplayable>,
     pub sources: Vec<SourceTag>,
+    /// When the song was put into the list it is shown in, in Unix
+    /// milliseconds, if that list knows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added_at: Option<u64>,
 }
 
 /// Everything saved: playlists and albums.
@@ -233,6 +237,7 @@ impl TrackRow {
             unmatched: false,
             unplayable: None,
             sources: Vec::new(),
+            added_at: None,
         }
     }
 }
@@ -262,6 +267,7 @@ impl From<&Track> for TrackRow {
                     .all(|source| source.kind == SourceKind::Spotify),
             unplayable: None,
             sources,
+            added_at: None,
         }
     }
 }
@@ -730,6 +736,7 @@ mod tests {
                 source: SourceKind::YouTube,
                 badge: "YT",
             }],
+            added_at: None,
         };
 
         assert_eq!(

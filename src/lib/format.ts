@@ -20,6 +20,14 @@ export function formatClock(ms: number, locale?: string): string {
   return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(ms);
 }
 
+// English, as the words around the dates are.
+const dates = new Intl.DateTimeFormat('en', { dateStyle: 'medium' });
+
+/** A day, as `Oct 14, 2026`. */
+export function formatDate(ms: number): string {
+  return dates.format(ms);
+}
+
 /** A date and time of day, as the system writes them. */
 export function formatDateTime(ms: number, locale?: string): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(ms);

@@ -89,18 +89,27 @@ impl Library {
     pub fn liked_slice(&self, offset: usize, limit: usize) -> Result<TrackSlice, LibraryError> {
         let conn = self.conn();
         let mut ask = conn.prepare_cached(
-            "SELECT track_id FROM likes ORDER BY liked_at DESC, rowid DESC LIMIT ?1 OFFSET ?2",
+            "SELECT track_id, liked_at FROM likes ORDER BY liked_at DESC, rowid DESC LIMIT ?1 OFFSET ?2",
         )?;
-        let ids: Vec<String> = ask
+        let entries: Vec<(String, i64)> = ask
             .query_map(
                 params![super::sql_int(limit.min(MAX_SLICE)), super::sql_int(offset)],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )?
             .collect::<Result<_, _>>()?;
-        let rows = ids
+        let rows = entries
             .iter()
-            .filter_map(|id| Uuid::parse_str(id).ok())
-            .filter_map(|id| tracks::find_row(&conn, id).transpose())
+            .filter_map(|(id, liked_at)| Uuid::parse_str(id).ok().map(|uuid| (uuid, *liked_at)))
+            .filter_map(|(id, liked_at)| {
+                tracks::find_row(&conn, id)
+                    .map(|found| {
+                        found.map(|mut row| {
+                            row.added_at = u64::try_from(liked_at).ok();
+                            row
+                        })
+                    })
+                    .transpose()
+            })
             .collect::<Result<_, _>>()?;
         Ok(TrackSlice {
             total: count_likes(&conn)?,
@@ -117,7 +126,18 @@ fn count_likes(conn: &rusqlite::Connection) -> Result<usize, LibraryError> {
 
 #[cfg(test)]
 mod tests {
-    use crate::library::testing::{library_at, reopen, song};
+    use crate::library::testing::{START_MS, library_at, reopen, song};
+
+    #[test]
+    fn a_liked_row_says_when_it_was_liked() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, _) = library_at(&dir.path().join("lumen.db"));
+        library.like(&song(1)).unwrap();
+
+        let slice = library.liked_slice(0, 10).unwrap();
+
+        assert_eq!(slice.tracks[0].added_at, Some(START_MS));
+    }
 
     #[test]
     fn a_like_survives_reopening() {
