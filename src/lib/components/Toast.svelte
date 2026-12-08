@@ -3,7 +3,8 @@
   import CheckCircleIcon from 'phosphor-svelte/lib/CheckCircleIcon';
   import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircleIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
-  import { releasePointerFocus } from '../focus';
+  import { escapeCloses } from '../dismissed.svelte';
+  import IconButton from './ui/IconButton.svelte';
 
   interface Props {
     message: string;
@@ -15,7 +16,7 @@
   let { message, info = false, ondismiss }: Props = $props();
 </script>
 
-<div class="toast">
+<div class="toast" {@attach escapeCloses(ondismiss)}>
   <div class="toast-message" role={info ? 'status' : 'alert'}>
     {#if info}
       <CheckCircleIcon size={20} weight="fill" aria-hidden="true" />
@@ -24,15 +25,7 @@
     {/if}
     <p>{message}</p>
   </div>
-  <button
-    type="button"
-    class="step"
-    aria-label="Dismiss"
-    onclick={(event) => {
-      releasePointerFocus(event);
-      ondismiss();
-    }}
-  >
+  <IconButton label="Dismiss" size="sm" onclick={() => ondismiss()}>
     <XIcon size={16} aria-hidden="true" />
-  </button>
+  </IconButton>
 </div>

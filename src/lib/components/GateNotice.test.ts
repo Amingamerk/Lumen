@@ -93,4 +93,31 @@ describe('GateNotice', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
     expect(onResume).toHaveBeenCalledTimes(1);
   });
+
+  it('closes a closable offline notice on click and Escape', async () => {
+    render(GateNotice, {
+      service: 'YouTube Music',
+      gate: { state: 'ready' },
+      check: 'offline' as const,
+      onresume: vi.fn(),
+      closable: true,
+    });
+
+    const close = screen.getByRole('button', { name: 'Dismiss the YouTube Music notice' });
+    await fireEvent.keyDown(close, { key: 'Escape' });
+    expect(screen.queryByText(/Could not reach YouTube Music/)).toBeNull();
+  });
+
+  it('closes a closable cooling down notice on click', async () => {
+    render(GateNotice, {
+      service: 'SoundCloud',
+      gate: { state: 'coolingDown', untilMs: Date.now() + 3600000 },
+      check: undefined,
+      onresume: vi.fn(),
+      closable: true,
+    });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Dismiss the SoundCloud notice' }));
+    expect(screen.queryByText(/SoundCloud asked Lumen to slow down/)).toBeNull();
+  });
 });

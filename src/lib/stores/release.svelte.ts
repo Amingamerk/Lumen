@@ -9,7 +9,8 @@ export class ReleaseStore {
   failedAt = $state.raw(0);
 
   readonly #bridge: Bridge;
-  #dismissed = false;
+  /** The version whose notice was closed; a newer one shows again. */
+  #dismissed: string | null = null;
 
   constructor(bridge: Bridge) {
     this.#bridge = bridge;
@@ -17,7 +18,7 @@ export class ReleaseStore {
 
   async connect(): Promise<() => void> {
     const show = (update: AvailableUpdate | null) => {
-      if (update && !this.#dismissed) this.update = update;
+      if (update && update.version !== this.#dismissed) this.update = update;
     };
     try {
       const stop = await this.#bridge.onUpdateAvailable(show);
@@ -38,9 +39,9 @@ export class ReleaseStore {
     }
   }
 
-  /** Until the next start. */
+  /** Until a newer release, or the next start. */
   dismiss(): void {
-    this.#dismissed = true;
+    if (this.update) this.#dismissed = this.update.version;
     this.update = null;
   }
 }

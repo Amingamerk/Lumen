@@ -1432,10 +1432,6 @@
     color: var(--color-ember);
   }
 
-  .toast > .step {
-    flex: none;
-  }
-
   /* Queue panel */
   .queue-panel {
     display: flex;

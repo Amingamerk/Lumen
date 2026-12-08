@@ -2,6 +2,7 @@
   import BooksIcon from 'phosphor-svelte/lib/BooksIcon';
   import HeartIcon from 'phosphor-svelte/lib/HeartIcon';
   import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircleIcon';
+  import XIcon from 'phosphor-svelte/lib/XIcon';
   import ClockCounterClockwiseIcon from 'phosphor-svelte/lib/ClockCounterClockwiseIcon';
   import ReviewMatches from '../lib/components/ReviewMatches.svelte';
   import VirtualPlaylistGrid from '../lib/components/VirtualPlaylistGrid.svelte';
@@ -9,6 +10,8 @@
   import SoundcloudImport from '../lib/components/SoundcloudImport.svelte';
   import SpotifyImport from '../lib/components/SpotifyImport.svelte';
   import TrackTable from '../lib/components/TrackTable.svelte';
+  import IconButton from '../lib/components/ui/IconButton.svelte';
+  import { escapeCloses, useDismissals } from '../lib/dismissed.svelte';
   import { countLabel } from '../lib/format';
   import type { LibraryPart, LibraryStore } from '../lib/stores/library.svelte';
   import type { QueuePlacement } from '../lib/ipc';
@@ -41,6 +44,15 @@
 
   const summary = $derived(library.summary);
 
+  const dismissals = useDismissals();
+  const libraryProblem = $derived(summary?.problem ?? null);
+  const problemClosed = $derived(
+    libraryProblem !== null && dismissals.has('library:problem', libraryProblem),
+  );
+  const dismissProblem = () => {
+    if (libraryProblem !== null) dismissals.close('library:problem', libraryProblem);
+  };
+
   // A new window whenever a like or a play changes what the list holds.
   const nextLiked = successiveWindows();
   const liked = $derived.by(() => {
@@ -57,13 +69,18 @@
 <div class="page">
   <h1 class="page-title">Library</h1>
 
-  {#if summary?.problem}
-    <div class="alert mt-8" role="alert">
-      <WarningCircleIcon size={20} weight="fill" aria-hidden="true" />
-      <p>
-        Lumen could not open its library, so likes and history are off. It left the file as it was.
-        Details: {summary.problem}
-      </p>
+  {#if libraryProblem && !problemClosed}
+    <div class="alert mt-8" {@attach escapeCloses(dismissProblem)}>
+      <div class="alert-message" role="alert">
+        <WarningCircleIcon size={20} weight="fill" aria-hidden="true" />
+        <p>
+          Lumen could not open its library, so likes and history are off. It left the file as it was.
+          Details: {libraryProblem}
+        </p>
+      </div>
+      <IconButton label="Dismiss the library notice" size="sm" onclick={dismissProblem}>
+        <XIcon size={16} aria-hidden="true" />
+      </IconButton>
     </div>
   {/if}
 
