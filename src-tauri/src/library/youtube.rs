@@ -38,8 +38,11 @@ pub struct YoutubeImport {
     pub next_page: Option<String>,
     /// How many pages of that list have been read.
     pub pages: usize,
-    /// Unreadable replies for that list since it last moved on.
+    /// Unreadable replies for that list, until it ends or gets past the page
+    /// that failed.
     pub failures: usize,
+    /// The furthest page of that list that failed, counted from 0.
+    pub failed_page: Option<usize>,
     /// How many liked songs have been kept.
     pub read: usize,
     pub liked_done: bool,
@@ -308,6 +311,7 @@ fn start_over(
         next_page: None,
         pages: 0,
         failures: 0,
+        failed_page: None,
         read: 0,
         liked_done: false,
         list_done: false,
@@ -407,7 +411,7 @@ fn read_import(conn: &Connection) -> Result<Option<YoutubeImport>, LibraryError>
     let import = conn
         .query_row(
             "SELECT run, login, owner, next_page, pages, failures, read, liked_done, list_done,
-                    found, finished
+                    found, finished, failed_page
              FROM youtube_import WHERE id = 1",
             [],
             |row| {
@@ -423,6 +427,7 @@ fn read_import(conn: &Connection) -> Result<Option<YoutubeImport>, LibraryError>
                     list_done: row.get(8)?,
                     found: number(row.get(9)?),
                     finished: row.get(10)?,
+                    failed_page: row.get::<_, Option<i64>>(11)?.map(number),
                 })
             },
         )
@@ -434,8 +439,8 @@ fn write_import(conn: &Connection, import: &YoutubeImport) -> Result<(), Library
     conn.execute(
         "INSERT OR REPLACE INTO youtube_import
             (id, run, login, owner, next_page, pages, failures, read, liked_done, list_done,
-             found, finished)
-         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             found, finished, failed_page)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             import.run,
             import.login,
@@ -447,7 +452,8 @@ fn write_import(conn: &Connection, import: &YoutubeImport) -> Result<(), Library
             import.liked_done,
             import.list_done,
             sql_int(import.found),
-            import.finished
+            import.finished,
+            import.failed_page.map(sql_int)
         ],
     )?;
     Ok(())
@@ -659,6 +665,7 @@ mod tests {
             next_page: Some("b:next".to_owned()),
             pages: 1,
             failures: 2,
+            failed_page: Some(1),
             ..stored
         };
         library
@@ -669,6 +676,8 @@ mod tests {
 
         assert_eq!((rewound.next_page.clone(), rewound.pages), (None, 0));
         assert_eq!((rewound.failures, rewound.found), (2, 2));
+        let kept = library.youtube_import().unwrap().unwrap();
+        assert_eq!(kept.failed_page, Some(1));
         let (_, wrote) = library
             .store_youtube_entries("PL9", &[read(2)], true, &rewound)
             .unwrap();
@@ -678,15 +687,28 @@ mod tests {
     #[test]
     fn a_dropped_or_cancelled_playlist_leaves_the_local_copy() {
         let (library, _) = memory();
-        let stored = listed(&library, &["PL9", "PL10"]);
+        let mut stored = listed(&library, &["PL9", "PL10"]);
+        for (id, n) in [("PL9", 1), ("PL10", 2)] {
+            (stored, _) = library
+                .store_youtube_entries(id, &[read(n)], true, &stored)
+                .unwrap();
+        }
+        assert!(stored.finished);
 
+        // The next import drops one, and is given up halfway through the other.
+        let stored = listed(&library, &["PL9", "PL10"]);
         let stored = library.drop_youtube_playlist("PL9", &stored).unwrap();
         assert_eq!(library.youtube_queued().unwrap(), 1);
         assert!(!stored.finished);
+        library
+            .store_youtube_entries("PL10", &[read(3)], false, &stored)
+            .unwrap();
         library.end_youtube_import().unwrap();
 
         assert!(library.youtube_import().unwrap().unwrap().finished);
         assert_eq!(library.youtube_queued().unwrap(), 0);
+        assert_eq!(titles(&library, "youtube-PL9"), ["Song 1"]);
+        assert_eq!(titles(&library, "youtube-PL10"), ["Song 2"]);
     }
 
     #[test]

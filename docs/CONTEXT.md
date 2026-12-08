@@ -297,8 +297,8 @@ already read and the sign-in.
 ### YouTube Music import
 "Import from YouTube Music" in the Library, there while YouTube Music is connected, reads the liked songs, then the
 list of playlists in the account's library and then each playlist, once, when asked. The liked songs go into
-**Imported from YouTube Music**, a list of its own in YouTube Music's order. Each playlist (the built-in Liked Music
-and Episodes for Later aside) becomes an imported playlist once all its songs are read. Its songs are YouTube Music
+**Imported from YouTube Music**, a list of its own in YouTube Music's order. Each playlist (the built-in Liked Music,
+Episodes for Later and New Episodes aside) becomes an imported playlist once all its songs are read. Its songs are YouTube Music
 videos, so they play with no Match. A song that is gone or cannot be played is left out unless the library already
 knows it; podcast episodes are left out. The states and **Cancel import** are those of the SoundCloud import. It
 goes on where it stopped for the same account, and starts over for another one.

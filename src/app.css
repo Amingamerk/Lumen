@@ -387,6 +387,10 @@
     --source: var(--color-spotify);
   }
 
+  .liked-cover[data-source='youtube'] {
+    --source: var(--color-youtube);
+  }
+
   .liked-cover[data-source='soundcloud'] {
     --source: var(--color-soundcloud);
   }

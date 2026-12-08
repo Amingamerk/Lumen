@@ -300,6 +300,7 @@ const STEPS: &[&str] = &[
         next_page TEXT,
         pages INTEGER NOT NULL,
         failures INTEGER NOT NULL,
+        failed_page INTEGER,
         read INTEGER NOT NULL,
         liked_done INTEGER NOT NULL,
         list_done INTEGER NOT NULL,

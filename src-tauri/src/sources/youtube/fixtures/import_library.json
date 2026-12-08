@@ -108,6 +108,22 @@
               "title": {
                "runs": [
                 {
+                 "text": "New Episodes",
+                 "navigationEndpoint": {
+                  "browseEndpoint": {
+                   "browseId": "VLRDPN"
+                  }
+                 }
+                }
+               ]
+              }
+             }
+            },
+            {
+             "musicTwoRowItemRenderer": {
+              "title": {
+               "runs": [
+                {
                  "text": "Rain",
                  "navigationEndpoint": {
                   "browseEndpoint": {

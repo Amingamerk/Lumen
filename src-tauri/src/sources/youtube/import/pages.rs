@@ -18,8 +18,18 @@ use crate::sources::youtube::search::{
 };
 
 /// The built-in lists of the library: Liked Music, which is read by itself, and
-/// Episodes for Later, which holds no songs.
-const BUILT_IN: [&str; 2] = ["LM", "SE"];
+/// Episodes for Later and New Episodes, which hold no songs.
+const BUILT_IN: [&str; 3] = ["LM", "SE", "RDPN"];
+/// What a row holds, anywhere in it, when something can be played from it or it
+/// leads to a page.
+const WAYS_ON: [&str; 6] = [
+    "videoId",
+    "watchEndpoint",
+    "watchPlaylistEndpoint",
+    "browseEndpoint",
+    "queueAddEndpoint",
+    "musicPlayButtonRenderer",
+];
 const GREYED: &str = "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT";
 const EPISODE: &str = "MUSIC_VIDEO_TYPE_PODCAST_EPISODE";
 const EPISODE_PAGE: &str = "MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE";
@@ -68,29 +78,27 @@ pub fn songs(reply: &Value, continued: bool, liked: bool) -> Option<SongPage> {
     };
     let next = next_of(holder, items)?;
     let mut entries = Vec::new();
-    let (mut understood, mut unknown) = (false, false);
+    let (mut read, mut unknown) = (0_usize, 0_usize);
     for item in items {
         if item["continuationItemRenderer"].is_object() {
             continue;
         }
         match row(item) {
             Row::Song(track) => {
-                understood = true;
+                read += 1;
                 entries.push(YoutubeEntry::Song(track));
             }
-            Row::Gone(video) => {
-                understood = true;
-                entries.extend(video.map(YoutubeEntry::Unavailable));
-            }
-            Row::Episode => understood = true,
+            Row::Gone(video) => entries.extend(video.map(YoutubeEntry::Unavailable)),
+            Row::Episode => {}
             Row::Unknown(video) => {
-                unknown = true;
+                unknown += 1;
                 entries.extend(video.map(YoutubeEntry::Unavailable));
             }
         }
     }
-    // Rows of which not one can be told are a layout Lumen does not know.
-    (understood || !unknown).then(|| SongPage {
+    // More rows that cannot be told than songs that can is a layout Lumen does
+    // not know. Songs that are gone, and episodes, count as neither.
+    (unknown <= read).then(|| SongPage {
         entries,
         next,
         owner: owner(reply),
@@ -272,11 +280,10 @@ fn next_of(holder: &Value, items: &[Value]) -> Option<Option<Continuation>> {
 /// One item of a list of songs.
 enum Row {
     Song(Track),
-    /// Greyed out, with its video if the row still names it.
+    /// Greyed out or deleted, with its video if the row still names it.
     Gone(Option<String>),
     Episode,
-    /// Not one Lumen can read, with its video if it has one. A deleted song may
-    /// have none.
+    /// Not one Lumen can read, with its video if it has one.
     Unknown(Option<String>),
 }
 
@@ -297,11 +304,39 @@ fn row(item: &Value) -> Row {
         return Row::Gone(video.or_else(|| removable(row)).map(str::to_owned));
     }
     let Some(video) = video else {
-        return Row::Unknown(None);
+        return if is_deleted(row) {
+            Row::Gone(removable(row).map(str::to_owned))
+        } else {
+            Row::Unknown(None)
+        };
     };
     match track(row, video) {
         Some(track) => Row::Song(track),
         None => Row::Unknown(Some(video.to_owned())),
+    }
+}
+
+/// A deleted song keeps its title and nothing else: no play button, no video
+/// and no link. A row that has any of these, but no video where one is looked
+/// for, is a layout Lumen does not know.
+fn is_deleted(row: &Value) -> bool {
+    let titled = runs(&row["flexColumns"][0])
+        .filter_map(text)
+        .any(|part| !part.trim().is_empty());
+    titled && !leads_on(row, false)
+}
+
+/// Whether `value` offers to play something or to go somewhere. A menu's other
+/// links, such as one to share, do not count.
+fn leads_on(value: &Value, in_menu: bool) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().any(|(key, inner)| {
+            WAYS_ON.contains(&key.as_str())
+                || (!in_menu && key == "navigationEndpoint")
+                || leads_on(inner, in_menu || key == "menu")
+        }),
+        Value::Array(items) => items.iter().any(|item| leads_on(item, in_menu)),
+        _ => false,
     }
 }
 
@@ -322,7 +357,7 @@ fn is_episode(row: &Value) -> bool {
             == EPISODE_PAGE
 }
 
-/// The video a greyed row names only in its menu, to be taken off the list.
+/// The video a gone song's row names only in its menu, to be taken off the list.
 fn removable(row: &Value) -> Option<&str> {
     row["menu"]["menuRenderer"]["items"]
         .as_array()?
@@ -336,8 +371,7 @@ fn removable(row: &Value) -> Option<&str> {
 }
 
 /// A song row as a Track, under the id a search gives the same video. `None`
-/// without a title or an artist. A row without a length keeps 0, which reads as
-/// unknown.
+/// without a title. A row without a length keeps 0, which reads as unknown.
 fn track(row: &Value, video: &str) -> Option<Track> {
     let columns = row["flexColumns"].as_array()?;
     let title: String = runs(columns.first()?).filter_map(text).collect();
@@ -356,16 +390,12 @@ fn track(row: &Value, video: &str) -> Option<Track> {
             artists.push(plain.trim().to_owned());
         }
     }
-    if title.trim().is_empty() || artists.is_empty() {
+    if title.trim().is_empty() {
         return None;
     }
     let album =
         (2..columns.len()).find_map(|at| linked(&line(at), "_ALBUM").next().map(str::to_owned));
-    let duration = row["fixedColumns"][0]["musicResponsiveListItemFixedColumnRenderer"]["text"]
-        ["runs"][0]["text"]
-        .as_str()
-        .and_then(|clock| duration_ms(clock.trim()))
-        .unwrap_or(0);
+    let duration = length(row, columns);
     Some(Track {
         id: Uuid::new_v5(&Uuid::NAMESPACE_URL, format!("youtube:{video}").as_bytes()),
         title,
@@ -379,6 +409,27 @@ fn track(row: &Value, video: &str) -> Option<Track> {
             id: video.to_owned(),
         }],
     })
+}
+
+/// A song's length: in the fixed column, or, as in a shared playlist, in a
+/// column after the artist's that links nowhere.
+fn length(row: &Value, columns: &[Value]) -> u32 {
+    let fixed = &row["fixedColumns"][0]["musicResponsiveListItemFixedColumnRenderer"]["text"];
+    let clock = |shown: &str| duration_ms(shown.trim());
+    fixed["simpleText"]
+        .as_str()
+        .or_else(|| fixed["runs"][0]["text"].as_str())
+        .and_then(clock)
+        .or_else(|| {
+            columns
+                .iter()
+                .skip(2)
+                .flat_map(runs)
+                .filter(|run| run["navigationEndpoint"].is_null())
+                .filter_map(text)
+                .find_map(clock)
+        })
+        .unwrap_or(0)
 }
 
 /// A playlist's own picture, if it is from a host artwork is fetched from;
@@ -415,6 +466,7 @@ mod tests {
     const LIBRARY: &str = include_str!("../fixtures/import_library.json");
     const LIBRARY_NEXT: &str = include_str!("../fixtures/import_library_next.json");
     const UNKNOWN: &str = include_str!("../fixtures/unknown_page.json");
+    const DELETED: &str = include_str!("../fixtures/import_playlist_deleted.json");
 
     fn value(fixture: &str) -> Value {
         serde_json::from_str(fixture).unwrap()
@@ -574,6 +626,160 @@ mod tests {
         assert_eq!(playlists(&value(UNKNOWN), false), None);
         assert_eq!(playlists(&value(LIBRARY), true), None);
         assert_eq!(playlists(&json!({}), false), None);
+    }
+
+    /// A first page holding `items`.
+    fn page_of(items: &[Value]) -> Value {
+        json!({ "contents": { "twoColumnBrowseResultsRenderer": { "secondaryContents": {
+            "sectionListRenderer": { "contents": [
+                { "musicPlaylistShelfRenderer": { "contents": items } }
+            ] }
+        } } } })
+    }
+
+    fn column(text: &str) -> Value {
+        json!({ "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [
+            { "text": text }
+        ] } } })
+    }
+
+    fn song_row(video: &str) -> Value {
+        json!({ "musicResponsiveListItemRenderer": {
+            "playlistItemData": { "videoId": video },
+            "flexColumns": [column(video), column("Someone")]
+        } })
+    }
+
+    fn greyed_row() -> Value {
+        json!({ "musicResponsiveListItemRenderer": {
+            "musicItemRendererDisplayPolicy": GREYED,
+            "flexColumns": [column("Taken down")]
+        } })
+    }
+
+    #[test]
+    fn rows_with_a_title_and_nothing_to_follow_are_deleted_songs() {
+        for liked in [true, false] {
+            let page = songs(&value(DELETED), false, liked).unwrap();
+
+            // The one that can still be taken off the list names its video there.
+            assert_eq!(named(&page), ["goneVideo09"]);
+        }
+    }
+
+    #[test]
+    fn a_row_that_leads_somewhere_is_not_a_deleted_song() {
+        // As if the video's id had moved: the row still has a way to be played
+        // or followed.
+        for (key, kept) in [
+            (
+                "overlay",
+                json!({ "musicItemThumbnailOverlayRenderer": { "content": {
+                    "musicPlayButtonRenderer": {}
+                } } }),
+            ),
+            ("navigationEndpoint", json!({ "somethingNew": {} })),
+            ("onTap", json!({ "watchEndpoint": {} })),
+            ("onTap", json!({ "watchPlaylistEndpoint": {} })),
+            ("onTap", json!({ "browseEndpoint": {} })),
+            (
+                "playlistItemData",
+                json!({ "entity": { "videoId": "movedVideo1" } }),
+            ),
+            ("itemData", json!({ "videoId": "movedVideo1" })),
+            (
+                "menu",
+                json!({ "queueTarget": { "videoId": "movedVideo1" } }),
+            ),
+            (
+                "menu",
+                json!({ "navigationEndpoint": { "watchEndpoint": {} } }),
+            ),
+            (
+                "menu",
+                json!({ "serviceEndpoint": { "queueAddEndpoint": {} } }),
+            ),
+        ] {
+            let mut row = json!({ "musicResponsiveListItemRenderer": {
+                "flexColumns": [column("A song"), column("Someone")]
+            } });
+            row["musicResponsiveListItemRenderer"][key] = kept;
+            let reply = page_of(&[row]);
+
+            assert_eq!(songs(&reply, false, true), None, "{reply}");
+        }
+        // Without a title it cannot be told what it is.
+        let blank = json!({ "musicResponsiveListItemRenderer": {
+            "flexColumns": [column("  ")]
+        } });
+        assert_eq!(songs(&page_of(&[blank]), false, true), None);
+    }
+
+    #[test]
+    fn a_page_with_more_unknown_rows_than_songs_is_not_taken() {
+        let new = || json!({ "somethingNew": {} });
+        let taken = |items: &[Value]| songs(&page_of(items), false, false).is_some();
+
+        assert!(!taken(&[greyed_row(), new()]));
+        assert!(!taken(&[song_row("songVideo01"), new(), new()]));
+        let even = [
+            song_row("songVideo01"),
+            song_row("songVideo02"),
+            new(),
+            new(),
+        ];
+        assert!(taken(&even));
+        // Songs that are gone are rows Lumen knows.
+        assert!(taken(&[greyed_row(), greyed_row()]));
+    }
+
+    #[test]
+    fn a_song_without_an_artist_is_kept() {
+        let row = json!({ "musicResponsiveListItemRenderer": {
+            "playlistItemData": { "videoId": "loneVideo01" },
+            "flexColumns": [column("Field tape")]
+        } });
+
+        let page = songs(&page_of(&[row]), false, false).unwrap();
+
+        let [YoutubeEntry::Song(track)] = page.entries.as_slice() else {
+            panic!("a song: {:?}", page.entries);
+        };
+        assert_eq!(track.title, "Field tape");
+        assert!(track.artists.is_empty());
+    }
+
+    #[test]
+    fn a_length_is_read_wherever_the_row_shows_it() {
+        let length = |fixed: Value, columns: Vec<Value>| {
+            let row = json!({ "musicResponsiveListItemRenderer": {
+                "playlistItemData": { "videoId": "songVideo01" },
+                "fixedColumns": [
+                    { "musicResponsiveListItemFixedColumnRenderer": { "text": fixed } }
+                ],
+                "flexColumns": columns
+            } });
+            let page = songs(&page_of(&[row]), false, false).unwrap();
+            let [YoutubeEntry::Song(track)] = page.entries.as_slice() else {
+                panic!("a song");
+            };
+            track.duration_ms
+        };
+        let plain = || vec![column("1:00"), column("2:00")];
+
+        assert_eq!(length(json!({ "simpleText": "3:14" }), plain()), 194_000);
+        let runs = json!({ "runs": [{ "text": "3:15" }] });
+        assert_eq!(length(runs, plain()), 195_000);
+        // A shared playlist shows who added a song, and its length after that.
+        let shared = vec![
+            column("1:00"),
+            column("2:00"),
+            column("Added"),
+            column("4:05"),
+        ];
+        assert_eq!(length(Value::Null, shared), 245_000);
+        // Neither a title nor an artist is taken for a length.
+        assert_eq!(length(Value::Null, plain()), 0);
     }
 
     #[test]

@@ -352,17 +352,7 @@
               "text": {
                "runs": [
                 {
-                 "text": "Unknown",
-                 "navigationEndpoint": {
-                  "browseEndpoint": {
-                   "browseId": "FAKEARTIST",
-                   "browseEndpointContextSupportedConfigs": {
-                    "browseEndpointContextMusicConfig": {
-                     "pageType": "MUSIC_PAGE_TYPE_ARTIST"
-                    }
-                   }
-                  }
-                 }
+                 "text": "Unknown"
                 }
                ]
               }

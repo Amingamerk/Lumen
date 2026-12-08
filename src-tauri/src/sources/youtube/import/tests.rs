@@ -20,6 +20,7 @@ const SHELF_NEXT: &str = include_str!("../fixtures/import_playlist_next.json");
 const EMPTY: &str = include_str!("../fixtures/import_playlist_empty.json");
 const LIBRARY: &str = include_str!("../fixtures/import_library.json");
 const LIBRARY_NEXT: &str = include_str!("../fixtures/import_library_next.json");
+const DELETED: &str = include_str!("../fixtures/import_playlist_deleted.json");
 
 type Service = YouTube<MemoryStore, FakeTransport, FakeClock>;
 type Run = Import<MemoryStore, FakeTransport, FakeClock>;
@@ -484,6 +485,96 @@ async fn a_playlist_that_stays_unreadable_is_left_out_at_the_third_try() {
     assert_eq!(f.entries("youtube-PL10"), ["songVideo01"]);
     assert_eq!(f.library.playlists().unwrap().len(), 1);
     assert!(f.transport.bodies()[5].contains(r#""browseId":"VLPL10""#));
+}
+
+#[tokio::test]
+async fn a_playlist_that_keeps_failing_on_its_third_page_is_left_out() {
+    let f = Fixture::new();
+    f.songs(&[], None);
+    f.lists(&["PL9", "PL10"]);
+    f.songs(&["songVideo01"], Some("two"));
+    f.more(&["songVideo02"], Some("three"));
+    f.status(500);
+    f.import.run().await;
+    f.status(500);
+    f.import.run().await;
+    f.stopped("unexpected answer");
+
+    // Read from the start again: the first two pages do not forgive the third.
+    f.songs(&["songVideo01"], Some("two"));
+    f.more(&["songVideo02"], Some("three"));
+    f.status(500);
+    f.songs(&["songVideo03"], None);
+    f.import.run().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.entries("youtube-PL10"), ["songVideo03"]);
+    assert_eq!(f.library.playlists().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_playlist_whose_way_on_goes_in_a_circle_is_left_out() {
+    let f = Fixture::new();
+    f.songs(&[], None);
+    f.lists(&["PL9", "PL10"]);
+    f.songs(&["songVideo01"], Some("two"));
+    f.more(&["songVideo02"], Some("three"));
+    f.more(&["songVideo02"], Some("three"));
+    f.import.run().await;
+    f.more(&["songVideo02"], Some("three"));
+    f.import.run().await;
+    f.stopped("unexpected answer");
+
+    f.songs(&["songVideo01"], Some("two"));
+    f.more(&["songVideo02"], Some("three"));
+    f.more(&["songVideo02"], Some("three"));
+    f.songs(&["songVideo03"], None);
+    f.import.run().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.entries("youtube-PL10"), ["songVideo03"]);
+    assert_eq!(f.library.playlists().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn liked_songs_that_are_all_deleted_do_not_hold_the_import_up() {
+    let f = Fixture::new();
+    f.answer(DELETED);
+    f.lists(&[]);
+
+    f.import.run().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.liked(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_changed_shape_never_replaces_an_imported_playlist() {
+    let f = Fixture::new();
+    f.songs(&[], None);
+    f.lists(&["PL9"]);
+    f.songs(&["songVideo01", "songVideo02"], None);
+    f.import.run().await;
+
+    // One greyed row Lumen knows among rows whose video it no longer finds.
+    let moved = json!({"musicResponsiveListItemRenderer": {
+        "overlay": {"musicItemThumbnailOverlayRenderer": {"content": {
+            "musicPlayButtonRenderer": {}
+        }}}
+    }});
+    let greyed = json!({"musicResponsiveListItemRenderer": {
+        "musicItemRendererDisplayPolicy": "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT"
+    }});
+    let section = json!({"musicPlaylistShelfRenderer": {
+        "contents": [greyed, moved.clone(), moved]
+    }});
+    f.songs(&[], None);
+    f.lists(&["PL9"]);
+    f.answer(&signed_in_page("datasync", section));
+    f.import.run().await;
+
+    f.stopped("unexpected answer");
+    assert_eq!(f.entries("youtube-PL9"), ["songVideo01", "songVideo02"]);
 }
 
 #[tokio::test]

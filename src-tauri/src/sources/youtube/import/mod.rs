@@ -250,6 +250,7 @@ impl<S: SecretStore, T: Transport, C: GateClock> Import<S, T, C> {
             next_page: None,
             pages: 0,
             failures: 0,
+            failed_page: None,
             ..import.clone()
         };
         self.keep(generation, |library| {
@@ -272,6 +273,7 @@ impl<S: SecretStore, T: Transport, C: GateClock> Import<S, T, C> {
         }
         let after = YoutubeImport {
             failures,
+            failed_page: import.failed_page.max(Some(import.pages)),
             ..import.clone()
         };
         let rewind = failures >= REWIND_AFTER && import.next_page.is_some();
@@ -343,13 +345,17 @@ fn turned(
         return None;
     }
     let ended = next_page.is_none();
-    // A further page that is read, or a list's end, clears the count. A first
-    // page read again after a rewind does not.
-    let moved = ended || import.next_page.is_some();
+    // Only a list's end, or getting past the page that failed, clears the count:
+    // pages before it, read again after a rewind, do not.
+    let past = ended
+        || import
+            .failed_page
+            .is_some_and(|failed| import.pages >= failed);
     Some(YoutubeImport {
         // The next list starts its own pages.
         pages: if ended { 0 } else { pages },
-        failures: if moved { 0 } else { import.failures },
+        failures: if past { 0 } else { import.failures },
+        failed_page: if past { None } else { import.failed_page },
         owner: import.owner.clone().or(owner),
         next_page,
         ..import.clone()
