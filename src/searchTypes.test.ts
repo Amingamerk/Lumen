@@ -114,7 +114,7 @@ describe('Search types', () => {
     expect(albums.getByText('Night Market')).toBeTruthy();
     expect(albums.getByText('Album · Ada Brook · 2021')).toBeTruthy();
     expect(albums.getByRole('listitem').querySelector('img')?.getAttribute('src')).toBe(
-      'http://lumen.localhost/art/64/a1',
+      'http://lumen.localhost/art/300/a1',
     );
     expect(section('Artists').getByText('Artist · 1.2M subscribers')).toBeTruthy();
     const playlists = section('Playlists');

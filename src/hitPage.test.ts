@@ -89,7 +89,7 @@ describe('Opening a search hit', () => {
   it('opens Settings from a page YouTube Music is not asked for', async () => {
     const bridge = await openSearch();
     bridge.pages.a1 = albumPage({ status: 'blocked', tracks: [] });
-    await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));
+    await fireEvent.click(main().getByRole('link', { name: 'Open Night Market' }));
     await screen.findByRole('heading', { name: 'YouTube Music is not asked right now' });
 
     await fireEvent.click(main().getByRole('button', { name: 'Open Settings' }));
@@ -102,7 +102,7 @@ describe('Opening a search hit', () => {
     const bridge = await openSearch();
     expect(bridge.hitPageAsks).toEqual([]);
 
-    await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));
+    await fireEvent.click(main().getByRole('link', { name: 'Open Night Market' }));
 
     await screen.findByRole('heading', { level: 1, name: 'Night Market' });
     expect(bridge.requested.at(-1)).toEqual({ view: 'hit', id: 'a1' });
@@ -111,7 +111,7 @@ describe('Opening a search hit', () => {
 
   it('lists the songs of the page, which can be played and queued', async () => {
     const bridge = await openSearch();
-    await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));
+    await fireEvent.click(main().getByRole('link', { name: 'Open Night Market' }));
     const songs = await screen.findByRole('region', { name: 'Songs' });
 
     await fireEvent.click(
@@ -131,7 +131,7 @@ describe('Opening a search hit', () => {
   it("tints an album page with its cover's colour once the picture has loaded", async () => {
     const bridge = await openSearch();
     bridge.artworkColors = { a1: '#ffeb3b' };
-    await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));
+    await fireEvent.click(main().getByRole('link', { name: 'Open Night Market' }));
     await main().findByRole('heading', { level: 1, name: 'Night Market' });
     const header = pageHeader();
     expect(header.getAttribute('data-tone')).toMatch(/^[0-5]$/);
@@ -178,6 +178,7 @@ describe('Opening a search hit', () => {
     const row = main().getByText('Closed Mix').closest('li') as HTMLElement;
 
     expect(within(row).queryByRole('button')).toBeNull();
+    expect(within(row).queryByRole('link')).toBeNull();
     await fireEvent.click(row);
     expect(bridge.requested.filter((route) => route.view === 'hit')).toEqual([]);
     expect(bridge.hitPageAsks).toEqual([]);
@@ -185,7 +186,7 @@ describe('Opening a search hit', () => {
 
   it('goes back to the search', async () => {
     await openSearch();
-    await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));
+    await fireEvent.click(main().getByRole('link', { name: 'Open Night Market' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Back to search' }));
 
     await screen.findByRole('region', { name: 'Top result' });
@@ -195,7 +196,7 @@ describe('Opening a search hit', () => {
     const bridge = await openSearch();
     const wait = deferred<undefined>();
     bridge.beforeHitPage = () => wait.promise;
-    await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));
+    await fireEvent.click(main().getByRole('link', { name: 'Open Night Market' }));
 
     await screen.findByRole('heading', { name: 'Loading the songs…' });
     bridge.pages.a1 = albumPage({ status: 'empty', tracks: [] });
@@ -207,7 +208,7 @@ describe('Opening a search hit', () => {
   it('says why a page could not be loaded and asks again on request', async () => {
     const bridge = await openSearch();
     bridge.pages.a1 = albumPage({ status: 'offline', tracks: [] });
-    await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));
+    await fireEvent.click(main().getByRole('link', { name: 'Open Night Market' }));
     await screen.findByRole('heading', { name: 'Could not reach YouTube Music' });
 
     bridge.pages.a1 = albumPage();
@@ -221,13 +222,13 @@ describe('Opening a search hit', () => {
   it('offers a retry while YouTube Music is not asked, and reopening asks only for the held failure', async () => {
     const bridge = await openSearch();
     bridge.pages.a1 = albumPage({ status: 'blocked', tracks: [] });
-    await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));
+    await fireEvent.click(main().getByRole('link', { name: 'Open Night Market' }));
     await screen.findByRole('heading', { name: 'YouTube Music is not asked right now' });
     expect(screen.getByRole('main').textContent).toContain('Settings says why.');
     expect(screen.getByRole('main').textContent).not.toContain('sidebar');
 
     await fireEvent.click(screen.getByRole('button', { name: 'Back to search' }));
-    await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));
+    await fireEvent.click(main().getByRole('link', { name: 'Open Night Market' }));
     await screen.findByRole('heading', { name: 'YouTube Music is not asked right now' });
     // Rust holds the failure; only a click asks the service again.
     expect(bridge.hitPageRetries).toEqual([false, false]);
@@ -243,7 +244,7 @@ describe('Opening a search hit', () => {
     const bridge = await openSearch();
     const slow = deferred<undefined>();
     bridge.beforeHitPage = () => slow.promise;
-    await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));
+    await fireEvent.click(main().getByRole('link', { name: 'Open Night Market' }));
     await waitFor(() => expect(bridge.hitPageAsks).toEqual(['a1']));
 
     await fireEvent.click(await screen.findByRole('button', { name: 'Back to search' }));
@@ -263,7 +264,7 @@ describe('Opening a search hit', () => {
 
   it('plays a page from its head, and shuffles as its head asks', async () => {
     const bridge = await openSearch();
-    await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));
+    await fireEvent.click(main().getByRole('link', { name: 'Open Night Market' }));
     await screen.findByRole('heading', { level: 1, name: 'Night Market' });
 
     await fireEvent.click(main().getByRole('button', { name: 'Play Night Market' }));
@@ -283,7 +284,7 @@ describe('Opening a search hit', () => {
 
   it('offers a radio from a page behind its more button', async () => {
     const bridge = await openSearch();
-    await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));
+    await fireEvent.click(main().getByRole('link', { name: 'Open Night Market' }));
     await screen.findByRole('heading', { level: 1, name: 'Night Market' });
 
     await fireEvent.click(main().getByRole('button', { name: 'More options for Night Market' }));
