@@ -26,16 +26,31 @@ export interface OpenMenu {
 export class MenuState {
   open = $state.raw<OpenMenu | null>(null);
 
-  show(event: MouseEvent, label: string, items: MenuItem[]): void {
-    event.preventDefault();
-    let { clientX: x, clientY: y } = event;
+  show(event: MouseEvent | KeyboardEvent | Event, label: string, items: MenuItem[] | (() => MenuItem[])): void {
+    if (typeof event.preventDefault === 'function') {
+      event.preventDefault();
+    }
+    const resolvedItems = typeof items === 'function' ? items() : items;
+    let x = (event as MouseEvent).clientX ?? 0;
+    let y = (event as MouseEvent).clientY ?? 0;
     // A press from the keyboard has no pointer: open under the element.
     if (!x && !y && event.currentTarget instanceof Element) {
       const box = event.currentTarget.getBoundingClientRect();
       x = box.left;
       y = box.bottom;
     }
-    this.open = { x, y, label, items };
+    this.open = { x, y, label, items: resolvedItems };
+  }
+
+  handler(label: string, items: MenuItem[] | (() => MenuItem[])) {
+    return {
+      oncontextmenu: (event: MouseEvent) => this.show(event, label, items),
+      onkeydown: (event: KeyboardEvent) => {
+        if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+          this.show(event, label, items);
+        }
+      },
+    };
   }
 
   close(): void {

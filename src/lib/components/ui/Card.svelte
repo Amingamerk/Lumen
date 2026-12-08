@@ -6,9 +6,12 @@
 -->
 <script lang="ts">
   import PlayIcon from 'phosphor-svelte/lib/PlayIcon';
+  import BooksIcon from 'phosphor-svelte/lib/BooksIcon';
   import type { Snippet } from 'svelte';
   import type { HTMLAttributes } from 'svelte/elements';
   import { releasePointerFocus } from '../../focus';
+  import { MenuState, type MenuItem } from './menu.svelte';
+  import ContextMenu from './ContextMenu.svelte';
 
   interface Props extends Omit<HTMLAttributes<HTMLDivElement>, 'title'> {
     title: string;
@@ -26,6 +29,8 @@
     playLabel?: string;
     /** Switched off: greyed out, with nothing to press. */
     off?: boolean;
+    onmenu?: MenuItem[] | (() => MenuItem[]);
+    items?: MenuItem[] | (() => MenuItem[]);
   }
 
   let {
@@ -39,11 +44,41 @@
     onplay,
     playLabel,
     off = false,
+    onmenu,
+    items,
     class: className,
     ...rest
   }: Props = $props();
 
   const opens = $derived(href !== undefined && onopen !== undefined);
+  const cardMenu = new MenuState();
+
+  const defaultItems = $derived.by(() => {
+    const list: MenuItem[] = [];
+    if (!off && onplay) {
+      list.push({
+        label: 'Play',
+        Icon: PlayIcon,
+        onselect: onplay,
+      });
+    }
+    if (!off && (onopen || href)) {
+      list.push({
+        label: 'Open',
+        Icon: BooksIcon,
+        onselect: () => {
+          onopen?.();
+        },
+      });
+    }
+    return list;
+  });
+
+  const menuItems = $derived.by(() => {
+    const custom = onmenu ?? items;
+    if (custom) return typeof custom === 'function' ? custom() : custom;
+    return defaultItems;
+  });
 </script>
 
 <div
@@ -51,6 +86,7 @@
   class={['card', off && 'card-off', className]}
   title={off ? title : undefined}
   data-round={round || undefined}
+  {...(!off ? cardMenu.handler(title, menuItems) : {})}
 >
   <div class="card-cover">
     {@render cover()}
@@ -103,5 +139,8 @@
         onplay();
       }}
     ></button>
+  {/if}
+  {#if cardMenu.open}
+    <ContextMenu {...cardMenu.open} onclose={() => cardMenu.close()} />
   {/if}
 </div>

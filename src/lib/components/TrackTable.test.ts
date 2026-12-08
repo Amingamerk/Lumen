@@ -113,4 +113,21 @@ describe('TrackTable', () => {
     );
     scroller.remove();
   });
+
+  it('opens context menu on right-click on a track row', async () => {
+    const tracks = new TrackWindow(async (offset, limit) => trackSlice(offset, limit, 1), 1);
+    const scroller = document.createElement('div');
+    scroller.setAttribute('data-scroller', '');
+    document.body.append(scroller);
+    render(TrackTable, {
+      target: scroller,
+      props: { tracks, labelledby: 'heading', onplay: () => {}, onqueue: () => {} },
+    });
+
+    const row = await within(scroller).findByRole('row', { name: /Track 1/ });
+    await fireEvent.contextMenu(row);
+    expect(within(scroller).getByRole('menu', { name: 'Track 1' })).toBeTruthy();
+    expect(within(scroller).getByRole('menuitem', { name: 'Play next' })).toBeTruthy();
+    scroller.remove();
+  });
 });
