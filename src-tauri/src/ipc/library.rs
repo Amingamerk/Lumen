@@ -499,6 +499,8 @@ pub async fn play_list<R: Runtime>(
     track_id: Uuid,
     source: Option<SourceKind>,
 ) -> Result<(), IpcError> {
+    // Claimed before anything is awaited, so presses keep their order.
+    let press = player.claim_press();
     let handle = library.inner().clone();
     let playback = spotify_player::connected(&app);
     let (ids, start) = blocking(move || {
@@ -510,7 +512,7 @@ pub async fn play_list<R: Runtime>(
         Ok((ids, start))
     })
     .await?;
-    player.play_list(&app, ids, start, source)
+    player.if_latest(&app, press, |p| p.play_list_from(ids, start, source))
 }
 
 #[cfg(test)]

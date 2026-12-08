@@ -238,6 +238,7 @@ impl<E: Engine> Player<E> {
     /// resolved ahead, the web player or its match, and the entries after it
     /// are resolved ahead as usual.
     pub fn jump_to_entry(&mut self, key: u32) -> Result<Option<PlayerState>, PlayerError> {
+        self.claim_press();
         let played = self.queue.history().iter().any(|entry| entry.key == key);
         if !self.queue.jump_to(key)? {
             return Ok(None);

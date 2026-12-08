@@ -95,13 +95,15 @@ or `Playlists`). Rust does the searching and remembers the last query and chips.
   each source it can play from. A press that picks no source plays what the row's Track in the library plays when
   queued, if that is not the row's own: its **Match** or **Source choice**, or, where the library holds the row's
   refs in two Tracks, the stream of the one the row goes by. This holds for a Spotify-only row and under a source
-  chip too.
+  chip too. A Track with no stream is followed only if the user chose Spotify for it: while it waits for a Match, or
+  has none, the row's own stream plays. A press still waiting for the library plays nothing once a later play
+  command is made (another row, a list, a queue jump, next, previous or Start radio).
 - What is kept when a row is pressed, liked, queued or added is one Track with the row's refs. A row goes by the id
   of the Track the library holds one of its refs in (a liked one first), so it may change as answers arrive; an id a
   row went by before still names it until the query changes. Keeping a row never moves a ref off another Track, nor
   gives a Track a second YouTube Music or SoundCloud ref: such a ref stays out. A Track with a Spotify ref keeps
-  Spotify's title and artists, whatever another service calls the song, since the web player is checked against
-  the title.
+  the title and artists of its first one, which the web player plays and is checked against the title of, whatever
+  another service or a second Spotify ref calls the song.
 - Away from the Search and a hit page, a like, queue or add is about the library's own Track, not a result still
   held under the same id.
 - The `All` type chip finds a **top result** (the best match, with up to 3 quick-play songs), songs, albums,

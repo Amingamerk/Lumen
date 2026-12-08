@@ -100,27 +100,30 @@ fn holder(conn: &Connection, reference: &SourceRef) -> Result<Option<Uuid>, Libr
 pub(super) fn ensure(conn: &Connection, track: &Track) -> Result<Uuid, LibraryError> {
     let id = kept_as(conn, track)?;
     let artists = serde_json::to_string(&track.artists).unwrap_or_else(|_| "[]".to_owned());
-    // Spotify's words for a song stay, and one that gains its first Spotify
-    // song takes them: the web player is checked against its title. Else a
-    // Track that holds none of these refs keeps its own.
-    let (mut held, mut by_spotify, mut brings_spotify) = (false, false, false);
+    // The words of a Track with a Spotify song are those of the first one,
+    // which the web player plays and is checked against, and a Track that gains
+    // one takes them. Else a Track that holds none of these refs keeps its own.
+    let first: Option<String> = conn
+        .query_row(
+            "SELECT source_id FROM track_sources WHERE track_id = ?1 AND kind = 'spotify'
+             ORDER BY rowid LIMIT 1",
+            [id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let mut held = false;
+    let (mut by_first, mut brings_spotify) = (false, false);
     for reference in &track.sources {
         let holder = holder(conn, reference)?;
         held |= holder == Some(id);
         if reference.kind == SourceKind::Spotify {
-            by_spotify |= holder == Some(id);
+            by_first |= first.as_ref() == Some(&reference.id);
             brings_spotify |= holder.is_none();
         }
     }
-    let on_spotify: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM track_sources WHERE track_id = ?1 AND kind = 'spotify')",
-        [id.to_string()],
-        |row| row.get(0),
-    )?;
-    let own_words = if on_spotify {
-        !by_spotify
-    } else {
-        !held && !brings_spotify
+    let own_words = match first {
+        Some(_) => !by_first,
+        None => !held && !brings_spotify,
     };
     // What a later sighting leaves out does not wipe what was learned before.
     conn.execute(
@@ -577,6 +580,22 @@ mod tests {
         library.keep(&row).unwrap();
 
         assert_eq!(title(&library, 1), "Spotify's");
+    }
+
+    #[test]
+    fn only_the_first_spotify_song_of_a_track_says_its_words() {
+        let (library, _) = memory();
+        library.keep(&called(1, "First", &[spot(1)])).unwrap();
+        library
+            .keep(&called(1, "Both", &[spot(1), spot(2)]))
+            .unwrap();
+
+        // The web player plays the first.
+        library.keep(&called(1, "Second", &[spot(2)])).unwrap();
+        assert_eq!(title(&library, 1), "Both");
+
+        library.keep(&called(1, "Renamed", &[spot(1)])).unwrap();
+        assert_eq!(title(&library, 1), "Renamed");
     }
 
     #[test]

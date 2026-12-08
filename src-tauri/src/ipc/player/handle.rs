@@ -223,6 +223,7 @@ impl Pending {
 impl PlayerHandle {
     /// Queues the Tracks by id, plays the one at `start`, from `source` if one
     /// was picked, and announces it.
+    #[cfg(test)]
     pub fn play_list(
         &self,
         sink: &impl EventSink,
@@ -232,6 +233,29 @@ impl PlayerHandle {
     ) -> Result<(), IpcError> {
         command(self, sink, |p| {
             p.play_list_from(tracks, start, source).map(Some)
+        })
+    }
+
+    /// Numbers a play command before it waits for anything.
+    pub fn claim_press(&self) -> u64 {
+        lock(&self.player).claim_press()
+    }
+
+    /// Whether no play command was made after `press`.
+    pub fn is_latest_press(&self, press: u64) -> bool {
+        lock(&self.player).is_latest_press(press)
+    }
+
+    /// Runs the play command of `press` and announces it, unless a later one
+    /// has been made: then nothing changes.
+    pub(in crate::ipc) fn if_latest(
+        &self,
+        sink: &impl EventSink,
+        press: u64,
+        act: impl FnOnce(&mut AppPlayer) -> Result<PlayerState, PlayerError>,
+    ) -> Result<(), IpcError> {
+        command(self, sink, |p| {
+            p.is_latest_press(press).then(|| act(p)).transpose()
         })
     }
 
@@ -249,11 +273,6 @@ impl PlayerHandle {
     #[cfg(test)]
     pub(in crate::ipc) fn is_held(&self) -> bool {
         self.player.try_lock().is_err()
-    }
-
-    /// Plays the Spotify version of a library song by itself and announces it.
-    pub fn play_spotify(&self, sink: &impl EventSink, track: Uuid) -> Result<(), IpcError> {
-        command(self, sink, |p| p.play_spotify(track).map(Some))
     }
 
     /// Reads again what plays the songs to come, after a match changed.
@@ -354,20 +373,29 @@ impl PlayerHandle {
         lock(&self.player).queue_slice(offset, limit)
     }
 
-    /// Shows `row` as loading and announces it.
+    /// Shows `row` as loading and announces it, for the play command of
+    /// `press`: nothing if a later one has been made.
     pub fn begin_stream(
         &self,
         sink: &impl EventSink,
+        press: u64,
         source: SourceRef,
         row: TrackRow,
-    ) -> Result<Pending, IpcError> {
-        // The lock is released before the event goes out. The revision keeps order.
-        let (key, state) = lock(&self.player).begin_stream(source, row);
+    ) -> Result<Option<Pending>, IpcError> {
+        // One lock for both, so no later press gets in between.
+        let begun = {
+            let mut player = lock(&self.player);
+            let latest = player.is_latest_press(press);
+            latest.then(|| player.begin_stream(source, row))
+        };
+        let Some((key, state)) = begun else {
+            return Ok(None);
+        };
         sink.player_changed(&state)?;
-        Ok(Pending {
+        Ok(Some(Pending {
             player: Arc::clone(&self.player),
             key,
-        })
+        }))
     }
 }
 

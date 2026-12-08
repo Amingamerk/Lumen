@@ -1023,3 +1023,50 @@ fn nothing_current_saves_no_queue() {
 
     assert_eq!(player.saved_queue(), None);
 }
+
+#[test]
+fn a_later_play_command_overtakes_a_press_that_still_waits() {
+    type Command = fn(&mut TestPlayer);
+    let later: [Command; 6] = [
+        |player| {
+            player.next_track();
+        },
+        |player| {
+            player.previous_track();
+        },
+        |player| {
+            let key = player.queue_slice(0, 1).items[0].key;
+            player.jump_to_entry(key).unwrap();
+        },
+        |player| {
+            player.play_collection("night-shift", 2).unwrap();
+        },
+        |player| {
+            player.claim_radio();
+        },
+        |player| {
+            player.claim_press();
+        },
+    ];
+    for command in later {
+        let (mut player, _) = playing(0);
+        let press = player.claim_press();
+        assert!(player.is_latest_press(press));
+
+        command(&mut player);
+
+        assert!(!player.is_latest_press(press));
+    }
+}
+
+#[test]
+fn what_the_player_does_by_itself_overtakes_no_press() {
+    let (mut player, clock) = playing(0);
+    let press = player.claim_press();
+
+    clock.advance(secs(376));
+    player.tick();
+
+    assert_eq!(track_of(&player.state()), 25);
+    assert!(player.is_latest_press(press));
+}
