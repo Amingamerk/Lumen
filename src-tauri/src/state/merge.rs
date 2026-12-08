@@ -24,8 +24,8 @@ pub(super) struct Row {
     barred: Vec<SourceKind>,
     /// No service streams it.
     unplayable: bool,
-    /// The ids its hits came with. Each still names the row, so one the UI
-    /// showed a moment ago does too.
+    /// The ids its hits came with. Each still names the row. An id the library
+    /// gave it before is held by the Search, with one of these.
     hits: Vec<Uuid>,
     /// The Match keeping the row would make of its Spotify song and its stream,
     /// as measured between the two hits, and what the stream's hit said.
@@ -76,6 +76,11 @@ impl Rows {
     /// The Matches the rows would make.
     pub(super) fn matches(&self) -> impl Iterator<Item = (Match, Track)> {
         self.rows.iter().filter_map(|row| row.found_match.clone())
+    }
+
+    /// Each row's id with one of its hits'.
+    pub(super) fn named(&self) -> impl Iterator<Item = (Uuid, Uuid)> {
+        self.rows.iter().map(|row| (row.track.id, row.hits[0]))
     }
 
     pub(super) fn listed(&self) -> impl Iterator<Item = &Row> {
@@ -291,9 +296,16 @@ fn ids(groups: &[Group], owners: &Owners) -> Vec<Uuid> {
             if group.unplayable {
                 return None;
             }
-            // A barred ref says where the song is kept only if no other does.
+            // A barred ref says where the song is kept only if no other does,
+            // and only if that Track would then play something ahead of it.
             let held = group.members.iter().any(|m| m.owner(owners).is_some());
-            let of = if held { &group.members } else { &group.barred };
+            let of: &[&Hit] = if held {
+                &group.members
+            } else if group.has(Some(SourceKind::YouTube)) {
+                &group.barred
+            } else {
+                &[]
+            };
             let mut free = of
                 .iter()
                 .filter_map(|hit| hit.owner(owners))
@@ -325,14 +337,22 @@ fn ids(groups: &[Group], owners: &Owners) -> Vec<Uuid> {
 }
 
 /// The row of a group. It reads as the hit the library knows it by, so keeping
-/// it renames nothing, else as the lead one.
+/// it renames nothing, else as the lead one. Its title and artists are
+/// Spotify's if it has a Spotify hit: the web player plays a song only once its
+/// page shows that title.
 fn row(group: &Group, id: Uuid, owners: &Owners) -> Row {
     let members = &group.members;
     let by_library = members.iter().find(|member| {
         let owner = member.owner(owners);
         owner.is_some_and(|owner| owner.track == id)
     });
+    let spotify = |hit: &Hit| hit.kind() == Some(SourceKind::Spotify);
+    let song = members.iter().find(|hit| spotify(hit));
     let mut track = by_library.unwrap_or(&members[0]).track.clone();
+    if let Some(song) = song {
+        track.title = song.track.title.clone();
+        track.artists = song.track.artists.clone();
+    }
     track.id = id;
     track.sources = members
         .iter()
@@ -354,10 +374,13 @@ fn row(group: &Group, id: Uuid, owners: &Owners) -> Row {
         }
     }
     // The members are in the sources' order: the first stream is the one tried.
-    let spotify = |hit: &Hit| hit.kind() == Some(SourceKind::Spotify);
-    let song = members.iter().find(|hit| spotify(hit));
     let stream = members.iter().find(|hit| !spotify(hit));
-    let found_match = song.zip(stream).and_then(|(song, stream)| {
+    // A Match from a length never checked would not reach the review list.
+    let measured = |(song, stream): &(&&Hit, &&Hit)| {
+        song.track.duration_ms != 0 && stream.track.duration_ms != 0
+    };
+    let pair = song.zip(stream).filter(measured);
+    let found_match = pair.and_then(|(song, stream)| {
         let found = Match {
             from: song.track.sources.first()?.clone(),
             to: stream.track.sources.first()?.clone(),
@@ -580,25 +603,49 @@ mod tests {
     }
 
     #[test]
-    fn a_row_offers_the_match_it_would_make_with_what_was_measured() {
-        let state = answered(
-            vec![unmeasured(1, "Code Zwart")],
-            listing(vec![hit(SC, 101, "Code Zwart", 201)]),
-            vec![hit(SP, 201, "Code Zwart", 200)],
-        );
+    fn a_row_offers_a_match_only_between_two_hits_with_a_length() {
+        let offered = |youtube: Track| {
+            let state = answered(
+                vec![youtube],
+                listing(vec![hit(SC, 101, "Code Zwart", 201)]),
+                vec![hit(SP, 201, "Code Zwart", 200)],
+            );
+            state.row_matches().1
+        };
+        // The stream the row plays was never measured against the song.
+        assert_eq!(offered(unmeasured(1, "Code Zwart")), []);
 
-        let offers = state.row_matches();
+        let offers = offered(hit(YT, 1, "Code Zwart", 202));
 
         let [(found, item)] = offers.as_slice() else {
             panic!("expected one offer, got {offers:?}");
         };
         assert_eq!(found.from, reference(SP, 201));
         assert_eq!(found.to, reference(YT, 1));
-        // YouTube Music gave no length to score.
         let scores = found.scores;
         assert_eq!((scores.artist, scores.title), (100.0, 100.0));
-        assert_eq!((scores.duration, scores.overall), (0.0, 100.0));
-        assert_eq!(item, &unmeasured(1, "Code Zwart"));
+        assert!(scores.duration > 80.0 && scores.duration < 100.0);
+        assert_eq!(item, &hit(YT, 1, "Code Zwart", 202));
+    }
+
+    #[test]
+    fn a_row_with_a_spotify_hit_reads_as_spotify_names_it() {
+        // The web player has to be shown the title Spotify's own page shows.
+        let mut spotify = hit(SP, 201, "Code Zwart", 200);
+        spotify.artists = vec!["Brainkick".to_owned(), "Nils Harbor".to_owned()];
+        let state = answered(
+            vec![hit(YT, 1, "Code Zwart (feat. Nils Harbor)", 200)],
+            listing(vec![hit(SC, 101, "Brainkick - Code Zwart [HD]", 200)]),
+            vec![spotify.clone()],
+        );
+
+        let rows = tracks(&state);
+
+        assert_eq!(ids(&rows), [1]);
+        assert_eq!(rows[0].title, "Code Zwart");
+        assert_eq!(rows[0].artists, spotify.artists);
+        let picked = state.spotify_pick(Uuid::from_u128(1)).unwrap();
+        assert_eq!(picked.title, "Code Zwart");
     }
 
     #[test]
@@ -871,6 +918,8 @@ mod tests {
 
         let view = learn(&mut state, &[one, owned(SC, 101, 901, false)]).unwrap();
         assert_eq!(ids(&view.tracks), [900]);
+        // The id it went by a moment ago still names it.
+        assert_eq!(refs(&state, 901).len(), 2);
         // Nothing new, nothing to tell.
         let same = [owned(YT, 1, 900, false), owned(SC, 101, 901, false)];
         assert_eq!(learn(&mut state, &same), None);
@@ -891,6 +940,22 @@ mod tests {
 
         assert_eq!(ids(&view.tracks), [900]);
         assert_eq!(view.tracks[0].duration_ms, 200_000);
+    }
+
+    #[test]
+    fn a_barred_ref_gives_its_id_only_to_a_row_it_would_not_be_played_from() {
+        let liked = owned(SC, 101, 900, true);
+        let barred = || barring(vec![hit(SC, 101, "Code Zwart", 200)], &[101]);
+        // Beside Spotify alone, that Track would still stream the barred ref.
+        let mut state = answered(Vec::new(), barred(), vec![hit(SP, 201, "Code Zwart", 200)]);
+        assert_eq!(learn(&mut state, std::slice::from_ref(&liked)), None);
+        assert_eq!(ids(&tracks(&state)), [201]);
+
+        // A YouTube Music ref is played ahead of it.
+        let youtube = vec![hit(YT, 1, "Code Zwart", 200)];
+        let mut state = answered(youtube, barred(), Vec::new());
+        let view = learn(&mut state, &[liked]).unwrap();
+        assert_eq!(ids(&view.tracks), [900]);
     }
 
     #[test]

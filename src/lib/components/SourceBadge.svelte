@@ -12,5 +12,5 @@
   title={unplayable ? `${SOURCE_NAMES[source]}, cannot be played` : SOURCE_NAMES[source]}
   translate="no"
 >
-  {badge}
+  {badge}{#if unplayable}<span class="sr-only">, cannot be played</span>{/if}
 </span>

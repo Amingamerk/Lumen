@@ -84,7 +84,7 @@ describe('TrackList', () => {
     });
 
     const barred = [...container.querySelectorAll('.badge[data-barred]')];
-    expect(barred.map((badge) => badge.textContent?.trim())).toEqual(['SC']);
+    expect(barred.map((badge) => badge.getAttribute('data-source'))).toEqual(['soundcloud']);
     expect(spotifyOnly(merged)).toBe(true);
   });
 

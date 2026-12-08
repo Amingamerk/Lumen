@@ -273,10 +273,13 @@ impl AppState {
         Ok((source.clone(), TrackRow::from(track)))
     }
 
-    /// The row of the Search that shows `id`, or that the hit `id` went into.
+    /// The row of the Search that shows `id` or showed it before, or that the
+    /// hit `id` went into.
     fn found_row(&self, id: Uuid) -> Option<&Row> {
         let rows = &self.search.rows;
-        rows.shown(id).or_else(|| rows.of_hit(id))
+        rows.shown(id)
+            .or_else(|| rows.of_hit(id))
+            .or_else(|| rows.of_hit(*self.search.former.get(&id)?))
     }
 
     fn found_track(&self, id: Uuid) -> Option<&Track> {
@@ -456,9 +459,11 @@ impl AppState {
             .collect()
     }
 
-    /// The Matches keeping a row would make, with what each stream's hit said.
-    pub fn row_matches(&self) -> Vec<(Match, Track)> {
-        self.search.rows.matches().collect()
+    /// The Matches keeping a row would make, with what each stream's hit said,
+    /// and the revision of the view they are of.
+    pub fn row_matches(&self) -> (u64, Vec<(Match, Track)>) {
+        let matches = self.search.rows.matches().collect();
+        (self.search.revision, matches)
     }
 
     /// Takes what the library holds of the refs `asked`: a row goes by the id
@@ -472,13 +477,26 @@ impl AppState {
             self.search.owners.remove(reference);
         }
         self.search.owners.extend(owners);
-        let before = std::mem::take(&mut self.search.rows);
-        self.search.arrange();
-        if self.search.rows == before {
+        if !self.search.arrange() {
             return None;
         }
         self.search.revision += 1;
         Some(self.search_view())
+    }
+
+    /// The song with this id among the live results or on the open page.
+    pub fn result_track(&self, id: Uuid) -> Option<Track> {
+        self.found_track(id).cloned()
+    }
+
+    /// The song a like, a queue or an add is about, as far as the state knows
+    /// it. The live results stand for their ids only where they show: elsewhere
+    /// the library's own Track is meant, and the caller asks it.
+    pub fn acted_on(&self, id: Uuid) -> Option<Track> {
+        match self.navigation.route {
+            Route::Search | Route::Hit { .. } => self.known_track(id),
+            _ => self.catalog.track(id).cloned(),
+        }
     }
 
     /// The Track with this id, from the live results or the catalog.
@@ -526,6 +544,7 @@ impl AppState {
         }
         if search.query != query {
             search.owners.clear();
+            search.former.clear();
         }
         search.query = query.to_owned();
         let blank = query.trim().is_empty();

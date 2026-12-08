@@ -174,14 +174,23 @@ pub fn same_song(weights: &Weights, wanted: &Track, found: &Track) -> bool {
     }
     let artists = wanted.artists.iter().chain(&found.artists);
     let names: Vec<Vec<String>> = artists.map(|name| words(name)).collect();
-    if plain_title(weights, &wanted.title, &names) != plain_title(weights, &found.title, &names) {
+    let title = plain_title(weights, &wanted.title, &names);
+    if title != plain_title(weights, &found.title, &names) {
         return false;
     }
     if wanted.duration_ms != 0 && found.duration_ms != 0 {
-        let scores = compare(weights, wanted, found);
-        return close_in_length(weights, wanted.duration_ms, found.duration_ms)
-            && cut(weights, wanted, found, scores)
-                .is_some_and(|scores| scores.overall >= weights.review_overall);
+        if !close_in_length(weights, wanted.duration_ms, found.duration_ms) {
+            return false;
+        }
+        // Scored on what the titles say, so an upload's noise costs nothing.
+        let plain = |track: &Track| Track {
+            title: title.clone(),
+            ..track.clone()
+        };
+        let (wanted, found) = (plain(wanted), plain(found));
+        let scores = compare(weights, &wanted, &found);
+        return cut(weights, &wanted, &found, scores)
+            .is_some_and(|scores| scores.overall >= weights.review_overall);
     }
     // Without a length the words carry it all, and only YouTube Music, whose
     // unfiltered reply gives none, is taken at them.

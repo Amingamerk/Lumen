@@ -76,8 +76,8 @@ or `Playlists`). Rust does the searching and remembers the last query and chips.
 - Under the `All` source chip one song is one row, whichever services found it. Another source chip lists its hits
   as they came. Nothing is asked of any service to decide it. Hits are one song if the library holds their refs in
   one Track, or they have the same ISRC. Otherwise their titles have to be the same, and then:
-  - with both lengths known, the **Match** scoring accepts them without review (overall 80 or more) and the lengths
-    are at most 3 s apart;
+  - with both lengths known, the **Match** scoring of those titles accepts them without review (overall 80 or more)
+    and the lengths are at most 3 s apart;
   - with a YouTube Music hit that has no length (the songs of the `All` type chip's list have none), the first
     artists are the same name, not merely alike. A hit of another service without a length is joined to nothing.
 - Titles are the same if their words are equal, in order, once these are dropped: features, an artist's whole name
@@ -89,13 +89,21 @@ or `Playlists`). Rust does the searching and remembers the last query and chips.
 - A hit is compared with the row's first hit only (YouTube Music, else Spotify, else SoundCloud), so likeness does
   not chain; any hit of the row can share its ISRC. The first length a row's hits give is the row's, Spotify's
   before SoundCloud's, and a later hit has to be within 3 s of it, so two cuts never share a row. A row holds one
-  ref of each service. The order the services answer in does not change the rows they end as.
+  ref of each service. The order the services answer in does not change the rows they end as. A row with a Spotify
+  hit shows Spotify's title and artists.
 - A row plays from YouTube Music, else SoundCloud, else Spotify's web player, and its menu has **Play on** for
-  each source it can play from. A row whose Track in the library already has a **Match** or **Source choice**
-  plays, when pressed, what that Track plays when queued. What is kept when a row is pressed, liked, queued or added
-  is the one Track with all its refs. A row goes by the id of the Track the library holds one of its refs in (a
-  liked one first), so it may change as answers arrive; every id a row has shown still names it. Keeping a row never
-  moves a ref off another Track: that ref stays where it is.
+  each source it can play from. A press that picks no source plays what the row's Track in the library plays when
+  queued, if that is not the row's own: its **Match** or **Source choice**, or, where the library holds the row's
+  refs in two Tracks, the stream of the one the row goes by. This holds for a Spotify-only row and under a source
+  chip too.
+- What is kept when a row is pressed, liked, queued or added is one Track with the row's refs. A row goes by the id
+  of the Track the library holds one of its refs in (a liked one first), so it may change as answers arrive; an id a
+  row went by before still names it until the query changes. Keeping a row never moves a ref off another Track, nor
+  gives a Track a second YouTube Music or SoundCloud ref: such a ref stays out. A Track with a Spotify ref keeps
+  Spotify's title and artists, whatever another service calls the song, since the web player is checked against
+  the title.
+- Away from the Search and a hit page, a like, queue or add is about the library's own Track, not a result still
+  held under the same id.
 - The `All` type chip finds a **top result** (the best match, with up to 3 quick-play songs), songs, albums,
   artists and playlists. The other type chips ask for one type only. Albums, artists and playlists are listed with
   their pictures. Unknown shelves in a reply are skipped. All but songs come from YouTube Music.
@@ -110,7 +118,9 @@ or `Playlists`). Rust does the searching and remembers the last query and chips.
 - SoundCloud finds songs only (the first 50), so it is asked under the `All` and `Songs` type chips, and under its
   own source chip, which hides the type chips. A song that is blocked, DRM-protected or only a preview and is the
   same song as a playable row only gives that row a struck-through SoundCloud badge (its ref is not kept, played or
-  offered), or nothing if the row already plays from SoundCloud. On its own it is listed as one that cannot be
+  offered), or nothing if the row already plays from SoundCloud. If the library holds that ref, the row goes by that
+  Track's id only when it has a YouTube Music hit, which then plays ahead of it, and the Track keeps its own title
+  and artists unless it gains its first Spotify ref. On its own it is listed as one that cannot be
   played, after the playable songs (under the SoundCloud chip, where it came). The others play and queue like any
   song.
 - Spotify finds songs only (the first 20, those the account can play), so it is asked like SoundCloud: under the
@@ -433,7 +443,8 @@ out, skipped, and a toast is shown; when the playback account is connected, unma
 each time and never stored with the Track, so it plays through the Queue as that item. A duration score of 0
 means one of the two lengths was unknown. Keeping a **Search** row that joins a Spotify song with a stream of
 another service makes that stream its Match, with the scores measured between the two hits, unless it has a Match
-or a **Source choice** already; the **Review list** judges it like any other. Such a Track keeps the row's stream
+or a **Source choice** already; the **Review list** judges it like any other. Where either hit has no length the
+row makes no Match: **Matching** finds one, and a song it gave up on stays so. Such a Track keeps the row's stream
 refs, but one that would be played ahead of its Match or Source choice is left out of what it plays from.
 
 ### Matching

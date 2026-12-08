@@ -1,3 +1,7 @@
+use std::collections::HashMap;
+
+use uuid::Uuid;
+
 use crate::catalog::{
     HitKind, HitRow, Results, SearchKind, SearchStatus, SearchView, SourceFilter, Top, TopView,
     TrackRow,
@@ -142,6 +146,8 @@ pub(super) struct SearchState {
     pub(super) owners: Owners,
     /// The songs of the shares the chips show, as [`Self::arrange`] left them.
     pub(super) rows: Rows,
+    /// Ids rows went by before, each with a hit of the row that had it.
+    pub(super) former: HashMap<Uuid, Uuid>,
 }
 
 impl SearchState {
@@ -172,15 +178,23 @@ impl SearchState {
         self.includes(service).then(|| self.share(service))
     }
 
-    /// Makes the rows of what the chips show.
-    pub(super) fn arrange(&mut self) {
+    /// Makes the rows of what the chips show. Says whether any row changed.
+    pub(super) fn arrange(&mut self) -> bool {
         let answers: Vec<&Results> = SERVICES
             .iter()
             .filter_map(|&service| self.shown(service))
             .map(|share| &share.found)
             .collect();
         let rows = merge::rows(&answers, self.filter == SourceFilter::All, &self.owners);
+        let changed = rows != self.rows;
+        // A row that goes by another id now is still found by the one it had.
+        let gone = self
+            .rows
+            .named()
+            .filter(|(id, _)| rows.shown(*id).is_none());
+        self.former.extend(gone);
         self.rows = rows;
+        changed
     }
 
     /// The Top Result card, with the songs on it as their rows have them.
@@ -259,7 +273,7 @@ mod search_tests {
     use uuid::Uuid;
 
     use crate::catalog::{
-        Results, SearchKind, SearchStatus, SourceFilter, SourceKind, SourceRef, TrackRow,
+        Results, SearchKind, SearchStatus, SourceFilter, SourceKind, SourceRef, Track, TrackRow,
         Unplayable,
     };
     use crate::sources::youtube::{GateError, Parsed, ServiceError};
@@ -267,7 +281,7 @@ mod search_tests {
         cached_youtube, cloud, clouds, found_hits, nothing_cached, only, shown, song, songs,
         spotify_song, spots, submit, submit_both, with_spotify,
     };
-    use crate::state::{AppState, Cached, Service, StateError, Submitted};
+    use crate::state::{AppState, Cached, Route, Service, StateError, Submitted};
 
     #[test]
     fn starts_with_a_blank_search_of_every_source() {
@@ -456,6 +470,29 @@ mod search_tests {
         let gone = state.forget_live_search(Service::Spotify);
         assert_eq!(shown(&gone), (SearchStatus::Idle, vec![]));
         assert_eq!(state.web_pick(Uuid::from_u128(200)), None);
+    }
+
+    #[test]
+    fn away_from_the_search_a_command_is_not_about_a_result_it_holds() {
+        let mut state = AppState::default();
+        let ticket = submit(&mut state, "paper");
+        // No sample song goes by this id.
+        let live = Track {
+            id: Uuid::from_u128(9000),
+            ..song("Live")
+        };
+        let found = Parsed::Found(Box::new(Results::of_songs(vec![live.clone()])));
+        state.finish_search(&ticket, Ok(found)).unwrap();
+        let sample = state.catalog().recommendable()[0].clone();
+        let id = live.id;
+
+        state.navigate(Route::Search).unwrap();
+        assert_eq!(state.acted_on(id), Some(live));
+
+        // The library's own Track is meant there.
+        state.navigate(Route::Library).unwrap();
+        assert_eq!(state.acted_on(id), None);
+        assert_eq!(state.acted_on(sample.id), Some(sample));
     }
 
     #[test]

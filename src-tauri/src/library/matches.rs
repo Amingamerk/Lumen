@@ -2,6 +2,8 @@
 //! how sure the match was. With it, what matching has learned of each imported
 //! song and which songs still wait.
 
+use std::sync::atomic::Ordering;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
@@ -210,9 +212,18 @@ pub(super) fn keep_offered(
 impl Library {
     /// Takes what the Search on show measured between the Spotify song of a row
     /// and its stream, with what that stream's hit said. Nothing is a Match
-    /// until the row is kept; each call replaces the last one's offers.
-    pub fn offer_matches(&self, offers: &[(Match, Track)]) -> Result<(), LibraryError> {
+    /// until the row is kept; each call replaces the offers of the view before
+    /// it, and one of an older `revision` than that changes nothing.
+    pub fn offer_matches(
+        &self,
+        revision: u64,
+        offers: &[(Match, Track)],
+    ) -> Result<(), LibraryError> {
         let mut conn = self.conn();
+        // Read and written under the connection's lock.
+        if revision < self.offered_at.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         let tx = conn.transaction()?;
         offers_table(&tx)?;
         tx.execute("DELETE FROM offered_matches", [])?;
@@ -235,6 +246,7 @@ impl Library {
             )?;
         }
         tx.commit()?;
+        self.offered_at.store(revision, Ordering::SeqCst);
         Ok(())
     }
 

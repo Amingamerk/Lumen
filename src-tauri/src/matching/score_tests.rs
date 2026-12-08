@@ -339,6 +339,20 @@ fn a_near_miss_is_another_song_whichever_side_is_asked_about() {
 }
 
 #[test]
+fn upload_noise_is_not_scored_between_search_hits() {
+    let of = wanted("Code Zwart", "Brainkick", 200);
+    for title in [
+        "Code Zwart (Official Audio)",
+        "Code Zwart (Official Music Video)",
+        "Code Zwart [Free Download]",
+    ] {
+        let found = elsewhere(title, "Brainkick", 200);
+
+        assert_eq!(same(&of, &found), (true, true), "{title}");
+    }
+}
+
+#[test]
 fn titles_with_any_other_word_are_two_songs() {
     // Close enough in their letters for the bar, by one artist and as long.
     for (one, other) in [

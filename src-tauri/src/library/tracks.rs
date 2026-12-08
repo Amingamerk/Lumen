@@ -50,21 +50,10 @@ impl Library {
         Ok(owners)
     }
 
-    /// Whether the Track `track` would be kept as already has a Match or a
-    /// Source choice, which then says what it plays.
-    pub fn has_choice(&self, track: &Track) -> Result<bool, LibraryError> {
+    /// The Track `track` would be kept as, if the library has it.
+    pub fn kept_track(&self, track: &Track) -> Result<Option<Track>, LibraryError> {
         let conn = self.conn();
-        let id = kept_as(&conn, track)?;
-        let chosen = conn.query_row(
-            "SELECT EXISTS (
-                SELECT 1 FROM track_sources s
-                JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id
-                WHERE s.track_id = ?1
-             )",
-            [id.to_string()],
-            |row| row.get(0),
-        )?;
-        Ok(chosen)
+        find(&conn, kept_as(&conn, track)?)
     }
 }
 
@@ -81,6 +70,18 @@ fn kept_as(conn: &Connection, track: &Track) -> Result<Uuid, LibraryError> {
     }
     Ok(known.unwrap_or(track.id))
 }
+
+/// Whether the ref `own`, a row of `track_sources`, is a stream that gives way
+/// to a Match or Source choice of a Spotify song of its Track, which it would
+/// otherwise be played ahead of.
+pub(super) const OUTRANKS_THE_CHOICE: &str = "(own.kind <> 'spotify' AND EXISTS (
+    SELECT 1 FROM track_sources s
+    JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id
+    WHERE s.track_id = own.track_id AND s.kind = 'spotify'
+    AND (m.to_kind IN ('spotify', own.kind)
+        OR (m.to_kind = 'soundcloud' AND own.kind = 'youtube'))
+    AND NOT (m.to_kind = own.kind AND m.to_id = own.source_id)
+))";
 
 /// The id of the Track that holds `reference`.
 fn holder(conn: &Connection, reference: &SourceRef) -> Result<Option<Uuid>, LibraryError> {
@@ -99,14 +100,37 @@ fn holder(conn: &Connection, reference: &SourceRef) -> Result<Option<Uuid>, Libr
 pub(super) fn ensure(conn: &Connection, track: &Track) -> Result<Uuid, LibraryError> {
     let id = kept_as(conn, track)?;
     let artists = serde_json::to_string(&track.artists).unwrap_or_else(|_| "[]".to_owned());
+    // Spotify's words for a song stay, and one that gains its first Spotify
+    // song takes them: the web player is checked against its title. Else a
+    // Track that holds none of these refs keeps its own.
+    let (mut held, mut by_spotify, mut brings_spotify) = (false, false, false);
+    for reference in &track.sources {
+        let holder = holder(conn, reference)?;
+        held |= holder == Some(id);
+        if reference.kind == SourceKind::Spotify {
+            by_spotify |= holder == Some(id);
+            brings_spotify |= holder.is_none();
+        }
+    }
+    let on_spotify: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM track_sources WHERE track_id = ?1 AND kind = 'spotify')",
+        [id.to_string()],
+        |row| row.get(0),
+    )?;
+    let own_words = if on_spotify {
+        !by_spotify
+    } else {
+        !held && !brings_spotify
+    };
     // What a later sighting leaves out does not wipe what was learned before.
     conn.execute(
         "INSERT INTO tracks (id, title, artists, album, duration_ms, artwork_url, isrc)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT(id) DO UPDATE SET
-            title = excluded.title,
-            artists = CASE WHEN excluded.artists = '[]' THEN artists ELSE excluded.artists END,
-            album = COALESCE(excluded.album, album),
+            title = CASE WHEN ?8 THEN title ELSE excluded.title END,
+            artists = CASE WHEN ?8 OR excluded.artists = '[]' THEN artists ELSE excluded.artists END,
+            album = CASE WHEN ?8 THEN COALESCE(album, excluded.album)
+                ELSE COALESCE(excluded.album, album) END,
             duration_ms = CASE WHEN excluded.duration_ms = 0 THEN duration_ms ELSE excluded.duration_ms END,
             artwork_url = COALESCE(excluded.artwork_url, artwork_url),
             isrc = COALESCE(excluded.isrc, isrc)",
@@ -117,7 +141,8 @@ pub(super) fn ensure(conn: &Connection, track: &Track) -> Result<Uuid, LibraryEr
             track.album,
             track.duration_ms,
             track.artwork_url,
-            track.isrc
+            track.isrc,
+            own_words
         ],
     )?;
     // A song only Spotify holds gains no stream of its own: its Match says what
@@ -143,6 +168,9 @@ pub(super) fn ensure(conn: &Connection, track: &Track) -> Result<Uuid, LibraryEr
         let added = conn.execute(
             "INSERT OR IGNORE INTO track_sources (kind, source_id, track_id)
              SELECT ?1, ?2, ?3 WHERE NOT EXISTS (
+                SELECT 1 FROM track_sources
+                WHERE track_id = ?3 AND kind = ?1 AND kind <> 'spotify'
+             ) AND NOT EXISTS (
                 SELECT 1 FROM track_sources s
                 JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id
                 WHERE s.track_id = ?3 AND s.kind = 'spotify' AND m.to_kind IN (?1, 'spotify')
@@ -225,17 +253,10 @@ pub(super) fn find(conn: &Connection, id: Uuid) -> Result<Option<Track>, Library
     // Its own refs, then what matches give it to play from. A stream of its
     // own, as a Search row brings, gives way to a Match or Source choice that
     // it would otherwise be played ahead of.
-    let mut refs = conn.prepare_cached(
+    let mut refs = conn.prepare_cached(&format!(
         "SELECT kind, source_id FROM (
             SELECT kind, source_id, 0 AS matched, rowid AS place
-            FROM track_sources own WHERE track_id = ?1 AND (kind = 'spotify' OR NOT EXISTS (
-                SELECT 1 FROM track_sources s
-                JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id
-                WHERE s.track_id = ?1 AND s.kind = 'spotify'
-                AND (m.to_kind IN ('spotify', own.kind)
-                    OR (m.to_kind = 'soundcloud' AND own.kind = 'youtube'))
-                AND NOT (m.to_kind = own.kind AND m.to_id = own.source_id)
-            ))
+            FROM track_sources own WHERE track_id = ?1 AND NOT {OUTRANKS_THE_CHOICE}
             UNION ALL
             SELECT m.to_kind, m.to_id, 1, s.rowid
             FROM track_sources s
@@ -244,8 +265,8 @@ pub(super) fn find(conn: &Connection, id: Uuid) -> Result<Option<Track>, Library
                 SELECT 1 FROM track_sources own
                 WHERE own.track_id = ?1 AND own.kind = m.to_kind AND own.source_id = m.to_id
             )
-         ) ORDER BY matched, place",
-    )?;
+         ) ORDER BY matched, place"
+    ))?;
     let sources = refs
         .query_map([id.to_string()], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -328,7 +349,7 @@ mod tests {
                 (found, with(9, std::slice::from_ref(to)))
             })
             .collect();
-        library.offer_matches(&offers).unwrap();
+        library.offer_matches(0, &offers).unwrap();
     }
 
     fn matched_to(library: &Library, from: &SourceRef) -> Option<SourceRef> {
@@ -486,20 +507,121 @@ mod tests {
         assert_eq!(owners.len(), 2);
     }
 
+    /// The song `n` with these refs, under another title.
+    fn called(n: u128, title: &str, sources: &[SourceRef]) -> Track {
+        Track {
+            title: title.to_owned(),
+            ..with(n, sources)
+        }
+    }
+
+    fn title(library: &Library, id: u128) -> String {
+        library.track(Uuid::from_u128(id)).unwrap().unwrap().title
+    }
+
     #[test]
-    fn a_search_row_has_a_choice_if_the_track_it_would_be_kept_as_has_one() {
+    fn the_track_a_row_would_be_kept_as_is_read_without_keeping_it() {
         let (library, _) = memory();
         let row = with(1, &[tube(1), spot(2)]);
-        assert!(!library.has_choice(&row).unwrap());
+        assert_eq!(library.kept_track(&row).unwrap(), None);
         library.keep(&with(2, &[spot(2)])).unwrap();
-        // Waiting for matching is no choice.
-        assert!(!library.has_choice(&row).unwrap());
 
-        library.keep_spotify(Uuid::from_u128(2)).unwrap();
+        let kept = library.kept_track(&row).unwrap().unwrap();
 
-        assert!(library.has_choice(&row).unwrap());
-        // Kept elsewhere, by the id it shows, it has none.
+        assert_eq!((kept.id, kept.sources), (Uuid::from_u128(2), vec![spot(2)]));
+        assert!(library.owners(&[tube(1)]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_spotify_song_keeps_spotifys_words_until_spotify_says_others() {
+        let (library, _) = memory();
+        library
+            .keep(&called(1, "Code Zwart", &[tube(1), spot(1)]))
+            .unwrap();
+
+        // A YouTube Music hit or import of the same video, or another Spotify song.
+        library
+            .like(&called(1, "Brainkick - Code Zwart", &[tube(1)]))
+            .unwrap();
+        library
+            .keep(&called(1, "Code Zwart - Live", &[tube(1), spot(2)]))
+            .unwrap();
+        assert_eq!(title(&library, 1), "Code Zwart");
+
+        library
+            .keep(&called(1, "Code Zwart - 2011", &[spot(1)]))
+            .unwrap();
+        assert_eq!(title(&library, 1), "Code Zwart - 2011");
+    }
+
+    #[test]
+    fn a_track_that_holds_none_of_the_refs_keeps_its_own_words() {
+        let (library, _) = memory();
+        library
+            .like(&called(1, "Code Zwart (Preview)", &[cloud(1)]))
+            .unwrap();
+
+        // A row under its id, as one whose barred copy it is.
+        library.keep(&called(1, "Code Zwart", &[tube(1)])).unwrap();
+
+        assert_eq!(title(&library, 1), "Code Zwart (Preview)");
+        assert_eq!(refs(&library, 1), [cloud(1), tube(1)]);
+    }
+
+    #[test]
+    fn a_track_that_gains_its_first_spotify_song_takes_spotifys_words() {
+        let (library, _) = memory();
+        library.keep(&called(1, "Theirs", &[cloud(1)])).unwrap();
+
+        let row = called(1, "Spotify's", &[tube(1), spot(1)]);
+        library.keep(&row).unwrap();
+
+        assert_eq!(title(&library, 1), "Spotify's");
+    }
+
+    #[test]
+    fn a_track_gains_no_second_stream_of_a_kind() {
+        let (library, _) = memory();
         library.keep(&with(1, &[tube(1)])).unwrap();
-        assert!(!library.has_choice(&row).unwrap());
+        library.keep(&with(2, &[cloud(2)])).unwrap();
+
+        library.keep(&with(2, &[tube(3), cloud(2)])).unwrap();
+        library.keep(&with(2, &[tube(4), cloud(2)])).unwrap();
+
+        assert_eq!(refs(&library, 2), [cloud(2), tube(3)]);
+        assert!(library.owners(&[tube(4)]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn offers_of_an_older_search_view_do_not_replace_a_newer_ones() {
+        let (library, _) = memory();
+        let one = |to: SourceRef| {
+            let found = Match {
+                from: spot(1),
+                to: to.clone(),
+                scores: scores(90.0),
+            };
+            vec![(found, with(9, &[to]))]
+        };
+        library.offer_matches(5, &one(tube(1))).unwrap();
+        library.offer_matches(4, &one(tube(2))).unwrap();
+
+        library.keep(&with(1, &[tube(1), spot(1)])).unwrap();
+
+        assert_eq!(matched_to(&library, &spot(1)), Some(tube(1)));
+    }
+
+    #[test]
+    fn what_the_recommender_reads_is_what_the_track_plays_from() {
+        let (library, _) = memory();
+        let merged = with(1, &[tube(1), cloud(1), spot(1)]);
+        offer(&library, &[(spot(1), tube(1))]);
+        library.like(&merged).unwrap();
+        library.keep_spotify(Uuid::from_u128(1)).unwrap();
+
+        let songs = library.listening().unwrap().songs;
+
+        assert_eq!(songs[0].track.sources, refs(&library, 1));
+        assert_eq!(songs[0].track.sources, [spot(1)]);
     }
 }

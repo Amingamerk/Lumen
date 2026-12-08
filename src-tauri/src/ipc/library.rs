@@ -374,7 +374,7 @@ pub async fn like_track<R: Runtime>(
     track_id: Uuid,
 ) -> Result<(), IpcError> {
     // The app's lock is released before the player's is taken.
-    let known = lock(&state).known_track(track_id);
+    let known = lock(&state).acted_on(track_id);
     let known = known.or_else(|| player.current_track().filter(|track| track.id == track_id));
     let handle = library.inner().clone();
     blocking(move || {

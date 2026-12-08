@@ -2,6 +2,7 @@
 //! stays on this machine and holds no secrets, only what a row shows.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rusqlite::Connection;
@@ -118,6 +119,8 @@ pub struct Library {
     path: PathBuf,
     conn: Mutex<Connection>,
     clock: Box<dyn WallClock>,
+    /// The search view whose offers of Matches are the ones held.
+    offered_at: AtomicU64,
 }
 
 impl Library {
@@ -181,6 +184,7 @@ impl Library {
             path: path.to_owned(),
             conn: Mutex::new(conn),
             clock: Box::new(clock),
+            offered_at: AtomicU64::new(0),
         };
         library.close_interrupted()?;
         Ok(Opened {

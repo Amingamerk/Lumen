@@ -139,8 +139,9 @@ async fn search_with(
 /// Tells the library which Matches the rows would make, for when one is kept. A
 /// library that fails costs that and nothing else.
 async fn offer_matches(state: &SharedState, library: Arc<Library>) {
-    let offers = lock(state).row_matches();
-    let work = move || library.offer_matches(&offers);
+    // The three answers may get here out of order: the revision settles it.
+    let (revision, offers) = lock(state).row_matches();
+    let work = move || library.offer_matches(revision, &offers);
     let _ = tauri::async_runtime::spawn_blocking(work).await;
 }
 
