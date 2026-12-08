@@ -69,15 +69,18 @@ pub fn forget_all<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Shows the song as loading, then resolves and plays it in the background.
+/// Shows the song of the play command `press` as loading, then resolves and
+/// plays it in the background. Nothing if a later play command has been made.
 pub fn play_stream<R: Runtime>(
     app: &AppHandle<R>,
     player: &PlayerHandle,
+    press: u64,
     source: SourceRef,
     row: TrackRow,
 ) -> Result<(), IpcError> {
-    let pending = player.begin_stream(app, source.clone(), row)?;
-    resolve_in_background(app, pending, source);
+    if let Some(pending) = player.begin_stream(app, press, source.clone(), row)? {
+        resolve_in_background(app, pending, source);
+    }
     Ok(())
 }
 

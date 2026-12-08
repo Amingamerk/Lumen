@@ -374,7 +374,7 @@ pub async fn like_track<R: Runtime>(
     track_id: Uuid,
 ) -> Result<(), IpcError> {
     // The app's lock is released before the player's is taken.
-    let known = lock(&state).known_track(track_id);
+    let known = lock(&state).acted_on(track_id);
     let known = known.or_else(|| player.current_track().filter(|track| track.id == track_id));
     let handle = library.inner().clone();
     blocking(move || {
@@ -499,6 +499,8 @@ pub async fn play_list<R: Runtime>(
     track_id: Uuid,
     source: Option<SourceKind>,
 ) -> Result<(), IpcError> {
+    // Claimed before anything is awaited, so presses keep their order.
+    let press = player.claim_press();
     let handle = library.inner().clone();
     let playback = spotify_player::connected(&app);
     let (ids, start) = blocking(move || {
@@ -510,7 +512,7 @@ pub async fn play_list<R: Runtime>(
         Ok((ids, start))
     })
     .await?;
-    player.play_list(&app, ids, start, source)
+    player.if_latest(&app, press, |p| p.play_list_from(ids, start, source))
 }
 
 #[cfg(test)]

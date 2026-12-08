@@ -3,7 +3,7 @@
   import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
   import { releasePointerFocus } from '../focus';
   import { formatDuration, UNPLAYABLE } from '../format';
-  import type { QueuePlacement, TrackRow } from '../ipc';
+  import type { QueuePlacement, SourceKind, TrackRow } from '../ipc';
   import { useRadio } from '../radio';
   import { spotifyOnly } from '../sources';
   import { usePlayback } from '../playback';
@@ -23,7 +23,7 @@
     tracks: TrackRow[];
     /** The id of the heading that names the list. */
     labelledby: string;
-    onplay: (trackId: string) => void;
+    onplay: (trackId: string, source?: SourceKind) => void;
     /** Whether a song is liked. Without it, rows have no heart. */
     liked?: (trackId: string) => boolean;
     onlike?: (trackId: string) => void;
@@ -59,6 +59,7 @@
         track,
         playable: !off,
         connected: connected(),
+        onplay: (source) => onplay(track.id, source),
         onqueue: onqueue ? (placement) => onqueue(track.id, placement, track.title) : undefined,
         onadd: onadd ? () => onadd(track) : undefined,
         radio: radio && !off && !spotifyOnly(track) ? radio : undefined,
@@ -79,7 +80,7 @@
       </div>
       <div class="track-sources">
         {#each track.sources as tag (tag.source)}
-          <SourceBadge source={tag.source} badge={tag.badge} />
+          <SourceBadge {...tag} />
         {/each}
       </div>
       <div class="track-end">

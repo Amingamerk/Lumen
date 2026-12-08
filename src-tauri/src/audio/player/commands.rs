@@ -13,6 +13,7 @@ impl<E: Engine> Player<E> {
             skipped: None,
             skips: 0,
             phase: Phase::Open,
+            presses: 0,
             radio: 0,
             refills: Refills::default(),
             playing: false,
@@ -133,6 +134,17 @@ impl<E: Engine> Player<E> {
         }
     }
 
+    /// A play command has been made: it overtakes those still waiting.
+    pub fn claim_press(&mut self) -> u64 {
+        self.presses += 1;
+        self.presses
+    }
+
+    /// Whether no play command was made after `press`.
+    pub fn is_latest_press(&self, press: u64) -> bool {
+        press == self.presses
+    }
+
     /// Plays a file or stream by itself: the Queue is emptied, so nothing comes
     /// before or after it. A failure to load it shows in the state.
     pub fn play_media(&mut self, media: Media, row: TrackRow) -> PlayerState {
@@ -244,6 +256,7 @@ impl<E: Engine> Player<E> {
             return Err(PlayerError::SampleTrack);
         }
         self.queue.replace(tracks, start)?;
+        self.claim_press();
         self.drop_radio();
         self.skipped = None;
         self.direct = None;
@@ -293,6 +306,7 @@ impl<E: Engine> Player<E> {
     /// Plays the following entry, asking the Recommender for one if the Queue
     /// has run out.
     pub fn next_track(&mut self) -> Option<PlayerState> {
+        self.claim_press();
         if !self.advance() {
             return None;
         }
@@ -304,6 +318,7 @@ impl<E: Engine> Player<E> {
     }
 
     pub fn previous_track(&mut self) -> Option<PlayerState> {
+        self.claim_press();
         self.queue.current()?;
         // A restored queue has not loaded its stream into the engine yet.
         // Use the visible position so Previous restarts it instead of going back.

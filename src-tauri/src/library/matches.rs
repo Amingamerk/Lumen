@@ -2,6 +2,8 @@
 //! how sure the match was. With it, what matching has learned of each imported
 //! song and which songs still wait.
 
+use std::sync::atomic::Ordering;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
@@ -171,7 +173,83 @@ pub(super) fn retry_passed_over(conn: &Connection) -> Result<(), LibraryError> {
     Ok(())
 }
 
+/// Where the Matches a Search would make wait for their rows to be kept. It is
+/// of this run only.
+fn offers_table(conn: &Connection) -> Result<(), LibraryError> {
+    conn.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS offered_matches (
+            from_id TEXT PRIMARY KEY, to_kind TEXT, to_id TEXT,
+            artist_score REAL, title_score REAL, duration_score REAL, overall_score REAL,
+            to_title TEXT, to_artists TEXT, to_duration_ms INTEGER
+         )",
+    )?;
+    Ok(())
+}
+
+/// Makes the Match offered for the Spotify song `from_id`, if it is one with
+/// `to` and the song has none yet. Says whether it did.
+pub(super) fn keep_offered(
+    conn: &Connection,
+    from_id: &str,
+    to: &SourceRef,
+) -> Result<bool, LibraryError> {
+    offers_table(conn)?;
+    let kept = conn.execute(
+        "INSERT INTO matches
+            (from_kind, from_id, to_kind, to_id,
+             artist_score, title_score, duration_score, overall_score,
+             to_title, to_artists, to_duration_ms)
+         SELECT 'spotify', from_id, to_kind, to_id,
+             artist_score, title_score, duration_score, overall_score,
+             to_title, to_artists, to_duration_ms
+         FROM offered_matches WHERE from_id = ?1 AND to_kind = ?2 AND to_id = ?3
+         ON CONFLICT(from_kind, from_id) DO NOTHING",
+        params![from_id, tracks::kind_name(to.kind), to.id],
+    )?;
+    Ok(kept > 0)
+}
+
 impl Library {
+    /// Takes what the Search on show measured between the Spotify song of a row
+    /// and its stream, with what that stream's hit said. Nothing is a Match
+    /// until the row is kept; each call replaces the offers of the view before
+    /// it, and one of an older `revision` than that changes nothing.
+    pub fn offer_matches(
+        &self,
+        revision: u64,
+        offers: &[(Match, Track)],
+    ) -> Result<(), LibraryError> {
+        let mut conn = self.conn();
+        // Read and written under the connection's lock.
+        if revision < self.offered_at.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let tx = conn.transaction()?;
+        offers_table(&tx)?;
+        tx.execute("DELETE FROM offered_matches", [])?;
+        for (found, item) in offers {
+            tx.execute(
+                "INSERT OR REPLACE INTO offered_matches
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    found.from.id,
+                    tracks::kind_name(found.to.kind),
+                    found.to.id,
+                    found.scores.artist,
+                    found.scores.title,
+                    found.scores.duration,
+                    found.scores.overall,
+                    item.title,
+                    serde_json::to_string(&item.artists).unwrap_or_default(),
+                    item.duration_ms,
+                ],
+            )?;
+        }
+        tx.commit()?;
+        self.offered_at.store(revision, Ordering::SeqCst);
+        Ok(())
+    }
+
     /// Keeps `found`, unless the song already has a match: the first one
     /// saved stays, whatever its kind.
     #[cfg_attr(not(test), allow(dead_code))]

@@ -27,6 +27,7 @@ pub struct RadioContext {
 impl<E: Engine> Player<E> {
     /// A radio has been asked for: any that still waits is replaced by it.
     pub fn claim_radio(&mut self) -> RadioTicket {
+        self.claim_press();
         self.drop_radio();
         self.await_radio();
         RadioTicket {

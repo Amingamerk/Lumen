@@ -19,7 +19,7 @@ pub use search::{SearchStatus, SearchView, SourceFilter};
 pub use slice::{CollectionDetail, MAX_SLICE, TrackSlice};
 
 /// The service a Track or Collection comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SourceKind {
     YouTube,
@@ -72,7 +72,7 @@ pub enum Playability {
 }
 
 /// A pointer to one item on one service.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct SourceRef {
     pub kind: SourceKind,
     pub id: String,
@@ -164,6 +164,10 @@ pub struct CollectionSummary {
 pub struct SourceTag {
     pub source: SourceKind,
     pub badge: &'static str,
+    /// The service has the song and will not stream it: a Search row shows it
+    /// and nothing plays from there.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unplayable: bool,
 }
 
 /// A Track as a list row shows it.
@@ -250,6 +254,7 @@ impl From<&Track> for TrackRow {
                 sources.push(SourceTag {
                     source: reference.kind,
                     badge: reference.kind.badge(),
+                    unplayable: false,
                 });
             }
         }
@@ -735,6 +740,7 @@ mod tests {
             sources: vec![SourceTag {
                 source: SourceKind::YouTube,
                 badge: "YT",
+                unplayable: false,
             }],
             added_at: None,
         };

@@ -86,6 +86,41 @@ describe('Spotify search', () => {
     expect(bridge.commands).toEqual([['playSearchResult', 'Rain']]);
   });
 
+  it('shows one row of three sources and plays it from the one chosen', async () => {
+    const merged: TrackRow = {
+      ...tracks()[0],
+      id: 'Rain',
+      title: 'Rain',
+      artists: ['Ada Brook'],
+      sources: [
+        { source: 'youtube', badge: 'YT' },
+        { source: 'soundcloud', badge: 'SC', unplayable: true },
+        { source: 'spotify', badge: 'SP' },
+      ],
+    };
+    const bridge = await openSearch('all', { spotify: 'results', tracks: [merged] });
+
+    await main().findByRole('region', { name: 'Songs' });
+    for (const badge of ['YT', 'SC', 'SP']) expect(songs().getByText(badge)).toBeTruthy();
+    expect(songs().getByTitle('SoundCloud, cannot be played')).toBeTruthy();
+    const play = songs().getByRole('button', { name: 'Play Rain by Ada Brook' });
+    await fireEvent.click(play);
+    await fireEvent.contextMenu(play);
+
+    const offered = screen.getAllByRole('menuitem', { name: /^Play on/ });
+    // The service that will not play it is not offered.
+    expect(offered.map((item) => item.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+      'Play on YouTube Music',
+      'Play on Spotify',
+    ]);
+    await fireEvent.click(offered[1]);
+
+    expect(bridge.commands).toEqual([
+      ['playSearchResult', 'Rain'],
+      ['playSearchResult', 'Rain', 'spotify'],
+    ]);
+  });
+
   it('keeps radio for an unmatched song in the player bar and the queue', async () => {
     const bridge = await openSearch('spotify', only([spot('Rain')]), (bridge) => {
       bridge.answerQueue = (offset, limit) => {

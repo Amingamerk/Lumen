@@ -72,7 +72,40 @@ or `Playlists`). Rust does the searching and remembers the last query and chips.
   most each), for that one Session. A search that was already answered shows its answer without a request. A
   replaced search sends nothing more.
 - Each service answers on its own: what arrives shows at once, and one that fails or may not be asked never hides
-  the others' results. Their songs take turns in one list, each row with its source badge.
+  the others' results. Their songs take turns in one list, each row with its source badges.
+- Under the `All` source chip one song is one row, whichever services found it. Another source chip lists its hits
+  as they came. Nothing is asked of any service to decide it. Hits are one song if the library holds their refs in
+  one Track, or they have the same ISRC. Otherwise their titles have to be the same, and then:
+  - with both lengths known, the **Match** scoring of those titles accepts them without review (overall 80 or more)
+    and the lengths are at most 3 s apart;
+  - with a YouTube Music hit that has no length (the songs of the `All` type chip's list have none), the first
+    artists are the same name, not merely alike. A hit of another service without a length is joined to nothing.
+- Titles are the same if their words are equal, in order, once these are dropped: features, an artist's whole name
+  put before the title, "original mix", and what an upload adds (official, music, video, audio, lyric, lyrics,
+  visualizer, hd, hq, remastered, remaster, free, download, premiere, and a year beside remaster or remastered).
+  Such a word is dropped where it is a tag (in brackets, after a dash) or one of a run of them; on its own at an
+  end of the title itself only hd, hq, visualizer, remaster, remastered and premiere are, so "Video Games" and
+  "Free Love" keep theirs. Any other word on either side keeps the hits apart.
+- A hit is compared with the row's first hit only (YouTube Music, else Spotify, else SoundCloud), so likeness does
+  not chain; any hit of the row can share its ISRC. The first length a row's hits give is the row's, Spotify's
+  before SoundCloud's, and a later hit has to be within 3 s of it, so two cuts never share a row. A row holds one
+  ref of each service. The order the services answer in does not change the rows they end as. A row with a Spotify
+  hit shows Spotify's title and artists.
+- A row plays from YouTube Music, else SoundCloud, else Spotify's web player, and its menu has **Play on** for
+  each source it can play from. A press that picks no source plays what the row's Track in the library plays when
+  queued, if that is not the row's own: its **Match** or **Source choice**, or, where the library holds the row's
+  refs in two Tracks, the stream of the one the row goes by. This holds for a Spotify-only row and under a source
+  chip too. A Track with no stream is followed only if the user chose Spotify for it: while it waits for a Match, or
+  has none, the row's own stream plays. A press still waiting for the library plays nothing once a later play
+  command is made (another row, a list, a queue jump, next, previous or Start radio).
+- What is kept when a row is pressed, liked, queued or added is one Track with the row's refs. A row goes by the id
+  of the Track the library holds one of its refs in (a liked one first), so it may change as answers arrive; an id a
+  row went by before still names it until the query changes. Keeping a row never moves a ref off another Track, nor
+  gives a Track a second YouTube Music or SoundCloud ref: such a ref stays out. A Track with a Spotify ref keeps
+  the title and artists of its first one, which the web player plays and is checked against the title of, whatever
+  another service or a second Spotify ref calls the song.
+- Away from the Search and a hit page, a like, queue or add is about the library's own Track, not a result still
+  held under the same id.
 - The `All` type chip finds a **top result** (the best match, with up to 3 quick-play songs), songs, albums,
   artists and playlists. The other type chips ask for one type only. Albums, artists and playlists are listed with
   their pictures. Unknown shelves in a reply are skipped. All but songs come from YouTube Music.
@@ -85,9 +118,13 @@ or `Playlists`). Rust does the searching and remembers the last query and chips.
   shelf), kept in memory for an hour, so opening it again sends nothing. A `429`, a cool-down, a paused gate or any
   failure is not retried: the page says why and offers Try again, which asks again only when pressed.
 - SoundCloud finds songs only (the first 50), so it is asked under the `All` and `Songs` type chips, and under its
-  own source chip, which hides the type chips. A song that is blocked, DRM-protected or only a preview is listed
-  as one that cannot be played. The others play and queue like any song; a song both services know plays from
-  YouTube Music.
+  own source chip, which hides the type chips. A song that is blocked, DRM-protected or only a preview and is the
+  same song as a playable row only gives that row a struck-through SoundCloud badge (its ref is not kept, played or
+  offered), or nothing if the row already plays from SoundCloud. If the library holds that ref, the row goes by that
+  Track's id only when it has a YouTube Music hit, which then plays ahead of it, and the Track keeps its own title
+  and artists unless it gains its first Spotify ref. On its own it is listed as one that cannot be
+  played, after the playable songs (under the SoundCloud chip, where it came). The others play and queue like any
+  song.
 - Spotify finds songs only (the first 20, those the account can play), so it is asked like SoundCloud: under the
   `All` and `Songs` type chips and its own source chip. It is asked on the playback account alone, never with the
   import's Session: one search query per search, no retry, answers kept for an hour; a search under way sends
@@ -96,8 +133,8 @@ or `Playlists`). Rust does the searching and remembers the last query and chips.
   shows no Spotify results; rows already under `All` when the web player met the stop stay until then. After 3
   unexpected answers with no search that worked between them, search alone is paused until Lumen is restarted:
   answers already kept still show, and playback goes on. Without the account, while stopped or while paused, the
-  Spotify chip says so. A hit is the same Track the import would make of it. Pressing one keeps it in the library
-  and plays it as a Queue of its own in the **Spotify web player**; it can be liked, queued and put in a playlist
+  Spotify chip says so. A hit is the same Track the import would make of it. Pressing one that only Spotify has
+  keeps it in the library and plays it as a Queue of its own in the **Spotify web player**; it can be liked, queued and put in a playlist
   like any kept Track. In a playlist it is matched like any other Spotify song, except that a song no import has
   brought is matched by its title and artists, counted as not explicit: its ISRC is never asked for, so the
   import's sign-in is neither used nor kept for it, also if an import brings the song later. Its result row has no
@@ -406,7 +443,11 @@ A cached mapping from a Spotify Track to a playable `YouTube` (else `SoundCloud`
 scores (artist, title, duration and overall), kept in the library. ISRC search first, then title/artist/duration scoring. With no match anywhere (and no connected Spotify playback account), the Track is greyed
 out, skipped, and a toast is shown; when the playback account is connected, unmatched Spotify tracks play in the web player. A matched Track carries the Match's ref after its own, read from the cache
 each time and never stored with the Track, so it plays through the Queue as that item. A duration score of 0
-means one of the two lengths was unknown.
+means one of the two lengths was unknown. Keeping a **Search** row that joins a Spotify song with a stream of
+another service makes that stream its Match, with the scores measured between the two hits, unless it has a Match
+or a **Source choice** already; the **Review list** judges it like any other. Where either hit has no length the
+row makes no Match: **Matching** finds one, and a song it gave up on stays so. Such a Track keeps the row's stream
+refs, but one that would be played ahead of its Match or Source choice is left out of what it plays from.
 
 ### Matching
 The background queue that finds Matches: one imported song at a time, the liked songs first and then those of

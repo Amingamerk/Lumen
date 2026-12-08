@@ -65,8 +65,8 @@ export class PlayerStore {
     };
   }
 
-  playSearchResult(trackId: string) {
-    return this.#send(() => this.#bridge.playSearchResult(trackId));
+  playSearchResult(trackId: string, source?: SourceKind) {
+    return this.#send(() => this.#bridge.playSearchResult(trackId, source));
   }
 
   togglePlay() {

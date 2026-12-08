@@ -355,7 +355,7 @@
         onsoundcloudlogin={() => void soundcloud.logIn()}
         onsoundcloudresume={() => void soundcloud.resume()}
         onsettings={openSettings}
-        onplay={(trackId) => void player.playSearchResult(trackId)}
+        onplay={(trackId, source) => void player.playSearchResult(trackId, source)}
         onqueue={queueTrack}
         onopen={(hit) => void store.navigate({ view: 'hit', id: hit.id })}
       />

@@ -78,7 +78,7 @@ pub async fn start_radio<R: Runtime>(
         let (found, sample) = {
             let state = lock(&state);
             let sample = state.catalog().track(track_id).cloned();
-            (state.known_track(track_id), sample)
+            (state.acted_on(track_id), sample)
         };
         let known = found.or_else(|| player.current_track().filter(|track| track.id == track_id));
         let handle = library.inner().clone();
