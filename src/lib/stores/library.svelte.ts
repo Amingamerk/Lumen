@@ -21,7 +21,7 @@ export type LibraryPart = 'collections' | 'liked' | 'recent' | 'spotify' | 'soun
  */
 export class LibraryStore {
   summary = $state.raw<LibrarySummary | null>(null);
-  /** The Library tab on show, so Home can open the one it links to. */
+  /** The Library tab Home last asked for, held until the Library page takes it. */
   part = $state<LibraryPart>('collections');
   /** Rises when a like or a play changes what the lists hold. */
   revision = $state.raw(0);
@@ -121,6 +121,11 @@ export class LibraryStore {
   /** Queues the whole list and plays from one of its rows, from `source` if one was picked. */
   play(list: PlayList, position: number, trackId: string, source?: SourceKind): Promise<void> {
     return this.#send(() => this.#bridge.playList(list, position, trackId, source));
+  }
+
+  /** The Library tab on show, so Home can open the one it links to. */
+  go(part: LibraryPart): void {
+    this.part = part;
   }
 
   /** A new window onto the liked songs. `total` is the length already known. */

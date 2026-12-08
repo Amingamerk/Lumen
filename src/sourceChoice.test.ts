@@ -157,7 +157,7 @@ describe('the source badges of a row', () => {
     await openApp(bridge);
     connect(bridge);
     await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
-    await fireEvent.click(await screen.findByRole('radio', { name: 'Imported from Spotify' }));
+    await fireEvent.click(await main().findByRole('button', { name: 'Spotify' }));
 
     await fireEvent.click(await main().findByRole('button', { name: on('Spotify') }));
 

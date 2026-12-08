@@ -23,7 +23,7 @@ async function openApp(bridge = fakeBridge()) {
   const view = render(App, {
     props: appStores(bridge),
   });
-  await screen.findByRole('link', { name: 'Night shift, playlist' });
+  await screen.findByRole('link', { name: /^Night shift, playlist/ });
   return { ...view, bridge };
 }
 
@@ -605,6 +605,66 @@ describe('Library', () => {
     await go('Library');
 
     expect(await screen.findByText('Your library is empty')).toBeTruthy();
+  });
+
+  it('offers chips for the kinds and the sources, a sort and a layout choice', async () => {
+    await openLibrary();
+
+    expect(screen.getAllByRole('radio', { name: 'All' }).at(-1)).toBeTruthy();
+    const checked = screen
+      .getAllByRole('radio')
+      .filter((radio) => (radio as HTMLInputElement).checked);
+    expect(checked).toHaveLength(1);
+    expect((checked.at(-1) as HTMLElement).getAttribute('value')).toBe('all');
+    expect(main().getByRole('group', { name: 'Show your library' })).toBeTruthy();
+    expect(main().getByRole('group', { name: 'Filter by source' })).toBeTruthy();
+    for (const name of [/YouTube\s+Music/, 'SoundCloud', 'Spotify']) {
+      expect(main().getByRole('button', { name }).getAttribute('aria-pressed')).toBe('false');
+    }
+    expect(main().getByRole('button', { name: 'Sort: Recent' })).toBeTruthy();
+    expect(main().getByRole('button', { name: 'Show the library as a list' })).toBeTruthy();
+  });
+
+  it('switches between the grid and the list, and takes a new sort', async () => {
+    const bridge = fakeBridge();
+    bridge.lists.push({ id: 'p2', name: 'Tunnel mixes', entries: [] });
+    await openLibrary(bridge);
+
+    // In the grid every playlist is a card.
+    expect(within(await screen.findByRole('region', { name: 'Playlists' })).getAllByRole('link')).toHaveLength(
+      2,
+    );
+
+    // The list view keeps the links.
+    await fireEvent.click(main().getByRole('button', { name: 'Show the library as a list' }));
+    expect(within(await screen.findByRole('region', { name: 'Playlists' })).getAllByRole('link')).toHaveLength(
+      2,
+    );
+    expect(main().getByRole('button', { name: 'Show the library as a grid' })).toBeTruthy();
+
+    // The sort menu opens from the button and closes when a sort is chosen.
+    await fireEvent.click(main().getByRole('button', { name: 'Sort: Recent' }));
+    await main().findByRole('menuitem', { name: 'Alphabetical' });
+    await fireEvent.click(main().getByRole('menuitem', { name: 'Alphabetical' }));
+    expect(main().queryByRole('menuitem')).toBeNull();
+    expect(main().getByRole('button', { name: 'Sort: Alphabetical' })).toBeTruthy();
+  });
+
+  it('filters its sections by the source chip, with the import along', async () => {
+    const bridge = fakeBridge();
+    bridge.lists[0].importedFrom = 'soundcloud';
+    await openLibrary(bridge);
+
+    await fireEvent.click(main().getByRole('button', { name: /YouTube\s+Music/ }));
+    expect(
+      main().getByRole('button', { name: /YouTube\s+Music/ }).getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(main().queryByRole('region', { name: 'Playlists' })).toBeNull();
+
+    await fireEvent.click(main().getByRole('button', { name: 'SoundCloud' }));
+    expect(main().getByRole('button', { name: 'SoundCloud' }).getAttribute('aria-pressed')).toBe('true');
+    expect(main().queryByText('Import from SoundCloud')).toBeTruthy();
+    expect(await screen.findByRole('link', { name: 'Night shift, playlist from SoundCloud' })).toBeTruthy();
   });
 });
 

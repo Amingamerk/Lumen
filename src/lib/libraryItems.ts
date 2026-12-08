@@ -34,8 +34,16 @@ export interface LikedCounts {
   soundcloud: number;
 }
 
+/**
+ * A row of one kind. Pages that draw one kind at a time can take one of
+ * these and read the fields of that kind straight off.
+ */
+export type PlaylistItem = LibraryItem & { kind: 'playlists' };
+export type ArtistItem = LibraryItem & { kind: 'artists' };
+export type LikedItem = LibraryItem & { kind: 'liked' };
+
 /** The lists of liked songs that hold something. */
-export function likedItems(counts: LikedCounts): LibraryItem[] {
+export function likedItems(counts: LikedCounts): LikedItem[] {
   const lists = [
     { name: 'Liked songs', part: 'liked', from: null, count: counts.lumen },
     { name: 'Spotify liked songs', part: 'spotify', from: 'spotify', count: counts.spotify },
@@ -51,7 +59,7 @@ export function likedItems(counts: LikedCounts): LibraryItem[] {
     }));
 }
 
-export function playlistItems(playlists: PlaylistSummary[]): LibraryItem[] {
+export function playlistItems(playlists: PlaylistSummary[]): PlaylistItem[] {
   return playlists.map((playlist) => ({
     kind: 'playlists',
     key: playlist.id,
@@ -64,7 +72,7 @@ export function playlistItems(playlists: PlaylistSummary[]): LibraryItem[] {
   }));
 }
 
-export function artistItems(artists: LibraryArtist[]): LibraryItem[] {
+export function artistItems(artists: LibraryArtist[]): ArtistItem[] {
   return artists.map((artist) => ({
     kind: 'artists',
     key: `artist/${artist.name}`,
@@ -92,7 +100,7 @@ export function itemLabel(item: LibraryItem): string {
 const byName = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
 /** `items` in the order asked for, given as Rust lists them: the oldest first. */
-export function sortItems(items: LibraryItem[], sort: LibrarySort): LibraryItem[] {
+export function sortItems<T extends LibraryItem>(items: T[], sort: LibrarySort): T[] {
   if (sort === 'added') return items;
   if (sort === 'newest') return [...items].reverse();
   if (sort === 'name') return [...items].sort((a, b) => byName.compare(a.name, b.name));
