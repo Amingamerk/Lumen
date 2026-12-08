@@ -157,6 +157,26 @@ pub(super) fn replace_from_soundcloud(
     Ok(id)
 }
 
+const PLAYLIST_HAS_SOURCE: &str = "CASE
+        WHEN p.spotify_id IS NOT NULL THEN ?1 = 'spotify'
+        WHEN p.soundcloud_id IS NOT NULL THEN ?1 = 'soundcloud'
+        ELSE EXISTS (
+            SELECT 1 FROM playlist_entries pe
+            WHERE pe.playlist_id = p.id
+              AND (
+                  EXISTS (
+                      SELECT 1 FROM track_sources ts
+                      WHERE ts.track_id = pe.track_id AND ts.kind = ?1
+                  )
+                  OR EXISTS (
+                      SELECT 1 FROM track_sources ts
+                      JOIN matches m ON m.from_kind = ts.kind AND m.from_id = ts.source_id
+                      WHERE ts.track_id = pe.track_id AND m.to_kind = ?1
+                  )
+              )
+        )
+    END";
+
 const SUMMARY: &str = "SELECT p.id, p.name, COUNT(e.id), COALESCE(SUM(t.duration_ms), 0),
             COALESCE(p.cover_id,
              (SELECT c.id FROM playlist_entries ce JOIN tracks c ON c.id = ce.track_id
@@ -262,16 +282,83 @@ impl Library {
         Ok(all)
     }
 
-    /// The first `limit` playlists, in the order they were made.
-    pub fn first_playlists(&self, limit: usize) -> Result<Vec<PlaylistSummary>, LibraryError> {
+    /// Records that `id` was played now, so Home can offer recently played
+    /// playlists as quick picks. An unknown id is ignored.
+    pub fn mark_playlist_played(&self, id: &str) -> Result<(), LibraryError> {
+        let now = super::sql_int(self.now_ms());
+        self.conn().execute(
+            "UPDATE playlists SET played_at = ?2 WHERE id = ?1",
+            params![id, now],
+        )?;
+        Ok(())
+    }
+
+    /// Up to `limit` playlists, narrowed to `source` when given, in the order
+    /// they were made.
+    pub(super) fn playlists_for(
+        &self,
+        source: Option<SourceKind>,
+        limit: usize,
+    ) -> Result<Vec<PlaylistSummary>, LibraryError> {
         let conn = self.conn();
-        let mut ask = conn.prepare_cached(&format!(
-            "{SUMMARY} GROUP BY p.id ORDER BY p.rowid LIMIT ?1"
-        ))?;
-        let found = ask
-            .query_map([super::sql_int(limit)], summary_of)?
-            .collect::<Result<_, _>>()?;
-        Ok(found)
+        match source {
+            None => {
+                let mut ask = conn.prepare_cached(&format!(
+                    "{SUMMARY} GROUP BY p.id ORDER BY p.rowid LIMIT ?1"
+                ))?;
+                let found = ask
+                    .query_map([super::sql_int(limit)], summary_of)?
+                    .collect::<Result<_, _>>()?;
+                Ok(found)
+            }
+            Some(kind) => {
+                let mut ask = conn.prepare_cached(&format!(
+                    "{SUMMARY} WHERE {PLAYLIST_HAS_SOURCE} GROUP BY p.id ORDER BY p.rowid LIMIT ?2"
+                ))?;
+                let found = ask
+                    .query_map(
+                        params![tracks::kind_name(kind), super::sql_int(limit)],
+                        summary_of,
+                    )?
+                    .collect::<Result<_, _>>()?;
+                Ok(found)
+            }
+        }
+    }
+
+    /// Up to `limit` playlists that have been played, the latest first,
+    /// narrowed to `source` when given.
+    pub(super) fn played_playlists_for(
+        &self,
+        source: Option<SourceKind>,
+        limit: usize,
+    ) -> Result<Vec<PlaylistSummary>, LibraryError> {
+        let conn = self.conn();
+        match source {
+            None => {
+                let mut ask = conn.prepare_cached(&format!(
+                    "{SUMMARY} WHERE p.played_at IS NOT NULL
+                     GROUP BY p.id ORDER BY p.played_at DESC, p.rowid DESC LIMIT ?1"
+                ))?;
+                let found = ask
+                    .query_map([super::sql_int(limit)], summary_of)?
+                    .collect::<Result<_, _>>()?;
+                Ok(found)
+            }
+            Some(kind) => {
+                let mut ask = conn.prepare_cached(&format!(
+                    "{SUMMARY} WHERE p.played_at IS NOT NULL AND {PLAYLIST_HAS_SOURCE}
+                     GROUP BY p.id ORDER BY p.played_at DESC, p.rowid DESC LIMIT ?2"
+                ))?;
+                let found = ask
+                    .query_map(
+                        params![tracks::kind_name(kind), super::sql_int(limit)],
+                        summary_of,
+                    )?
+                    .collect::<Result<_, _>>()?;
+                Ok(found)
+            }
+        }
     }
 
     pub fn playlist(&self, id: &str) -> Result<PlaylistSummary, LibraryError> {

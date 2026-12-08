@@ -15,6 +15,8 @@ import type {
  */
 export class CatalogStore {
   home = $state.raw<HomeView | null>(null);
+  /** The source chip chosen on Home. Rust filters the shelves by it. */
+  homeSource = $state.raw<SourceFilter>('all');
   /** Home's recommendation rows, as they were when this visit began. */
   recs = $state.raw<HomeRecs | null>(null);
   search = $state.raw<SearchView | null>(null);
@@ -58,12 +60,18 @@ export class CatalogStore {
   loadHome(): Promise<void> {
     const ask = ++this.#homeAsks;
     return this.#ask(
-      () => this.#bridge.getHome(),
+      () => this.#bridge.getHome(this.homeSource === 'all' ? null : this.homeSource),
       // An answer to an older question does not replace a newer one.
       (home) => {
         if (ask === this.#homeAsks) this.home = home;
       },
     );
+  }
+
+  /** Home's source chip: Rust is asked for the shelves of that source. */
+  setHomeSource(source: SourceFilter): Promise<void> {
+    this.homeSource = source;
+    return this.loadHome();
   }
 
   /**

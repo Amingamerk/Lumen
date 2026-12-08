@@ -62,6 +62,18 @@ describe('Shelf', () => {
     expect(screen.getByRole('button', { name: /^More ?Listen again$/ })).toBeTruthy();
   });
 
+  it('can play everything it holds, beside the other button', async () => {
+    const onplayall = vi.fn();
+    render(Shelf, {
+      props: { title: 'Liked songs', onplayall, onall: () => {}, children: cards('A') },
+    });
+
+    await fireEvent.click(screen.getByRole('button', { name: /^Play all ?Liked songs$/ }));
+
+    expect(onplayall).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: /^Show all ?Liked songs$/ })).toBeTruthy();
+  });
+
   it('does not show scroll controls when the row does not overflow', () => {
     render(Shelf, { props: { title: 'Playlists', children: cards('A', 'B') } });
 

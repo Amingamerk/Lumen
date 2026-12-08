@@ -33,7 +33,25 @@ describe('CatalogStore', () => {
 
     await catalog.loadHome();
 
-    expect(catalog.home).toEqual({ recent: [], liked: [], playlists: [] });
+    expect(catalog.home).toEqual({
+      source: null,
+      quick: [],
+      recent: [],
+      liked: [],
+      playlists: [],
+    });
+  });
+
+  it('asks again for the shelves of the chosen source, also after a library event', async () => {
+    const { bridge, catalog } = setUp();
+    await catalog.connect();
+    await catalog.loadHome();
+
+    await catalog.setHomeSource('spotify');
+    await bridge.likeTrack('t1');
+
+    await vi.waitFor(() => expect(bridge.homeSources).toEqual([null, 'spotify', 'spotify']));
+    expect(catalog.homeSource).toBe('spotify');
   });
 
   describe('Home after a library event', () => {

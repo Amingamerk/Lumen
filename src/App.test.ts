@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import { appStores, fakeBridge, spotifyImport, spotifyPlayback, soundcloudStatus, showSearch } from './lib/testing';
+import { appStores, fakeBridge, spotifyImport, spotifyPlayback, soundcloudStatus, showSearch, titled } from './lib/testing';
 
 async function openApp(bridge = fakeBridge()) {
   const view = render(App, { props: appStores(bridge) });
@@ -107,7 +107,7 @@ describe('app shell', () => {
 
   it('asks Rust to switch view and shows what Rust reports', async () => {
     const { bridge } = await openApp();
-    expect(pageTitle()).toBe('Home');
+    expect(pageTitle()).toMatch(titled('Home'));
 
     await showSearch();
     await waitFor(() => expect(pageTitle()).toBe('Search'));
@@ -117,7 +117,7 @@ describe('app shell', () => {
     for (const name of ['Library', 'Home']) {
       await fireEvent.click(sidebar().getByRole('link', { name }));
 
-      await waitFor(() => expect(pageTitle()).toBe(name));
+      await waitFor(() => expect(pageTitle()).toMatch(titled(name)));
       expect(sidebar().getByRole('link', { name }).getAttribute('aria-current')).toBe('page');
       expect(screen.getAllByRole('link', { current: 'page' })).toHaveLength(1);
     }

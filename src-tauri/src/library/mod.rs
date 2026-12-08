@@ -33,7 +33,7 @@ mod writer;
 
 pub use backup::{BackupError, Backups};
 pub use history::{EndReason, HistoryChange, NoLog, PlayId, PlayLog};
-pub use home::{HOME_CARDS, HomeView};
+pub use home::{HOME_CARDS, HOME_SONGS, HomeView};
 pub use likes::LikeChange;
 pub use listening::{LibrarySong, Listening, Play};
 pub use matches::{Match, MatchScores, SpotifyMeta, Waiting};

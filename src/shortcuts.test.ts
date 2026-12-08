@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import { appStores, fakeBridge, playerState, showSearch } from './lib/testing';
+import { appStores, fakeBridge, playerState, showSearch, titled } from './lib/testing';
 
 async function openApp(bridge = fakeBridge()) {
   bridge.accountStatus = 'connected';
@@ -101,13 +101,13 @@ describe('keyboard shortcuts', () => {
 
     await fireEvent.click(screen.getByRole('link', { name: 'Library' }));
     await press('ArrowLeft', { altKey: true });
-    await waitFor(() => expect(main().getByRole('heading', { level: 1 }).textContent).toBe('Home'));
+    await waitFor(() => expect(main().getByRole('heading', { level: 1 }).textContent).toMatch(titled('Home')));
     await press('ArrowRight', { altKey: true });
     await waitFor(() =>
       expect(main().getByRole('heading', { level: 1 }).textContent).toBe('Library'),
     );
     await fireEvent.mouseUp(document.body, { button: 3 });
-    await waitFor(() => expect(main().getByRole('heading', { level: 1 }).textContent).toBe('Home'));
+    await waitFor(() => expect(main().getByRole('heading', { level: 1 }).textContent).toMatch(titled('Home')));
     await fireEvent.mouseUp(document.body, { button: 4 });
 
     expect(bridge.commands).toEqual([['goBack'], ['goForward'], ['goBack'], ['goForward']]);

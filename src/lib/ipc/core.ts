@@ -87,8 +87,17 @@ export interface ReviewSlice {
   tracks: ReviewRow[];
 }
 
-/** The shelves on Home, one row of cards for each shelf. A shelf with nothing is empty. */
+/** One compact tile at the top of Home. */
+export type QuickPick =
+  | { kind: 'playlist'; playlist: PlaylistSummary }
+  | { kind: 'song'; track: TrackRow };
+
+/** The shelves on Home, each bounded. A shelf with nothing is empty. */
 export interface HomeView {
+  /** The source these shelves are filtered by, or `null` for all of them. */
+  source: SourceKind | null;
+  /** Playlists played lately, then songs played lately: eight at most. */
+  quick: QuickPick[];
   /** Songs played, the latest first, each once. */
   recent: TrackRow[];
   /** Liked songs, the newest like first. */
@@ -485,7 +494,7 @@ export interface Bridge {
   getPanelWidths(): Promise<PanelWidths>;
   /** Answers with the widths Rust kept, brought inside each panel's range. */
   setPanelWidths(widths: PanelWidths): Promise<PanelWidths>;
-  getHome(): Promise<HomeView>;
+  getHome(source: SourceKind | null): Promise<HomeView>;
   /** Builds the recommendation rows from what the library holds. Sends nothing to a service. */
   getHomeRecs(): Promise<HomeRecs>;
   /** The search Rust remembers, with its results. */
@@ -708,7 +717,7 @@ export const tauriBridge: Bridge = {
   goForward: () => invoke('go_forward'),
   getPanelWidths: () => invoke<PanelWidths>('get_panel_widths'),
   setPanelWidths: (widths) => invoke<PanelWidths>('set_panel_widths', { widths }),
-  getHome: () => invoke<HomeView>('get_home'),
+  getHome: (source) => invoke<HomeView>('get_home', { source }),
   getHomeRecs: () => invoke<HomeRecs>('get_home_recs'),
   getSearch: () => invoke<SearchView>('get_search'),
   submitSearch: (query, filter) => invoke('submit_search', { query, filter }),

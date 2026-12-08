@@ -299,6 +299,7 @@
         soundcloud={soundcloud.status}
         spotify={spotify.status}
         spotifyPlayback={spotifyAccount.status}
+        playing={player.state?.current?.track.id ?? null}
         onsettings={openSettings}
         onopen={openPlaylist}
         onshowall={(part) => {

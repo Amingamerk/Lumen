@@ -8,6 +8,13 @@ export const UNPLAYABLE: Record<Unplayable, string> = {
   gone: 'No longer on SoundCloud',
 };
 
+/** What Home says instead of naming itself, by the time of day. */
+export function greeting(now: Date): string {
+  const hour = now.getHours();
+  if (hour >= 5 && hour < 12) return 'Good morning';
+  return hour >= 12 && hour < 18 ? 'Good afternoon' : 'Good evening';
+}
+
 /** A time of day, as the system writes it. */
 export function formatClock(ms: number, locale?: string): string {
   return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(ms);
