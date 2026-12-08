@@ -3,8 +3,16 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import type { HitPage, HitRow, SearchKind, SearchView, SourceFilter } from './lib/ipc';
-import { appStores, deferred, fakeBridge, searchView, tracks, showSearch } from './lib/testing';
+import type { HitPage, HitRow, SearchKind, SearchView, SourceFilter, TrackRow } from './lib/ipc';
+import {
+  appStores,
+  deferred,
+  fakeBridge,
+  playerState,
+  searchView,
+  tracks,
+  showSearch,
+} from './lib/testing';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
@@ -39,6 +47,19 @@ const albumPage = (overrides: Partial<HitPage> = {}): HitPage => ({
   tracks: tracks(),
   ...overrides,
 });
+
+/** Eleven songs, on Blue Moon on every second row. */
+function manyTracks(count: number): TrackRow[] {
+  return Array.from({ length: count }, (_, at) => ({
+    id: `t${at + 1}`,
+    title: `Song ${at + 1}`,
+    artists: ['Ada Brook'],
+    album: at % 2 ? 'Blue Moon' : null,
+    durationMs: 180_000 + at * 1_000,
+    hasArt: at % 3 === 0,
+    sources: [{ source: 'youtube', badge: 'YT' }],
+  }));
+}
 
 function answer(query: string, filter: SourceFilter, kind: SearchKind): SearchView {
   return searchView(query, filter, {
@@ -124,7 +145,7 @@ describe('Opening a search hit', () => {
     expect(bridge.artworkColorAsks).toEqual(['a1']);
   });
 
-  it('leaves an artist page untinted', async () => {
+  it('tints an artist page with its cover colour once the picture has loaded', async () => {
     const bridge = await openSearch();
     bridge.artworkColors = { r1: '#2b4a6e' };
     await fireEvent.click(
@@ -132,11 +153,14 @@ describe('Opening a search hit', () => {
     );
     await main().findByRole('heading', { level: 1, name: 'Ada Brook' });
     const header = pageHeader();
+    expect(header.getAttribute('data-tone')).toMatch(/^[0-5]$/);
 
     await fireEvent.load(pictureIn(header));
 
-    expect(header.hasAttribute('data-tone')).toBe(false);
-    expect(bridge.artworkColorAsks).toEqual([]);
+    await waitFor(() => expect(header.style.getPropertyValue('--glow')).toMatch(/^#[0-9a-f]{6}$/));
+    // The blue is dark enough for light text, so it is not darkened.
+    expect(header.style.getPropertyValue('--glow')).toBe('#2b4a6e');
+    expect(bridge.artworkColorAsks).toEqual(['r1']);
   });
 
   it('opens the page of the Top result card too', async () => {
@@ -235,5 +259,75 @@ describe('Opening a search hit', () => {
     await waitFor(() =>
       expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Ada Brook'),
     );
+  });
+
+  it('plays a page from its head, and shuffles as its head asks', async () => {
+    const bridge = await openSearch();
+    await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));
+    await screen.findByRole('heading', { level: 1, name: 'Night Market' });
+
+    await fireEvent.click(main().getByRole('button', { name: 'Play Night Market' }));
+    await fireEvent.click(main().getByRole('button', { name: 'Shuffle' }));
+
+    expect(bridge.commands).toEqual([
+      ['playSearchResult', 't1'],
+      ['toggleShuffle'],
+    ]);
+    expect(main().getByRole('button', { name: 'Shuffle' }).getAttribute('aria-pressed')).toBe('false');
+
+    bridge.emitPlayer(playerState({ revision: 5, shuffle: true }));
+    await waitFor(() =>
+      expect(main().getByRole('button', { name: 'Shuffle' }).getAttribute('aria-pressed')).toBe('true'),
+    );
+  });
+
+  it('offers a radio from a page behind its more button', async () => {
+    const bridge = await openSearch();
+    await fireEvent.click(main().getByRole('button', { name: 'Open Night Market' }));
+    await screen.findByRole('heading', { level: 1, name: 'Night Market' });
+
+    await fireEvent.click(main().getByRole('button', { name: 'More options for Night Market' }));
+
+    await fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Start radio from Harbor Lights' }),
+    );
+
+    expect(bridge.commands).toEqual([['startRadio', 't1']]);
+  });
+
+  it('lists an artist\u2019s popular songs, five first and ten after Show more', async () => {
+    const bridge = await openSearch();
+    bridge.pages.r1 = albumPage({ hit: artist, tracks: manyTracks(11) });
+    await fireEvent.click(
+      within(screen.getByRole('region', { name: 'Top result' })).getByRole('button', { name: 'Open Ada Brook' }),
+    );
+    const popular = await screen.findByRole('region', { name: 'Popular' });
+    const rows = () => within(popular).getAllByRole('row');
+
+    await waitFor(() => expect(rows()).toHaveLength(5));
+    await fireEvent.click(within(popular).getByRole('button', { name: 'Play Song 1 by Ada Brook' }));
+    expect(bridge.commands.find(([name]) => name === 'playSearchResult')?.[1]).toBe('t1');
+
+    await fireEvent.click(within(popular).getByRole('button', { name: 'Show more popular songs' }));
+
+    await waitFor(() => expect(rows()).toHaveLength(10));
+    await fireEvent.click(within(popular).getByRole('button', { name: 'Show less popular songs' }));
+
+    await waitFor(() => expect(rows()).toHaveLength(5));
+  });
+
+  it('lists the albums of an artist, and plays a pressed album\u2019s top song', async () => {
+    const bridge = await openSearch();
+    bridge.pages.r1 = albumPage({ hit: artist, tracks: manyTracks(11) });
+    await fireEvent.click(
+      within(screen.getByRole('region', { name: 'Top result' })).getByRole('button', { name: 'Open Ada Brook' }),
+    );
+
+    const discs = await screen.findByRole('region', { name: 'Discography' });
+    expect(within(discs).getByRole('heading', { level: 2, name: 'Discography' })).toBeTruthy();
+
+    await fireEvent.click(within(discs).getByRole('button', { name: 'Play Blue Moon' }));
+
+    expect(bridge.commands.find(([name]) => name === 'playSearchResult')?.[1]).toBe('t2');
   });
 });
