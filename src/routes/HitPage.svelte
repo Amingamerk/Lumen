@@ -281,6 +281,7 @@
         liked={(trackId) => library.isLiked(trackId)}
         onlike={(trackId) => void library.toggle(trackId)}
         onadd={(track) => playlists.choose({ trackId: track.id, title: track.title })}
+        bySource={false}
         {onqueue}
       />
       {#if tracks.length > POPULAR}
@@ -307,6 +308,7 @@
         liked={(trackId) => library.isLiked(trackId)}
         onlike={(trackId) => void library.toggle(trackId)}
         onadd={(track) => playlists.choose({ trackId: track.id, title: track.title })}
+        bySource={false}
         {onqueue}
       />
     </section>

@@ -36,6 +36,8 @@
      * every row drawn.
      */
     compact?: boolean;
+    /** Whether a row's menu offers "Play on" each source. Off where `onplay` ignores the source. */
+    bySource?: boolean;
     /** The id of the heading that names the list. */
     labelledby: string;
     /**
@@ -54,7 +56,7 @@
     onremove?: (position: number, track: TrackRow) => void;
   }
 
-  let { tracks, labelledby, compact = false, onplay, liked, onlike, onadd, onqueue, onremove }: Props = $props();
+  let { tracks, labelledby, compact = false, bySource = true, onplay, liked, onlike, onadd, onqueue, onremove }: Props = $props();
 
   const connected = usePlayback();
   const radio = useRadio();
@@ -110,6 +112,8 @@
 
   /** Follows how much of the list is in view. */
   const follow: Attachment<HTMLElement> = (list) => {
+    // A compact list draws every row and has no column names to stick.
+    if (compact) return;
     const scroller = list.closest<HTMLElement>('[data-scroller]');
     if (!scroller) return;
 
@@ -144,19 +148,19 @@
   style:--end="{endWidth}px"
 >
   {#if !compact}
-  <div class="track-head" role="rowgroup" data-stuck={stuck} bind:this={head}>
-    <div class="track-line" role="row" aria-rowindex="1">
-      <span class="track-number" role="columnheader">#</span>
-      <span role="columnheader">Title</span>
-      <span class="track-album" role="columnheader">Album</span>
-      {#if showDate}<span class="track-date" role="columnheader">Date added</span>{/if}
-      <span class="track-source" role="columnheader"><span class="sr-only">Source</span></span>
-      <span class="track-end" role="columnheader">
-        <ClockIcon size={16} aria-hidden="true" />
-        <span class="sr-only">Duration</span>
-      </span>
+    <div class="track-head" role="rowgroup" data-stuck={stuck} bind:this={head}>
+      <div class="track-line" role="row" aria-rowindex="1">
+        <span class="track-number" role="columnheader">#</span>
+        <span role="columnheader">Title</span>
+        <span class="track-album" role="columnheader">Album</span>
+        {#if showDate}<span class="track-date" role="columnheader">Date added</span>{/if}
+        <span class="track-source" role="columnheader"><span class="sr-only">Source</span></span>
+        <span class="track-end" role="columnheader">
+          <ClockIcon size={16} aria-hidden="true" />
+          <span class="sr-only">Duration</span>
+        </span>
+      </div>
     </div>
-  </div>
   {/if}
 
   <!-- As tall as the whole list, so the scrollbar is true. Rows are placed in it. -->
@@ -188,7 +192,7 @@
           isLiked: liked ? liked(track.id) : undefined,
           onlike: onlike ? () => onlike(track.id) : undefined,
           onremove: onremove ? () => onremove(position, track) : undefined,
-          onplay: (source) => onplay(position, source),
+          onplay: bySource ? (source) => onplay(position, source) : undefined,
         }) : [])}
       >
         <span class="track-number" role="cell">
@@ -224,9 +228,9 @@
             {/if}
           </span>
           {#if !compact}
-          <span class="track-album text-ink-faint truncate" role="cell" title={track.album}>
-            {track.album}
-          </span>
+            <span class="track-album text-ink-faint truncate" role="cell" title={track.album}>
+              {track.album}
+            </span>
           {/if}
           {#if showDate}
             <span class="track-date text-ink-faint truncate" role="cell">
@@ -234,26 +238,26 @@
             </span>
           {/if}
           {#if !compact}
-          <span class="track-source" role="cell">
-            {#each track.sources as tag (tag.source)}
-              {#if choosable.length > 1 && choosable.includes(tag)}
-                <button
-                  type="button"
-                  class="source-choice"
-                  aria-label="Play {track.title} on {SOURCE_NAMES[tag.source]}"
-                  onclick={(event) => {
-                    event.stopPropagation();
-                    releasePointerFocus(event);
-                    onplay(position, tag.source);
-                  }}
-                >
+            <span class="track-source" role="cell">
+              {#each track.sources as tag (tag.source)}
+                {#if choosable.length > 1 && choosable.includes(tag)}
+                  <button
+                    type="button"
+                    class="source-choice"
+                    aria-label="Play {track.title} on {SOURCE_NAMES[tag.source]}"
+                    onclick={(event) => {
+                      event.stopPropagation();
+                      releasePointerFocus(event);
+                      onplay(position, tag.source);
+                    }}
+                  >
+                    <SourceBadge source={tag.source} badge={tag.badge} />
+                  </button>
+                {:else}
                   <SourceBadge source={tag.source} badge={tag.badge} />
-                </button>
-              {:else}
-                <SourceBadge source={tag.source} badge={tag.badge} />
-              {/if}
-            {/each}
-          </span>
+                {/if}
+              {/each}
+            </span>
           {/if}
           <span class="track-end" role="cell">
             <RowActions>
