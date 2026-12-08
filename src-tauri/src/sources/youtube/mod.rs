@@ -7,6 +7,7 @@ mod client;
 mod cookies;
 mod gate;
 mod http;
+mod import;
 mod radio;
 mod search;
 mod service;
@@ -20,6 +21,7 @@ pub use cookies::Cookie;
 // state file of its own.
 pub use gate::{Gate, GateClock, GateError, GateView, Kind, PauseReason, SystemClock, Verdict};
 pub use http::HttpTransport;
+pub use import::Import;
 pub use search::{Cache as SearchCache, Parsed, SongHit, key as search_key};
 #[cfg(test)]
 pub use service::Check;

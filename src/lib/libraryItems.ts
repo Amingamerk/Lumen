@@ -32,6 +32,7 @@ export interface LikedCounts {
   lumen: number;
   spotify: number;
   soundcloud: number;
+  youtube: number;
 }
 
 /**
@@ -48,6 +49,7 @@ export function likedItems(counts: LikedCounts): LikedItem[] {
     { name: 'Liked songs', part: 'liked', from: null, count: counts.lumen },
     { name: 'Spotify liked songs', part: 'spotify', from: 'spotify', count: counts.spotify },
     { name: 'SoundCloud likes', part: 'soundcloud', from: 'soundcloud', count: counts.soundcloud },
+    { name: 'YouTube Music likes', part: 'youtube', from: 'youtube', count: counts.youtube },
   ] as const;
   return lists
     .filter((list) => list.count > 0)

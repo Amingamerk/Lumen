@@ -35,6 +35,7 @@
   import { SpotifyStore } from './lib/stores/spotify.svelte';
   import { SpotifyPlaybackStore } from './lib/stores/spotifyPlayback.svelte';
   import { SoundcloudImportStore } from './lib/stores/soundcloudImport.svelte';
+  import { YoutubeImportStore } from './lib/stores/youtubeImport.svelte';
   import { LogsStore } from './lib/stores/logs.svelte';
   import { UpdatesStore } from './lib/stores/updates.svelte';
   import { ReleaseStore } from './lib/stores/release.svelte';
@@ -58,6 +59,7 @@
     spotify = new SpotifyStore(tauriBridge),
     spotifyAccount = new SpotifyPlaybackStore(tauriBridge),
     soundcloudImport = new SoundcloudImportStore(tauriBridge),
+    youtubeImport = new YoutubeImportStore(tauriBridge),
     updates = new UpdatesStore(tauriBridge),
     backups = new BackupsStore(tauriBridge),
     logs = new LogsStore(tauriBridge),
@@ -168,6 +170,7 @@
     lumen: library.summary?.likedCount ?? 0,
     spotify: spotify.status?.imported ?? 0,
     soundcloud: soundcloudImport.status?.imported ?? 0,
+    youtube: youtubeImport.status?.imported ?? 0,
   });
 
   /** Opens one tab of the Library page. */
@@ -259,6 +262,7 @@
       spotify.connect(),
       spotifyAccount.connect(),
       soundcloudImport.connect(),
+      youtubeImport.connect(),
       release.connect(),
       panels.connect(),
       backups.connect({ say: (message) => player.say(message), warn: (message) => player.warn(message) }),
@@ -361,6 +365,8 @@
           {library}
           {spotify}
           {soundcloudImport}
+          {youtubeImport}
+          account={account.status}
           artists={library.artists}
           onwantartists={() => void library.loadArtists()}
           onartist={(name) => {

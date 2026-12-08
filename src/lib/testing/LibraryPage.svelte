@@ -5,15 +5,26 @@
   import type { PlaylistsStore } from '../stores/playlists.svelte';
   import type { SoundcloudImportStore } from '../stores/soundcloudImport.svelte';
   import type { SpotifyStore } from '../stores/spotify.svelte';
+  import type { YoutubeImportStore } from '../stores/youtubeImport.svelte';
+  import type { AccountStatus } from '../ipc';
 
   interface Own {
     playlists: PlaylistsStore;
     library: LibraryStore;
     spotify: SpotifyStore;
     soundcloudImport: SoundcloudImportStore;
+    youtubeImport: YoutubeImportStore;
+    account?: AccountStatus | null;
   }
 
-  let { playlists, library, spotify, soundcloudImport }: Own = $props();
+  let {
+    playlists,
+    library,
+    spotify,
+    soundcloudImport,
+    youtubeImport,
+    account = 'connected',
+  }: Own = $props();
 </script>
 
 <Library
@@ -21,6 +32,8 @@
   {library}
   {spotify}
   {soundcloudImport}
+  {youtubeImport}
+  {account}
   artists={library.artists}
   onwantartists={() => void library.loadArtists()}
   onartist={() => {}}

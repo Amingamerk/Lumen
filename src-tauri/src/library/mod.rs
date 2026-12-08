@@ -31,6 +31,7 @@ mod spotify_gate;
 mod streams;
 mod tracks;
 mod writer;
+mod youtube;
 
 pub use artists::LibraryArtist;
 pub use backup::{BackupError, Backups};
@@ -50,6 +51,7 @@ pub use soundcloud::{
 pub use spotify::{QueuedPlaylist, SpotifyImport, SpotifyPlaylist};
 pub use streams::StoredStream;
 pub use writer::HistoryWriter;
+pub use youtube::{YoutubeEntry, YoutubeImport, YoutubePlaylist};
 
 /// Why the library could not be used.
 #[derive(Debug, thiserror::Error)]

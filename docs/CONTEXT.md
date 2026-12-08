@@ -24,14 +24,14 @@ cannot be had leaves the placeholder cover showing.
 A playlist is an ordered list of Tracks that someone put together; an album is a release by its artists.
 **Collection** is the word for either one: both are shown as cards. Sample playlists and albums exist as test and `--list` fixtures; live albums, artists and playlists also open from Search on the hit page (`HitPage`). What the user sees in their library are **local playlists**: made, renamed and deleted by the user,
 stored in the library, listed in the sidebar and in the Library view, and opened on the playlist route.
-An **imported playlist** is a local playlist copied from Spotify or SoundCloud, marked as such, with that
+An **imported playlist** is a local playlist copied from Spotify, SoundCloud or YouTube Music, marked as such, with that
 service's name, cover and order. A re-import writes it again in place. It is read-only: it can be deleted, but not renamed, and its
 songs cannot be added to or removed. One removed on the service stays.
 
 A playlist holds **entries**, each a place in the list that points to a Track. The same Track added twice is two
 entries, and removing one moves the later ones up. Deleting a playlist removes its entries and nothing else: the
-Tracks, likes and history stay. Playlists keep the order they were made in; reordering and importing the
-YouTube Music library come later. A playlist the user made has no source of its own; its songs do.
+Tracks, likes and history stay. Playlists keep the order they were made in; reordering comes later. A playlist
+the user made has no source of its own; its songs do.
 
 ### Track slice
 Some consecutive rows of one list (`offset`, `limit`, at most 200) with the list's total. The whole list
@@ -148,7 +148,7 @@ entries. Reordering moves an upcoming entry before another, by key.
 What picks the **autoplay** songs a **Refill** has not brought, from the library and nothing else: no request is sent
 for a pick. It reads each song's **signals** from the history and the likes: its plays, those that finished, its **skips** (a play moved on
 from, `skipped`, with less than 30 s listened; `replaced`, `failed`, `exit` and `interrupted` plays never are),
-whether it is liked (in Lumen, or among the imported Spotify or SoundCloud likes), when it was last played and at
+whether it is liked (in Lumen, or among the imported Spotify, SoundCloud or YouTube Music likes), when it was last played and at
 what time of day it is played. Liked, often-finished and rested songs and songs heard at about this time of day
 rank up; skipped songs rank down. Rules:
 
@@ -293,6 +293,15 @@ every playlist song not known to be playable, and asks for each by id once. An i
 `importing`, `paused` (an earlier run left it unfinished), `stopped` (a 429, an expired sign-in or a failed
 request; nothing is retried until asked) or `done`. It goes on where it stopped. **Cancel import** keeps the songs
 already read and the sign-in.
+
+### YouTube Music import
+"Import from YouTube Music" in the Library, there while YouTube Music is connected, reads the liked songs, then the
+list of playlists in the account's library and then each playlist, once, when asked. The liked songs go into
+**Imported from YouTube Music**, a list of its own in YouTube Music's order. Each playlist (the built-in Liked Music,
+Episodes for Later and New Episodes aside) becomes an imported playlist once all its songs are read. Its songs are YouTube Music
+videos, so they play with no Match. A song that is gone or cannot be played is left out unless the library already
+knows it; podcast episodes are left out. The states and **Cancel import** are those of the SoundCloud import. It
+goes on where it stopped for the same account, and starts over for another one.
 
 ### Spotify import
 "Import from Spotify" in the Library reads the liked songs and then the playlists the user owns or follows, once,

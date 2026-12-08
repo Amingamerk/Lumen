@@ -11,13 +11,14 @@ use super::{EndReason, Library, LibraryError, damaged, tracks};
 use crate::catalog::{SourceKind, SourceRef, Track};
 
 /// The tables [`Library::listening`] reads.
-const TABLES: [&str; 8] = [
+const TABLES: [&str; 9] = [
     "tracks",
     "track_sources",
     "matches",
     "likes",
     "spotify_likes",
     "soundcloud_likes",
+    "youtube_likes",
     "soundcloud_playability",
     "history",
 ];
@@ -98,7 +99,8 @@ fn songs(conn: &Connection) -> Result<Vec<LibrarySong>, LibraryError> {
         conn,
         "SELECT track_id FROM likes
          UNION SELECT track_id FROM spotify_likes
-         UNION SELECT track_id FROM soundcloud_likes",
+         UNION SELECT track_id FROM soundcloud_likes
+         UNION SELECT track_id FROM youtube_likes",
     )?;
     let barred: HashSet<String> = conn
         .prepare("SELECT source_id FROM soundcloud_playability WHERE unplayable IS NOT NULL")?

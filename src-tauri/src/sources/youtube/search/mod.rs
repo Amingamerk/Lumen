@@ -10,6 +10,7 @@ mod songs;
 pub use cache::{Cache, key};
 pub use page::Pages;
 pub use parse::Parsed;
+pub(super) use parse::{artwork, duration_ms, linked, runs, video_of};
 pub(super) use parse::{is_video_id, text, track};
 pub use songs::SongHit;
 #[cfg(test)]

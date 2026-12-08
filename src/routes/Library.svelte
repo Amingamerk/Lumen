@@ -1,8 +1,8 @@
 <!--
   The library page: a grid (or list) of the whole library — the liked lists up
   front as tinted tiles, then the playlists, then the artists — with the
-  SoundCloud and Spotify imports behind their source chips, and the songs
-  themselves a tap away from a tile or a chip.
+  YouTube Music, SoundCloud and Spotify imports behind their source chips, and
+  the songs themselves a tap away from a tile or a chip.
 -->
 <script lang="ts">
   import ArrowsDownUpIcon from 'phosphor-svelte/lib/ArrowsDownUpIcon';
@@ -18,6 +18,7 @@
   import ReviewMatches from '../lib/components/ReviewMatches.svelte';
   import SoundcloudImport from '../lib/components/SoundcloudImport.svelte';
   import SpotifyImport from '../lib/components/SpotifyImport.svelte';
+  import YoutubeImport from '../lib/components/YoutubeImport.svelte';
   import TrackTable from '../lib/components/TrackTable.svelte';
   import CoverArt from '../lib/components/CoverArt.svelte';
   import ItemGrid from '../lib/components/ItemGrid.svelte';
@@ -32,7 +33,7 @@
   import EmptyState from '../lib/components/EmptyState.svelte';
   import { escapeCloses, useDismissals } from '../lib/dismissed.svelte';
   import { countLabel } from '../lib/format';
-  import type { LibraryArtist, QueuePlacement, SourceKind } from '../lib/ipc';
+  import type { AccountStatus, LibraryArtist, QueuePlacement, SourceKind } from '../lib/ipc';
   import { SOURCE_BADGES, SOURCE_NAMES } from '../lib/sources';
   import {
     artistItems,
@@ -50,6 +51,7 @@
   import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
   import type { SoundcloudImportStore } from '../lib/stores/soundcloudImport.svelte';
   import type { SpotifyStore } from '../lib/stores/spotify.svelte';
+  import type { YoutubeImportStore } from '../lib/stores/youtubeImport.svelte';
   import type { LibraryPart, LibraryStore } from '../lib/stores/library.svelte';
   import { successiveWindows } from '../lib/stores/trackWindow.svelte';
 
@@ -58,6 +60,9 @@
     library: LibraryStore;
     spotify: SpotifyStore;
     soundcloudImport: SoundcloudImportStore;
+    youtubeImport: YoutubeImportStore;
+    /** The YouTube Music sign-in. */
+    account: AccountStatus | null;
     /** The artists of the songs kept; `null` until asked for. */
     artists: LibraryArtist[] | null;
     /** Asks for the artists, while they are on show. */
@@ -75,6 +80,8 @@
     library,
     spotify,
     soundcloudImport,
+    youtubeImport,
+    account,
     artists,
     onwantartists,
     onartist,
@@ -98,6 +105,7 @@
     review: { kind: 'all', source: null, special: 'review' },
     spotify: { kind: 'all', source: 'spotify', special: null },
     soundcloud: { kind: 'all', source: 'soundcloud', special: null },
+    youtube: { kind: 'all', source: 'youtube', special: null },
   };
 
   let kind = $state<Kind>('all');
@@ -172,6 +180,7 @@
     lumen: summary?.likedCount ?? 0,
     spotify: spotify.status?.imported ?? 0,
     soundcloud: soundcloudImport.status?.imported ?? 0,
+    youtube: youtubeImport.status?.imported ?? 0,
   });
 
   // Each section's tiles, as Rust lists them and the chips leave of them.
@@ -232,7 +241,7 @@
   // A liked tile opens its list: the one Lumen keeps, or an import's.
   function openLiked(part: LibraryPart) {
     if (part === 'liked') pickKind('liked');
-    else if (part === 'spotify' || part === 'soundcloud') pickSource(part);
+    else if (part === 'spotify' || part === 'soundcloud' || part === 'youtube') pickSource(part);
   }
 
   const dismissals = useDismissals();
@@ -428,7 +437,16 @@
       </EmptyState>
     {/if}
   {:else}
-    {#if source === 'soundcloud'}
+    {#if source === 'youtube'}
+      <YoutubeImport
+        imports={youtubeImport}
+        {library}
+        {playlists}
+        {account}
+        {onqueue}
+        {onsettings}
+      />
+    {:else if source === 'soundcloud'}
       <SoundcloudImport imports={soundcloudImport} {library} {playlists} {onqueue} {onsettings} />
     {:else if source === 'spotify'}
       <SpotifyImport

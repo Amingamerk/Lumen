@@ -145,6 +145,14 @@ impl<C: GateClock> Gate<C> {
         self.clock.wall_ms()
     }
 
+    /// Waits `base` and up to `spread` more, at random, without taking a turn,
+    /// so that anything else may go in between.
+    pub async fn rest(&self, base: Duration, spread: Duration) {
+        let limit = u64::try_from(spread.as_micros()).unwrap_or(u64::MAX);
+        let extra = Duration::from_micros(self.clock.jitter() % limit.max(1));
+        self.clock.sleep(base + extra).await;
+    }
+
     /// Sleeps towards `until_ms`, for [`NAP`] at most.
     pub async fn nap_until(&self, until_ms: u64) {
         let left = Duration::from_millis(until_ms.saturating_sub(self.now_ms()));
