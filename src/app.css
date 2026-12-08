@@ -15,6 +15,8 @@
   --color-night: #0e0d12;
   --color-deck: #15141b;
   --color-stage: #18161f;
+  --color-card: #15141b;
+  --color-popover: #18161f;
   --color-raise: #221f2b;
   --color-lit: #2d2939;
   --color-edge: rgb(226 220 255 / 0.08);
@@ -58,6 +60,7 @@
 @layer base {
   :root {
     --topbar-height: 64px;
+    --player-height: 92px;
     /* The side padding of a page; headers and column names bleed across it. */
     --page-pad: 24px;
   }
@@ -1692,11 +1695,11 @@
 
   .alert {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 10px;
-    max-width: 36rem;
-    margin-bottom: 24px;
-    padding: 12px 16px;
+    width: 100%;
+    margin-bottom: 12px;
+    padding: 10px 16px;
     border-radius: var(--radius-card);
     background: var(--color-lit);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-ember) 50%, transparent);
@@ -1706,7 +1709,7 @@
   .alert-message {
     display: flex;
     flex: 1;
-    align-items: flex-start;
+    align-items: center;
     gap: 10px;
     min-width: 0;
   }
@@ -1736,7 +1739,7 @@
     max-height: min(32rem, 100%);
     padding: 20px;
     border-radius: var(--radius-card);
-    background: var(--color-deck);
+    background: var(--color-card);
     box-shadow:
       inset 0 0 0 1px var(--color-edge),
       0 24px 48px color-mix(in srgb, var(--color-night) 70%, transparent);
@@ -1781,7 +1784,7 @@
   .toast {
     position: fixed;
     z-index: 3;
-    bottom: 112px;
+    bottom: calc(var(--player-height) + 12px);
     left: 50%;
     display: flex;
     align-items: center;
