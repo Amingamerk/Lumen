@@ -67,39 +67,128 @@ const cells = (row: Element) =>
     (child) => !child.classList.contains('row-play'),
   );
 
-/** How many columns app.css gives this row: the last rule that fits it wins. */
-function columns(row: Element): number {
-  const rules = [...appCss.matchAll(/([^{};/]+)\{[^{}]*?grid-template-columns:\s*([^;]+);/g)];
-  const fitting = rules.filter(([, selector]) => {
-    const name = selector.trim();
-    return /\.track(?![\w-])/.test(name) && row.matches(name);
-  });
-  const template = fitting.at(-1)?.[2] ?? '';
-  return template.replace(/\([^)]*\)/g, '').trim().split(/\s+/).length;
+const rowsOf = (name: string) => [
+  ...main().getByRole('region', { name }).querySelectorAll<HTMLElement>('li.track'),
+];
+
+/** The names of a row's buttons in order, with the song's title taken out. */
+const actions = (row: Element, title: string) =>
+  [...row.querySelectorAll('.track-end button')].map((button) =>
+    button.getAttribute('aria-label')?.replace(title, '…'),
+  );
+
+function fits(element: Element, selector: string): boolean {
+  try {
+    return element.matches(selector);
+  } catch {
+    return false;
+  }
+}
+
+/** What app.css says for this element in a list this wide: the last rule that fits wins. */
+function declared(element: Element, property: string, listWidth: number): string {
+  const css = appCss
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(
+      /@container \(max-width: (\d+)px\) \{((?:[^{}]|\{[^{}]*\})*)\}/g,
+      (_, max: string, body: string) => (listWidth <= Number(max) ? body : ''),
+    );
+  let value = '';
+  for (const [, selector, body] of css.matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
+    const found = body.match(new RegExp(`(?:^|;)\\s*${property}:\\s*([^;]+)`));
+    if (found && fits(element, selector.trim())) value = found[1].trim();
+  }
+  return value;
+}
+
+/** The row's cells and grid columns in a list this wide, and what is left for the title. */
+function layout(row: Element, listWidth: number) {
+  const px = (element: Element, property: string) =>
+    parseFloat(declared(element, property, listWidth));
+  const columns = declared(row, 'grid-template-columns', listWidth)
+    .replace(/minmax\([^)]*\)/, 'title')
+    .split(/\s+/);
+  const shown = cells(row).filter((cell) => declared(cell, 'display', listWidth) !== 'none');
+  const end = row.querySelector('.track-end') as Element;
+  const buttons = [...end.querySelectorAll('button')];
+  const actionsWidth =
+    buttons.reduce((sum, button) => sum + px(button, 'width'), 0) +
+    px(end, 'gap') * (buttons.length - 1);
+  const fixed = columns.reduce((sum, column) => sum + (parseFloat(column) || 0), 0);
+  return {
+    columns: columns.length,
+    cells: shown.length,
+    title: listWidth - fixed - actionsWidth - px(row, 'column-gap') * (columns.length - 1),
+  };
 }
 
 describe('Top result quick-play rows', () => {
+  it('have the actions of a Songs row, in the same order and under the same names', async () => {
+    await openSearch(artistTop, [harbor, lamp], [third, fourth]);
+
+    const [quick] = rowsOf('Top result');
+    const [listed] = rowsOf('Songs');
+
+    expect(actions(quick, harbor.title)).toEqual([
+      'Like …',
+      'Queue … to play next',
+      'Add … to the queue',
+      'Start radio from …',
+      'Add … to a playlist',
+    ]);
+    expect(actions(quick, harbor.title)).toEqual(actions(listed, third.title));
+  });
+
+  it('like, queue and add the song of their own row', async () => {
+    const bridge = await openSearch(artistTop, [harbor, lamp], [third, fourth]);
+    const row = within(rowsOf('Top result')[1]);
+
+    await fireEvent.click(row.getByRole('button', { name: `Like ${lamp.title}` }));
+    await fireEvent.click(row.getByRole('button', { name: `Queue ${lamp.title} to play next` }));
+    await fireEvent.click(row.getByRole('button', { name: `Add ${lamp.title} to a playlist` }));
+
+    expect(bridge.likedIds).toEqual([lamp.id]);
+    expect(bridge.commands).toContainEqual(['queueTrack', lamp.id, 'next']);
+    expect(screen.getByRole('dialog').textContent).toContain(lamp.title);
+  });
+
   it('lay out cover, title, source and actions in one line, like the Songs rows', async () => {
     await openSearch(artistTop, [harbor, lamp], [third, fourth]);
 
-    const rowsOf = (name: string) => [
-      ...main().getByRole('region', { name }).querySelectorAll('li.track'),
-    ];
     const [quick] = rowsOf('Top result');
     const [listed] = rowsOf('Songs');
     const shape = (row: Element) => cells(row).map((cell) => cell.className);
     expect(shape(quick)).toEqual(shape(listed));
-    expect(cells(quick).at(-1)?.className).toBe('track-end');
+    // No utility class on the badges: it would beat the rule that hides them.
+    expect(shape(quick).slice(2)).toEqual(['track-sources', 'track-end']);
+  });
 
-    // One column for every cell, or the actions wrap under the cover.
-    for (const row of [...rowsOf('Top result'), ...rowsOf('Songs')]) {
-      expect(columns(row)).toBe(cells(row).length);
+  it('leave the title readable at every list width', async () => {
+    await openSearch(artistTop, [harbor, lamp], [third, fourth]);
+    const [quick] = rowsOf('Top result');
+
+    // 380px is the narrowest the main view leaves a list.
+    for (const width of [380, 420, 503, 504, 640, 1000]) {
+      const { columns, cells: shown, title } = layout(quick, width);
+      // One column for every cell, or the actions wrap under the cover.
+      expect([width, columns]).toEqual([width, shown]);
+      expect(title, `title in a ${width}px list`).toBeGreaterThanOrEqual(160);
     }
+  });
 
-    const radio = within(quick as HTMLElement).getByRole('button', {
-      name: `Start radio from ${harbor.title}`,
-    });
-    expect(radio.parentElement?.className).toBe('track-end');
+  it('stand beside the card only where they keep the full row of the Songs list', async () => {
+    await openSearch(artistTop, [harbor, lamp], [third, fourth]);
+    const [quick] = rowsOf('Top result');
+
+    const grid = quick.closest('.grid') as Element;
+    const beside = grid.className.match(
+      /@min-\[(\d+)rem\]:grid-cols-\[minmax\(0,2fr\)_minmax\(0,3fr\)\]/,
+    );
+    // At that width the rows get three fifths of what the 24px gap leaves.
+    const column = ((Number(beside?.[1]) * 16 - 24) * 3) / 5;
+
+    expect(layout(quick, column).cells).toBe(4);
+    expect(layout(quick, column).title).toBeGreaterThanOrEqual(160);
   });
 });
 

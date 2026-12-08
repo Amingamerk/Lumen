@@ -1449,6 +1449,34 @@
     border-radius: var(--radius-card);
   }
 
+  .track-sources {
+    display: flex;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+
+  /* Under 504px the full row would leave a title less than 160px: no badges, and
+     smaller buttons. */
+  @container (max-width: 503px) {
+    .track {
+      grid-template-columns: 40px minmax(0, 1fr) auto;
+    }
+
+    .track-sources {
+      display: none;
+    }
+
+    .track .track-end {
+      gap: 2px;
+    }
+
+    .track .row-action,
+    .track .like {
+      width: 28px;
+      height: 28px;
+    }
+  }
+
   /* Albums, artists and playlists in search: the picture first, then two lines. */
   .hit {
     display: grid;

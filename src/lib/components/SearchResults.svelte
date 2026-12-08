@@ -50,6 +50,13 @@
     return [...others, ...next].slice(0, QUICK_SONGS);
   });
 
+  /** What a row of either song list offers, beside playing and queueing. */
+  const rowActions = {
+    liked: (id: string) => library.isLiked(id),
+    onlike: (id: string) => void library.toggle(id),
+    onadd: (row: TrackRow) => playlists.choose({ trackId: row.id, title: row.title }),
+  };
+
   const radio = useRadio();
   const cardMenu = new MenuState();
 
@@ -60,9 +67,9 @@
         track,
         radio,
         onqueue: (placement) => onqueue(track.id, placement, track.title),
-        onadd: () => playlists.choose({ trackId: track.id, title: track.title }),
-        isLiked: library.isLiked(track.id),
-        onlike: () => void library.toggle(track.id),
+        onadd: () => rowActions.onadd(track),
+        isLiked: rowActions.liked(track.id),
+        onlike: () => rowActions.onlike(track.id),
       }),
     );
   }
@@ -93,7 +100,8 @@
     <section aria-labelledby="search-top">
       <h2 id="search-top" class="shelf-title mb-3">Top result</h2>
       <div class="@container">
-        <div class="grid gap-6 @3xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <!-- Beside the card only from 54rem, where a quick-play row still has room for its title. -->
+        <div class="grid gap-6 @min-[54rem]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <div
             class="bg-raise/40 relative flex items-center gap-5 rounded-card p-5"
             {...topSong ? songMenu(topSong) : {}}
@@ -134,7 +142,7 @@
             {/if}
           </div>
           {#if quick.length}
-            <TrackList tracks={quick} labelledby="search-top" {onplay} />
+            <TrackList tracks={quick} labelledby="search-top" {onplay} {onqueue} {...rowActions} />
           {/if}
         </div>
       </div>
@@ -148,9 +156,7 @@
         labelledby="search-tracks"
         {onplay}
         {onqueue}
-        liked={(id) => library.isLiked(id)}
-        onlike={(id) => void library.toggle(id)}
-        onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
+        {...rowActions}
       />
     </section>
   {/if}

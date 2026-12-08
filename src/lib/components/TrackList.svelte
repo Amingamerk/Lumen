@@ -77,7 +77,7 @@
           {/if}{[artists, track.album, track.durationMs > 0 ? formatDuration(track.durationMs) : ''].filter(Boolean).join(' · ')}
         </TrackTitle>
       </div>
-      <div class="track-sources flex justify-end gap-1">
+      <div class="track-sources">
         {#each track.sources as tag (tag.source)}
           <SourceBadge source={tag.source} badge={tag.badge} />
         {/each}
