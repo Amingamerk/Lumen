@@ -312,6 +312,9 @@ fn row(item: &Value) -> Row {
     };
     match track(row, video) {
         Some(track) => Row::Song(track),
+        // A notice in a gone song's place: it keeps the place of a song the
+        // library knows, and does not count against the page.
+        None if titled(row) => Row::Gone(Some(video.to_owned())),
         None => Row::Unknown(Some(video.to_owned())),
     }
 }
@@ -320,10 +323,13 @@ fn row(item: &Value) -> Row {
 /// and no link. A row that has any of these, but no video where one is looked
 /// for, is a layout Lumen does not know.
 fn is_deleted(row: &Value) -> bool {
-    let titled = runs(&row["flexColumns"][0])
+    titled(row) && !leads_on(row, false)
+}
+
+fn titled(row: &Value) -> bool {
+    runs(&row["flexColumns"][0])
         .filter_map(text)
-        .any(|part| !part.trim().is_empty());
-    titled && !leads_on(row, false)
+        .any(|part| !part.trim().is_empty())
 }
 
 /// Whether `value` offers to play something or to go somewhere. A menu's other
@@ -764,14 +770,12 @@ mod tests {
             "flexColumns": [column("Song deleted")]
         } });
 
-        let page = songs(&page_of(&[song_row("songVideo01"), notice]), false, false).unwrap();
+        let page = songs(&page_of(&[notice]), false, true).unwrap();
 
-        let songs = page
-            .entries
-            .iter()
-            .filter(|entry| matches!(entry, YoutubeEntry::Song(_)))
-            .count();
-        assert_eq!(songs, 1);
+        let [YoutubeEntry::Unavailable(video)] = page.entries.as_slice() else {
+            panic!("a gone song: {:?}", page.entries);
+        };
+        assert_eq!(video, "goneVideo10");
     }
 
     #[test]
