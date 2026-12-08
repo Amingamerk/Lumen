@@ -15,6 +15,8 @@
     /** The second line: artists, album or whatever the shelf says about it. */
     meta: string;
     hasArt: boolean;
+    /** Switched off: greyed out, with nothing to press. */
+    off?: boolean;
   }
 
   interface Props {
@@ -27,20 +29,33 @@
     playing?: string | null;
     onall?: () => void;
     allLabel?: string;
+    onplayall?: () => void;
   }
 
-  let { title, eyebrow, avatar, songs, onplay, playing = null, onall, allLabel }: Props = $props();
+  let {
+    title,
+    eyebrow,
+    avatar,
+    songs,
+    onplay,
+    playing = null,
+    onall,
+    allLabel,
+    onplayall,
+  }: Props = $props();
 </script>
 
-<Shelf {title} {eyebrow} {avatar} {onall} {allLabel} layout="songs">
+<Shelf {title} {eyebrow} {avatar} {onall} {allLabel} {onplayall} layout="songs">
   {#each songs as song, index (song.id)}
     <li>
       <button
         type="button"
         class="song-tile"
+        disabled={song.off}
         aria-label="Play {song.title}, {song.meta}"
         aria-current={playing === song.id ? 'true' : undefined}
         onclick={(event) => {
+          if (song.off) return;
           releasePointerFocus(event);
           onplay(song, index);
         }}

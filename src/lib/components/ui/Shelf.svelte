@@ -6,6 +6,7 @@
   import CaretLeftIcon from 'phosphor-svelte/lib/CaretLeftIcon';
   import CaretRightIcon from 'phosphor-svelte/lib/CaretRightIcon';
   import type { Snippet } from 'svelte';
+  import { releasePointerFocus } from '../../focus';
   import IconButton from './IconButton.svelte';
 
   interface Props {
@@ -22,6 +23,8 @@
     onall?: () => void;
     /** What that button says. */
     allLabel?: string;
+    /** Plays the whole shelf. Without it there is no "Play all" button. */
+    onplayall?: () => void;
   }
 
   let {
@@ -32,6 +35,7 @@
     layout = 'cards',
     onall,
     allLabel = 'Show all',
+    onplayall,
   }: Props = $props();
 
   const uid = $props.id();
@@ -90,6 +94,18 @@
       </div>
     </div>
     <div class="flex items-center gap-3">
+      {#if onplayall}
+        <button
+          type="button"
+          class="show-all"
+          onclick={(event) => {
+            releasePointerFocus(event);
+            onplayall();
+          }}
+        >
+          Play all<span class="sr-only"> {title}</span>
+        </button>
+      {/if}
       {#if onall}
         <button type="button" class="show-all" onclick={onall}>
           {allLabel}<span class="sr-only"> {title}</span>

@@ -62,7 +62,8 @@ mod tests {
             .unwrap()
             .execute_batch(
                 "DROP TABLE spotify_gate; DROP TABLE radios; DROP TABLE saved_queue;
-                 DROP TABLE saved_queue_state; PRAGMA user_version = 12;",
+                 DROP TABLE saved_queue_state; ALTER TABLE playlists DROP COLUMN played_at;
+                 PRAGMA user_version = 12;",
             )
             .unwrap();
 

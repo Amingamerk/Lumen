@@ -596,14 +596,36 @@ export function fakeBridge({ announce = true } = {}) {
       bridge.panelWidths = widths;
       return widths;
     },
+    /** The source of every `getHome`, in order. */
+    homeSources: [] as (SourceKind | null)[],
+    /** The playlists played, the latest first. */
+    playedLists: [] as string[],
     /** Like Rust: a few of each, from the same lists the library views read. */
-    async getHome(): Promise<HomeView> {
+    async getHome(source: SourceKind | null): Promise<HomeView> {
       catalogCall('getHome');
-      const liked = bridge.likedIds.map((id) => bridge.rowsById.get(id) ?? { ...tracks()[0], id });
+      bridge.homeSources.push(source);
+      const has = (row: TrackRow) => !source || row.sources.some((tag) => tag.source === source);
+      const listHas = (list: PlaylistSummary) =>
+        !source ||
+        (list.importedFrom
+          ? list.importedFrom === source
+          : listOf(list.id).entries.some(has));
+      const recent = bridge.played.filter(has).slice(0, 8);
+      const liked = bridge.likedIds
+        .map((id) => bridge.rowsById.get(id) ?? { ...tracks()[0], id })
+        .filter(has);
+      const lists = summaries().filter(listHas);
+      const played = bridge.playedLists.flatMap((id) => lists.find((list) => list.id === id) ?? []);
+      const first = played.slice(0, Math.max(4, 8 - recent.length));
       return {
-        recent: bridge.played.slice(0, 8),
-        liked: liked.slice(0, 8),
-        playlists: summaries().slice(0, 8),
+        source,
+        quick: [
+          ...first.map((playlist) => ({ kind: 'playlist' as const, playlist })),
+          ...recent.slice(0, 8 - first.length).map((track) => ({ kind: 'song' as const, track })),
+        ],
+        recent,
+        liked: liked.slice(0, 24),
+        playlists: lists.slice(0, 8),
       };
     },
     /** What `getHomeRecs` answers. */

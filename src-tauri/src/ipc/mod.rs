@@ -37,7 +37,7 @@ use serde::{Serialize, Serializer};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::audio::{PlayerError, PlayerPosition, PlayerState};
-use crate::catalog::{CollectionDetail, Library, SearchView, TrackSlice};
+use crate::catalog::{CollectionDetail, Library, SearchView, SourceKind, TrackSlice};
 use crate::library::HomeView;
 use crate::library::LibraryError;
 use crate::secrets::SecretError;
@@ -227,9 +227,12 @@ pub async fn navigate<R: Runtime>(
 }
 
 #[tauri::command]
-pub async fn get_home(library: State<'_, library::LibraryHandle>) -> Result<HomeView, IpcError> {
+pub async fn get_home(
+    library: State<'_, library::LibraryHandle>,
+    source: Option<SourceKind>,
+) -> Result<HomeView, IpcError> {
     let handle = library.inner().clone();
-    library::blocking(move || Ok(handle.library()?.home()?)).await
+    library::blocking(move || Ok(handle.library()?.home(source)?)).await
 }
 
 #[tauri::command]

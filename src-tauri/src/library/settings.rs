@@ -80,6 +80,7 @@ mod tests {
                  DROP TABLE radios; DROP TABLE saved_queue;
                  DROP TABLE saved_queue_state;
                  ALTER TABLE playlists DROP COLUMN soundcloud_id;
+                 ALTER TABLE playlists DROP COLUMN played_at;
                  PRAGMA user_version = 3;",
             )
             .unwrap();

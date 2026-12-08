@@ -33,6 +33,18 @@ describe('SongShelf', () => {
     expect(row.querySelector('.track-title')?.hasAttribute('data-playing')).toBe(true);
   });
 
+  it('switches off a song that cannot be played', async () => {
+    const onplay = vi.fn();
+    const off = [{ id: 'a', title: 'Amber', meta: 'Preview only · Mira Sol', hasArt: false, off: true }];
+    render(SongShelf, { props: { title: 'Songs', songs: off, onplay } });
+
+    const row = screen.getByRole<HTMLButtonElement>('button', { name: /amber/i });
+    await fireEvent.click(row);
+
+    expect(row.disabled).toBe(true);
+    expect(onplay).not.toHaveBeenCalled();
+  });
+
   it('asks for pictures through lumen://art only where a song has one', () => {
     const { container } = render(SongShelf, { props: { title: 'Songs', songs, onplay: () => {} } });
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   countLabel,
   formatClock,
+  greeting,
   formatDateTime,
   formatDuration,
   formatNumber,
@@ -76,4 +77,17 @@ describe('formatClock and formatDateTime', () => {
       expect(formatDateTime(ms, locale)).toBe(new Intl.DateTimeFormat(locale, date).format(ms));
     },
   );
+});
+
+describe('greeting', () => {
+  it.each([
+    [4, 'Good evening'],
+    [5, 'Good morning'],
+    [11, 'Good morning'],
+    [12, 'Good afternoon'],
+    [17, 'Good afternoon'],
+    [18, 'Good evening'],
+  ])('greets at %i:00 with %s', (hour, words) => {
+    expect(greeting(new Date(2026, 0, 1, hour))).toBe(words);
+  });
 });

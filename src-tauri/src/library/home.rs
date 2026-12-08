@@ -1,24 +1,58 @@
-//! What Home shows: a short row of the latest plays, the latest likes and the
-//! playlists. Each is bounded, so Home stays cheap however large the library is.
+//! What Home shows: quick picks (recently played playlists and songs), a row of
+//! the latest plays, a song grid of the latest likes, and the playlists. Each
+//! is bounded, so Home stays cheap however large the library is.
 
+use rusqlite::params;
 use serde::Serialize;
 use uuid::Uuid;
 
 use super::{Library, LibraryError, PlaylistSummary, tracks};
-use crate::catalog::TrackRow;
+use crate::catalog::{SourceKind, TrackRow};
 
-/// The most cards one Home shelf holds.
+/// The most cards one Home card shelf holds.
 pub const HOME_CARDS: usize = 8;
+/// The most songs a Home song-grid shelf holds (two pages of 12).
+pub const HOME_SONGS: usize = 24;
+/// The most compact quick-pick tiles at the top of Home.
+pub const HOME_QUICK: usize = 8;
+/// How many quick-pick slots are reserved for recently played playlists when
+/// recent songs can fill the rest.
+const QUICK_PLAYLISTS_MIN: usize = 4;
 
-/// The three Home shelves. A shelf with nothing in it is empty, not missing.
+/// One compact tile at the top of Home.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum QuickPick {
+    Playlist { playlist: PlaylistSummary },
+    Song { track: TrackRow },
+}
+
+/// Home's shelves, optionally narrowed to one source. A shelf with nothing in
+/// it is empty, not missing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HomeView {
+    /// The source these shelves are filtered by, or `None` for all of them.
+    pub source: Option<SourceKind>,
+    /// Playlists played lately, then songs played lately: eight at most.
+    pub quick: Vec<QuickPick>,
     /// Songs played, the latest first, each once.
     pub recent: Vec<TrackRow>,
     /// Liked songs, the newest like first.
     pub liked: Vec<TrackRow>,
     pub playlists: Vec<PlaylistSummary>,
 }
+
+const TRACK_HAS_SOURCE: &str = "(
+    EXISTS (
+        SELECT 1 FROM track_sources ts
+        WHERE ts.track_id = t_ref.track_id AND ts.kind = ?1
+    )
+    OR EXISTS (
+        SELECT 1 FROM track_sources ts
+        JOIN matches m ON m.from_kind = ts.kind AND m.from_id = ts.source_id
+        WHERE ts.track_id = t_ref.track_id AND m.to_kind = ?1
+    )
+)";
 
 impl Library {
     /// The rows of the songs `ids`, in their order. A song the library has not
@@ -30,22 +64,111 @@ impl Library {
             .collect()
     }
 
-    pub fn home(&self) -> Result<HomeView, LibraryError> {
+    pub fn home(&self, source: Option<SourceKind>) -> Result<HomeView, LibraryError> {
+        let recent = self.recent_for(source, HOME_CARDS)?;
+        let liked = self.liked_for(source, HOME_SONGS)?;
+        let playlists = self.playlists_for(source, HOME_CARDS)?;
+        let played = self.played_playlists_for(source, HOME_QUICK)?;
+
+        let playlist_cap = QUICK_PLAYLISTS_MIN.max(HOME_QUICK.saturating_sub(recent.len()));
+        let first = played.into_iter().take(playlist_cap);
+        let mut quick: Vec<QuickPick> = first
+            .map(|playlist| QuickPick::Playlist { playlist })
+            .collect();
+        let remaining = HOME_QUICK.saturating_sub(quick.len());
+        quick.extend(
+            recent
+                .iter()
+                .take(remaining)
+                .cloned()
+                .map(|track| QuickPick::Song { track }),
+        );
+
         Ok(HomeView {
-            recent: self.recent_slice(0, HOME_CARDS)?.tracks,
-            liked: self.liked_slice(0, HOME_CARDS)?.tracks,
-            playlists: self.first_playlists(HOME_CARDS)?,
+            source,
+            quick,
+            recent,
+            liked,
+            playlists,
         })
+    }
+
+    fn recent_for(
+        &self,
+        source: Option<SourceKind>,
+        limit: usize,
+    ) -> Result<Vec<TrackRow>, LibraryError> {
+        let Some(kind) = source else {
+            return Ok(self.recent_slice(0, limit)?.tracks);
+        };
+        let conn = self.conn();
+        let mut ask = conn.prepare_cached(&format!(
+            "SELECT t_ref.track_id FROM history t_ref
+             WHERE {TRACK_HAS_SOURCE}
+             GROUP BY t_ref.track_id
+             ORDER BY MAX(t_ref.started_at) DESC, MAX(t_ref.id) DESC
+             LIMIT ?2"
+        ))?;
+        let ids: Vec<String> = ask
+            .query_map(
+                params![tracks::kind_name(kind), super::sql_int(limit)],
+                |row| row.get(0),
+            )?
+            .collect::<Result<_, _>>()?;
+        ids.iter()
+            .filter_map(|id| Uuid::parse_str(id).ok())
+            .filter_map(|id| tracks::find_row(&conn, id).transpose())
+            .collect()
+    }
+
+    fn liked_for(
+        &self,
+        source: Option<SourceKind>,
+        limit: usize,
+    ) -> Result<Vec<TrackRow>, LibraryError> {
+        let Some(kind) = source else {
+            return Ok(self.liked_slice(0, limit)?.tracks);
+        };
+        let conn = self.conn();
+        let mut ask = conn.prepare_cached(&format!(
+            "SELECT t_ref.track_id FROM likes t_ref
+             WHERE {TRACK_HAS_SOURCE}
+             ORDER BY t_ref.liked_at DESC, t_ref.rowid DESC
+             LIMIT ?2"
+        ))?;
+        let ids: Vec<String> = ask
+            .query_map(
+                params![tracks::kind_name(kind), super::sql_int(limit)],
+                |row| row.get(0),
+            )?
+            .collect::<Result<_, _>>()?;
+        ids.iter()
+            .filter_map(|id| Uuid::parse_str(id).ok())
+            .filter_map(|id| tracks::find_row(&conn, id).transpose())
+            .collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+    use crate::catalog::{SourceRef, Track};
     use crate::library::testing::{START_MS, memory, song};
+    use crate::library::{Match, MatchScores};
 
     fn ids(rows: &[TrackRow]) -> Vec<uuid::Uuid> {
         rows.iter().map(|row| row.id).collect()
+    }
+
+    fn sourced(n: u128, kind: SourceKind) -> Track {
+        let mut track = song(n);
+        track.sources = vec![SourceRef {
+            kind,
+            id: format!("{kind:?}-{n}"),
+        }];
+        track
     }
 
     #[test]
@@ -57,8 +180,9 @@ mod tests {
                 .unwrap();
         }
 
-        let home = library.home().unwrap();
+        let home = library.home(None).unwrap();
 
+        assert_eq!(home.source, None);
         assert_eq!(ids(&home.recent), [song(1).id, song(2).id]);
     }
 
@@ -66,26 +190,29 @@ mod tests {
     fn an_empty_library_has_no_cards() {
         let (library, _) = memory();
 
-        let home = library.home().unwrap();
+        let home = library.home(None).unwrap();
 
+        assert!(home.quick.is_empty());
         assert!(home.recent.is_empty());
         assert!(home.liked.is_empty());
         assert!(home.playlists.is_empty());
     }
 
     #[test]
-    fn a_shelf_holds_at_most_one_row_of_cards() {
+    fn each_shelf_is_bounded() {
         let (library, _) = memory();
-        for n in 1..=(HOME_CARDS as u128 + 5) {
+        for n in 1..=(HOME_SONGS as u128 + 5) {
             library.like(&song(n)).unwrap();
+        }
+        for n in 1..=(HOME_CARDS as u128 + 5) {
             library.create_playlist(&format!("List {n}")).unwrap();
         }
 
-        let home = library.home().unwrap();
+        let home = library.home(None).unwrap();
 
-        assert_eq!(home.liked.len(), HOME_CARDS);
+        assert_eq!(home.liked.len(), HOME_SONGS);
         assert_eq!(home.playlists.len(), HOME_CARDS);
-        assert_eq!(home.liked[0].id, song(HOME_CARDS as u128 + 5).id);
+        assert_eq!(home.liked[0].id, song(HOME_SONGS as u128 + 5).id);
     }
 
     #[test]
@@ -99,9 +226,113 @@ mod tests {
         library.add_to_playlist(&list.id, &bare).unwrap();
         library.add_to_playlist(&list.id, &covered).unwrap();
 
-        let home = library.home().unwrap();
+        let home = library.home(None).unwrap();
 
         assert_eq!(home.playlists[0].track_count, 2);
         assert_eq!(home.playlists[0].cover_track, Some(covered.id));
+    }
+
+    #[test]
+    fn quick_picks_put_recently_played_playlists_before_recent_songs_up_to_eight() {
+        let (library, clock) = memory();
+        let mut lists = Vec::new();
+        for n in 1..=6 {
+            let list = library.create_playlist(&format!("Mix {n}")).unwrap();
+            clock.advance(std::time::Duration::from_secs(1));
+            library.mark_playlist_played(&list.id).unwrap();
+            lists.push(list);
+        }
+        // With only 1 recent song, up to 7 played playlists fit (6 here) + 1 song.
+        library.begin_play(1, &song(1), START_MS + 1_000).unwrap();
+        let sparse = library.home(None).unwrap();
+        assert_eq!(sparse.quick.len(), 7);
+        assert!(matches!(
+            &sparse.quick[0],
+            QuickPick::Playlist { playlist } if playlist.id == lists[5].id
+        ));
+        assert!(matches!(
+            &sparse.quick[6],
+            QuickPick::Song { track } if track.id == song(1).id
+        ));
+
+        // With 8 recent songs, quick picks balance 4 playlists + 4 songs.
+        for n in 2..=8_u64 {
+            library
+                .begin_play(n, &song(n.into()), START_MS + n * 1_000)
+                .unwrap();
+        }
+        let full = library.home(None).unwrap();
+        assert_eq!(full.quick.len(), HOME_QUICK);
+        let playlist_count = full
+            .quick
+            .iter()
+            .filter(|pick| matches!(pick, QuickPick::Playlist { .. }))
+            .count();
+        assert_eq!(playlist_count, QUICK_PLAYLISTS_MIN);
+        assert_eq!(
+            serde_json::to_value(&full.quick[0]).unwrap()["kind"],
+            json!("playlist")
+        );
+        assert_eq!(
+            serde_json::to_value(&full.quick[4]).unwrap()["kind"],
+            json!("song")
+        );
+    }
+
+    #[test]
+    fn filtering_by_source_narrows_every_shelf_including_matched_tracks_and_playlists() {
+        let (library, clock) = memory();
+        let yt = sourced(1, SourceKind::YouTube);
+        let sc = sourced(2, SourceKind::SoundCloud);
+        let sp = sourced(3, SourceKind::Spotify);
+
+        library.like(&yt).unwrap();
+        library.like(&sc).unwrap();
+        library.like(&sp).unwrap();
+        // Match the Spotify track to YouTube so it also appears under YouTube.
+        library
+            .keep_match(&Match {
+                from: sp.sources[0].clone(),
+                to: SourceRef {
+                    kind: SourceKind::YouTube,
+                    id: "yt-match-3".to_owned(),
+                },
+                scores: MatchScores {
+                    title: 100.0,
+                    artist: 100.0,
+                    duration: 100.0,
+                    overall: 100.0,
+                },
+            })
+            .unwrap();
+
+        library.begin_play(1, &yt, START_MS + 1_000).unwrap();
+        library.begin_play(2, &sc, START_MS + 2_000).unwrap();
+        library.begin_play(3, &sp, START_MS + 3_000).unwrap();
+
+        let sc_list = library.create_playlist("Cloud Mix").unwrap();
+        library.add_to_playlist(&sc_list.id, &sc).unwrap();
+        clock.advance(std::time::Duration::from_secs(1));
+        library.mark_playlist_played(&sc_list.id).unwrap();
+
+        let yt_list = library.create_playlist("Tube Mix").unwrap();
+        library.add_to_playlist(&yt_list.id, &yt).unwrap();
+        clock.advance(std::time::Duration::from_secs(1));
+        library.mark_playlist_played(&yt_list.id).unwrap();
+
+        let cloud = library.home(Some(SourceKind::SoundCloud)).unwrap();
+        assert_eq!(cloud.source, Some(SourceKind::SoundCloud));
+        assert_eq!(ids(&cloud.recent), [sc.id]);
+        assert_eq!(ids(&cloud.liked), [sc.id]);
+        assert_eq!(cloud.playlists.len(), 1);
+        assert_eq!(cloud.playlists[0].id, sc_list.id);
+        assert_eq!(cloud.quick.len(), 2);
+
+        let tube = library.home(Some(SourceKind::YouTube)).unwrap();
+        assert_eq!(tube.source, Some(SourceKind::YouTube));
+        assert_eq!(ids(&tube.recent), [sp.id, yt.id]);
+        assert_eq!(ids(&tube.liked), [sp.id, yt.id]);
+        assert_eq!(tube.playlists.len(), 1);
+        assert_eq!(tube.playlists[0].id, yt_list.id);
     }
 }

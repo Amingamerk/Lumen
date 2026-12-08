@@ -3,7 +3,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import { appStores, fakeBridge, showSearch } from './lib/testing';
+import { appStores, fakeBridge, showSearch, titled } from './lib/testing';
 
 async function openApp(bridge = fakeBridge()) {
   bridge.accountStatus = 'connected';
@@ -15,7 +15,7 @@ async function openApp(bridge = fakeBridge()) {
 const main = () => within(screen.getByRole('main'));
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const title = () => main().queryByRole('heading', { level: 1 })?.textContent?.trim();
-const shows = (name: string) => waitFor(() => expect(title()).toBe(name));
+const shows = (name: string) => waitFor(() => expect(title()).toMatch(titled(name)));
 const box = () => main().getByRole<HTMLInputElement>('searchbox');
 const type = (value: string) => fireEvent.input(box(), { target: { value } });
 const button = (name: string) => screen.getByRole('button', { name });
