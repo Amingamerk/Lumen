@@ -469,6 +469,17 @@ export function fakeBridge({ announce = true } = {}) {
       return enabled;
     },
     openLogsFolder: () => command('openLogsFolder'),
+    /** What `getCloseToTray` answers. */
+    closeToTray: true,
+    async getCloseToTray(): Promise<boolean> {
+      bridge.calls.push('getCloseToTray');
+      return bridge.closeToTray;
+    },
+    async setCloseToTray(enabled: boolean): Promise<boolean> {
+      await command('setCloseToTray', enabled);
+      bridge.closeToTray = enabled;
+      return enabled;
+    },
     async onYoutubeStatusChanged(handler: (status: ServiceStatus) => void) {
       bridge.calls.push('onYoutubeStatusChanged');
       youtubeHandlers.add(handler);

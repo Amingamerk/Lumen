@@ -651,6 +651,10 @@ export interface Bridge {
   getYtdlpAutoUpdate(): Promise<boolean>;
   /** Turns that on or off. Answers with the switch as Rust kept it. */
   setYtdlpAutoUpdate(enabled: boolean): Promise<boolean>;
+  /** Whether closing the window keeps Lumen playing in the tray. */
+  getCloseToTray(): Promise<boolean>;
+  /** Turns that on or off. Answers with the switch as Rust kept it. */
+  setCloseToTray(enabled: boolean): Promise<boolean>;
 
   /** The newer release found before anyone listened, else `null`. */
   getAvailableUpdate(): Promise<AvailableUpdate | null>;

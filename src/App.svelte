@@ -38,6 +38,7 @@
   import { YoutubeImportStore } from './lib/stores/youtubeImport.svelte';
   import { LogsStore } from './lib/stores/logs.svelte';
   import { UpdatesStore } from './lib/stores/updates.svelte';
+  import { TrayStore } from './lib/stores/tray.svelte';
   import { ReleaseStore } from './lib/stores/release.svelte';
   import { PanelsStore } from './lib/stores/panels.svelte';
   import { providePlayback, provideSwitchedOff } from './lib/playback';
@@ -61,6 +62,7 @@
     soundcloudImport = new SoundcloudImportStore(tauriBridge),
     youtubeImport = new YoutubeImportStore(tauriBridge),
     updates = new UpdatesStore(tauriBridge),
+    tray = new TrayStore(tauriBridge),
     backups = new BackupsStore(tauriBridge),
     logs = new LogsStore(tauriBridge),
     release = new ReleaseStore(tauriBridge),
@@ -378,7 +380,7 @@
           onsettings={openSettings}
         />
     {:else if route?.view === 'settings'}
-      <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} {updates} {backups} {logs} {about} />
+      <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} {updates} {tray} {backups} {logs} {about} />
     {:else if route?.view === 'playlist'}
       {@const id = route.id}
       <Playlist

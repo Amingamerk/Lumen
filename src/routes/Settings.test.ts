@@ -8,6 +8,7 @@ import { SoundcloudStore } from '../lib/stores/soundcloud.svelte';
 import { SpotifyStore } from '../lib/stores/spotify.svelte';
 import { SpotifyPlaybackStore } from '../lib/stores/spotifyPlayback.svelte';
 import { BackupsStore } from '../lib/stores/backups.svelte';
+import { TrayStore } from '../lib/stores/tray.svelte';
 import { UpdatesStore } from '../lib/stores/updates.svelte';
 import { YoutubeStore } from '../lib/stores/youtube.svelte';
 import Settings from './Settings.svelte';
@@ -26,14 +27,16 @@ function open(bridge = fakeBridge()) {
   spotifyAccount.status = spotifyPlayback({ connected: true });
   const updates = new UpdatesStore(bridge);
   updates.ytdlpAutoUpdate = true;
+  const tray = new TrayStore(bridge);
+  tray.closeToTray = true;
   const backups = new BackupsStore(bridge);
   const said: string[] = [];
   void backups.connect({ say: (m) => said.push(m), warn: (m) => said.push(`warn: ${m}`) });
   const logs = new LogsStore(bridge);
   const about = new AboutStore(bridge);
-  render(Settings, { account, youtube, soundcloud, spotify, spotifyAccount, updates, backups, logs, about });
+  render(Settings, { account, youtube, soundcloud, spotify, spotifyAccount, updates, tray, backups, logs, about });
   const accounts = screen.getByRole('region', { name: 'Accounts' });
-  return { bridge, accounts, account, soundcloud, spotifyAccount, updates, said, logs };
+  return { bridge, accounts, account, soundcloud, spotifyAccount, updates, tray, said, logs };
 }
 
 describe('Settings', () => {
@@ -182,6 +185,35 @@ describe('Settings', () => {
       ['setYtdlpAutoUpdate', false],
       ['setYtdlpAutoUpdate', true],
     ]);
+  });
+
+  it('turns keeping Lumen in the tray off and on under Playback', async () => {
+    const { bridge, tray } = open();
+    const playback = screen.getByRole('region', { name: 'Playback' });
+    const toggle = within(playback).getByRole('switch', {
+      name: 'Keep playing in the tray when the window is closed',
+    });
+    expect((toggle as HTMLInputElement).checked).toBe(true);
+
+    await fireEvent.click(toggle);
+    expect(bridge.commands).toEqual([['setCloseToTray', false]]);
+    expect(tray.closeToTray).toBe(false);
+    expect((toggle as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('turns the tray switch back when Rust refuses the change', async () => {
+    const { bridge, tray } = open();
+    const playback = screen.getByRole('region', { name: 'Playback' });
+    const toggle = within(playback).getByRole('switch', {
+      name: 'Keep playing in the tray when the window is closed',
+    });
+    bridge.failCommands = 'the library is not open';
+
+    await fireEvent.click(toggle);
+
+    await waitFor(() => expect(tray.error).toBe('the library is not open'));
+    expect(tray.closeToTray).toBe(true);
+    expect((toggle as HTMLInputElement).checked).toBe(true);
   });
 
   it('turns the yt-dlp switch back when Rust refuses the change', async () => {

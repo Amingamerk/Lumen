@@ -16,6 +16,7 @@ import type { SoundcloudImportStore } from './stores/soundcloudImport.svelte';
 import type { YoutubeImportStore } from './stores/youtubeImport.svelte';
 import type { SpotifyStore } from './stores/spotify.svelte';
 import type { SpotifyPlaybackStore } from './stores/spotifyPlayback.svelte';
+import type { TrayStore } from './stores/tray.svelte';
 import type { UpdatesStore } from './stores/updates.svelte';
 import type { YoutubeStore } from './stores/youtube.svelte';
 
@@ -35,6 +36,7 @@ export interface AppProps {
   soundcloudImport?: SoundcloudImportStore;
   youtubeImport?: YoutubeImportStore;
   updates?: UpdatesStore;
+  tray?: TrayStore;
   backups?: BackupsStore;
   logs?: LogsStore;
   release?: ReleaseStore;

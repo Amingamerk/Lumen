@@ -1,0 +1,279 @@
+//! The icon in the Windows notification area. With it, closing the window keeps
+//! Lumen running, so the music plays on; Quit in its menu ends Lumen. A switch
+//! in Settings turns that off, and scripted runs (`--quit-on-close`) quit on
+//! close as before.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, Runtime, State, Window, WindowEvent};
+
+use super::IpcError;
+use super::library::{LibraryHandle, blocking};
+use crate::library::Library;
+
+/// The switch is kept in the library under this setting.
+const SETTING: &str = "close_to_tray";
+/// Given by `scripts/ram-run-ui.ps1`, which closes the window and waits for
+/// Lumen to exit.
+const QUIT_ON_CLOSE: &str = "--quit-on-close";
+const TRAY_ID: &str = "lumen";
+
+/// What the close button does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseAction {
+    /// Hide the window; Lumen keeps running in the tray.
+    Hide,
+    /// Close the window, which ends Lumen.
+    Quit,
+}
+
+/// Hides only when the user wants it, nothing scripted asked to quit, and the
+/// tray icon is there to bring the window back.
+fn close_action(keep_in_tray: bool, quit_on_close: bool, tray_shown: bool) -> CloseAction {
+    if keep_in_tray && !quit_on_close && tray_shown {
+        CloseAction::Hide
+    } else {
+        CloseAction::Quit
+    }
+}
+
+/// Whether the launch asked to quit when the window closes.
+pub fn wants_quit_on_close<I>(args: I) -> bool
+where
+    I: IntoIterator,
+    I::Item: AsRef<str>,
+{
+    args.into_iter().any(|arg| arg.as_ref() == QUIT_ON_CLOSE)
+}
+
+/// An entry of the tray menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MenuAction {
+    Show,
+    TogglePlay,
+    Next,
+    Previous,
+    Quit,
+}
+
+impl MenuAction {
+    const ALL: [Self; 5] = [
+        Self::Show,
+        Self::TogglePlay,
+        Self::Next,
+        Self::Previous,
+        Self::Quit,
+    ];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Show => "show",
+            Self::TogglePlay => "toggle-play",
+            Self::Next => "next",
+            Self::Previous => "previous",
+            Self::Quit => "quit",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Show => "Show Lumen",
+            Self::TogglePlay => "Play / Pause",
+            Self::Next => "Next",
+            Self::Previous => "Previous",
+            Self::Quit => "Quit Lumen",
+        }
+    }
+
+    fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|action| action.id() == id)
+    }
+}
+
+/// On unless the user turned it off.
+fn enabled_in(library: Option<&Library>) -> bool {
+    library
+        .and_then(|library| library.setting(SETTING).ok().flatten())
+        .is_none_or(|value| value != "off")
+}
+
+fn keep(library: &Library, enabled: bool) -> Result<(), IpcError> {
+    library.set_setting(SETTING, if enabled { "on" } else { "off" })?;
+    Ok(())
+}
+
+/// The switch, and what the close button may do in this run.
+#[derive(Clone)]
+pub struct TrayHandle {
+    enabled: Arc<AtomicBool>,
+    quit_on_close: bool,
+    shown: Arc<AtomicBool>,
+}
+
+impl TrayHandle {
+    fn close_action(&self) -> CloseAction {
+        close_action(
+            self.enabled.load(Ordering::SeqCst),
+            self.quit_on_close,
+            self.shown.load(Ordering::SeqCst),
+        )
+    }
+}
+
+/// Reads the switch and puts the icon in the tray. Without an icon the close
+/// button quits, so a failure here never leaves Lumen out of reach.
+pub fn start<R: Runtime>(app: &AppHandle<R>, quit_on_close: bool) {
+    let library = super::library::open_shared(app);
+    let handle = TrayHandle {
+        enabled: Arc::new(AtomicBool::new(enabled_in(library.as_deref()))),
+        quit_on_close,
+        shown: Arc::new(AtomicBool::new(false)),
+    };
+    match show_icon(app) {
+        Ok(()) => handle.shown.store(true, Ordering::SeqCst),
+        Err(error) => tracing::warn!("no tray icon, closing the window quits: {error}"),
+    }
+    app.manage(handle);
+}
+
+fn show_icon<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let item = |action: MenuAction| {
+        MenuItem::with_id(app, action.id(), action.label(), true, None::<&str>)
+    };
+    let menu = Menu::with_items(
+        app,
+        &[
+            &item(MenuAction::Show)?,
+            &PredefinedMenuItem::separator(app)?,
+            &item(MenuAction::TogglePlay)?,
+            &item(MenuAction::Next)?,
+            &item(MenuAction::Previous)?,
+            &PredefinedMenuItem::separator(app)?,
+            &item(MenuAction::Quit)?,
+        ],
+    )?;
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+        .tooltip("Lumen")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| {
+            if let Some(action) = MenuAction::from_id(event.id().as_ref()) {
+                run(app, action);
+            }
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                super::focus_main_window(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+fn run<R: Runtime>(app: &AppHandle<R>, action: MenuAction) {
+    let result = match action {
+        MenuAction::Show => {
+            super::focus_main_window(app);
+            Ok(())
+        }
+        MenuAction::TogglePlay => super::player::toggle_play(app.clone(), app.state()),
+        MenuAction::Next => super::player::next_track(app.clone(), app.state()),
+        MenuAction::Previous => super::player::previous_track(app.clone(), app.state()),
+        MenuAction::Quit => {
+            app.exit(0);
+            Ok(())
+        }
+    };
+    if let Err(error) = result {
+        tracing::warn!("tray {}: {error}", action.id());
+    }
+}
+
+/// Hides the main window in place of closing it, when that is what the close
+/// button does.
+pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
+    if window.label() != super::MAIN_WINDOW {
+        return;
+    }
+    if let WindowEvent::CloseRequested { api, .. } = event
+        && let Some(handle) = window.app_handle().try_state::<TrayHandle>()
+        && handle.close_action() == CloseAction::Hide
+    {
+        api.prevent_close();
+        if let Err(error) = window.hide() {
+            tracing::warn!("could not hide the window: {error}");
+        }
+    }
+}
+
+/// Whether closing the window keeps Lumen in the tray.
+#[tauri::command]
+pub fn get_close_to_tray(handle: State<'_, TrayHandle>) -> bool {
+    handle.enabled.load(Ordering::SeqCst)
+}
+
+/// Turns keeping Lumen in the tray on or off and keeps the choice. Answers
+/// with the switch as it now is.
+#[tauri::command]
+pub async fn set_close_to_tray(
+    handle: State<'_, TrayHandle>,
+    library: State<'_, LibraryHandle>,
+    enabled: bool,
+) -> Result<bool, IpcError> {
+    let library = library.inner().clone();
+    blocking(move || keep(library.library()?, enabled)).await?;
+    handle.enabled.store(enabled, Ordering::SeqCst);
+    Ok(enabled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::testing::memory;
+
+    #[test]
+    fn closing_hides_only_when_kept_in_the_tray_and_the_icon_is_there() {
+        assert_eq!(close_action(true, false, true), CloseAction::Hide);
+        assert_eq!(close_action(false, false, true), CloseAction::Quit);
+        assert_eq!(close_action(true, false, false), CloseAction::Quit);
+    }
+
+    #[test]
+    fn a_scripted_run_quits_on_close() {
+        assert_eq!(close_action(true, true, true), CloseAction::Quit);
+        assert!(wants_quit_on_close(["--list", "--quit-on-close"]));
+        assert!(!wants_quit_on_close(["--list", "--keep-list"]));
+    }
+
+    #[test]
+    fn the_switch_is_on_until_it_is_turned_off() {
+        let (library, _) = memory();
+        assert!(enabled_in(None));
+        assert!(enabled_in(Some(&library)));
+
+        keep(&library, false).unwrap();
+        assert!(!enabled_in(Some(&library)));
+
+        keep(&library, true).unwrap();
+        assert!(enabled_in(Some(&library)));
+    }
+
+    #[test]
+    fn every_menu_entry_is_found_by_its_id() {
+        for action in MenuAction::ALL {
+            assert_eq!(MenuAction::from_id(action.id()), Some(action));
+        }
+        assert_eq!(MenuAction::from_id("something else"), None);
+    }
+}

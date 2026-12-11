@@ -27,6 +27,10 @@ Songs that have no YouTube Music or SoundCloud match can play through Spotify's 
 
 Connect it under **Settings → Accounts → Spotify playback** with **Connect**. Without it, songs with no match are greyed out and skipped.
 
+## Closing the window
+
+Closing Lumen's window keeps it running in the notification area (the tray, by the clock), so the music goes on. Click the Lumen icon there to bring the window back, or right-click it for Play / Pause, Next, Previous and **Quit Lumen**. To have the close button quit Lumen instead, turn off **Keep playing in the tray when the window is closed** in Settings > Playback.
+
 ## Backups
 
 Your likes, playlists, imports and play history live in one file, `%LOCALAPPDATA%\dev.lumen.player\library.db`. Lumen copies it to the `backups` folder next to it once a day, before every update of its format, and when you click **Settings → Library backups → Back up now**. The newest 7 copies are kept.
