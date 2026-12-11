@@ -3,8 +3,8 @@
 //! in Settings turns that off, and scripted runs (`--quit-on-close`) quit on
 //! close as before.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -12,6 +12,7 @@ use tauri::{AppHandle, Manager, Runtime, State, Window, WindowEvent};
 
 use super::IpcError;
 use super::library::{LibraryHandle, blocking};
+use crate::audio::PlayerState;
 use crate::library::Library;
 
 /// The switch is kept in the library under this setting.
@@ -20,6 +21,10 @@ const SETTING: &str = "close_to_tray";
 /// Lumen to exit.
 const QUIT_ON_CLOSE: &str = "--quit-on-close";
 const TRAY_ID: &str = "lumen";
+/// The tooltip when nothing plays.
+const IDLE_TOOLTIP: &str = "Lumen";
+/// The most characters Windows shows in a tray tooltip.
+const TOOLTIP_MAX: usize = 127;
 
 /// What the close button does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,6 +128,59 @@ impl TrayHandle {
     }
 }
 
+/// The tooltip as it was last set, so it is only set again when it changes.
+struct Tooltip(Mutex<String>);
+
+/// "Title - Artist, Artist" for the song that plays, "Lumen" for none, cut to
+/// what Windows shows.
+fn tooltip(current: Option<(&str, &[String])>) -> String {
+    let text = match current {
+        None => return IDLE_TOOLTIP.to_owned(),
+        Some((title, [])) => title.to_owned(),
+        Some((title, artists)) => format!("{title} - {}", artists.join(", ")),
+    };
+    if text.chars().count() <= TOOLTIP_MAX {
+        return text;
+    }
+    let mut cut: String = text.chars().take(TOOLTIP_MAX - 1).collect();
+    cut.push('\u{2026}');
+    cut
+}
+
+/// Names the current song in the tray tooltip. Called with every player state,
+/// it sets the tooltip only when its text differs. Pausing keeps the song's
+/// name. Without an icon it does nothing.
+pub fn playing_changed<R: Runtime>(app: &AppHandle<R>, state: &PlayerState) {
+    let Some(shown) = app.try_state::<Tooltip>() else {
+        return;
+    };
+    let text = tooltip(
+        state
+            .current
+            .as_ref()
+            .map(|now| (now.track.title.as_str(), now.track.artists.as_slice())),
+    );
+    let mut last = shown.0.lock().unwrap_or_else(PoisonError::into_inner);
+    if *last == text {
+        return;
+    }
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
+    // `set_tooltip` blocks on the main thread when called from another one, and
+    // tray menu actions reach this function on the main thread. Queue the call
+    // instead, still under the lock so updates stay in order.
+    last.clone_from(&text);
+    let queued = app.run_on_main_thread(move || {
+        if let Err(error) = tray.set_tooltip(Some(text.as_str())) {
+            tracing::warn!("could not set the tray tooltip: {error}");
+        }
+    });
+    if let Err(error) = queued {
+        tracing::warn!("could not queue the tray tooltip: {error}");
+    }
+}
+
 /// Reads the switch and puts the icon in the tray. Without an icon the close
 /// button quits, so a failure here never leaves Lumen out of reach.
 pub fn start<R: Runtime>(app: &AppHandle<R>, quit_on_close: bool) {
@@ -137,6 +195,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, quit_on_close: bool) {
         Err(error) => tracing::warn!("no tray icon, closing the window quits: {error}"),
     }
     app.manage(handle);
+    app.manage(Tooltip(Mutex::new(IDLE_TOOLTIP.to_owned())));
     app.manage(super::hidden::MainWindowHidden::default());
 }
 
@@ -157,7 +216,7 @@ fn show_icon<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         ],
     )?;
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
-        .tooltip("Lumen")
+        .tooltip(IDLE_TOOLTIP)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
@@ -271,6 +330,52 @@ mod tests {
 
         keep(&library, true).unwrap();
         assert!(enabled_in(Some(&library)));
+    }
+
+    fn artists(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    const NONE: &[String] = &[];
+
+    #[test]
+    fn the_tooltip_names_the_song_and_its_artists() {
+        let one = artists(&["Artist"]);
+        let two = artists(&["A", "B"]);
+        assert_eq!(tooltip(Some(("Song", one.as_slice()))), "Song - Artist");
+        assert_eq!(tooltip(Some(("Song", two.as_slice()))), "Song - A, B");
+        assert_eq!(tooltip(Some(("Song", NONE))), "Song");
+    }
+
+    #[test]
+    fn the_tooltip_is_lumen_when_nothing_plays() {
+        assert_eq!(tooltip(None), "Lumen");
+    }
+
+    #[test]
+    fn a_long_tooltip_is_cut_with_an_ellipsis() {
+        let one = artists(&["Artist"]);
+        let title = "x".repeat(300);
+        let text = tooltip(Some((title.as_str(), one.as_slice())));
+        assert_eq!(text.chars().count(), 127);
+        assert!(text.ends_with('\u{2026}'));
+
+        let exact = "y".repeat(127);
+        assert_eq!(tooltip(Some((exact.as_str(), NONE))), exact);
+    }
+
+    #[test]
+    fn a_tooltip_is_cut_at_a_character_boundary() {
+        let title = "\u{00e5}\u{4e2d}".repeat(100);
+        let text = tooltip(Some((title.as_str(), NONE)));
+        assert_eq!(text.chars().count(), 127);
+        assert!(text.starts_with("\u{00e5}\u{4e2d}\u{00e5}"));
+        assert!(text.ends_with('\u{2026}'));
+        let name = artists(&["\u{5b87}\u{591a}\u{7530}"]);
+        assert_eq!(
+            tooltip(Some(("Bj\u{00f6}rk", name.as_slice()))),
+            "Bj\u{00f6}rk - \u{5b87}\u{591a}\u{7530}"
+        );
     }
 
     #[test]
