@@ -55,7 +55,7 @@ timeout 15m pnpm run build 2>&1 | tail -n 20
 
 ## UI preview without Windows
 
-`pnpm preview:ui` serves the whole UI at `http://localhost:1421` in a normal browser, on made-up songs, with no Rust behind it (`src/preview/`: the test fake from `src/lib/testing/bridge.ts` plus a small simulated player). Use it to look at and click through UI changes on a machine without WebView2, for example Linux. Add `--host` to open it from another machine on the network. It shows no cover pictures and sends nothing to any service. `pnpm build` runs `scripts/check-build.mjs`, which fails if preview code got into the build. It does not replace the real-app check on Windows.
+`pnpm preview:ui` serves the whole UI at `http://localhost:1421` in a normal browser, on made-up songs, with no Rust behind it (`src/preview/`: the test fake from `src/lib/testing/bridge.ts` plus a small simulated player, which is simplified: for example shuffle only flips the switch and does not reorder songs). Use it to look at and click through UI changes on a machine without WebView2, for example Linux. Add `--host` to open it from another machine on the network. It shows no cover pictures and sends nothing to any service. `pnpm build` runs `scripts/check-build.mjs`, which fails if preview code got into the build. It does not replace the real-app check on Windows.
 
 ## Saving context
 

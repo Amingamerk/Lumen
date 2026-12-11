@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && node scripts/check-build.mjs",
-    "preview:ui": "vite --mode preview-ui --port 1421",
+    "preview:ui": "vite --mode preview-ui --port 1421 --strictPort",
     "lint": "eslint . --max-warnings 0",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "vitest run",
