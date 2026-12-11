@@ -24,15 +24,17 @@ impl MainWindowHidden {
     }
 
     /// Marks the window as shown. When it was hidden, the UI missed events, so
-    /// one fresh player state goes out at once. Answers whether it was hidden.
+    /// one fresh player state goes out at once, when there is one. Answers whether it was hidden.
     pub fn show(
         &self,
         sink: &impl EventSink,
-        state: impl FnOnce() -> PlayerState,
+        state: impl FnOnce() -> Option<PlayerState>,
     ) -> Result<bool, IpcError> {
         let was_hidden = self.0.swap(false, Ordering::SeqCst);
         if was_hidden {
-            sink.player_changed(&state())?;
+            if let Some(state) = state() {
+                sink.player_changed(&state)?;
+            }
         }
         Ok(was_hidden)
     }
@@ -60,13 +62,17 @@ pub fn window_hidden<R: Runtime>(app: &AppHandle<R>) {
 /// Called after the window is shown: normal memory, and one fresh state for
 /// the UI if it was hidden.
 pub fn window_shown<R: Runtime>(app: &AppHandle<R>) {
-    let (Some(hidden), Some(player)) = (
-        app.try_state::<MainWindowHidden>(),
-        app.try_state::<super::player::PlayerHandle>(),
-    ) else {
+    let Some(hidden) = app.try_state::<MainWindowHidden>() else {
         return;
     };
-    match hidden.show(app, || player.state()) {
+    // The flag clears first, whatever else is missing. Showing sends
+    // `player_changed`, which also refreshes the Windows media overlay with the
+    // same state; that is harmless.
+    let fresh = || {
+        app.try_state::<super::player::PlayerHandle>()
+            .map(|player| player.state())
+    };
+    match hidden.show(app, fresh) {
         Ok(true) => set_main_memory(app, false),
         Ok(false) => {}
         Err(error) => tracing::warn!("could not refresh the player after showing: {error}"),
@@ -96,17 +102,30 @@ fn set_main_memory<R: Runtime>(app: &AppHandle<R>, low: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::player::PlayerHandle;
-    use super::tests::RecordingSink;
     use super::*;
-    use crate::audio::{SimulatedEngine, SystemClock};
+    use crate::audio::PlaybackStatus;
+    use crate::ipc::tests::RecordingSink;
+    use crate::queue::Repeat;
 
-    fn state() -> PlayerState {
-        PlayerHandle::new(
-            Arc::default(),
-            Box::new(SimulatedEngine::new(SystemClock::default())),
-        )
-        .state()
+    fn state() -> Option<PlayerState> {
+        Some(PlayerState {
+            revision: 1,
+            status: PlaybackStatus::Idle,
+            current: None,
+            service: None,
+            position_ms: 0,
+            duration_ms: 0,
+            volume: 80,
+            can_next: false,
+            can_previous: false,
+            upcoming: 0,
+            history: 0,
+            queue_revision: 0,
+            shuffle: false,
+            repeat: Repeat::Off,
+            error: None,
+            skipped: None,
+        })
     }
 
     #[test]
