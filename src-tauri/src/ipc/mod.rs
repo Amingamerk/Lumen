@@ -10,6 +10,7 @@ pub mod backups;
 mod break_url;
 pub mod diagnostics;
 pub mod disconnect_all;
+pub mod hidden;
 pub mod home;
 pub mod library;
 mod login_window;
@@ -116,7 +117,11 @@ impl<R: Runtime> EventSink for AppHandle<R> {
     }
 
     fn player_position(&self, position: &PlayerPosition) -> Result<(), IpcError> {
+        // The overlay always hears the time; the window only while it is seen.
         media::position(self, *position);
+        if !hidden::ui_wants_positions(self) {
+            return Ok(());
+        }
         Ok(self.emit(player::PLAYER_POSITION, position)?)
     }
 
@@ -144,6 +149,7 @@ pub fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        hidden::window_shown(app);
     }
 }
 
