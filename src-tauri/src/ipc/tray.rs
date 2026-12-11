@@ -136,7 +136,7 @@ struct Tooltip(Mutex<String>);
 fn tooltip(current: Option<(&str, &[String])>) -> String {
     let text = match current {
         None => return IDLE_TOOLTIP.to_owned(),
-        Some((title, artists)) if artists.is_empty() => title.to_owned(),
+        Some((title, [])) => title.to_owned(),
         Some((title, artists)) => format!("{title} - {}", artists.join(", ")),
     };
     if text.chars().count() <= TOOLTIP_MAX {
