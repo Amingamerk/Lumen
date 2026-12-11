@@ -31,10 +31,8 @@ impl MainWindowHidden {
         state: impl FnOnce() -> Option<PlayerState>,
     ) -> Result<bool, IpcError> {
         let was_hidden = self.0.swap(false, Ordering::SeqCst);
-        if was_hidden {
-            if let Some(state) = state() {
-                sink.player_changed(&state)?;
-            }
+        if was_hidden && let Some(state) = state() {
+            sink.player_changed(&state)?;
         }
         Ok(was_hidden)
     }
