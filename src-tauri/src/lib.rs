@@ -70,6 +70,7 @@ fn build_and_run(
 ) -> Result<(), tauri::Error> {
     let list = state::wants_list(&args);
     let keep = state::wants_kept_list(&args);
+    let quit_on_close = ipc::tray::wants_quit_on_close(&args);
     let play_file = audio::play_file_arg(std::env::args_os().skip(1));
     tauri::Builder::default()
         // First, so a second launch exits before it sets anything up.
@@ -78,6 +79,7 @@ fn build_and_run(
         }))
         .on_window_event(|window, event| {
             ipc::window_state::on_window_event(window, event);
+            ipc::tray::on_window_event(window, event);
             // Without the main window the login window would keep Lumen alive.
             if window.label() == ipc::MAIN_WINDOW && matches!(event, WindowEvent::Destroyed) {
                 // If this fails, the user can still close it by hand.
@@ -127,6 +129,9 @@ fn build_and_run(
                 stages.mark(Failure::Player, ipc::player::start(app.handle(), play_file))?;
                 ipc::radio::start(app.handle());
                 ipc::release::start(app.handle(), list);
+                // After the library, whose switch it reads, and the player its
+                // menu drives.
+                ipc::tray::start(app.handle(), quit_on_close);
                 // Last: it follows the player, and needs the window.
                 ipc::media::start(app.handle());
                 ipc::window_state::restore_and_start(app.handle(), list)?;
@@ -211,6 +216,8 @@ fn build_and_run(
             ipc::youtube_import::get_youtube_slice,
             ipc::ytdlp_update::get_ytdlp_auto_update,
             ipc::ytdlp_update::set_ytdlp_auto_update,
+            ipc::tray::get_close_to_tray,
+            ipc::tray::set_close_to_tray,
             ipc::spotify_player::get_spotify_web_playback,
             ipc::spotify_player::set_spotify_web_playback,
             ipc::spotify::get_spotify_import,

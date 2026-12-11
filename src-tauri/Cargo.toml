@@ -41,7 +41,9 @@ sha2 = "0.10"
 sha1 = "0.11"
 # Media keys and the Windows media overlay; its default features are Linux's.
 souvlaki = { version = "0.9", default-features = false }
-tauri = { version = "2", features = [] }
+# `tray-icon`: the icon in the notification area that keeps Lumen playing with
+# the window closed.
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2"
 # The temporary cookie file, removed when its guard drops.
 tempfile = "3"

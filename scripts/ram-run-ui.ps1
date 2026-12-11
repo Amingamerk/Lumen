@@ -44,7 +44,8 @@ function Start-App([Parameter(Mandatory)][string]$Exe, [string[]]$Arguments = @(
     $screen = $env:LUMEN_TEST_SCREEN
     try {
         if (-not $screen) { $env:LUMEN_TEST_SCREEN = 'secondary' }
-        $p = if ($Arguments) { Start-Process $Exe -ArgumentList $Arguments -PassThru } else { Start-Process $Exe -PassThru }
+        # Closing the window must end the app (Stop-App waits for that), not keep it in the tray.
+        $p = Start-Process $Exe -ArgumentList (@($Arguments) + '--quit-on-close') -PassThru
     } finally { $env:LUMEN_TEST_SCREEN = $screen }
     $deadline = (Get-Date).AddSeconds(15)
     while (-not ($h = Get-Hwnd $p.Id)) { if ((Get-Date) -gt $deadline) { throw 'no window' }; Start-Sleep -Milliseconds 200 }

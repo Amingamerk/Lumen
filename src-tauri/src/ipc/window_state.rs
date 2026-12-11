@@ -491,6 +491,17 @@ fn make_snapshot(
     }
 }
 
+/// Synchronously saves the main window's latest geometry, for an exit that
+/// sends no `CloseRequested` (Quit from the tray menu).
+pub fn flush_main<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(writer) = app.try_state::<WindowStateWriter>() {
+        let snapshot = app
+            .get_webview_window(MAIN_WINDOW)
+            .and_then(|window| snapshot_webview(&window));
+        writer.flush(snapshot);
+    }
+}
+
 /// Records move/resize events and synchronously flushes the latest geometry on close.
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     if window.label() != MAIN_WINDOW {
