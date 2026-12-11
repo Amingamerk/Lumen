@@ -7,4 +7,10 @@ import './app.css';
 const target = document.getElementById('app');
 if (!target) throw new Error('index.html has no #app element');
 
-mount(App, { target });
+// Vite replaces the mode at build time, so a normal build drops the preview.
+if (import.meta.env.MODE === 'preview-ui') {
+  const { mountPreview } = await import('./preview/main');
+  mountPreview(target);
+} else {
+  mount(App, { target });
+}
