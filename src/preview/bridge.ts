@@ -1,0 +1,302 @@
+// The bridge the UI preview runs on: the test fake, filled with made-up songs,
+// with a small player that answers commands the way Rust does, through events.
+// Only the `preview-ui` Vite mode loads this; a normal build leaves it out.
+import type {
+  PlayerState,
+  PlayList,
+  QueueItem,
+  QueuePlacement,
+  QueueSlice,
+  RepeatMode,
+  TrackRow,
+} from '../lib/ipc';
+import { fakeBridge } from '../lib/testing/bridge';
+import { serviceStatus, soundcloudStatus } from '../lib/testing/fixtures';
+import { artistsOf, sampleTrack, sampleTracks } from './sample';
+
+/** How often the position moves on, as Rust's progress events do. */
+const TICK_MS = 250;
+/** Earlier than this into a song, Previous goes to the song before. */
+const RESTART_MS = 3_000;
+const REPEATS: RepeatMode[] = ['off', 'all', 'one'];
+
+export function previewBridge() {
+  const bridge = fakeBridge();
+  // The fake keeps every call for tests to read; here that would only grow.
+  const forget = () => {
+    bridge.calls.length = 0;
+    bridge.commands.length = 0;
+    bridge.queueRequests.length = 0;
+    bridge.historyRequests.length = 0;
+  };
+
+  // The library.
+  const nightShift = sampleTracks(24, 0);
+  const morningRun = sampleTracks(12, 24);
+  const bigList = sampleTracks(5_000, 0, 'b');
+  const imported = sampleTracks(40, 36);
+  bridge.lists = [
+    { id: 'night-shift', name: 'Night shift', entries: nightShift },
+    { id: 'morning-run', name: 'Morning run', entries: morningRun },
+    { id: 'big-list', name: 'Everything (5,000 songs)', entries: bigList },
+    { id: 'imported-mix', name: 'Weekly finds', entries: imported, importedFrom: 'spotify' },
+  ];
+  const library = [...nightShift, ...morningRun, ...imported];
+  for (const row of [...library, ...bigList]) bridge.rowsById.set(row.id, row);
+  bridge.likedIds = library.filter((_, at) => at % 3 === 0).map((row) => row.id);
+  bridge.played = library.slice(4, 24);
+  bridge.playedLists = ['night-shift', 'imported-mix'];
+  bridge.libraryArtists = artistsOf(library);
+  const because = sampleTracks(10, 80);
+  const more = sampleTracks(10, 90);
+  bridge.homeRecs = {
+    because: { seed: nightShift[0].title, tracks: because },
+    more,
+    rediscover: library.slice(30, 40),
+  };
+  for (const row of [...because, ...more]) {
+    bridge.rowsById.set(row.id, row);
+  }
+
+  // The services.
+  bridge.accountStatus = 'connected';
+  bridge.youtubeStatus = serviceStatus({ check: 'verified' });
+  bridge.soundcloud = soundcloudStatus({ account: 'connected', name: 'preview listener' });
+
+  // The player.
+  let queue: TrackRow[] = nightShift.slice();
+  let keys: number[] = queue.map((_, at) => at + 1);
+  let nextKey = queue.length + 1;
+  let index = 0;
+  let status: PlayerState['status'] = 'playing';
+  let positionMs = 0;
+  let volume = 80;
+  let shuffle = false;
+  let repeat: RepeatMode = 'off';
+  let revision = 1;
+  let queueRevision = 1;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  function state(): PlayerState {
+    const track = queue[index] ?? null;
+    return {
+      revision,
+      status: track ? status : 'idle',
+      current: track ? { key: keys[index], track, autoplay: false, alone: false } : null,
+      positionMs,
+      durationMs: track?.durationMs ?? 0,
+      volume,
+      canNext: index < queue.length - 1 || repeat === 'all',
+      canPrevious: index > 0 || positionMs > RESTART_MS,
+      upcoming: Math.max(0, queue.length - index - 1),
+      history: index,
+      queueRevision,
+      shuffle,
+      repeat,
+      error: null,
+      skipped: null,
+      service: null,
+    };
+  }
+
+  function announce(queueChanged = false) {
+    revision += 1;
+    if (queueChanged) queueRevision += 1;
+    bridge.snapshotState = state();
+    bridge.emitPlayer(bridge.snapshotState);
+    forget();
+    schedule();
+  }
+
+  function schedule() {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    if (status !== 'playing' || !queue[index]) return;
+    timer = setTimeout(() => {
+      timer = null;
+      positionMs += TICK_MS;
+      if (positionMs >= queue[index].durationMs) {
+        finished();
+        return;
+      }
+      bridge.emitPosition({ revision, positionMs });
+      schedule();
+    }, TICK_MS);
+  }
+
+  function finished() {
+    positionMs = 0;
+    if (repeat === 'one') {
+      announce();
+    } else if (index < queue.length - 1) {
+      index += 1;
+      announce(true);
+    } else if (repeat === 'all') {
+      index = 0;
+      announce(true);
+    } else {
+      status = 'ended';
+      announce();
+    }
+  }
+
+  function playFrom(songs: TrackRow[], at: number) {
+    queue = songs.slice();
+    keys = queue.map(() => nextKey++);
+    index = Math.max(0, Math.min(at, queue.length - 1));
+    positionMs = 0;
+    status = 'playing';
+    announce(true);
+  }
+
+  function slice(items: QueueItem[], offset: number, limit: number): QueueSlice {
+    return { queueRevision, offset, total: items.length, items: items.slice(offset, offset + limit) };
+  }
+
+  const item = (at: number): QueueItem => ({ key: keys[at], track: queue[at], autoplay: false });
+
+  function rowsOf(list: PlayList): TrackRow[] {
+    switch (list.kind) {
+      case 'playlist':
+        return bridge.lists.find((entry) => entry.id === list.id)?.entries ?? [];
+      case 'liked':
+        return bridge.likedIds.flatMap((id) => bridge.rowsById.get(id) ?? []);
+      case 'recent':
+        return bridge.played;
+      case 'row':
+        return list.ids.flatMap((id) => bridge.rowsById.get(id) ?? []);
+      default:
+        return imported;
+    }
+  }
+
+  function rowFor(trackId: string): TrackRow {
+    return bridge.rowsById.get(trackId) ?? { ...sampleTrack(0), id: trackId };
+  }
+
+  bridge.snapshotState = state();
+  bridge.answerQueue = (offset, limit) =>
+    slice(queue.slice(index + 1).map((_, at) => item(index + 1 + at)), offset, limit);
+  bridge.answerHistory = (offset, limit) =>
+    slice(
+      queue
+        .slice(0, index)
+        .map((_, at) => item(at))
+        .reverse(),
+      offset,
+      limit,
+    );
+
+  Object.assign(bridge, {
+    async togglePlay() {
+      if (!queue[index]) return;
+      if (status === 'ended') positionMs = 0;
+      status = status === 'playing' ? 'paused' : 'playing';
+      announce();
+    },
+    async nextTrack() {
+      if (index < queue.length - 1) index += 1;
+      else if (repeat === 'all') index = 0;
+      else return;
+      positionMs = 0;
+      status = 'playing';
+      announce(true);
+    },
+    async previousTrack() {
+      if (positionMs <= RESTART_MS && index > 0) index -= 1;
+      positionMs = 0;
+      status = 'playing';
+      announce(true);
+    },
+    async seek(to: number) {
+      positionMs = Math.max(0, Math.min(to, queue[index]?.durationMs ?? 0));
+      announce();
+    },
+    async seekBy(delta: number) {
+      positionMs = Math.max(0, Math.min(positionMs + delta, queue[index]?.durationMs ?? 0));
+      announce();
+    },
+    async setVolume(to: number) {
+      volume = Math.max(0, Math.min(100, Math.round(to)));
+      announce();
+    },
+    async changeVolume(delta: number) {
+      volume = Math.max(0, Math.min(100, volume + delta));
+      announce();
+    },
+    async toggleShuffle() {
+      shuffle = !shuffle;
+      announce();
+    },
+    async cycleRepeat() {
+      repeat = REPEATS[(REPEATS.indexOf(repeat) + 1) % REPEATS.length];
+      announce();
+    },
+    async playList(list: PlayList, position: number, trackId: string) {
+      const rows = rowsOf(list);
+      const at = rows[position]?.id === trackId ? position : rows.findIndex((row) => row.id === trackId);
+      if (at < 0) playFrom([rowFor(trackId)], 0);
+      else playFrom(rows, at);
+    },
+    async playSearchResult(trackId: string) {
+      playFrom([rowFor(trackId)], 0);
+    },
+    async startRadio(trackId: string) {
+      playFrom([rowFor(trackId), ...sampleTracks(15, 120)], 0);
+      return null;
+    },
+    async jumpToQueueEntry(key: number) {
+      const at = keys.indexOf(key);
+      if (at < 0) return;
+      index = at;
+      positionMs = 0;
+      status = 'playing';
+      announce(true);
+    },
+    async removeQueueEntry(key: number) {
+      const at = keys.indexOf(key);
+      if (at < 0 || at === index) return;
+      queue.splice(at, 1);
+      keys.splice(at, 1);
+      if (at < index) index -= 1;
+      announce(true);
+    },
+    async moveQueueEntry(key: number, before: number | null) {
+      const from = keys.indexOf(key);
+      if (from <= index) return;
+      const [row] = queue.splice(from, 1);
+      keys.splice(from, 1);
+      const to = before === null ? queue.length : keys.indexOf(before);
+      if (to <= index) {
+        queue.splice(from, 0, row);
+        keys.splice(from, 0, key);
+        return;
+      }
+      queue.splice(to, 0, row);
+      keys.splice(to, 0, key);
+      announce(true);
+    },
+    async queueTrack(trackId: string, placement: QueuePlacement) {
+      const at = placement === 'next' ? index + 1 : queue.length;
+      queue.splice(at, 0, rowFor(trackId));
+      keys.splice(at, 0, nextKey++);
+      announce(true);
+    },
+    async clearQueue() {
+      queue = queue.slice(0, index + 1);
+      keys = keys.slice(0, index + 1);
+      announce(true);
+    },
+  });
+
+  schedule();
+  forget();
+
+  return Object.assign(bridge, {
+    /** Stops the clock, for tests. */
+    dispose() {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    },
+  });
+}

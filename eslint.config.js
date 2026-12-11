@@ -12,6 +12,7 @@ export default defineConfig(
   ts.configs.strict,
   svelte.configs.recommended,
   { languageOptions: { globals: globals.browser } },
+  { files: ['scripts/**/*.mjs'], languageOptions: { globals: globals.node } },
   {
     files: ['**/*.svelte', '**/*.svelte.ts'],
     languageOptions: {
