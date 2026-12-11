@@ -29,7 +29,7 @@ Connect it under **Settings → Accounts → Spotify playback** with **Connect**
 
 ## Closing the window
 
-Closing Lumen's window keeps it running in the notification area (the tray, by the clock), so the music goes on. Click the Lumen icon there to bring the window back, or right-click it for Play / Pause, Next, Previous and **Quit Lumen**. To have the close button quit Lumen instead, turn off **Keep playing in the tray when the window is closed** in Settings > Playback.
+Closing Lumen's window keeps it running in the notification area (the tray, by the clock), so the music goes on. Click the Lumen icon there to bring the window back, or right-click it for Play / Pause, Next, Previous and **Quit Lumen**. To have the close button quit Lumen instead, turn off **Keep playing in the tray when the window is closed** in Settings > Playback. While the window is hidden, Lumen asks its page to hold less memory and stops sending it the playing time; both come back when you show the window.
 
 ## Backups
 

@@ -137,6 +137,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, quit_on_close: bool) {
         Err(error) => tracing::warn!("no tray icon, closing the window quits: {error}"),
     }
     app.manage(handle);
+    app.manage(super::hidden::MainWindowHidden::default());
 }
 
 fn show_icon<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
@@ -214,6 +215,8 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
         api.prevent_close();
         if let Err(error) = window.hide() {
             tracing::warn!("could not hide the window: {error}");
+        } else {
+            super::hidden::window_hidden(window.app_handle());
         }
     }
 }
