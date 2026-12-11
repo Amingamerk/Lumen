@@ -148,8 +148,8 @@ fn tooltip(current: Option<(&str, &[String])>) -> String {
 }
 
 /// Names the current song in the tray tooltip. Called with every player state,
-/// it sets the tooltip only when its text differs. Without an icon it does
-/// nothing.
+/// it sets the tooltip only when its text differs. Pausing keeps the song's
+/// name. Without an icon it does nothing.
 pub fn playing_changed<R: Runtime>(app: &AppHandle<R>, state: &PlayerState) {
     let Some(shown) = app.try_state::<Tooltip>() else {
         return;
@@ -167,9 +167,17 @@ pub fn playing_changed<R: Runtime>(app: &AppHandle<R>, state: &PlayerState) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
-    match tray.set_tooltip(Some(text.as_str())) {
-        Ok(()) => *last = text,
-        Err(error) => tracing::warn!("could not set the tray tooltip: {error}"),
+    // `set_tooltip` blocks on the main thread when called from another one, and
+    // tray menu actions reach this function on the main thread. Queue the call
+    // instead, still under the lock so updates stay in order.
+    last.clone_from(&text);
+    let queued = app.run_on_main_thread(move || {
+        if let Err(error) = tray.set_tooltip(Some(text.as_str())) {
+            tracing::warn!("could not set the tray tooltip: {error}");
+        }
+    });
+    if let Err(error) = queued {
+        tracing::warn!("could not queue the tray tooltip: {error}");
     }
 }
 
