@@ -113,6 +113,7 @@ impl<R: Runtime> EventSink for AppHandle<R> {
 
     fn player_changed(&self, state: &PlayerState) -> Result<(), IpcError> {
         media::changed(self, state);
+        tray::playing_changed(self, state);
         Ok(self.emit(player::PLAYER_CHANGED, state)?)
     }
 
