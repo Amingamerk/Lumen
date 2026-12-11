@@ -6,7 +6,6 @@
   import PlayerBar from './lib/components/PlayerBar.svelte';
   import PlaylistPicker from './lib/components/PlaylistPicker.svelte';
   import QueuePanel from './lib/components/QueuePanel.svelte';
-  import NowPlayingView from './lib/components/NowPlayingView.svelte';
   import Sidebar from './lib/components/Sidebar.svelte';
   import Toast from './lib/components/Toast.svelte';
   import TopBar from './lib/components/TopBar.svelte';
@@ -16,9 +15,11 @@
   import Home from './routes/Home.svelte';
   import Library from './routes/Library.svelte';
   import Playlist from './routes/Playlist.svelte';
-  import HitPage from './routes/HitPage.svelte';
-  import Settings from './routes/Settings.svelte';
   import Search from './routes/Search.svelte';
+  // Rarely used screens and dialogs load on first use.
+  const loadSettings = () => import('./routes/Settings.svelte');
+  const loadHitPage = () => import('./routes/HitPage.svelte');
+  const loadNowPlaying = () => import('./lib/components/NowPlayingView.svelte');
   import type { AppProps } from './lib/appActions';
   import { createAppActions } from './lib/appActions';
   import { AppStore } from './lib/stores/app.svelte';
@@ -378,7 +379,9 @@
           onsettings={openSettings}
         />
     {:else if route?.view === 'settings'}
-      <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} {updates} {backups} {logs} {about} />
+      {#await loadSettings() then { default: Settings }}
+        <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} {updates} {backups} {logs} {about} />
+      {/await}
     {:else if route?.view === 'playlist'}
       {@const id = route.id}
       <Playlist
@@ -392,18 +395,20 @@
       />
     {:else if route?.view === 'hit'}
       {@const id = route.id}
-      <HitPage
-        {catalog}
-        {library}
-        {playlists}
-        {id}
-        shuffle={player.state?.shuffle ?? false}
-        onshuffle={() => void player.toggleShuffle()}
-        onplay={(trackId) => void player.playSearchResult(trackId)}
-        onqueue={queueTrack}
-        onback={() => void store.navigate({ view: 'search' })}
-        onsettings={openSettings}
-      />
+      {#await loadHitPage() then { default: HitPage }}
+        <HitPage
+          {catalog}
+          {library}
+          {playlists}
+          {id}
+          shuffle={player.state?.shuffle ?? false}
+          onshuffle={() => void player.toggleShuffle()}
+          onplay={(trackId) => void player.playSearchResult(trackId)}
+          onqueue={queueTrack}
+          onback={() => void store.navigate({ view: 'search' })}
+          onsettings={openSettings}
+        />
+      {/await}
     {/if}
   </MainFrame>
 {/snippet}
@@ -424,12 +429,14 @@
 {/snippet}
 
 {#if nowPlayingOpen}
-  <NowPlayingView
-    {player}
-    {queue}
-    {library}
-    onclose={() => (nowPlayingOpen = false)}
-  />
+  {#await loadNowPlaying() then { default: NowPlayingView }}
+    <NowPlayingView
+      {player}
+      {queue}
+      {library}
+      onclose={() => (nowPlayingOpen = false)}
+    />
+  {/await}
 {/if}
 
 <AppShell
