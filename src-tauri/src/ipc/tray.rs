@@ -191,6 +191,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, action: MenuAction) {
         MenuAction::Next => super::player::next_track(app.clone(), app.state()),
         MenuAction::Previous => super::player::previous_track(app.clone(), app.state()),
         MenuAction::Quit => {
+            super::window_state::flush_main(app);
             app.exit(0);
             Ok(())
         }
