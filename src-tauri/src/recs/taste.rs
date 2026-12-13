@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use uuid::Uuid;
 
+use super::Near;
 use crate::catalog::{SourceKind, Track};
 use crate::library::{EndReason, LibrarySong, Listening, Play};
 use crate::matching::words;
@@ -158,6 +159,7 @@ pub(super) struct PickContext<'a> {
     pub current: Uuid,
     pub upcoming: &'a [Uuid],
     pub failed: &'a [Uuid],
+    pub near: Near<'a>,
 }
 
 /// The library as picks see it.
@@ -247,7 +249,8 @@ impl Snapshot {
     /// The Track to put after the Queue's last one: the highest scoring song
     /// that is not queued, not one of those played last and not a third in a
     /// row by one artist. When only songs played lately are left, the one heard
-    /// longest ago. The limit by artist always holds.
+    /// longest ago. The limit by artist always holds. A picking context may
+    /// name what to stay near: then any such song comes before the others.
     #[cfg(test)]
     pub fn pick(
         &self,
@@ -266,6 +269,7 @@ impl Snapshot {
                 current,
                 upcoming,
                 failed: &[],
+                near: Near::default(),
             },
         )
     }
@@ -301,20 +305,25 @@ impl Snapshot {
         };
         let lately = self.lately(weights, context.recently_played);
         let held: HashSet<usize> = lately.iter().copied().collect();
+        let offered = self.songs_of(context.near.offered.into_iter().flatten());
+        let artists = self.artists_of(context.near.songs);
         let fresh = (0..self.songs.len())
             .filter(|place| !held.contains(place))
             .filter_map(|place| {
                 let signals = &self.songs[place].signals;
                 let score = signals.score(weights, now_ms);
-                Some((score, signals.last_played_ms, allowed(place)?))
+                let id = allowed(place)?;
+                let related = self.relates(id, &offered, &artists);
+                Some((related, score, signals.last_played_ms, id))
             })
-            // Of equals, the one heard longest ago, then the lowest id.
+            // Any related song before the others. Of equals, the one heard
+            // longest ago, then the lowest id.
             .max_by(|a, b| {
-                let score = a.0.total_cmp(&b.0);
-                score.then_with(|| (b.1, b.2).cmp(&(a.1, a.2)))
+                let score = a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1));
+                score.then_with(|| (b.2, b.3).cmp(&(a.2, a.3)))
             });
         match fresh {
-            Some((_, _, id)) => Some(id),
+            Some((_, _, _, id)) => Some(id),
             None => lately.into_iter().find_map(allowed),
         }
     }
@@ -479,10 +488,28 @@ impl Snapshot {
         lately
     }
 
-    /// Whether the two Tracks have an artist in common.
-    pub fn share_artist(&self, id: Uuid, other: Uuid) -> bool {
-        let artists = self.tracks.get(&other);
-        artists.is_some_and(|entry| self.is_by(id, &entry.artists))
+    /// Whether the Track `id` relates to what was asked about: its song is one
+    /// of those `offered`, or one of `artists` is on it.
+    pub fn relates(&self, id: Uuid, offered: &HashSet<usize>, artists: &[u32]) -> bool {
+        let song = self.song_of(id);
+        song.is_some_and(|song| offered.contains(&song)) || self.is_by(id, artists)
+    }
+
+    /// The [`Self::song_of`] numbers of the Tracks `ids`.
+    pub fn songs_of<'a>(&self, ids: impl IntoIterator<Item = &'a Uuid>) -> HashSet<usize> {
+        let ids = ids.into_iter();
+        ids.filter_map(|id| self.song_of(*id)).collect()
+    }
+
+    /// The artists on any of the Tracks `ids`, as [`Self::relates`] takes them.
+    pub fn artists_of(&self, ids: &[Uuid]) -> Vec<u32> {
+        let entries = ids.iter().filter_map(|id| self.tracks.get(id));
+        let mut artists: Vec<u32> = entries
+            .flat_map(|entry| entry.artists.iter().copied())
+            .collect();
+        artists.sort_unstable();
+        artists.dedup();
+        artists
     }
 
     /// Whether one of `artists` is on the Track `id`.

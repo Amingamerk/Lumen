@@ -18,8 +18,9 @@ const PACE_MS: u64 = 10 * 60 * 1_000;
 /// The setting that holds when the last such refill was, so the pace also holds
 /// across launches.
 const PACE_SETTING: &str = "radio_refill_at";
-/// A song the user chose asks each service at most this often, so that going
-/// through songs quickly cannot send a burst of requests.
+/// A song the user chose, or a running radio's new seed, asks each service at
+/// most this often, so that going through songs quickly cannot send a burst of
+/// requests.
 const CHOSEN_PACE_MS: u64 = 60 * 1_000;
 /// How often songs are picked again for a Queue that moves meanwhile.
 const PICKS: usize = 3;
@@ -90,7 +91,7 @@ async fn fill<Y: Source + 'static, S: Source + 'static>(
         };
         let (shared, offered, about) = (Arc::clone(library), offered.clone(), about.clone());
         let after = context.clone();
-        let songs = blocking(move || {
+        let radio = blocking(move || {
             let (history, upcoming) = (&after.history, &after.upcoming);
             Ok(recs::refill_with_tail(
                 &shared,
@@ -103,6 +104,8 @@ async fn fill<Y: Source + 'static, S: Source + 'static>(
             )?)
         })
         .await?;
+        player.note_offered(&radio.related);
+        let songs = radio.songs;
         if songs.is_empty() || player.finish_refill(sink, due.ticket, &context, songs)? {
             break;
         }
@@ -232,15 +235,16 @@ async fn offered<Y: Source + 'static, S: Source + 'static>(
 #[derive(Debug, PartialEq, Eq)]
 enum Turn {
     Taken,
-    /// A song the user chose may ask once this long has passed.
+    /// A new seed may ask once this long has passed.
     Later(Duration),
     /// A refill that keeps a Queue going was one too soon.
     Held,
 }
 
 /// Takes the turn to send requests to `services`, if the last one was long
-/// enough ago. A song the user chose waits only for the last chosen one that
-/// asked any of them. The turn is claimed before the services' gates are
+/// enough ago. A `chosen` seed, the user's song or a running radio's new one,
+/// waits only for the minute since a refill last asked any of them; every other
+/// refill waits the ten since the last one. The turn is claimed before the services' gates are
 /// checked, so a signed-out, cooling-down or paused service can conservatively
 /// consume it. A library that cannot keep the time lets nothing be sent.
 fn claim(library: &Library, services: &[SourceKind], chosen: bool) -> Turn {
@@ -252,29 +256,25 @@ fn claim(library: &Library, services: &[SourceKind], chosen: bool) -> Turn {
         Some(last.map_or(0, |at| pace.saturating_sub(now.abs_diff(at))))
     };
     let stamp = |setting: &str| library.set_setting(setting, &now.to_string()).is_ok();
-    if !chosen {
-        let due = left(PACE_SETTING, PACE_MS) == Some(0);
-        return if due && stamp(PACE_SETTING) {
-            Turn::Taken
-        } else {
-            Turn::Held
-        };
-    }
     let settings: Vec<String> = services
         .iter()
         .map(|kind| format!("{PACE_SETTING}_chosen_{}", kind.badge()))
         .collect();
-    let mut wait = 0;
-    for setting in &settings {
-        let Some(left) = left(setting, CHOSEN_PACE_MS) else {
-            return Turn::Held;
-        };
-        wait = wait.max(left);
+    if chosen {
+        let mut wait = 0;
+        for setting in &settings {
+            let Some(left) = left(setting, CHOSEN_PACE_MS) else {
+                return Turn::Held;
+            };
+            wait = wait.max(left);
+        }
+        if wait > 0 {
+            return Turn::Later(Duration::from_millis(wait));
+        }
+    } else if left(PACE_SETTING, PACE_MS) != Some(0) {
+        return Turn::Held;
     }
-    if wait > 0 {
-        return Turn::Later(Duration::from_millis(wait));
-    }
-    // It counts as a refill too: one that keeps the Queue going waits from now.
+    // Each request counts for both paces, whichever it was sent at.
     if settings.iter().all(|setting| stamp(setting)) && stamp(PACE_SETTING) {
         Turn::Taken
     } else {

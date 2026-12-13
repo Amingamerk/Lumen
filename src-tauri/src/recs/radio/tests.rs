@@ -455,7 +455,7 @@ fn a_favourite_offered_for_an_earlier_seed_is_mixed_into_a_refill() {
 
     let songs = refill_with_tail(&shelf.library, &[], &[], id(1), &[], &seed, &offered).unwrap();
 
-    assert_eq!(numbers(&songs), [10, 7]);
+    assert_eq!(numbers(&songs.songs), [10, 7]);
 }
 
 #[test]
@@ -641,4 +641,29 @@ fn a_refill_with_nothing_new_offered_is_empty() {
     assert!(shelf.refill(&[], &[], &[]).is_empty());
     assert!(shelf.refill(&[], &[], &[song(10), song(11)]).is_empty());
     assert!(shelf.refill(&[], &[12], &[song(12)]).is_empty());
+}
+
+#[test]
+fn a_mix_tells_every_copy_of_what_was_offered() {
+    let shelf = Shelf::new();
+    // The library has song 10 under another id too.
+    let copy = Track {
+        id: id(20),
+        sources: vec![SourceRef {
+            kind: SourceKind::SoundCloud,
+            id: "twin20".to_owned(),
+        }],
+        ..song(10)
+    };
+    shelf.library.keep(&copy).unwrap();
+    shelf.library.keep(&song(30)).unwrap();
+
+    let radio = shelf.radio(&[song(10), song(11)]);
+
+    assert_eq!(numbers(&sorted(radio.related)), [10, 11, 20]);
+}
+
+fn sorted(mut ids: Vec<Uuid>) -> Vec<Uuid> {
+    ids.sort_unstable();
+    ids
 }

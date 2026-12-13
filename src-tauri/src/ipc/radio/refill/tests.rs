@@ -143,10 +143,22 @@ struct Rig {
 
 /// A library holding the songs 1 to `count`, and autoplay that picks from it.
 fn rig(count: u128) -> Rig {
+    rig_holding((1..=count).map(other), [])
+}
+
+/// A library holding `songs` and the `liked` ones, and autoplay that picks
+/// from it.
+fn rig_holding(
+    songs: impl IntoIterator<Item = Track>,
+    liked: impl IntoIterator<Item = Track>,
+) -> Rig {
     let (library, clock) = memory();
     let library = Arc::new(library);
-    for n in 1..=count {
-        library.keep(&other(n)).unwrap();
+    for song in songs {
+        library.keep(&song).unwrap();
+    }
+    for song in liked {
+        library.like(&song).unwrap();
     }
     let fake = || Arc::new(Fake::new(Arc::clone(&library)));
     let player = PlayerHandle::picking_from(
@@ -387,8 +399,8 @@ async fn a_long_run_with_rapid_skipping_stays_within_the_pace() {
     let sent = rig.sent_at();
     let lasted = rig.library.now_ms() - started;
     assert!(sent.len() > 5, "the radio went on: {sent:?}");
-    assert!(sent.len() as u64 <= lasted / 600_000 + 1, "{sent:?}");
-    assert!(sent.windows(2).all(|pair| pair[1] - pair[0] >= 600_000));
+    assert!(sent.len() as u64 <= lasted / 60_000 + 1, "{sent:?}");
+    assert!(sent.windows(2).all(|pair| pair[1] - pair[0] >= 60_000));
 }
 
 #[tokio::test]
@@ -787,4 +799,125 @@ async fn a_replaced_song_played_by_itself_is_not_queued() {
         .follow_alone(&rig.sink, &rig.library, &track, press);
 
     assert_eq!(rig.upcoming(), before);
+}
+
+/// Song `n` by `artist`.
+fn by(n: u128, artist: &str) -> Track {
+    Track {
+        artists: vec![artist.to_owned()],
+        ..song(n)
+    }
+}
+
+/// The library numbers of the autoplay entries that wait.
+fn waiting(rig: &Rig) -> HashSet<u128> {
+    let upcoming = rig.upcoming().into_iter();
+    upcoming
+        .filter(|&(_, autoplay)| autoplay)
+        .map(|(n, _)| n)
+        .collect()
+}
+
+#[tokio::test]
+async fn once_a_radios_songs_are_used_up_picks_stay_with_the_session() {
+    // The seed's artist and those of the two songs offered, unheard, and three
+    // favourites of others.
+    let session = [
+        (5, "Artist 1"),
+        (6, "Artist 0"),
+        (10, "Artist 1"),
+        (11, "Artist 0"),
+    ];
+    let offered = [other(50), other(51)];
+    let favourites = [(12, "Other 1"), (13, "Other 2"), (14, "Other 3")];
+    let songs = session.iter().map(|&(n, artist)| by(n, artist));
+    let songs = songs.chain([other(1)]).chain(offered);
+    let rig = rig_holding(songs, favourites.map(|(n, artist)| by(n, artist)));
+    rig.youtube.keep("video000001", &[50, 51]);
+    rig.play_one(1);
+    rig.turn().await;
+    assert_eq!(rig.upcoming(), [(50, true), (51, true)]);
+
+    rig.next_after(MINUTE);
+
+    assert_eq!(waiting(&rig), HashSet::from([51, 5, 6, 10, 11]));
+
+    rig.next_after(MINUTE);
+
+    // Nothing related is left, so a favourite follows: autoplay goes on.
+    let last = rig.upcoming().last().unwrap().0;
+    assert!([12, 13, 14].contains(&last), "{:?}", rig.upcoming());
+}
+
+impl Rig {
+    /// Starts a radio on song `seed` whose songs are `songs` of the library.
+    fn start_radio_on(&self, seed: u128, songs: &[u128]) {
+        let ticket = self.player.claim_radio();
+        let seed = Uuid::from_u128(seed);
+        self.player
+            .start_radio(&self.sink, ticket, seed, seed)
+            .unwrap();
+        self.player.open_song();
+        let songs = songs.iter().copied().map(Uuid::from_u128).collect();
+        self.player.finish_radio(&self.sink, ticket, songs).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_running_radios_new_seed_is_asked_about_at_the_chosen_pace() {
+    let rig = rig(30);
+    rig.play_one(9);
+    rig.turn().await;
+    assert_eq!(rig.youtube.asked_about(), ["video000009"]);
+    rig.clock.advance(MINUTE);
+    rig.start_radio_on(1, &[2, 3, 4]);
+
+    // The radio's own seed was asked about as the radio started.
+    rig.next_after(MINUTE);
+    rig.turn().await;
+    assert_eq!(rig.youtube.sent(), 1);
+
+    // A song heard since is a new seed: it does not wait ten minutes.
+    rig.next_after(MINUTE);
+    rig.turn().await;
+
+    assert_eq!(rig.youtube.asked_about(), ["video000009", "video000002"]);
+}
+
+#[tokio::test]
+async fn a_running_radio_uses_kept_answers_without_waiting_for_the_pace() {
+    let rig = rig(30);
+    rig.youtube.keep("video000002", &[50, 51]);
+    rig.play_one(9);
+    rig.turn().await;
+    rig.start_radio_on(1, &[2, 3, 4]);
+    rig.next_after(MINUTE);
+    rig.turn().await;
+
+    rig.next_after(MINUTE);
+    rig.turn().await;
+
+    assert_eq!(rig.youtube.sent(), 1);
+    assert!(waiting(&rig).is_superset(&HashSet::from([50, 51])));
+}
+
+#[tokio::test]
+async fn a_radio_that_runs_dry_asks_at_most_once_a_minute() {
+    let rig = rig(60);
+    *rig.youtube.failing.lock().unwrap() = Some(SourceError::Unsupported);
+    rig.start_radio_on(1, &[2, 3]);
+    let started = rig.library.now_ms();
+
+    // Each song is heard, so each is a new seed, sooner than the pace.
+    for _ in 0..40 {
+        rig.next_after(Duration::from_secs(35));
+        rig.turn().await;
+        assert!(rig.player.state().can_next, "playback goes on");
+    }
+
+    let sent = rig.sent_at();
+    let lasted = rig.library.now_ms() - started;
+    assert!(sent.len() > 5, "new seeds are asked about: {sent:?}");
+    assert!(sent.len() as u64 <= lasted / 60_000 + 1, "{sent:?}");
+    assert!(sent.windows(2).all(|pair| pair[1] - pair[0] >= 60_000));
 }
