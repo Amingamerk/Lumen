@@ -302,6 +302,7 @@ async fn tune<Y: Source + 'static, S: Source + 'static>(
         )?)
     })
     .await?;
+    player.note_offered(&radio.related);
     if radio.songs.is_empty() {
         let why = if failures.is_empty() {
             "there is no other song to play".to_owned()

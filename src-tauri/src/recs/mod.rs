@@ -1,6 +1,7 @@
 //! What plays when the Queue runs out: songs of the library, picked by the
 //! user's own listening. Nothing here sends a request or plays audio.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use uuid::Uuid;
@@ -27,6 +28,17 @@ pub fn skip_under() -> Duration {
     Duration::from_millis(WEIGHTS.skip_under_ms)
 }
 
+/// What a pick is to stay close to. A song relates to it if it is by an artist
+/// of one of `songs`, or is one of those `offered`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Near<'a> {
+    /// Songs heard lately, or playing, that the user queued or a service
+    /// offered.
+    pub songs: &'a [Uuid],
+    /// Library ids of the songs a service has offered for a seed.
+    pub offered: Option<&'a HashSet<Uuid>>,
+}
+
 /// The seam the player asks for the next autoplay Track.
 pub trait Recommender: Send {
     /// A Track to put after the Queue's last one: never `current` or one of
@@ -38,14 +50,15 @@ pub trait Recommender: Send {
     fn recommend(&self, history: &[Uuid], current: Uuid, upcoming: &[Uuid]) -> Option<Uuid>;
 
     /// Picks with only recently played entries held back, while `tail` still
-    /// governs artist spacing. Simpler recommenders may treat the whole tail as
-    /// their history.
+    /// governs artist spacing, and songs that relate to `near` before any
+    /// other. Simpler recommenders may treat the whole tail as their history.
     fn recommend_with_tail(
         &self,
         _recently_played: &[Uuid],
         tail: &[Uuid],
         current: Uuid,
         upcoming: &[Uuid],
+        _near: Near<'_>,
     ) -> Option<Uuid> {
         self.recommend(tail, current, upcoming)
     }

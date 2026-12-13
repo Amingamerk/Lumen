@@ -125,6 +125,7 @@ impl<E: Engine> Player<E> {
         let first = self.queue.next_key();
         self.queue.replace_upcoming(songs, ticket.mark);
         self.note_radio_picks(first);
+        self.serve_radio_seed();
         self.settle_radio();
         Some(self.commit())
     }

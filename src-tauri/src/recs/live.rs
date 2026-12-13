@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
-use super::Recommender;
 use super::taste::{PickContext, Snapshot, WEIGHTS};
+use super::{Near, Recommender};
 use crate::library::{Library, LibraryError};
 
 /// How long changes are gathered before the library is read again, so that a
@@ -134,7 +134,7 @@ fn read(library: &Library, latest: &Latest) {
 
 impl Recommender for LibraryRecommender {
     fn recommend(&self, history: &[Uuid], current: Uuid, upcoming: &[Uuid]) -> Option<Uuid> {
-        self.recommend_with_tail(history, history, current, upcoming)
+        self.recommend_with_tail(history, history, current, upcoming, Near::default())
     }
 
     fn recommend_with_tail(
@@ -143,6 +143,7 @@ impl Recommender for LibraryRecommender {
         tail: &[Uuid],
         current: Uuid,
         upcoming: &[Uuid],
+        near: Near<'_>,
     ) -> Option<Uuid> {
         let snapshot = self.latest_snapshot();
         let failed: Vec<Uuid> = self
@@ -163,6 +164,7 @@ impl Recommender for LibraryRecommender {
                 current,
                 upcoming,
                 failed: &failed,
+                near,
             },
         )
     }

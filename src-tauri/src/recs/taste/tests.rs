@@ -130,6 +130,7 @@ impl Shelf {
                     current: id(current),
                     upcoming: &upcoming,
                     failed: &[],
+                    near: Near::default(),
                 },
             )
             .map(|id| id.as_u128())
@@ -635,4 +636,49 @@ fn a_made_up_sample_song_is_never_picked() {
 #[test]
 fn an_empty_library_has_nothing_to_pick() {
     assert_eq!(Shelf::new().pick(&[]), None);
+}
+
+/// The pick after the song 1 that stays near the songs `near` and the
+/// `offered` ones.
+fn pick_near(shelf: &Shelf, near: &[u128], offered: &[u128], upcoming: &[u128]) -> Option<u128> {
+    let ids = |list: &[u128]| list.iter().copied().map(id).collect::<Vec<_>>();
+    let (near, offered) = (ids(near), ids(offered).into_iter().collect());
+    let upcoming = ids(upcoming);
+    let context = PickContext {
+        recently_played: &[],
+        tail: &[],
+        current: id(1),
+        upcoming: &upcoming,
+        failed: &[],
+        near: Near {
+            songs: &near,
+            offered: Some(&offered),
+        },
+    };
+    let snapshot = shelf.snapshot(&RANKING);
+    let pick = snapshot.pick_with_tail(&RANKING, shelf.library.now_ms(), context);
+    pick.map(|id| id.as_u128())
+}
+
+#[test]
+fn related_songs_come_before_better_liked_ones_and_then_the_rest() {
+    let shelf = Shelf::of(2);
+    shelf.add(&by(3, &["Artist 1", "Guest"]));
+    shelf.add(&song(4));
+    shelf.library.like(&song(4)).unwrap();
+
+    // By an artist of a song named, then one a service offered.
+    assert_eq!(pick_near(&shelf, &[1], &[2], &[]), Some(2));
+    assert_eq!(pick_near(&shelf, &[1], &[2], &[2]), Some(3));
+    // Nothing related is left.
+    assert_eq!(pick_near(&shelf, &[1], &[2], &[2, 3]), Some(4));
+}
+
+#[test]
+fn a_copy_of_an_offered_song_is_related() {
+    let shelf = Shelf::of(3);
+    shelf.add(&twin(20, 3, SourceKind::SoundCloud));
+    shelf.library.like(&song(2)).unwrap();
+
+    assert_eq!(pick_near(&shelf, &[], &[20], &[]), Some(3));
 }

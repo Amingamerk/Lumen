@@ -376,6 +376,10 @@ impl PlayerHandle {
         lock(&self.player).radio_seeds()
     }
 
+    pub fn note_offered(&self, songs: &[Uuid]) {
+        lock(&self.player).note_offered(songs);
+    }
+
     pub fn refill_context(&self, ticket: RefillTicket) -> Option<RadioContext> {
         lock(&self.player).refill_context(ticket)
     }

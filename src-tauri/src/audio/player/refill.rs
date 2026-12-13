@@ -4,7 +4,8 @@
 //! it asks at once. Its songs take the place of the library picks that wait, and
 //! of the picks that followed another song, but not of a pick the user has
 //! reached or moved. A new list ends a refill that waits, which then changes
-//! nothing.
+//! nothing. A running radio's new seed is asked about as soon as a song the
+//! user chose is.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -27,9 +28,9 @@ pub struct Refill {
     pub ticket: RefillTicket,
     /// The song the next picks are to be like.
     pub seed: Uuid,
-    /// The user chose the seed, nothing of theirs comes after it, and no
-    /// service has had its say about it yet: asking may not wait as long as a
-    /// refill that keeps a Queue going.
+    /// No service has had its say about the seed yet, and the user chose it
+    /// with nothing of theirs after it, or a running radio has come to it:
+    /// asking may not wait as long as a refill that keeps a Queue going.
     pub chosen: bool,
 }
 
@@ -48,8 +49,8 @@ pub(super) struct Refills {
     pub(super) seed: Option<u32>,
     /// The entries whose play was not a skip.
     heard: HashSet<u32>,
-    /// The seed entry whose songs were last to be had.
-    served: Option<u32>,
+    /// The seed entries whose songs were to be had.
+    served: HashSet<u32>,
     /// The picks a service's songs gave, which the next ones leave waiting.
     picks: HashSet<u32>,
     /// The seed entry those followed.
@@ -77,10 +78,12 @@ impl<E: Engine> Player<E> {
             return None;
         }
         let (seed, track) = self.refill_seed()?;
-        let chosen = self.follows_the_user() && self.refills.served != Some(seed);
-        if !chosen && self.queue.upcoming().len() > REFILL_AT {
+        let new = !self.refills.served.contains(&seed);
+        let follows = new && self.follows_the_user();
+        if !follows && self.queue.upcoming().len() > REFILL_AT {
             return None;
         }
+        let chosen = follows || (new && self.radio_runs());
         self.refills.asked = Some(key);
         if self.radio_runs() && !self.refills.seeds.contains(&track) {
             self.refills.seeds.push(track);
@@ -99,7 +102,7 @@ impl<E: Engine> Player<E> {
     /// Queue going.
     pub fn serve_refill(&mut self, ticket: RefillTicket) {
         if ticket.radio == self.radio {
-            self.refills.served = Some(ticket.seed);
+            self.refills.served.insert(ticket.seed);
         }
     }
 
@@ -236,10 +239,16 @@ impl<E: Engine> Player<E> {
         if !self.awaits_radio(ticket) {
             return;
         }
+        self.serve_radio_seed();
         self.settle_radio();
         if let Some(wake) = &self.wake {
             wake();
         }
+    }
+
+    /// The radio's own seed has been asked about, as the radio started.
+    pub(super) fn serve_radio_seed(&mut self) {
+        self.refills.served.extend(self.refills.seed);
     }
 
     /// The current song needs no refill of its own.
@@ -253,11 +262,14 @@ impl<E: Engine> Player<E> {
         self.refills.awaited = Some(self.radio);
     }
 
-    /// A play that was not a skip, which may seed a running radio.
-    pub(super) fn note_heard(&mut self, key: u32, listened: Duration, finished: bool) {
-        if finished || listened >= skip_under() {
+    /// A play that was not a skip, which may seed a running radio. Says
+    /// whether it was one.
+    pub(super) fn note_heard(&mut self, key: u32, listened: Duration, finished: bool) -> bool {
+        let heard = finished || listened >= skip_under();
+        if heard {
             self.refills.heard.insert(key);
         }
+        heard
     }
 
     /// Whether picks may be added to the Queue.
@@ -289,7 +301,7 @@ impl<E: Engine> Player<E> {
         Some((seed.key, seed.track))
     }
 
-    fn was_heard(&self, key: u32) -> bool {
+    pub(super) fn was_heard(&self, key: u32) -> bool {
         self.refills.heard.contains(&key)
             || self
                 .listened(key)

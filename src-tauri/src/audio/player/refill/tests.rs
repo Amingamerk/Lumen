@@ -1,7 +1,7 @@
 //! When the Queue asks for a refill, which song seeds it and what its songs may
 //! still change.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::*;
@@ -425,7 +425,7 @@ fn a_radio_tells_the_songs_it_has_been_seeded_by() {
     rig.radio(1, &[2, 3, 4, 5, 6, 7]);
     rig.next_after(LONG);
     rig.clock.advance(LONG);
-    assert!(!rig.due().unwrap().chosen);
+    rig.due().unwrap();
 
     assert_eq!(rig.player.radio_seeds(), [id(1), id(2)]);
     rig.play(2);
@@ -524,4 +524,71 @@ fn a_library_pick_the_user_moved_stays() {
     rig.finish(ticket, &[9]).unwrap();
 
     assert_eq!(rig.upcoming(), [(song, true), (9, true)]);
+}
+
+#[test]
+fn a_running_radio_asks_quickly_about_a_seed_it_has_not_asked_about() {
+    let mut rig = rig();
+    rig.radio(1, &[2, 3, 4, 5, 6]);
+
+    // The radio's own seed was asked about as it started.
+    rig.next_after(SHORT);
+    let own = rig.due().unwrap();
+    assert_eq!((own.seed, own.chosen), (id(1), false));
+
+    rig.next_after(LONG);
+    rig.next_after(SHORT);
+    let new = rig.due().unwrap();
+    assert_eq!((new.seed, new.chosen), (id(2), true));
+
+    rig.player.serve_refill(new.ticket);
+    rig.next_after(SHORT);
+    let served = rig.due().unwrap();
+    assert_eq!((served.seed, served.chosen), (id(2), false));
+}
+
+/// Tells which songs each pick was asked to stay near, and picks as
+/// [`Shelf`] does.
+struct Near(Arc<Mutex<Vec<u128>>>);
+
+impl Recommender for Near {
+    fn recommend(&self, history: &[Uuid], current: Uuid, upcoming: &[Uuid]) -> Option<Uuid> {
+        Shelf.recommend(history, current, upcoming)
+    }
+
+    fn recommend_with_tail(
+        &self,
+        _: &[Uuid],
+        tail: &[Uuid],
+        current: Uuid,
+        upcoming: &[Uuid],
+        near: crate::recs::Near<'_>,
+    ) -> Option<Uuid> {
+        let mut songs: Vec<u128> = near.songs.iter().map(|id| id.as_u128()).collect();
+        songs.sort_unstable();
+        songs.dedup();
+        *self.0.lock().unwrap() = songs;
+        self.recommend(tail, current, upcoming)
+    }
+}
+
+#[test]
+fn a_pick_stays_near_the_users_songs_and_the_offered_ones_heard_lately() {
+    let near = Arc::new(Mutex::new(Vec::new()));
+    let mut rig = rig_picking(Near(Arc::clone(&near)));
+    rig.play(1);
+    let due = rig.due().unwrap();
+    rig.player.note_offered(&[id(5), id(6)]);
+    rig.finish(due.ticket, &[5]).unwrap();
+
+    // The user's song ends before it is written down.
+    rig.next_after(LONG);
+    assert_eq!(*near.lock().unwrap(), [1, 5]);
+
+    // A pick from the library alone does not count, heard or playing. An
+    // offered one that was skipped does not either.
+    for _ in 0..3 {
+        rig.next_after(SHORT);
+    }
+    assert_eq!(*near.lock().unwrap(), [1]);
 }

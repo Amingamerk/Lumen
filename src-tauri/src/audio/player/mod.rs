@@ -13,7 +13,7 @@ use super::{
 use crate::catalog::{Catalog, MAX_SLICE, SourceKind, SourceRef, TrackRow};
 use crate::library::{EndReason, NoLog, PlayLog};
 use crate::queue::{Entry, Queue, QueueError, Repeat};
-use crate::recs::{RECENT_HISTORY, Recommender};
+use crate::recs::{Near, RECENT_HISTORY, Recommender};
 use crate::sources::youtube::SystemClock;
 
 mod ahead;
@@ -26,6 +26,7 @@ mod on_demand;
 mod radio;
 mod recovery;
 mod refill;
+mod session;
 mod switch;
 mod web;
 
@@ -45,6 +46,7 @@ use recovery::Recovery;
 pub use recovery::{Fetch, NoStream};
 use refill::Refills;
 pub use refill::{Refill, RefillTicket};
+use session::Session;
 
 pub const DEFAULT_VOLUME: u8 = 80;
 /// Previous restarts the current track once it is further in than this.
@@ -136,6 +138,8 @@ pub struct Player<E: Engine> {
     picked: HashMap<u32, SourceKind>,
     /// When the Queue asks for more songs.
     refills: Refills,
+    /// What autoplay's picks stay close to.
+    session: Session,
     /// Whether it should be playing, also while still loading.
     playing: bool,
     /// A restored position, held until the user asks the queue to play.
@@ -404,8 +408,13 @@ impl<E: Engine> Player<E> {
         let recent = self.recent_autoplay_history();
         let tail: Vec<Uuid> = history.iter().map(|entry| entry.track).collect();
         let upcoming: Vec<Uuid> = self.queue.upcoming().iter().map(|e| e.track).collect();
+        let close = self.close_songs();
+        let near = Near {
+            songs: &close,
+            offered: Some(self.session.offered()),
+        };
         self.recommender
-            .recommend_with_tail(&recent, &tail, current.track, &upcoming)
+            .recommend_with_tail(&recent, &tail, current.track, &upcoming, near)
     }
 
     /// An entry's key, row and autoplay mark.
