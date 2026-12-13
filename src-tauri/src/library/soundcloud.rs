@@ -368,6 +368,11 @@ impl Library {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute(
+            "INSERT OR REPLACE INTO left_out_playlists (playlist_id, marker)
+             SELECT 'soundcloud-' || soundcloud_id, marker FROM soundcloud_queue WHERE soundcloud_id = ?1",
+            [soundcloud_id],
+        )?;
+        tx.execute(
             "DELETE FROM soundcloud_queue WHERE soundcloud_id = ?1",
             [soundcloud_id],
         )?;

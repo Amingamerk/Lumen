@@ -62,6 +62,11 @@ impl Fixture {
             .collect()
     }
 
+    /// Playlists still to be read.
+    fn queued(&self) -> usize {
+        self.library.youtube_queued().unwrap()
+    }
+
     fn changes(&self) -> Option<UpdateChanges> {
         self.import.status().changes
     }
@@ -360,4 +365,41 @@ async fn an_update_stopped_in_a_playlist_goes_on_with_the_playlists() {
             playlists: 2
         })
     );
+}
+
+#[tokio::test]
+async fn a_playlist_that_stays_unreadable_stops_no_later_update() {
+    let f = Fixture::new();
+    f.songs(&["likedVideo1", "likedVideo2", "likedVideo3"], None);
+    // Two that cannot be read, the second with a line that says nothing which
+    // changes with its songs, and one between them that can.
+    let playlists = [
+        ("PL1", "One", "1 song"),
+        ("PL2", "Two", "1 song"),
+        ("PL3", "Three", "YouTube Music"),
+    ];
+    f.marked("datasync", &playlists);
+    let third_try = || async {
+        for _ in 0..3 {
+            f.answer("{}");
+            f.import.run().await;
+            assert!(f.queued() == 0 || matches!(f.state(), ImportState::Stopped { .. }));
+            f.clock.advance(Duration::from_secs(3600));
+        }
+        // Three failures in a row also pause the gate, as everywhere.
+        f.account.resume();
+    };
+    third_try().await;
+    f.songs(&["twoVideo001"], None);
+    third_try().await;
+    assert_eq!(f.state(), ImportState::Done);
+
+    let sent = f.transport.sent();
+    f.clock.advance(Duration::from_secs(3600));
+    f.songs(&["likedVideo1", "likedVideo2", "likedVideo3"], None);
+    f.marked("datasync", &playlists);
+    f.import.update().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.asked_since(sent), ["VLLM", "FEmusic_liked_playlists"]);
 }

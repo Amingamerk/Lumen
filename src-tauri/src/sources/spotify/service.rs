@@ -250,6 +250,9 @@ struct Inner {
     attempt: u64,
     /// The attempt that signs in for an update, which starts no import.
     update_attempt: Option<u64>,
+    /// From the sign-in of an update, or its start, to its end. The sign-in is
+    /// kept meanwhile: an update has nothing queued yet to say it needs it.
+    updating: bool,
     update: UpdateRun,
     /// How many runs have ended, and the generation of the latest one.
     ended: u64,
@@ -296,6 +299,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                 generation: 0,
                 attempt: 0,
                 update_attempt: None,
+                updating: false,
                 update: UpdateRun::default(),
                 ended: 0,
                 ended_generation: 0,
@@ -341,6 +345,18 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         attempt
     }
 
+    /// Makes the login that is open the one for an update, or for an import:
+    /// the latest request says which.
+    pub fn retarget_login(&self, update: bool) {
+        let mut inner = self.lock();
+        inner.update_attempt = update.then_some(inner.attempt);
+    }
+
+    /// Whether an update is to run or running.
+    pub fn updating(&self) -> bool {
+        self.lock().updating
+    }
+
     /// Whether an update needs a new login.
     pub fn needs_login_to_update(&self) -> bool {
         self.session().is_none()
@@ -378,6 +394,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             ImportState::Importing
         };
         // Used up only now, so a failure above can still be reported.
+        inner.updating = for_update;
         inner.attempt += 1;
         inner.generation += 1;
         self.change(&mut inner, state);
@@ -449,10 +466,11 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         self.stored().is_some()
     }
 
-    /// Forgets a sign-in that nothing is left to use for, and says so.
+    /// Forgets a sign-in that nothing is left to use for, and says so. Not one
+    /// an update is about to use, or using.
     pub fn release_unused(&self) {
         let mut inner = self.lock();
-        if self.release() {
+        if !inner.updating && self.release() {
             let state = inner.state.clone();
             self.change(&mut inner, state);
         }
@@ -463,6 +481,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         let mut inner = self.lock();
         inner.generation += 1;
         inner.attempt += 1;
+        inner.updating = false;
         // Both are tried: neither may keep the other from happening.
         let forgotten = self.secrets.clear();
         let ended = self.library.end_spotify_import();
@@ -485,11 +504,17 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     }
 
     async fn go(&self, update: bool) {
-        let ended_before = self.lock().ended;
+        let ended_before = {
+            let mut inner = self.lock();
+            // Before the turn is waited for: matching may look meanwhile.
+            inner.updating |= update;
+            inner.ended
+        };
         let mut turn = self.turn.lock().await;
         let generation = {
             let mut inner = self.lock();
             if inner.ended != ended_before && inner.ended_generation == inner.generation {
+                inner.updating &= !update;
                 return;
             }
             // Going on with what an update left unfinished is still that update.
@@ -515,10 +540,14 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         }
         inner.ended += 1;
         inner.ended_generation = generation;
-        // An update that stopped before it queued anything left nothing to use
-        // the sign-in for, and the next one may be another account's.
-        let gave_up = update && !matches!(inner.state, ImportState::Done | ImportState::Expired);
-        if gave_up && inner.generation == generation && self.release() {
+        // A newer login or a cancel has the say over what follows.
+        if !update || inner.generation != generation {
+            return;
+        }
+        inner.updating = false;
+        // With nothing left to use it for, the sign-in goes now: the next one
+        // may be another account's. An expired one stays, to say so.
+        if inner.state != ImportState::Expired && self.release() {
             let state = inner.state.clone();
             self.change(&mut inner, state);
         }

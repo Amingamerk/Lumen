@@ -140,6 +140,7 @@ pub(super) fn replace_imported(
             from.marker
         ],
     )?;
+    read_again(tx, &id)?;
     tx.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [&id])?;
     // Left out items leave gaps in the staged places; entries have none.
     tx.execute(
@@ -149,6 +150,15 @@ pub(super) fn replace_imported(
         params![id, from.spotify_id],
     )?;
     Ok(id)
+}
+
+/// A playlist that has been read is no longer one that was left out.
+fn read_again(tx: &Transaction<'_>, id: &str) -> Result<(), LibraryError> {
+    tx.execute(
+        "DELETE FROM left_out_playlists WHERE playlist_id = ?1",
+        [id],
+    )?;
+    Ok(())
 }
 
 /// Like [`replace_imported`], for a playlist from SoundCloud.
@@ -173,6 +183,7 @@ pub(super) fn replace_from_soundcloud(
             from.marker
         ],
     )?;
+    read_again(tx, &id)?;
     tx.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [&id])?;
     tx.execute(
         "INSERT INTO playlist_entries (playlist_id, position, track_id)
@@ -205,6 +216,7 @@ pub(super) fn replace_from_youtube(
             from.marker
         ],
     )?;
+    read_again(tx, &id)?;
     tx.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [&id])?;
     // Songs left out leave no gaps: the staged places are counted anew.
     tx.execute(

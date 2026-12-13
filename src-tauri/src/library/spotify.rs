@@ -264,6 +264,11 @@ impl Library {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute(
+            "INSERT OR REPLACE INTO left_out_playlists (playlist_id, marker)
+             SELECT 'spotify-' || spotify_id, marker FROM spotify_queue WHERE spotify_id = ?1",
+            [spotify_id],
+        )?;
+        tx.execute(
             "DELETE FROM spotify_queue WHERE spotify_id = ?1",
             [spotify_id],
         )?;

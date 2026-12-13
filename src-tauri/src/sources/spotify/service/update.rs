@@ -2,17 +2,22 @@
 //! known ones, the list of playlists, and only the playlists that are new or
 //! have another revision.
 
+use std::collections::HashSet;
+
 use super::{Failure, Got, ImportState, Spotify, Tokens, Want, last_page, unreadable};
 use crate::catalog::{SourceKind, Track};
 use crate::library::{LibraryError, SpotifyImport, SpotifyPlaylist};
 use crate::secrets::SecretStore;
-use crate::sources::import::{NO_IMPORT, NewLikes, OTHER_ACCOUNT, sort_listed};
+use crate::sources::import::{KNOWN_TAIL, NO_IMPORT, NewLikes, OTHER_ACCOUNT, sort_listed};
 use crate::sources::spotify::Session;
 use crate::sources::youtube::{GateClock, GateError, Transport};
 
-/// Pages of liked songs without one of the last import's after which the account
-/// is taken to be another.
+/// Pages of liked songs within which the last import's have to turn up, or the
+/// account is taken to be another.
 const ACCOUNT_PAGES: usize = 5;
+/// Playlists of the last import that have to be listed where its liked songs
+/// are too few to tell. One may well be followed by another account too.
+const ACCOUNT_PLAYLISTS: usize = 2;
 /// Pages of one list after which it is taken to have no end.
 const MAX_PAGES: usize = 500;
 
@@ -74,12 +79,13 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             session,
         };
 
-        let had_likes = self
+        let had = self
             .library
-            .import_listed_likes(SourceKind::Spotify, last.run)?;
-        let (likes, total) = self.new_likes(&mut run, last, had_likes).await?;
+            .import_like_count(SourceKind::Spotify, last.run)?;
+        let (likes, total) = self.new_likes(&mut run, last, had).await?;
         let listed = self.listed(&mut run).await?;
-        if !likes.met_known && !self.same_account(&listed, had_likes)? {
+        // With enough liked songs, they have already told.
+        if had < KNOWN_TAIL && !self.same_account(&listed, had)? {
             return Err(End::Failed(OTHER_ACCOUNT));
         }
 
@@ -113,26 +119,26 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         Ok(())
     }
 
-    /// Spotify's replies here name no account, so with none of the liked songs
-    /// known one of the listed playlists has to be, unless the last import left
+    /// Spotify's replies here name no account. With too few liked songs to
+    /// tell, playlists of the last import have to be listed, unless it left
     /// nothing to compare with.
-    fn same_account(
-        &self,
-        listed: &[SpotifyPlaylist],
-        had_likes: bool,
-    ) -> Result<bool, LibraryError> {
+    fn same_account(&self, listed: &[SpotifyPlaylist], had: usize) -> Result<bool, LibraryError> {
+        let mut shared = HashSet::new();
         for playlist in listed {
             let id = &playlist.spotify_id;
             if self
                 .library
                 .has_imported_playlist(SourceKind::Spotify, id)?
             {
-                return Ok(true);
+                shared.insert(id);
             }
+        }
+        if shared.len() >= ACCOUNT_PLAYLISTS {
+            return Ok(true);
         }
         let playlists = self.library.playlists()?;
         let imported = |from| from == Some(SourceKind::Spotify);
-        Ok(!had_likes && !playlists.iter().any(|one| imported(one.imported_from)))
+        Ok(had == 0 && !playlists.iter().any(|one| imported(one.imported_from)))
     }
 
     /// The liked songs down to those the last import listed, and how many
@@ -141,7 +147,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         &self,
         run: &mut Run<'_>,
         last: SpotifyImport,
-        had_likes: bool,
+        had: usize,
     ) -> Result<(NewLikes<Track>, Option<usize>), End> {
         let mut likes = NewLikes::start();
         let mut offset = 0;
@@ -163,10 +169,18 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                     .liked_by_import(SourceKind::Spotify, &id, last.run)?;
                 songs.push((id, song, known));
             }
-            if likes.page(songs, ends) {
+            let done = likes.page(songs, ends);
+            // Where the last import listed enough songs, the read has to end
+            // in them, within the first pages.
+            let tells = had >= KNOWN_TAIL;
+            if done {
+                if tells && !likes.ends_in_known() {
+                    return Err(End::Failed(OTHER_ACCOUNT));
+                }
                 return Ok((likes, total));
             }
-            if had_likes && !likes.met_known && page >= ACCOUNT_PAGES {
+            let unmet = tells || had > 0 && !likes.met_known;
+            if unmet && page >= ACCOUNT_PAGES {
                 return Err(End::Failed(OTHER_ACCOUNT));
             }
             if page >= MAX_PAGES {

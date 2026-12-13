@@ -69,6 +69,7 @@ mod tests {
                  DROP INDEX playlists_by_youtube;
                  ALTER TABLE playlists DROP COLUMN youtube_id;
                  ALTER TABLE playlists DROP COLUMN marker;
+                 DROP TABLE left_out_playlists;
                  ALTER TABLE spotify_queue DROP COLUMN marker;
                  ALTER TABLE soundcloud_queue DROP COLUMN marker;
                  PRAGMA user_version = 12;",

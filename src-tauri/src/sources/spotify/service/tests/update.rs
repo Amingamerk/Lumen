@@ -34,6 +34,17 @@ fn listed(n: u32, name: &str, revision: &str) -> Value {
     }}})
 }
 
+/// A list entry with no revision id, only the count of its songs.
+fn counted(n: u32, songs: usize) -> Value {
+    json!({"item": {"data": {
+        "__typename": "Playlist",
+        "uri": format!("spotify:playlist:{}", id(n)),
+        "name": "Counted",
+        "content": {"totalCount": songs},
+        "images": {"items": []}
+    }}})
+}
+
 fn list(items: Vec<Value>) -> String {
     json!({"data": {"me": {"libraryV3": {"totalCount": items.len(), "items": items}}}}).to_string()
 }
@@ -241,4 +252,262 @@ async fn a_failed_update_leaves_no_sign_in_behind_with_no_work_for_it() {
     assert!(matches!(f.state(), ImportState::Stopped { .. }));
     assert!(!f.spotify.signed_in());
     assert!(f.spotify.needs_login_to_update());
+}
+
+impl Fixture {
+    /// An import that found nothing, so it left no sign-in behind.
+    async fn imported_nothing(&self) {
+        self.log_in();
+        self.token_flow();
+        self.page(0, &[]);
+        self.no_playlists();
+        self.spotify.run().await;
+        assert!(!self.spotify.signed_in());
+    }
+
+    /// Imports these liked songs and these empty-handed playlists.
+    async fn imported_as(&self, liked: &[u32], playlists: &[u32]) {
+        self.log_in();
+        self.token_flow();
+        self.page(liked.len(), liked);
+        let items = playlists.iter().map(|&n| listed(n, "Kept", "a")).collect();
+        self.ok(list(items));
+        for &n in playlists {
+            self.ok(contents(&[100 + n]));
+        }
+        self.spotify.run().await;
+        assert_eq!(self.state(), ImportState::Done);
+    }
+
+    fn refused_as_another_account(&self) {
+        let ImportState::Stopped { message } = self.state() else {
+            panic!("not stopped: {:?}", self.state());
+        };
+        assert!(message.contains("another account"), "{message}");
+    }
+}
+
+#[tokio::test]
+async fn matching_cannot_forget_the_sign_in_an_update_was_just_given() {
+    let f = fixture();
+    f.imported_nothing().await;
+    f.log_in_to_update();
+
+    // Matching goes on as soon as a sign-in arrives, and has nothing to do.
+    f.spotify.release_unused();
+
+    assert!(f.spotify.signed_in());
+}
+
+#[tokio::test]
+async fn matching_cannot_forget_the_sign_in_in_the_middle_of_an_update() {
+    let f = fixture();
+    f.imported_nothing().await;
+    f.log_in_to_update();
+    f.token_flow();
+    f.page(0, &[]);
+    f.ok(list(vec![listed(1, "One", "a")]));
+    f.ok(contents(&[4]));
+    let sent = f.http.sent();
+    let held = f.http.hold();
+
+    tokio::join!(f.spotify.update(), async {
+        while f.http.sent() < sent + 1 {
+            tokio::task::yield_now().await;
+        }
+        f.spotify.release_unused();
+        assert!(f.spotify.signed_in());
+        held.send(Ok(Response {
+            status: 200,
+            body: web_page(),
+            ..Response::default()
+        }))
+        .unwrap();
+    });
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.entries_of(1), ["Song 4"]);
+    // Once it is over, the new song is still to be looked up.
+    assert!(f.spotify.signed_in());
+}
+
+#[tokio::test]
+async fn one_shared_liked_song_does_not_make_it_the_same_account() {
+    let f = fixture();
+    f.imported().await;
+    f.page(3, &[70, 2, 71]);
+    f.ok(list(vec![listed(1, "One", "a"), listed(2, "Two", "a")]));
+
+    f.spotify.update().await;
+
+    f.refused_as_another_account();
+    assert_eq!(f.titles(), ["Song 1", "Song 2", "Song 3"]);
+}
+
+#[tokio::test]
+async fn a_short_list_of_one_known_song_does_not_make_it_the_same_account() {
+    let f = fixture();
+    f.imported().await;
+    f.page(1, &[1]);
+    f.ok(list(vec![listed(1, "One", "a"), listed(2, "Two", "a")]));
+
+    f.spotify.update().await;
+
+    f.refused_as_another_account();
+}
+
+#[tokio::test]
+async fn one_shared_playlist_does_not_make_it_the_same_account() {
+    let f = fixture();
+    f.imported().await;
+    f.page(2, &[70, 71]);
+    f.ok(list(vec![listed(1, "One", "a"), listed(8, "Theirs", "a")]));
+    f.ok(contents(&[72]));
+
+    f.spotify.update().await;
+
+    f.refused_as_another_account();
+    assert_eq!(f.titles(), ["Song 1", "Song 2", "Song 3"]);
+    assert_eq!(f.library.playlists().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn the_known_songs_have_to_turn_up_within_five_pages() {
+    let f = fixture();
+    f.imported().await;
+    let sent = f.http.sent();
+    for n in 0..5 {
+        f.page(1000, &[70 + n, 1]);
+    }
+
+    f.spotify.update().await;
+
+    f.refused_as_another_account();
+    assert_eq!(f.asked_since(sent), ["fetchLibraryTracks"; 5]);
+}
+
+#[tokio::test]
+async fn three_known_songs_in_a_row_may_cross_a_page() {
+    let f = fixture();
+    f.imported().await;
+    f.page(5, &[9, 8, 1]);
+    f.page(5, &[2, 3]);
+    f.ok(list(vec![listed(1, "One", "a"), listed(2, "Two", "a")]));
+
+    f.spotify.update().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(
+        f.titles(),
+        ["Song 9", "Song 8", "Song 1", "Song 2", "Song 3"]
+    );
+}
+
+#[tokio::test]
+async fn with_too_few_likes_to_tell_two_imported_playlists_have_to_be_listed() {
+    let f = fixture();
+    f.imported_as(&[1], &[1, 2]).await;
+    f.page(1, &[1]);
+    f.ok(list(vec![listed(1, "Kept", "a"), listed(2, "Kept", "a")]));
+
+    f.spotify.update().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+
+    f.page(1, &[1]);
+    f.ok(list(vec![listed(1, "Kept", "a"), listed(8, "Theirs", "a")]));
+    f.spotify.update().await;
+
+    f.refused_as_another_account();
+}
+
+#[tokio::test]
+async fn a_playlist_spotify_will_not_show_is_not_asked_for_again() {
+    let f = fixture();
+    f.log_in();
+    f.token_flow();
+    f.page(3, &[1, 2, 3]);
+    f.ok(list(vec![listed(1, "One", "a"), listed(2, "Two", "a")]));
+    f.ok(contents(&[4]));
+    f.reply(403, "");
+    f.spotify.run().await;
+    assert_eq!(f.state(), ImportState::Done);
+
+    let sent = f.http.sent();
+    f.page(3, &[1, 2, 3]);
+    f.ok(list(vec![listed(1, "One", "a"), listed(2, "Two", "a")]));
+    f.spotify.update().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.asked_since(sent), ["fetchLibraryTracks", "libraryV3"]);
+
+    // Changed since: it gets another try, and shows this time.
+    let sent = f.http.sent();
+    f.page(3, &[1, 2, 3]);
+    f.ok(list(vec![listed(1, "One", "a"), listed(2, "Two", "b")]));
+    f.ok(contents(&[5]));
+    f.spotify.update().await;
+
+    assert_eq!(
+        f.asked_since(sent),
+        ["fetchLibraryTracks", "libraryV3", "fetchPlaylistContents"]
+    );
+    assert_eq!(f.entries_of(2), ["Song 5"]);
+}
+
+#[tokio::test]
+async fn an_update_asked_for_while_the_import_login_is_open_takes_it_over() {
+    let f = fixture();
+    f.imported().await;
+    f.spotify.cancel().unwrap();
+    let run = f.library.spotify_import().unwrap().unwrap().run;
+    let attempt = f.spotify.begin_login();
+
+    f.spotify.retarget_login(true);
+    assert!(f.spotify.complete_login(attempt, &session(COOKIE)).unwrap());
+
+    assert!(f.spotify.updating());
+    assert_eq!(f.library.spotify_import().unwrap().unwrap().run, run);
+}
+
+#[tokio::test]
+async fn an_import_asked_for_while_the_update_login_is_open_takes_it_over() {
+    let f = fixture();
+    f.imported().await;
+    f.spotify.cancel().unwrap();
+    let run = f.library.spotify_import().unwrap().unwrap().run;
+    let attempt = f.spotify.begin_update_login();
+
+    f.spotify.retarget_login(false);
+    assert!(f.spotify.complete_login(attempt, &session(COOKIE)).unwrap());
+
+    assert!(!f.spotify.updating());
+    assert_eq!(f.library.spotify_import().unwrap().unwrap().run, run + 1);
+}
+
+#[tokio::test]
+async fn without_a_revision_the_song_count_tells_whether_a_playlist_changed() {
+    let f = fixture();
+    f.log_in();
+    f.token_flow();
+    f.page(3, &[1, 2, 3]);
+    f.ok(list(vec![counted(1, 1)]));
+    f.ok(contents(&[4]));
+    f.spotify.run().await;
+    assert_eq!(f.state(), ImportState::Done);
+
+    let sent = f.http.sent();
+    f.page(3, &[1, 2, 3]);
+    f.ok(list(vec![counted(1, 1)]));
+    f.spotify.update().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.asked_since(sent), ["fetchLibraryTracks", "libraryV3"]);
+
+    f.page(3, &[1, 2, 3]);
+    f.ok(list(vec![counted(1, 2)]));
+    f.ok(contents(&[4, 5]));
+    f.spotify.update().await;
+
+    assert_eq!(f.entries_of(1), ["Song 4", "Song 5"]);
 }

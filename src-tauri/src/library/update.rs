@@ -148,18 +148,16 @@ impl Library {
             .is_some())
     }
 
-    /// Whether the import of `run` listed any liked song from `kind`.
-    pub fn import_listed_likes(&self, kind: SourceKind, run: u32) -> Result<bool, LibraryError> {
+    /// How many liked songs from `kind` the import of `run`, or an update
+    /// since, listed.
+    pub fn import_like_count(&self, kind: SourceKind, run: u32) -> Result<usize, LibraryError> {
         let table = likes_table(kind);
-        Ok(self
-            .conn()
-            .query_row(
-                &format!("SELECT 1 FROM {table} WHERE run = ?1 LIMIT 1"),
-                [run],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some())
+        let count: i64 = self.conn().query_row(
+            &format!("SELECT COUNT(*) FROM {table} WHERE run = ?1"),
+            [run],
+            |row| row.get(0),
+        )?;
+        Ok(usize::try_from(count).unwrap_or(0))
     }
 
     /// Whether a playlist imported from `kind` is here.
@@ -173,7 +171,9 @@ impl Library {
 
     /// Compares a listed playlist with the local copy, and writes a new name and
     /// cover of one whose songs have not changed. A service that says nothing
-    /// that changes with them has the playlist read again.
+    /// that changes with them has the playlist read again. One that could not be
+    /// read is left alone until it is listed otherwise than it was then, with
+    /// or without a local copy.
     pub fn see_listed_playlist(
         &self,
         kind: SourceKind,
@@ -188,15 +188,28 @@ impl Library {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
-        let unchanged = local.as_ref().is_some_and(|(_, _, marker)| {
-            listed.marker.is_some() && marker.as_deref() == listed.marker
-        });
-        let Some((name, cover_url, _)) = local.filter(|_| unchanged) else {
+        let left_out: Option<Option<String>> = conn
+            .query_row(
+                "SELECT marker FROM left_out_playlists WHERE playlist_id = ?1",
+                [&id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let unchanged = match &left_out {
+            Some(marker) => marker.as_deref() == listed.marker,
+            None => local.as_ref().is_some_and(|(_, _, marker)| {
+                listed.marker.is_some() && marker.as_deref() == listed.marker
+            }),
+        };
+        if !unchanged {
             let before = content(&conn, &id)?;
             return Ok(Listed::Read {
                 playlist: id,
                 before,
             });
+        }
+        let Some((name, cover_url, _)) = local else {
+            return Ok(Listed::Unchanged);
         };
         if name == listed.name && cover_url.as_deref() == listed.cover_url {
             return Ok(Listed::Unchanged);

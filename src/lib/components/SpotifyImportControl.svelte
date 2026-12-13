@@ -79,7 +79,11 @@
     {:else if status.state === 'stopped'}
       <p>The {status.update ? 'update' : 'import'} stopped: {status.message}.</p>
     {:else if status.state === 'expired'}
-      <p>Your Spotify sign-in expired. Log in again to go on.</p>
+      <!-- Before an update has queued its playlists, Update is what logs in. -->
+      <p>
+        Your Spotify sign-in expired.
+        {status.updatable ? 'Update again to log in.' : 'Log in again to go on.'}
+      </p>
     {:else if status.state === 'done'}
       <p>{status.update ? 'Update finished' : 'Import finished'}</p>
     {/if}

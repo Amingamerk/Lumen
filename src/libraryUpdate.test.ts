@@ -129,6 +129,43 @@ describe('updating the imports', () => {
   });
 });
 
+describe('an update whose sign-in expired', () => {
+  async function expired(updatable: boolean) {
+    const bridge = await openLibrary();
+    bridge.emitSpotify(spotifyImport({ revision: 1, state: 'importing', update: true }));
+    bridge.emitSpotify(
+      spotifyImport({ revision: 2, state: 'expired', update: true, updatable }),
+    );
+  }
+
+  it('says to update again while Update is what logs in', async () => {
+    await expired(true);
+
+    expect(
+      await main().findByText('Spotify: The sign-in expired. Update again to log in.'),
+    ).toBeTruthy();
+    await fireEvent.click(await service(/^Spotify$/));
+    expect(
+      await main().findByText('Your Spotify sign-in expired. Update again to log in.'),
+    ).toBeTruthy();
+  });
+
+  it('says to log in again when it expired in the playlists', async () => {
+    await expired(false);
+
+    expect(
+      await main().findByText(
+        'Spotify: The sign-in expired. Log in again under Spotify to go on.',
+      ),
+    ).toBeTruthy();
+    await fireEvent.click(await service(/^Spotify$/));
+    expect(
+      await main().findByText('Your Spotify sign-in expired. Log in again to go on.'),
+    ).toBeTruthy();
+    expect(chip('Log in again')).toBeTruthy();
+  });
+});
+
 describe('the notice of an update', () => {
   it('says what changed, or that nothing did', () => {
     expect(changesMessage({ songs: 1, playlists: 1 })).toBe('1 new liked song, 1 playlist updated');

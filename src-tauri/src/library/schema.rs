@@ -329,6 +329,15 @@ const STEPS: &[&str] = &[
     ALTER TABLE soundcloud_queue ADD COLUMN marker TEXT;
     ALTER TABLE youtube_queue ADD COLUMN marker TEXT;
     ",
+    // 21: The imported playlists that could not be read, each with what the
+    // service then said changes with its songs, so an update asks for one
+    // again only once that differs.
+    "
+    CREATE TABLE left_out_playlists (
+        playlist_id TEXT PRIMARY KEY,
+        marker TEXT
+    ) STRICT;
+    ",
 ];
 
 /// The version a fresh database ends at.

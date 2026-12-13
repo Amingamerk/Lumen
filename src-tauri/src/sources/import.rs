@@ -17,7 +17,7 @@ pub(crate) const OTHER_ACCOUNT: &str =
     "this looks like another account than the last import's; choose Import again";
 /// How many liked songs at the end of a page have to be listed already for an
 /// update to read no further. More than one, as a song liked anew moves up.
-const KNOWN_TAIL: usize = 3;
+pub(crate) const KNOWN_TAIL: usize = 3;
 
 /// The liked songs an update reads, newest first, until it reaches those the
 /// last import listed.
@@ -55,6 +55,13 @@ impl<T> NewLikes<T> {
             }
         }
         ends || reached
+    }
+
+    /// Whether what has been read ends in enough songs listed before to tell
+    /// that this is the list the last import read, where nothing else does.
+    pub fn ends_in_known(&self) -> bool {
+        let known = self.read.iter().rev().take_while(|(_, known)| *known);
+        known.count() >= KNOWN_TAIL
     }
 
     /// The songs to put on top, newest first, and how many of them are new:

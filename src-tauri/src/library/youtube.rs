@@ -276,6 +276,11 @@ impl Library {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute(
+            "INSERT OR REPLACE INTO left_out_playlists (playlist_id, marker)
+             SELECT 'youtube-' || youtube_id, marker FROM youtube_queue WHERE youtube_id = ?1",
+            [youtube_id],
+        )?;
+        tx.execute(
             "DELETE FROM youtube_queue WHERE youtube_id = ?1",
             [youtube_id],
         )?;

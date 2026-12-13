@@ -157,6 +157,8 @@ pub async fn update_from_spotify<R: Runtime>(
 ) -> Result<(), IpcError> {
     let service = Arc::clone(handle.service()?);
     if !service.needs_login_to_update() {
+        // A login an import left open would start that import when it ends.
+        close_login(&app)?;
         // The user asking is what ends a pause.
         service.resume();
         tauri::async_runtime::spawn(async move { service.update().await });
@@ -166,7 +168,8 @@ pub async fn update_from_spotify<R: Runtime>(
     sign_in(app, &handle, service, true)
 }
 
-/// Opens the login window, or shows the one already open.
+/// Opens the login window, or shows the one already open, which then signs in
+/// for what was asked last.
 fn sign_in<R: Runtime>(
     app: AppHandle<R>,
     handle: &SpotifyHandle,
@@ -175,6 +178,7 @@ fn sign_in<R: Runtime>(
 ) -> Result<(), IpcError> {
     let _opening = lock(&handle.opening);
     if let Some(window) = app.get_webview_window(LOGIN_WINDOW) {
+        service.retarget_login(update);
         window.unminimize()?;
         return Ok(window.set_focus()?);
     }
@@ -184,7 +188,7 @@ fn sign_in<R: Runtime>(
         service.begin_login()
     };
     open_login(&app)?;
-    tauri::async_runtime::spawn(watch_login(app, service, attempt, update));
+    tauri::async_runtime::spawn(watch_login(app, service, attempt));
     Ok(())
 }
 
@@ -242,12 +246,7 @@ fn open_login<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 /// Waits for the session cookie, stores the session, destroys the window and
 /// starts the import or the update. Ends quietly when the user closes the
 /// window.
-async fn watch_login<R: Runtime>(
-    app: AppHandle<R>,
-    service: Arc<Service>,
-    attempt: LoginAttempt,
-    update: bool,
-) {
+async fn watch_login<R: Runtime>(app: AppHandle<R>, service: Arc<Service>, attempt: LoginAttempt) {
     let started = Instant::now();
     let session = loop {
         tokio::time::sleep(COOKIE_CHECK).await;
@@ -277,7 +276,7 @@ async fn watch_login<R: Runtime>(
     if stored {
         // A new sign-in is what an expired one waited for.
         matching::go_on(&app);
-        if update {
+        if service.updating() {
             service.update().await;
         } else {
             service.run().await;

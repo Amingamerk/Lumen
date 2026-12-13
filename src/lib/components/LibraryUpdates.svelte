@@ -28,7 +28,7 @@
     new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
   /** What to say of an update under way or one that did not get through. */
-  function line(status: AnyImport): string | null {
+  function line(source: SourceKind, status: AnyImport): string | null {
     if (!status.update) return null;
     switch (status.state) {
       case 'importing':
@@ -40,7 +40,10 @@
       case 'paused':
         return 'The update is paused.';
       case 'expired':
-        return 'The sign-in expired. Update again to log in.';
+        // In the playlists there is no Update to press: the section logs in.
+        return status.updatable
+          ? 'The sign-in expired. Update again to log in.'
+          : `The sign-in expired. Log in again under ${SOURCE_NAMES[source]} to go on.`;
       default:
         return null;
     }
@@ -50,7 +53,7 @@
     progress
       ? services.flatMap((service) => {
           const { status } = service;
-          const text = status && line(status);
+          const text = status && line(service.source, status);
           return status && text ? [{ ...service, text, running: isUpdating(status) }] : [];
         })
       : [],

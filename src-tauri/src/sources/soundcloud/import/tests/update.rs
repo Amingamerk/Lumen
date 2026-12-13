@@ -163,3 +163,23 @@ async fn cancelling_an_update_midway_writes_no_part_of_the_likes() {
     assert_eq!(f.liked(), ["Song 1", "Song 2", "Song 3"]);
     assert!(f.import.status().updatable);
 }
+
+#[tokio::test]
+async fn a_playlist_that_cannot_be_read_is_not_asked_for_again() {
+    let f = Fixture::new();
+    f.me();
+    f.likes(&[1, 2, 3], None);
+    f.marked(&[(8, "Eight", 1), (9, "Nine", 1)]);
+    f.playlist(8, 1, &[]);
+    f.answer(status(404));
+    f.import.run().await;
+    assert_eq!(f.state(), ImportState::Done);
+    let sent = f.transport.sent();
+    f.likes(&[1, 2, 3], None);
+    f.marked(&[(8, "Eight", 1), (9, "Nine", 1)]);
+
+    f.import.update().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.since(sent), [LIKES, LISTS]);
+}
