@@ -200,8 +200,8 @@ rank up; skipped songs rank down. Rules:
 - Only songs with something to play from: not a Spotify song without a Match, one SoundCloud will not stream or a
   made-up sample of a `--list` run's library.
 - **Related** songs come first, ranked among themselves by their signals; any other song only when no related one
-  is left. Related are songs by an artist of a recently heard song (one of the last 20 not skipped, or the playing
-  one; the user's own or one a service offered, never a pick from the library alone) and songs a service has offered
+  may come next (one that is left can still wait out the two-in-a-row artist limit). Related are songs by an artist of a recently heard song (one of the last 20 not skipped, or the playing
+  one; the user's own or one a service offered, never a pick from the library alone, though a restored Queue's entries count as the user's own) and songs a service has offered
   for any seed since the app started (copies count as one song). A **Radio**'s own favourites follow the same
   rule, against the artists of its seed and what was offered for its seeds.
 

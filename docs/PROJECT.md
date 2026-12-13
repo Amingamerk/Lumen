@@ -449,9 +449,10 @@ oldest first); at most 2 songs by one artist come in a row; a song with nothing 
 pick sends no request and reads a copy of the library held in memory.
 
 A pick stays close to the session: songs **related** to it come before all others, ranked among themselves as above,
-and the rest are picked only when no related song is left. Related are songs by an artist of a recently heard song
+and the rest are picked only when no related song may come next (the two-in-a-row artist limit still holds). Related are songs by an artist of a recently heard song
 (one of the last 20 not skipped, or the playing one) and songs a service offered for any seed since the app started.
-A song picked from the library alone does not make its artist related.
+A song picked from the library alone does not make its artist related; a restored Queue keeps no autoplay mark, so
+its entries count as the user's own.
 
 **Radio** (the second part built) starts from any playable song row or the player bar. The seed plays, or goes on if it
 is current, and the upcoming entries become the radio. A seed with a YouTube Music ref asks for its YouTube Music
