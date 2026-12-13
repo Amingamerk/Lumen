@@ -76,15 +76,13 @@ pub async fn play_search_result<R: Runtime>(
     };
     play_stream(&app, &player, press, picked, row)?;
     // Kept as the results show it, picture included, so a restart can bring it
-    // back: a press that picked a source has not kept it yet, and keeping it
-    // twice changes nothing. Off the way of the playback, which a failure here
-    // leaves alone.
-    let library = library.inner().clone();
+    // back and autoplay can follow it: a press that picked a source has not
+    // kept it yet, and keeping it twice changes nothing. Off the way of the
+    // playback, which a failure here leaves alone.
+    let (player, library) = (player.inner().clone(), library.inner().clone());
     tauri::async_runtime::spawn_blocking(move || {
-        if let (Some(track), Ok(library)) = (track, library.library())
-            && let Err(error) = library.keep(&track)
-        {
-            tracing::warn!("could not keep the song that plays: {error}");
+        if let (Some(track), Ok(library)) = (track, library.library()) {
+            player.follow_alone(&app, library, &track, press);
         }
     });
     Ok(())

@@ -61,7 +61,7 @@ impl<E: Engine> Player<E> {
         // unless the web player has failed it.
         let current = self.queue.current();
         let again = current.filter(|current| {
-            self.queue.repeat() != Repeat::Off && self.web_failed != Some(current.key)
+            self.queue.repeat() != Repeat::Off && !self.web_failed.contains(&current.key)
         });
         again.is_some_and(|current| {
             // One the user chose to hear from Spotify comes round there too.

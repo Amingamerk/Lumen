@@ -1,5 +1,6 @@
 //! Transport rules. The Queue says what comes next, the engine keeps time.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -130,6 +131,9 @@ pub struct Player<E: Engine> {
     /// Numbers the radios asked for: a newer one, or a new list, ends the one
     /// that waits.
     radio: u64,
+    /// The source each entry plays from, where the user picked one, by entry
+    /// key.
+    picked: HashMap<u32, SourceKind>,
     /// When the Queue asks for more songs.
     refills: Refills,
     /// Whether it should be playing, also while still loading.
@@ -155,9 +159,9 @@ pub struct Player<E: Engine> {
     wanted: Option<Wanted>,
     /// The songs asked about to no avail since the skips began to be counted.
     unfound: Vec<Uuid>,
-    /// The key of the song the web player failed to play: a repeat leaves it to
-    /// its match.
-    web_failed: Option<u32>,
+    /// The keys of the entries the web player failed to play: a repeat leaves
+    /// them to their matches.
+    web_failed: HashSet<u32>,
     /// Songs in a row the web player failed and nothing else could play. At
     /// `MAX_WEB_FAILURES` playback stops, so that a web player that fails
     /// every song does not go through the whole Queue, or round it for ever.
@@ -185,6 +189,9 @@ pub struct Player<E: Engine> {
 impl<E: Engine> Player<E> {
     /// Marks a change and describes the result.
     fn commit(&mut self) -> PlayerState {
+        if let Some(entry) = self.queue.current() {
+            self.refills.keep(entry.key);
+        }
         self.review_handover();
         self.review_web();
         self.track_listening();
@@ -372,14 +379,18 @@ impl<E: Engine> Player<E> {
         pick.is_some()
     }
 
-    /// The Queue's recent autoplay entries, newest last and limited like plays.
+    /// The Queue's recent autoplay entries and the songs that played, newest
+    /// last and limited like plays.
     fn recent_autoplay_history(&self) -> Vec<Uuid> {
-        let mut recent = self.played_tracks.clone();
+        // A pick passed over without a sound goes before the plays, so that
+        // the limit never lets go of a play for it.
+        let mut recent: Vec<Uuid> = Vec::new();
         for entry in self.queue.history().iter().filter(|entry| entry.autoplay) {
-            if !recent.contains(&entry.track) {
+            if !self.played_tracks.contains(&entry.track) && !recent.contains(&entry.track) {
                 recent.push(entry.track);
             }
         }
+        recent.extend(&self.played_tracks);
         if recent.len() > RECENT_HISTORY {
             recent.drain(..recent.len() - RECENT_HISTORY);
         }

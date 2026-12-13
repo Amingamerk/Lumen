@@ -210,12 +210,15 @@ ordinary user's client and stay quiet.
   nothing is sent. `401`/`403` expires the YouTube Music session; SoundCloud first follows its one re-scrape and one
   retry. A newer radio or a new list ends a request that still waits. Its songs are resolved only as any queued songs
   are.
-- **Refills are paced.** The one thing that asks for a radio by itself is the **refill** of a Queue about to run out
-  (section 4). It asks the same one request per service, through the same gates, only for a song with no kept answer,
-  one refill at a time, at most one refill that sends requests per 10 minutes (the time is kept in the library, so a
-  restart does not reset it) and only while a song plays with repeat off. Skipping quickly sends nothing more. A
-  request that is no longer wanted at its turn (paused, repeat on, a new list) is not sent. A `429`, a cool-down, a
-  paused gate or any other failure is not retried and not told: autoplay goes on from the library.
+- **Refills are paced.** The one thing that asks for a radio by itself is the **refill** (section 4). It asks the
+  same one request per service, through the same gates, only for a song with no kept answer, one refill at a time and
+  only while a song plays with repeat off. A refill that keeps a Queue going sends requests at most once per 10
+  minutes. A song of the user's own with nothing of theirs after it does not wait for that: it may ask each service at
+  most once per 60 s, and one that comes sooner asks when the minute is over, if it still plays. Both times are kept
+  in the library, so a restart does not reset them, and a chosen song's request also starts the 10 minutes. Skipping
+  quickly sends nothing more. A request that is no longer wanted at its turn (paused, repeat on, a new list, a newer
+  song of the user's) is not sent. A `429`, a cool-down, a paused gate or any other failure is not retried and not
+  told: autoplay goes on from the library.
 - **A hit page is one `browse` request**, sent only when the user opens an album, artist or playlist from a search
   result, through the YouTube Music gate like any other request. It reads the first page of songs only, is cached for
   an hour, and sends nothing for a page that is held, that is no longer wanted at its turn, or while the gate or the
@@ -452,7 +455,8 @@ is current, and the upcoming entries become the radio. A seed with a YouTube Mus
 radio, one with a SoundCloud ref (each its own or its Match's) for SoundCloud's related songs, both at once (section
 3c); no search is made to find the seed on another service, and blocked, preview and DRM-protected songs are left out.
 Once one service has brought songs, the other has 5 s before the radio goes on without it. The two lists and up to 25
-songs of the own history (liked or heard, not played lately) are mixed: each place in a list is worth that list's
+songs of the own history (liked or heard, not played lately, and either by an artist of the seed or offered by a
+service for this or an earlier seed of the radio) are mixed: each place in a list is worth that list's
 weight divided by the place (YouTube Music 2, SoundCloud 1, history 1, as data), a song's shares add up, and the
 highest come first. A song found on several services is listed once and keeps all its refs (a Spotify song gains none;
 two Tracks the library already holds stay two). The Autoplay rules then apply: each song once and not the seed, none
@@ -470,12 +474,15 @@ kept answers when Home is opened and sends no service request; they do not chang
 card plays its row from that card.
 
 **Refill** (the fourth part built) keeps autoplay going from radio. With repeat off, a playing queued song with at most
-5 songs to come asks once for more. The seed is the last of the user's own songs in play order; while a radio runs
+5 songs to come asks once for more, and a song of the user's own with nothing of theirs after it asks at once, so
+autoplay follows the song that plays (a Search result that plays by itself becomes the Queue's first entry for this).
+The seed is the last of the user's own songs in play order; while a radio runs
 (its seed has played or plays) it is instead the latest of the radio's songs that was not skipped (finished, or 30 s
 listened), else the radio's seed. The songs are built as a radio's are, from kept answers first and otherwise by one
 paced request per service (section 3c), and appended as autoplay entries under the same rules, counted over the whole
-Queue. Nothing is appended unless a service offers a song that is neither queued nor played lately; Autoplay's picks
-from the library cover everything else, so playback never waits for a refill. A new list or a newer radio ends a
+Queue. They take the place of the waiting picks that came from the library alone or followed another song; a pick
+that has played, or that the user moved, stays. Nothing is appended unless a service offers a song that is neither
+queued nor played lately; Autoplay's picks from the library cover everything else, so playback never waits for a refill. A new list or a newer radio ends a
 refill that waits, which then changes nothing; one that answers while paused or with repeat on appends nothing.
 **Clear queue** also ends the running radio.
 
