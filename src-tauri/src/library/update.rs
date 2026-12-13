@@ -8,6 +8,10 @@ use uuid::Uuid;
 use super::{Library, LibraryError, sql_int, tracks};
 use crate::catalog::SourceKind;
 
+/// How long a left out playlist that its service says nothing of waits for its
+/// next try.
+const RETRY_AFTER_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+
 /// A playlist as a service lists it now.
 #[derive(Debug, Clone, Copy)]
 pub struct ListedPlaylist<'a> {
@@ -172,8 +176,9 @@ impl Library {
     /// Compares a listed playlist with the local copy, and writes a new name and
     /// cover of one whose songs have not changed. A service that says nothing
     /// that changes with them has the playlist read again. One that could not be
-    /// read is left alone until it is listed otherwise than it was then, with
-    /// or without a local copy.
+    /// read is left alone, with or without a local copy, until it is listed
+    /// otherwise than it was then, or, where the service says nothing, for a
+    /// week.
     pub fn see_listed_playlist(
         &self,
         kind: SourceKind,
@@ -188,15 +193,19 @@ impl Library {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
-        let left_out: Option<Option<String>> = conn
+        let left_out: Option<(Option<String>, i64)> = conn
             .query_row(
-                "SELECT marker FROM left_out_playlists WHERE playlist_id = ?1",
+                "SELECT marker, left_at FROM left_out_playlists WHERE playlist_id = ?1",
                 [&id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
         let unchanged = match &left_out {
-            Some(marker) => marker.as_deref() == listed.marker,
+            Some((marker, left_at)) => {
+                let waited = sql_int(self.now_ms()).saturating_sub(*left_at);
+                marker.as_deref() == listed.marker
+                    && (marker.is_some() || waited < sql_int(RETRY_AFTER_MS))
+            }
             None => local.as_ref().is_some_and(|(_, _, marker)| {
                 listed.marker.is_some() && marker.as_deref() == listed.marker
             }),
@@ -232,5 +241,74 @@ impl Library {
     /// What the local playlist holds, if it is there.
     pub fn playlist_content(&self, id: &str) -> Result<Option<PlaylistContent>, LibraryError> {
         content(&self.conn(), id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::library::testing::memory;
+    use crate::library::{SpotifyImport, SpotifyPlaylist};
+
+    const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+    fn leave_out(library: &Library, marker: Option<&str>) {
+        let playlist = SpotifyPlaylist {
+            spotify_id: "p".to_owned(),
+            name: "P".to_owned(),
+            cover_url: None,
+            marker: marker.map(str::to_owned),
+        };
+        let import = SpotifyImport {
+            run: 1,
+            next_offset: 0,
+            total: None,
+            liked_done: true,
+            list_offset: 0,
+            list_done: true,
+            found: 0,
+            finished: true,
+        };
+        let queued = library.queue_spotify_update(&[playlist], import).unwrap();
+        library.drop_spotify_playlist("p", queued).unwrap();
+    }
+
+    fn read_again(library: &Library, marker: Option<&str>) -> bool {
+        let listed = ListedPlaylist {
+            service_id: "p",
+            name: "P",
+            cover_url: None,
+            marker,
+        };
+        let seen = library.see_listed_playlist(SourceKind::Spotify, listed);
+        matches!(seen.unwrap(), Listed::Read { .. })
+    }
+
+    #[test]
+    fn a_left_out_playlist_with_no_marker_is_asked_for_once_a_week() {
+        let (library, clock) = memory();
+        leave_out(&library, None);
+        clock.advance(WEEK - Duration::from_millis(1));
+        assert!(!read_again(&library, None));
+
+        clock.advance(Duration::from_millis(1));
+        assert!(read_again(&library, None));
+
+        // It failed again: another week.
+        leave_out(&library, None);
+        assert!(!read_again(&library, None));
+    }
+
+    #[test]
+    fn a_left_out_playlist_with_a_marker_waits_for_it_to_change() {
+        let (library, clock) = memory();
+        leave_out(&library, Some("a"));
+        clock.advance(WEEK * 2);
+
+        assert!(!read_again(&library, Some("a")));
+        assert!(read_again(&library, Some("b")));
+        assert!(read_again(&library, None));
     }
 }

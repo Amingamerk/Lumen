@@ -591,10 +591,11 @@ retried, cancelled and resumed as in an import. What changes with a playlist's s
 `track_count` and `last_modified`, or the YouTube Music line under the name when it counts songs (in a language listed
 in `youtube/import/pages.rs`); without one the playlist is read again, as is each playlist on the first update after an
 import made before markers were kept. A playlist that could not be read is kept with what its listing then said
-(`left_out_playlists`) and is asked for again only once that differs, or by a full import. SoundCloud and YouTube Music
-name the account, and an update refuses another one before it writes anything. Spotify's replies do not: there the read
-of the liked songs has to end in three the last import listed, within five pages; where that import listed fewer than
-three, two of its playlists have to be listed. The Spotify sign-in is not forgotten while an update runs.
+(`left_out_playlists`) and is asked for again only once that differs, after 7 days where the listing said nothing, or
+by a full import. SoundCloud and YouTube Music name the account, and an update refuses another one before it writes
+anything. Spotify's replies do not: there the read of the liked songs has to end in three the last import listed, within
+five pages; where fewer than three can be read, its playlists have to tell, and where it left too few of both, the
+update goes on. The Spotify sign-in is not forgotten while an update runs.
 `sources/import.rs` holds what the three share.
 
 `sources/mod.rs` holds the `Source` trait, `sources/headers.rs` builds consistent web-client headers, and `sources/youtube/source.rs` implements `Source` over the service.

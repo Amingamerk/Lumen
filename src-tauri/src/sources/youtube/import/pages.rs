@@ -237,10 +237,11 @@ fn marker(tile: &Value) -> Option<String> {
         .then_some(line)
 }
 
-/// Whether `part` is a number followed by a word for songs.
+/// Whether `part` is a number followed by a word for songs. A capped count,
+/// such as "5,000+", is not: it stays as songs come and go.
 fn counts_songs(part: &str) -> bool {
     // Some languages group thousands with a mark or a space.
-    let marks = |c: char| c.is_ascii_digit() || c.is_whitespace() || ".,+".contains(c);
+    let marks = |c: char| c.is_ascii_digit() || c.is_whitespace() || ".,".contains(c);
     SONG_WORDS.iter().any(|word| {
         part.strip_suffix(word).is_some_and(|count| {
             count.starts_with(|c: char| c.is_ascii_digit()) && count.chars().all(marks)
@@ -951,7 +952,6 @@ mod tests {
             "1 sang",
             "1.234 Titel",
             "1\u{a0}234 titres",
-            "5,000+ songs",
             "12曲",
         ] {
             let line = tile(&["Playlist", " • ", counts]);
@@ -960,6 +960,9 @@ mod tests {
         // The count may come in runs of its own.
         assert!(marker(&tile(&["Playlist", " • ", "12", " songs"])).is_some());
         for other in [
+            // A capped count stays the same as songs come and go.
+            "5,000+ songs",
+            "100+ songs",
             "50 Cent",
             "1.2M views",
             "2024",

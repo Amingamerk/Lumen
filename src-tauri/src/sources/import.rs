@@ -60,8 +60,18 @@ impl<T> NewLikes<T> {
     /// Whether what has been read ends in enough songs listed before to tell
     /// that this is the list the last import read, where nothing else does.
     pub fn ends_in_known(&self) -> bool {
+        self.known_at_end() >= KNOWN_TAIL
+    }
+
+    /// How many songs listed before what has been read ends in.
+    pub fn known_at_end(&self) -> usize {
         let known = self.read.iter().rev().take_while(|(_, known)| *known);
-        known.count() >= KNOWN_TAIL
+        known.count()
+    }
+
+    /// How many of the songs read were listed before.
+    pub fn known(&self) -> usize {
+        self.read.iter().filter(|(_, known)| *known).count()
     }
 
     /// The songs to put on top, newest first, and how many of them are new:

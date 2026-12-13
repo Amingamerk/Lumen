@@ -359,7 +359,8 @@ newest until a page ends in songs that import already listed, and puts the new o
 the service's order. It then reads the list of playlists, and reads only the playlists that are new or changed: by
 Spotify's revision id (or else its song count, where the list gives one), on SoundCloud by the song count and the time
 of the last change, and on YouTube Music by the line under the playlist's name that counts its songs. A playlist whose
-listing says none of these is read again. One that could not be read is left alone until its listing changes;
+listing says none of these is read again (a capped count, such as "5,000+ songs", says none). One that could not be
+read is left alone until its listing changes, or, where its listing says none of these, for 7 days;
 **Import again** tries it at once. A new name needs no read. A playlist gone from the service keeps its local copy, and songs unliked since stay: an update does
 not see removals further down, and on YouTube Music not a change that leaves a playlist's song count as it was. A
 reply of an unknown shape writes nothing, and the new liked songs are written in one step, so a cancelled or failed
@@ -367,10 +368,12 @@ update leaves none half done. It can be updated once an import has read all the 
 unfinished. One that stops in its playlists is gone on with like an import. A notice says what changed
 ("12 new liked songs, 2 playlists updated" or "Already up to date").
 
-Account: SoundCloud and YouTube Music name the account, and another one is refused. Spotify's replies do not, so an
-update is refused unless the liked songs it reads end, within the first five pages, in three that the last import
-listed. Where that import listed fewer than three, two of its playlists have to be listed instead, unless it left
-nothing to compare with. **Import again** is the way for another account.
+Account: SoundCloud and YouTube Music name the account, and another one is refused. Spotify's replies do not, so where
+the last import listed three or more liked songs, the ones read have to end, within the first five pages, in three of
+them. Where the whole list holds fewer than three of them, since some were unliked, those left have to end it, and the
+playlists decide: two of the import's have to be listed, unless it left fewer than two. Where the import listed fewer
+than three liked songs, the playlists decide alone, and five pages with none of those songs on them are still refused.
+An update only adds, so it goes on where there is too little to tell. **Import again** is the way for another account.
 
 ### Spotify import
 "Import from Spotify" in the Library reads the liked songs and then the playlists the user owns or follows, once,

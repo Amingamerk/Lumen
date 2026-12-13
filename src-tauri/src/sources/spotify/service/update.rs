@@ -16,7 +16,7 @@ use crate::sources::youtube::{GateClock, GateError, Transport};
 /// account is taken to be another.
 const ACCOUNT_PAGES: usize = 5;
 /// Playlists of the last import that have to be listed where its liked songs
-/// are too few to tell. One may well be followed by another account too.
+/// cannot tell. One may well be followed by another account too.
 const ACCOUNT_PLAYLISTS: usize = 2;
 /// Pages of one list after which it is taken to have no end.
 const MAX_PAGES: usize = 500;
@@ -84,8 +84,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             .import_like_count(SourceKind::Spotify, last.run)?;
         let (likes, total) = self.new_likes(&mut run, last, had).await?;
         let listed = self.listed(&mut run).await?;
-        // With enough liked songs, they have already told.
-        if had < KNOWN_TAIL && !self.same_account(&listed, had)? {
+        if !self.same_account(&likes, &listed, had)? {
             return Err(End::Failed(OTHER_ACCOUNT));
         }
 
@@ -119,10 +118,32 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         Ok(())
     }
 
-    /// Spotify's replies here name no account. With too few liked songs to
-    /// tell, playlists of the last import have to be listed, unless it left
-    /// nothing to compare with.
-    fn same_account(&self, listed: &[SpotifyPlaylist], had: usize) -> Result<bool, LibraryError> {
+    /// Spotify's replies here name no account. Three liked songs of the last
+    /// import in a row tell. Where fewer are left to read, its playlists have
+    /// to, and where they cannot either, the update goes on: it only adds.
+    fn same_account(
+        &self,
+        likes: &NewLikes<Track>,
+        listed: &[SpotifyPlaylist],
+        had: usize,
+    ) -> Result<bool, LibraryError> {
+        if had >= KNOWN_TAIL {
+            if likes.ends_in_known() {
+                return Ok(true);
+            }
+            // The whole list has been read. It may hold too few of the known
+            // songs since some were unliked: then those left end it.
+            let left = likes.known();
+            if left == 0 || left >= KNOWN_TAIL || likes.known_at_end() < left {
+                return Ok(false);
+            }
+        }
+        self.playlists_allow(listed)
+    }
+
+    /// Whether enough playlists of the last import are listed, or it left too
+    /// few to tell by.
+    fn playlists_allow(&self, listed: &[SpotifyPlaylist]) -> Result<bool, LibraryError> {
         let mut shared = HashSet::new();
         for playlist in listed {
             let id = &playlist.spotify_id;
@@ -137,8 +158,10 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             return Ok(true);
         }
         let playlists = self.library.playlists()?;
-        let imported = |from| from == Some(SourceKind::Spotify);
-        Ok(had == 0 && !playlists.iter().any(|one| imported(one.imported_from)))
+        let imported = playlists
+            .iter()
+            .filter(|one| one.imported_from == Some(SourceKind::Spotify));
+        Ok(imported.count() < ACCOUNT_PLAYLISTS)
     }
 
     /// The liked songs down to those the last import listed, and how many
@@ -170,15 +193,13 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                 songs.push((id, song, known));
             }
             let done = likes.page(songs, ends);
+            // A short page may end in fewer known songs than tell the account.
+            if done && (ends || likes.known_at_end() >= had.min(KNOWN_TAIL)) {
+                return Ok((likes, total));
+            }
             // Where the last import listed enough songs, the read has to end
             // in them, within the first pages.
             let tells = had >= KNOWN_TAIL;
-            if done {
-                if tells && !likes.ends_in_known() {
-                    return Err(End::Failed(OTHER_ACCOUNT));
-                }
-                return Ok((likes, total));
-            }
             let unmet = tells || had > 0 && !likes.met_known;
             if unmet && page >= ACCOUNT_PAGES {
                 return Err(End::Failed(OTHER_ACCOUNT));

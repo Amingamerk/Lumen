@@ -331,11 +331,13 @@ const STEPS: &[&str] = &[
     ",
     // 21: The imported playlists that could not be read, each with what the
     // service then said changes with its songs, so an update asks for one
-    // again only once that differs.
+    // again only once that differs, and when it was left out, for those the
+    // service says nothing of.
     "
     CREATE TABLE left_out_playlists (
         playlist_id TEXT PRIMARY KEY,
-        marker TEXT
+        marker TEXT,
+        left_at INTEGER NOT NULL
     ) STRICT;
     ",
 ];
