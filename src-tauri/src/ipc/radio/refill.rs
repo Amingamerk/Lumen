@@ -11,7 +11,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use super::*;
-use crate::audio::Refill;
+use crate::audio::{Refill, RefillTicket};
 
 /// A refill that keeps a Queue going sends requests at most this often.
 const PACE_MS: u64 = 10 * 60 * 1_000;
@@ -34,29 +34,34 @@ pub(super) async fn watch<Y: Source + 'static, S: Source + 'static>(
     wake: Arc<Notify>,
     sink: impl EventSink,
 ) {
-    let mut again: Option<Instant> = None;
+    // When a refill that could not send yet is to be asked again.
+    let mut again: Option<(Instant, RefillTicket)> = None;
     loop {
         tokio::select! {
             () = wake.notified() => {}
-            () = at(again) => {
+            ticket = at(again) => {
                 again = None;
-                player.reopen_refill();
+                player.reopen_refill(ticket);
             }
         }
         let Some(due) = player.due_refill() else {
             continue;
         };
         match fill(&services, &player, &library, due, &sink).await {
-            Ok(wait) => again = wait.map(|wait| Instant::now() + wait),
+            Ok(wait) => again = wait.map(|wait| (Instant::now() + wait, due.ticket)),
             Err(error) => tracing::warn!("could not refill the queue: {error}"),
         }
     }
 }
 
-/// Waits until `time`, or for good without one.
-async fn at(time: Option<Instant>) {
-    match time {
-        Some(time) => tokio::time::sleep_until(time).await,
+/// Waits until the time of `again` and gives its ticket, or for good without
+/// one.
+async fn at(again: Option<(Instant, RefillTicket)>) -> RefillTicket {
+    match again {
+        Some((time, ticket)) => {
+            tokio::time::sleep_until(time).await;
+            ticket
+        }
         None => std::future::pending().await,
     }
 }

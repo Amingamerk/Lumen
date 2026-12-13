@@ -660,7 +660,11 @@ async fn two_quick_plays_send_each_service_one_request_until_the_minute_is_over(
 
     rig.clock.advance(Duration::from_secs(1));
     rig.play_one(2);
-    let wait = rig.attempt().await;
+    let due = rig.player.due_refill().expect("refill due");
+    let (player, library) = (&rig.player, &rig.library);
+    let wait = fill(&rig.services(), player, library, due, &rig.sink)
+        .await
+        .unwrap();
 
     assert_eq!(wait, Some(Duration::from_secs(59)));
     assert_eq!((rig.youtube.sent(), rig.soundcloud.sent()), (1, 1));
@@ -668,7 +672,7 @@ async fn two_quick_plays_send_each_service_one_request_until_the_minute_is_over(
     assert!(!rig.turn().await, "asked once until the wait is over");
 
     rig.clock.advance(Duration::from_secs(59));
-    rig.player.reopen_refill();
+    rig.player.reopen_refill(due.ticket);
     assert_eq!(rig.attempt().await, None);
 
     assert_eq!((rig.youtube.sent(), rig.soundcloud.sent()), (2, 2));
@@ -718,6 +722,38 @@ async fn a_song_the_pace_held_back_is_asked_about_once_it_may() {
     }
 
     assert_eq!(rig.youtube.asked_about(), ["video000001", "video000002"]);
+}
+
+#[tokio::test]
+async fn a_retry_that_waits_leaves_a_cleared_queue_empty() {
+    let rig = rig(20);
+    rig.play_one(1);
+    rig.turn().await;
+    // All but 200 ms of the minute passes.
+    rig.clock.advance(Duration::from_millis(59_800));
+    rig.play_one(2);
+    let wake = Arc::new(Notify::new());
+    wake.notify_one();
+
+    tokio::select! {
+        () = watch(
+            rig.services(),
+            rig.player.clone(),
+            Arc::clone(&rig.library),
+            Arc::clone(&wake),
+            RecordingSink::default(),
+        ) => unreachable!("it goes on for good"),
+        () = async {
+            // The retry is waiting when the user clears the Queue.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            rig.player.clear_queue(&rig.sink).unwrap();
+            rig.clock.advance(Duration::from_millis(200));
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        } => {}
+    }
+
+    assert_eq!(rig.youtube.asked_about(), ["video000001"]);
+    assert_eq!(rig.upcoming(), []);
 }
 
 #[tokio::test]

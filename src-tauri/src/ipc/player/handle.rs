@@ -368,8 +368,8 @@ impl PlayerHandle {
         lock(&self.player).serve_refill(ticket);
     }
 
-    pub fn reopen_refill(&self) {
-        lock(&self.player).reopen_refill();
+    pub fn reopen_refill(&self, ticket: RefillTicket) {
+        lock(&self.player).reopen_refill(ticket);
     }
 
     pub fn radio_seeds(&self) -> Vec<Uuid> {
@@ -409,6 +409,11 @@ impl PlayerHandle {
             sink.player_changed(state)?;
         }
         Ok(changed.is_some())
+    }
+
+    #[cfg(test)]
+    pub fn clear_queue(&self, sink: &impl EventSink) -> Result<(), IpcError> {
+        command(self, sink, |p| Ok(p.clear_queue()))
     }
 
     #[cfg(test)]

@@ -58,6 +58,13 @@ pub trait TrackLookup: Send + Sync {
         self.stream_source(&alone)
     }
 
+    /// What `track` is streamed from: the source of the service `picked`, if the
+    /// user picked one and it can be, and as usual otherwise.
+    fn stream_picked(&self, track: &Track, picked: Option<SourceKind>) -> Option<SourceRef> {
+        let chosen = picked.and_then(|kind| self.stream_of(track, kind));
+        chosen.or_else(|| self.stream_source(track))
+    }
+
     /// Whether only the web player can play `track`: nothing streams it.
     fn web_only(&self, track: &Track) -> bool {
         self.stream_source(track).is_none() && self.web_media(track).is_some()
@@ -103,7 +110,8 @@ impl<E: Engine> Player<E> {
     }
 
     /// As [`Self::play_list`], with the entry at `start` played from `source` if
-    /// the user picked one and it can be, and as usual otherwise.
+    /// the user picked one and it can be, and as usual otherwise. The entry
+    /// keeps the pick, also when it starts again.
     pub fn play_list_from(
         &mut self,
         tracks: Vec<Uuid>,
@@ -123,9 +131,10 @@ impl<E: Engine> Player<E> {
         source: Option<SourceKind>,
     ) -> Result<(), QueueError> {
         self.queue.replace(tracks, start)?;
+        self.picked = self.queue.current().map(|entry| entry.key).zip(source);
         self.skipped = None;
         self.end_skips();
-        self.start(false, None, source);
+        self.start(false, None);
         Ok(())
     }
 
@@ -315,45 +324,46 @@ impl<E: Engine> Player<E> {
             .or_else(|| self.tracks.track(id))
     }
 
+    /// The source the user picked for the entry `key`, which it plays from each
+    /// time it starts. Spotify is left alone once its web player has failed the
+    /// song.
+    pub(super) fn picked_for(&self, key: u32) -> Option<SourceKind> {
+        let (_, kind) = self.picked.filter(|&(entry, _)| entry == key)?;
+        let failed = kind == SourceKind::Spotify && self.web_failed == Some(key);
+        (!failed).then_some(kind)
+    }
+
     /// Starts the current entry. A sample plays at once. A library Track shows
     /// as loading and waits for its stream, which the watcher resolves; one with
     /// no stream plays in the web player, and one that has neither is passed
     /// over.
     pub(super) fn start_entry(&mut self) {
-        self.start(false, None, None);
+        self.start(false, None);
     }
 
     /// Starts a restored entry from its saved position.
     pub(super) fn start_entry_at(&mut self, at: Duration) {
-        self.start_at(false, None, None, at);
+        self.start_at(false, None, at);
     }
 
     /// As [`Self::start_entry`], after a step back: songs with nothing to play
     /// from are passed over backwards, and forwards again once there is nothing
     /// further back.
     pub(super) fn start_entry_going_back(&mut self) {
-        self.start(true, None, None);
+        self.start(true, None);
     }
 
     /// As [`Self::start_entry`], but the entry `key` plays from its match, not
     /// in the web player.
     pub(super) fn start_without_web(&mut self, key: u32) {
-        self.start(false, Some(key), None);
+        self.start(false, Some(key));
     }
 
-    /// `picked` is the source the user chose for the entry that starts; the ones
-    /// it is passed over for play as usual.
-    fn start(&mut self, back: bool, no_web: Option<u32>, picked: Option<SourceKind>) {
-        self.start_at(back, no_web, picked, Duration::ZERO);
+    fn start(&mut self, back: bool, no_web: Option<u32>) {
+        self.start_at(back, no_web, Duration::ZERO);
     }
 
-    fn start_at(
-        &mut self,
-        mut back: bool,
-        no_web: Option<u32>,
-        mut picked: Option<SourceKind>,
-        mut at: Duration,
-    ) {
+    fn start_at(&mut self, mut back: bool, no_web: Option<u32>, mut at: Duration) {
         self.restored_position = None;
         // Passing over such a song sends no request, so it does not count
         // towards `MAX_SKIPS`. One round of the Queue is the most it takes, also
@@ -368,19 +378,16 @@ impl<E: Engine> Player<E> {
             let Some(entry) = self.queue.current().copied() else {
                 return;
             };
-            let picked = picked.take();
+            let picked = self.picked_for(entry.key);
             if self.catalog.track(entry.track).is_some() {
                 self.direct = None;
                 self.load(at, true);
                 return;
             }
             let track = self.tracks.track(entry.track);
-            let chosen = track.as_ref().zip(picked);
-            let chosen = chosen.and_then(|(track, kind)| self.tracks.stream_of(track, kind));
-            let source = chosen.or_else(|| {
-                let track = track.as_ref()?;
-                self.tracks.stream_source(track)
-            });
+            let source = track
+                .as_ref()
+                .and_then(|track| self.tracks.stream_picked(track, picked));
             // The match comes first: the web player is for a song with no
             // stream, or one the user asked to hear from Spotify.
             let web_first = picked == Some(SourceKind::Spotify) || source.is_none();

@@ -478,8 +478,8 @@ The seed is the last of the user's own songs in play order; while a radio runs
 listened), else the radio's seed. The songs are built as a radio's are, from kept answers first and otherwise by one
 paced request per service (section 3c), and appended as autoplay entries under the same rules, counted over the whole
 Queue. They take the place of the waiting picks that came from the library alone or followed another song; a pick
-that has played stays. Nothing is appended unless a service offers a song that is neither queued nor played lately; Autoplay's picks
-from the library cover everything else, so playback never waits for a refill. A new list or a newer radio ends a
+that has played, or that the user moved, stays. Nothing is appended unless a service offers a song that is neither
+queued nor played lately; Autoplay's picks from the library cover everything else, so playback never waits for a refill. A new list or a newer radio ends a
 refill that waits, which then changes nothing; one that answers while paused or with repeat on appends nothing.
 **Clear queue** also ends the running radio.
 

@@ -28,10 +28,25 @@ struct Rig {
     clock: FakeClock,
 }
 
+/// Picks from the songs 11 on, as autoplay does from the library while a
+/// refill is awaited.
+struct Shelf;
+
+impl Recommender for Shelf {
+    fn recommend(&self, history: &[Uuid], current: Uuid, upcoming: &[Uuid]) -> Option<Uuid> {
+        let taken = |song| song == current || upcoming.contains(&song) || history.contains(&song);
+        (11..20).map(id).find(|&song| !taken(song))
+    }
+}
+
 fn rig() -> Rig {
+    rig_picking(Silent)
+}
+
+fn rig_picking(picks: impl Recommender + 'static) -> Rig {
     let engine = FakeEngine::default();
     let clock = FakeClock::at(1_700_000_000_000);
-    let mut player = Player::new(engine.clone(), Arc::new(Catalog::empty()), Box::new(Silent))
+    let mut player = Player::new(engine.clone(), Arc::new(Catalog::empty()), Box::new(picks))
         .with_clock(clock.clone());
     player.set_tracks(Box::new(FakeTracks::of(30)));
     Rig {
@@ -385,7 +400,7 @@ fn a_song_whose_songs_were_not_had_yet_stays_chosen() {
     let first = rig.due().unwrap();
     assert_eq!(rig.due(), None);
 
-    rig.player.reopen_refill();
+    rig.player.reopen_refill(first.ticket);
 
     let again = rig.due().unwrap();
     assert_eq!((again.seed, again.chosen), (first.seed, true));
@@ -476,4 +491,37 @@ fn a_radio_ends_with_its_queue_or_when_cleared() {
 
     rig.play(2);
     assert_eq!(rig.due().unwrap().seed, id(2));
+}
+
+#[test]
+fn a_library_pick_that_played_stays_when_it_waits_again() {
+    let mut rig = rig_picking(Shelf);
+    rig.play(1);
+    let ticket = rig.due().unwrap().ticket;
+    // A library pick plays while the answer is awaited, and Previous goes back.
+    rig.next_after(SHORT);
+    assert!(rig.upcoming().len() > 1, "more picks wait behind it");
+    rig.player.previous_track().unwrap();
+    rig.open();
+
+    rig.finish(ticket, &[9]).unwrap();
+
+    assert_eq!(rig.upcoming(), [(11, true), (9, true)]);
+}
+
+#[test]
+fn a_library_pick_the_user_moved_stays() {
+    let mut rig = rig_picking(Shelf);
+    rig.play(1);
+    let ticket = rig.due().unwrap().ticket;
+    rig.next_after(SHORT);
+    let waiting = rig.player.queue_slice(0, 100).items;
+    let (first, moved) = (waiting[0].key, waiting[1].key);
+    let song = waiting[1].track.id.as_u128();
+
+    // The user drags the second waiting pick to play next.
+    rig.player.move_queue_entry(moved, Some(first)).unwrap();
+    rig.finish(ticket, &[9]).unwrap();
+
+    assert_eq!(rig.upcoming(), [(song, true), (9, true)]);
 }

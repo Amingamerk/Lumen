@@ -41,6 +41,11 @@ impl<E: Engine> Player<E> {
             let source = source.ok_or_else(|| no_source(&track, kind))?;
             self.switch_to_stream(entry.key, &track, source, at, playing);
         }
+        // A later choice takes the place of the one the song was started with.
+        if self.picked.is_some_and(|(key, _)| key == entry.key) {
+            self.picked = Some((entry.key, kind));
+            self.forget_ahead(entry.key);
+        }
         Ok(Some(self.commit()))
     }
 

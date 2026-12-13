@@ -234,8 +234,8 @@ song) asks at once, however many picks wait. Its seed is the last song the user 
 play order). A running radio, one whose seed entry has played or plays, goes by its latest song that was not
 skipped (finished, or 30 s listened; the playing one once it has had that long), else by its seed; a new list and
 **Clear queue** end it. The songs are mixed and ruled as a radio's and appended as autoplay entries, in place of the
-waiting picks that came from the library alone or followed another song; a pick that has played stays. A kept answer
-is used first. Requests are paced: one refill at a time, and only while a song plays. A refill that keeps a Queue
+waiting picks that came from the library alone or followed another song; a pick that has played, or that the user
+moved, stays. A kept answer is used first. Requests are paced: one refill at a time, and only while a song plays. A refill that keeps a Queue
 going sends at most once per 10 minutes; a chosen song asks each service at most once per 60 s, and one that comes
 sooner asks when the minute is over, if it still plays. Both times are kept across launches, and a chosen song's
 request also starts the 10 minutes. It appends nothing unless a service offers a song neither queued nor played
@@ -418,8 +418,9 @@ can play from more than one source shows them as buttons, the one whose audio is
 goes on with the song there from about the same place, and a paused song stays paused. Spotify is offered while the
 **Spotify playback account** is connected, another source unless its service will not stream the song. A song
 played by itself, outside the Queue (Play Spotify in Review Matches), shows no buttons: it plays from that one
-source. The choice is for that play of that song only and is not saved. A badge for a source the song has no stream
-from gives way to the usual one; a press in the player bar on a source that cannot be had is refused, and a switch
+source. The choice is for that song only: its **Queue** entry keeps it, so Previous and a repeating Queue start it
+from there again, a later switch takes its place, and it is not saved across launches. A badge for a source the song
+has no stream from gives way to the usual one; a press in the player bar on a source that cannot be had is refused, and a switch
 to Spotify is refused while Spotify playback is paused. A chosen stream that does not resolve is treated as any
 other: it is retried, then the song is passed over or stops, and the user can pick another source. A chosen
 Spotify start the web player refuses or fails falls back to the song's Match.

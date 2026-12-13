@@ -130,6 +130,8 @@ pub struct Player<E: Engine> {
     /// Numbers the radios asked for: a newer one, or a new list, ends the one
     /// that waits.
     radio: u64,
+    /// The entry the user picked a source for, and that source.
+    picked: Option<(u32, SourceKind)>,
     /// When the Queue asks for more songs.
     refills: Refills,
     /// Whether it should be playing, also while still loading.
@@ -185,6 +187,9 @@ pub struct Player<E: Engine> {
 impl<E: Engine> Player<E> {
     /// Marks a change and describes the result.
     fn commit(&mut self) -> PlayerState {
+        if let Some(entry) = self.queue.current() {
+            self.refills.keep(entry.key);
+        }
         self.review_handover();
         self.review_web();
         self.track_listening();

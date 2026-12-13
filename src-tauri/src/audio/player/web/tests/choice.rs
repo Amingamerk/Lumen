@@ -323,3 +323,100 @@ fn switching_to_spotify_after_it_failed_gives_it_a_new_chance() {
     assert_eq!(rig.last_load(), (web(1), 0));
     assert!(rig.engine.fake().keep);
 }
+
+/// Lets the song that started open, whether or not its stream is asked anew.
+fn reopens(rig: &mut Rig) -> PlayerState {
+    if let Some((ticket, video)) = rig.due() {
+        let found = Ok(stream(&video));
+        rig.player.finish_fetch(ticket, found).unwrap();
+    }
+    rig.opens(200)
+}
+
+#[test]
+fn previous_restarts_a_song_from_the_source_the_user_picked() {
+    let mut rig = rig(1, &[], &[]);
+    rig.everywhere(1);
+    rig.play_from(1, SourceKind::SoundCloud);
+    reopens(&mut rig);
+
+    rig.player.previous_track().unwrap();
+
+    assert_eq!(reopens(&mut rig).service, Some(SourceKind::SoundCloud));
+}
+
+#[test]
+fn a_repeating_queue_comes_round_to_the_picked_source() {
+    let mut rig = rig(2, &[], &[]);
+    rig.everywhere(1);
+    rig.play_from(2, SourceKind::SoundCloud);
+    reopens(&mut rig);
+    rig.player.set_repeat(Repeat::All);
+    rig.player.next_track().unwrap();
+    reopens(&mut rig);
+
+    // Resolved ahead of its turn from that source too.
+    let found = rig.player.due_lookup().expect("a lookup").run();
+    rig.player.learn(found);
+    let ahead = rig.player.due_ahead().expect("a fetch ahead");
+    assert_eq!(ahead.source, soundcloud(1));
+    let until = Ok(Some(NOW_S + 21_600));
+    rig.player.finish_ahead(ahead.ticket, until);
+
+    rig.player.next_track().unwrap();
+    assert_eq!(reopens(&mut rig).service, Some(SourceKind::SoundCloud));
+}
+
+#[test]
+fn a_later_switch_takes_the_place_of_the_picked_source() {
+    let mut rig = rig(1, &[], &[]);
+    rig.everywhere(1);
+    rig.play_from(1, SourceKind::SoundCloud);
+    reopens(&mut rig);
+    rig.switch(SourceKind::YouTube);
+    reopens(&mut rig);
+
+    rig.player.previous_track().unwrap();
+
+    assert_eq!(reopens(&mut rig).service, Some(SourceKind::YouTube));
+}
+
+#[test]
+fn previous_restarts_a_song_picked_on_spotify_in_the_web_player() {
+    let mut rig = on_spotify();
+    rig.at(1);
+
+    rig.player.previous_track().unwrap();
+
+    assert_eq!(rig.last_load(), (web(1), 0));
+}
+
+#[test]
+fn a_repeating_queue_keeps_the_web_player_for_a_song_picked_on_spotify() {
+    let mut rig = rig(2, &[1, 2], &[]);
+    rig.play_spotify(2, 0);
+    rig.opens(200);
+    rig.player.set_repeat(Repeat::All);
+    rig.player.next_track().unwrap();
+    reopens(&mut rig);
+
+    let found = rig.player.due_lookup().expect("a lookup").run();
+    rig.player.learn(found);
+
+    assert_eq!(rig.player.due_ahead(), None, "no match is resolved ahead");
+    rig.player.next_track().unwrap();
+    assert_eq!(rig.last_load(), (web(1), 0));
+}
+
+#[test]
+fn a_repeating_queue_leaves_a_picked_song_the_web_player_failed_to_its_match() {
+    let mut rig = rig(1, &[1], &[]);
+    rig.play_spotify(1, 0);
+    rig.event(EngineEvent::Failed);
+    reopens(&mut rig);
+    rig.player.set_repeat(Repeat::All);
+
+    rig.player.next_track().unwrap();
+
+    assert_eq!(reopens(&mut rig).service, Some(SourceKind::YouTube));
+}

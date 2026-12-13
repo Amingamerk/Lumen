@@ -2,8 +2,9 @@
 //! seeded by the last song the user queued, or by a running radio's latest song
 //! that was not skipped. A song of the user's own with nothing of theirs behind
 //! it asks at once. Its songs take the place of the library picks that wait, and
-//! of the picks that followed another song. A new list ends a refill that waits,
-//! which then changes nothing.
+//! of the picks that followed another song, but not of a pick the user has
+//! reached or moved. A new list ends a refill that waits, which then changes
+//! nothing.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -53,8 +54,18 @@ pub(super) struct Refills {
     picks: HashSet<u32>,
     /// The seed entry those followed.
     picks_for: Option<u32>,
+    /// The entries that have been current or that the user moved, which no
+    /// refill drops.
+    kept: HashSet<u32>,
     /// The songs a running radio has been seeded by, the first first.
     pub(super) seeds: Vec<Uuid>,
+}
+
+impl Refills {
+    /// The user has reached or placed the entry `key`: it stays.
+    pub(super) fn keep(&mut self, key: u32) {
+        self.kept.insert(key);
+    }
 }
 
 impl<E: Engine> Player<E> {
@@ -92,9 +103,12 @@ impl<E: Engine> Player<E> {
         }
     }
 
-    /// The current song may ask again, as what it asked could not be sent yet.
-    pub fn reopen_refill(&mut self) {
-        self.refills.asked = None;
+    /// The current song may ask again, as what `ticket` asked could not be sent
+    /// yet. Not once its Queue was cleared or replaced.
+    pub fn reopen_refill(&mut self, ticket: RefillTicket) {
+        if ticket.radio == self.radio {
+            self.refills.asked = None;
+        }
     }
 
     /// The songs a running radio has been seeded by so far.
@@ -195,11 +209,12 @@ impl<E: Engine> Player<E> {
     }
 
     /// Whether the waiting `entry` makes way for the songs of `ticket`'s refill:
-    /// a pick from the library alone, or one that followed another song.
+    /// a pick from the library alone, or one that followed another song, that
+    /// the user has neither reached nor moved.
     fn gives_way(&self, entry: &Entry, ticket: RefillTicket) -> bool {
         let stays = self.refills.picks.contains(&entry.key)
             && (self.radio_runs() || self.refills.picks_for == Some(ticket.seed));
-        entry.autoplay && !stays
+        entry.autoplay && !stays && !self.refills.kept.contains(&entry.key)
     }
 
     /// Whether the Queue holds the seed of the radio that was started, so it
