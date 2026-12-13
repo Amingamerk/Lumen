@@ -372,14 +372,18 @@ impl<E: Engine> Player<E> {
         pick.is_some()
     }
 
-    /// The Queue's recent autoplay entries, newest last and limited like plays.
+    /// The Queue's recent autoplay entries and the songs that played, newest
+    /// last and limited like plays.
     fn recent_autoplay_history(&self) -> Vec<Uuid> {
-        let mut recent = self.played_tracks.clone();
+        // A pick passed over without a sound goes before the plays, so that
+        // the limit never lets go of a play for it.
+        let mut recent: Vec<Uuid> = Vec::new();
         for entry in self.queue.history().iter().filter(|entry| entry.autoplay) {
-            if !recent.contains(&entry.track) {
+            if !self.played_tracks.contains(&entry.track) && !recent.contains(&entry.track) {
                 recent.push(entry.track);
             }
         }
+        recent.extend(&self.played_tracks);
         if recent.len() > RECENT_HISTORY {
             recent.drain(..recent.len() - RECENT_HISTORY);
         }

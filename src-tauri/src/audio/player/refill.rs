@@ -1,7 +1,9 @@
 //! Refills: when the Queue is about to run out, it asks for songs to go on with,
 //! seeded by the last song the user queued, or by a running radio's latest song
-//! that was not skipped. A new list ends a refill that waits, which then changes
-//! nothing.
+//! that was not skipped. A song of the user's own with nothing of theirs behind
+//! it asks at once. Its songs take the place of the library picks that wait, and
+//! of the picks that followed another song. A new list ends a refill that waits,
+//! which then changes nothing.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -14,6 +16,8 @@ use crate::recs::skip_under;
 pub struct RefillTicket {
     /// The radio count when it was asked for: a new list moves it on.
     radio: u64,
+    /// The entry of its seed.
+    seed: u32,
 }
 
 /// The refill the Queue asks for.
@@ -22,6 +26,10 @@ pub struct Refill {
     pub ticket: RefillTicket,
     /// The song the next picks are to be like.
     pub seed: Uuid,
+    /// The user chose the seed, nothing of theirs comes after it, and no
+    /// service has had its say about it yet: asking may not wait as long as a
+    /// refill that keeps a Queue going.
+    pub chosen: bool,
 }
 
 /// A Queue with no more than this many songs to come is about to run out.
@@ -39,6 +47,14 @@ pub(super) struct Refills {
     pub(super) seed: Option<u32>,
     /// The entries whose play was not a skip.
     heard: HashSet<u32>,
+    /// The seed entry whose songs were last to be had.
+    served: Option<u32>,
+    /// The picks a service's songs gave, which the next ones leave waiting.
+    picks: HashSet<u32>,
+    /// The seed entry those followed.
+    picks_for: Option<u32>,
+    /// The songs a running radio has been seeded by, the first first.
+    pub(super) seeds: Vec<Uuid>,
 }
 
 impl<E: Engine> Player<E> {
@@ -46,25 +62,60 @@ impl<E: Engine> Player<E> {
     pub fn due_refill(&mut self) -> Option<Refill> {
         let key = self.queue.current()?.key;
         let sounding = self.playing && self.phase == Phase::Open;
-        if !sounding
-            || !self.takes_picks()
-            || self.queue.upcoming().len() > REFILL_AT
-            || self.refills.asked == Some(key)
-        {
+        if !sounding || !self.takes_picks() || self.refills.asked == Some(key) {
             return None;
         }
-        let seed = self.refill_seed()?;
+        let (seed, track) = self.refill_seed()?;
+        let chosen = self.follows_the_user() && self.refills.served != Some(seed);
+        if !chosen && self.queue.upcoming().len() > REFILL_AT {
+            return None;
+        }
         self.refills.asked = Some(key);
+        if self.radio_runs() && !self.refills.seeds.contains(&track) {
+            self.refills.seeds.push(track);
+        }
         Some(Refill {
-            ticket: RefillTicket { radio: self.radio },
-            seed,
+            ticket: RefillTicket {
+                radio: self.radio,
+                seed,
+            },
+            seed: track,
+            chosen,
         })
+    }
+
+    /// The songs of `ticket`'s seed are to be had: its later refills keep a
+    /// Queue going.
+    pub fn serve_refill(&mut self, ticket: RefillTicket) {
+        if ticket.radio == self.radio {
+            self.refills.served = Some(ticket.seed);
+        }
+    }
+
+    /// The current song may ask again, as what it asked could not be sent yet.
+    pub fn reopen_refill(&mut self) {
+        self.refills.asked = None;
+    }
+
+    /// The songs a running radio has been seeded by so far.
+    pub fn radio_seeds(&self) -> Vec<Uuid> {
+        if self.radio_runs() {
+            self.refills.seeds.clone()
+        } else {
+            Vec::new()
+        }
     }
 
     /// Whether the songs of `ticket`'s refill are still to come: its Queue is
     /// the one there is, it goes on playing and repeat is off.
     pub fn wants_refill(&self, ticket: RefillTicket) -> bool {
-        ticket.radio == self.radio && self.playing && self.takes_picks()
+        // Not once the user has moved on to a song of theirs that picks are to
+        // follow instead.
+        let passed_over = self.follows_the_user()
+            && self
+                .refill_seed()
+                .is_some_and(|(seed, _)| seed != ticket.seed);
+        ticket.radio == self.radio && self.playing && self.takes_picks() && !passed_over
     }
 
     /// What the songs of `ticket`'s refill are picked after. `None` once they
@@ -76,18 +127,24 @@ impl<E: Engine> Player<E> {
             }
             return None;
         }
-        let ids = |entries: &[Entry]| entries.iter().map(|e| e.track).collect();
         Some(RadioContext {
             recently_played: self.recent_autoplay_history(),
-            history: ids(self.queue.history()),
+            history: self.queue.history().iter().map(|e| e.track).collect(),
             current: self.queue.current()?.track,
-            upcoming: ids(self.queue.upcoming()),
+            upcoming: self
+                .queue
+                .upcoming()
+                .iter()
+                .filter(|entry| !self.gives_way(entry, ticket))
+                .map(|e| e.track)
+                .collect(),
         })
     }
 
-    /// Appends `songs`, picked after `context`, as picks. `None`, and nothing
-    /// changes, if they are not wanted any more, if the Queue has moved since,
-    /// so they must be picked again, or if each is queued already.
+    /// Appends `songs`, picked after `context`, as picks, in place of those
+    /// that give way to them. `None`, and nothing changes, if they are not
+    /// wanted any more, if the Queue has moved since, so they must be picked
+    /// again, or if each is queued already.
     pub fn finish_refill(
         &mut self,
         ticket: RefillTicket,
@@ -101,10 +158,61 @@ impl<E: Engine> Player<E> {
         if songs.is_empty() {
             return None;
         }
+        let given_way: Vec<u32> = self
+            .queue
+            .upcoming()
+            .iter()
+            .filter(|entry| self.gives_way(entry, ticket))
+            .map(|entry| entry.key)
+            .collect();
+        for key in given_way {
+            // Only upcoming entries are listed, so each can be removed.
+            let _ = self.queue.remove(key);
+        }
+        if !self.radio_runs() && self.refills.picks_for != Some(ticket.seed) {
+            self.refills.picks.clear();
+        }
+        self.refills.picks_for = Some(ticket.seed);
         for song in songs {
+            self.refills.picks.insert(self.queue.next_key());
             self.queue.append_autoplay(song);
         }
         Some(self.commit())
+    }
+
+    /// Remembers the picks a radio from `seed` has queued from the entry key
+    /// `first` on.
+    pub(super) fn note_radio_picks(&mut self, first: u32) {
+        let seed = self.refills.seed;
+        self.refills.picks = self
+            .queue
+            .upcoming()
+            .iter()
+            .filter(|entry| entry.autoplay && entry.key >= first)
+            .map(|entry| entry.key)
+            .collect();
+        self.refills.picks_for = seed;
+    }
+
+    /// Whether the waiting `entry` makes way for the songs of `ticket`'s refill:
+    /// a pick from the library alone, or one that followed another song.
+    fn gives_way(&self, entry: &Entry, ticket: RefillTicket) -> bool {
+        let stays = self.refills.picks.contains(&entry.key)
+            && (self.radio_runs() || self.refills.picks_for == Some(ticket.seed));
+        entry.autoplay && !stays
+    }
+
+    /// Whether the Queue holds the seed of the radio that was started, so it
+    /// runs on.
+    fn radio_runs(&self) -> bool {
+        let passed = self.queue.history().iter().chain(self.queue.current());
+        self.refills.seed.is_some() && passed.map(|e| Some(e.key)).any(|k| k == self.refills.seed)
+    }
+
+    /// Whether what comes next follows a song of the user's: none of theirs
+    /// waits, and no radio runs.
+    fn follows_the_user(&self) -> bool {
+        !self.radio_runs() && self.queue.upcoming().iter().all(|entry| entry.autoplay)
     }
 
     /// The radio of `ticket` has had its say, with songs or without. Its seed
@@ -147,7 +255,7 @@ impl<E: Engine> Player<E> {
     /// A running radio goes by its latest song, the seed or a pick, that was
     /// not skipped, and by its seed until there is one. Otherwise it is the
     /// last of the user's own songs, in play order.
-    fn refill_seed(&self) -> Option<Uuid> {
+    fn refill_seed(&self) -> Option<(u32, Uuid)> {
         let current = self.queue.current()?;
         let passed = || self.queue.history().iter().chain([current]);
         if let Some(seed) = passed().position(|e| Some(e.key) == self.refills.seed) {
@@ -156,11 +264,14 @@ impl<E: Engine> Player<E> {
                 let of_radio = entry.autoplay || Some(entry.key) == self.refills.seed;
                 of_radio && self.was_heard(entry.key)
             });
-            return heard.or_else(|| radio.first()).map(|entry| entry.track);
+            return heard
+                .or_else(|| radio.first())
+                .map(|entry| (entry.key, entry.track));
         }
         let mut all = passed().chain(self.queue.upcoming());
         let own = all.rfind(|entry| !entry.autoplay);
-        Some(own.unwrap_or(current).track)
+        let seed = own.unwrap_or(current);
+        Some((seed.key, seed.track))
     }
 
     fn was_heard(&self, key: u32) -> bool {

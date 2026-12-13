@@ -345,6 +345,79 @@ fn the_seed_is_the_last_song_the_user_queued() {
 }
 
 #[test]
+fn a_song_of_the_users_asks_however_many_picks_wait_and_takes_their_place() {
+    let mut rig = rig();
+    rig.play(1);
+    let first = rig.due().unwrap();
+    rig.finish(first.ticket, &[2, 3, 4, 5, 6, 7, 8]).unwrap();
+    rig.player.serve_refill(first.ticket);
+    rig.player.enqueue(id(20), Placement::Next).unwrap();
+    rig.next_after(LONG);
+
+    let refill = rig.due().expect("a new song of the user's");
+    assert_eq!((refill.seed, refill.chosen), (id(20), true));
+    rig.finish(refill.ticket, &[21, 22]).unwrap();
+
+    assert_eq!(rig.upcoming(), [(21, true), (22, true)]);
+}
+
+#[test]
+fn a_later_refill_of_one_song_leaves_its_earlier_songs_waiting() {
+    let mut rig = rig();
+    rig.play(1);
+    let first = rig.due().unwrap();
+    assert!(first.chosen);
+    rig.finish(first.ticket, &[9, 10]).unwrap();
+    rig.player.serve_refill(first.ticket);
+    rig.next_after(LONG);
+
+    let second = rig.due().unwrap();
+    assert_eq!((second.seed, second.chosen), (id(1), false));
+    rig.finish(second.ticket, &[11]).unwrap();
+
+    assert_eq!(rig.upcoming(), [(10, true), (11, true)]);
+}
+
+#[test]
+fn a_song_whose_songs_were_not_had_yet_stays_chosen() {
+    let mut rig = rig();
+    rig.play(1);
+    let first = rig.due().unwrap();
+    assert_eq!(rig.due(), None);
+
+    rig.player.reopen_refill();
+
+    let again = rig.due().unwrap();
+    assert_eq!((again.seed, again.chosen), (first.seed, true));
+}
+
+#[test]
+fn an_answer_for_a_song_the_user_has_moved_on_from_is_not_wanted() {
+    let mut rig = rig();
+    rig.play(1);
+    let first = rig.due().unwrap();
+    rig.player.enqueue(id(20), Placement::Next).unwrap();
+    rig.next_after(LONG);
+
+    assert!(!rig.player.wants_refill(first.ticket));
+    assert_eq!(rig.finish(first.ticket, &[9]), None);
+    assert_eq!(rig.due().unwrap().seed, id(20));
+}
+
+#[test]
+fn a_radio_tells_the_songs_it_has_been_seeded_by() {
+    let mut rig = rig();
+    rig.radio(1, &[2, 3, 4, 5, 6, 7]);
+    rig.next_after(LONG);
+    rig.clock.advance(LONG);
+    assert!(!rig.due().unwrap().chosen);
+
+    assert_eq!(rig.player.radio_seeds(), [id(1), id(2)]);
+    rig.play(2);
+    assert!(rig.player.radio_seeds().is_empty());
+}
+
+#[test]
 fn a_running_radio_is_seeded_by_its_latest_song_that_was_not_skipped() {
     let mut rig = rig();
     rig.radio(1, &[2, 3, 4, 5, 6, 7]);

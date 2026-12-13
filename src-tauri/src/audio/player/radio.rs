@@ -63,6 +63,7 @@ impl<E: Engine> Player<E> {
         // The radio runs from the seed's entry.
         let seeds = |player: &mut Self| {
             player.refills.seed = player.queue.current().map(|entry| entry.key);
+            player.refills.seeds = vec![seed];
         };
         match self.queue.current().map(|entry| entry.track) {
             Some(current) if is_seed(current) => {}
@@ -124,7 +125,9 @@ impl<E: Engine> Player<E> {
             return None;
         }
         self.drop_radio();
+        let first = self.queue.next_key();
         self.queue.replace_upcoming(songs, ticket.mark);
+        self.note_radio_picks(first);
         self.settle_radio();
         Some(self.commit())
     }

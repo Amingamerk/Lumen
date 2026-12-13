@@ -479,6 +479,12 @@ impl Snapshot {
         lately
     }
 
+    /// Whether the two Tracks have an artist in common.
+    pub fn share_artist(&self, id: Uuid, other: Uuid) -> bool {
+        let artists = self.tracks.get(&other);
+        artists.is_some_and(|entry| self.is_by(id, &entry.artists))
+    }
+
     /// Whether one of `artists` is on the Track `id`.
     fn is_by(&self, id: Uuid, artists: &[u32]) -> bool {
         self.tracks

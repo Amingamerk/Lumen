@@ -223,6 +223,21 @@ impl<E: Engine> Player<E> {
         Ok(Some(self.commit()))
     }
 
+    /// The song of the play command `press` plays by itself: now that the
+    /// library keeps it as `id`, it becomes the Queue's only entry, so that
+    /// autoplay follows it. Its stream goes on as it is. Nothing changes once a
+    /// later play command was made, or after a failure.
+    pub fn queue_alone(&mut self, press: u64, id: Uuid) -> Option<PlayerState> {
+        let failed = matches!(self.phase, Phase::Failed(_));
+        if !self.is_latest_press(press) || self.queue.current().is_some() || failed {
+            return None;
+        }
+        let direct = self.direct.as_mut()?;
+        direct.queued = true;
+        self.queue.adopt(direct.key, id);
+        Some(self.commit())
+    }
+
     /// Takes one upcoming entry out. The current one is refused.
     pub fn remove_queue_entry(&mut self, key: u32) -> Result<PlayerState, PlayerError> {
         self.queue.remove(key)?;
