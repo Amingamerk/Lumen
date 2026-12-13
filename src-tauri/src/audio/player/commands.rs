@@ -16,6 +16,7 @@ impl<E: Engine> Player<E> {
             presses: 0,
             radio: 0,
             picked: HashMap::new(),
+            session: Default::default(),
             refills: Refills::default(),
             playing: false,
             restored_position: None,

@@ -213,10 +213,11 @@ ordinary user's client and stay quiet.
 - **Refills are paced.** The one thing that asks for a radio by itself is the **refill** (section 4). It asks the
   same one request per service, through the same gates, only for a song with no kept answer, one refill at a time and
   only while a song plays with repeat off. A refill that keeps a Queue going sends requests at most once per 10
-  minutes. A song of the user's own with nothing of theirs after it does not wait for that: it may ask each service at
-  most once per 60 s, and one that comes sooner asks when the minute is over, if it still plays. Both times are kept
-  in the library, so a restart does not reset them, and a chosen song's request also starts the 10 minutes. Skipping
-  quickly sends nothing more. A request that is no longer wanted at its turn (paused, repeat on, a new list, a newer
+  minutes. A song of the user's own with nothing of theirs after it does not wait for that, nor does a running
+  radio's new seed (one not asked about yet) once the Queue is about to run out: each may ask each service at most
+  once per 60 s after a refill last asked it, and one that comes sooner asks when the minute is over, if it is still
+  wanted. Both times are kept in the library, so a restart does not reset them, and every refill's request starts
+  both. A seed with a kept answer waits for neither. Skipping quickly sends nothing more. A request that is no longer wanted at its turn (paused, repeat on, a new list, a newer
   song of the user's) is not sent. A `429`, a cool-down, a paused gate or any other failure is not retried and not
   told: autoplay goes on from the library.
 - **A hit page is one `browse` request**, sent only when the user opens an album, artist or playlist from a search
@@ -446,6 +447,12 @@ down; the weights are data. Copies of one song (a shared ref or ISRC, or the sam
 count and are picked as one. None of the last 50 different songs played repeats, unless nothing else is left (then
 oldest first); at most 2 songs by one artist come in a row; a song with nothing to play from is never picked. A
 pick sends no request and reads a copy of the library held in memory.
+
+A pick stays close to the session: songs **related** to it come before all others, ranked among themselves as above,
+and the rest are picked only when no related song may come next (the two-in-a-row artist limit still holds). Related are songs by an artist of a recently heard song
+(one of the last 20 not skipped, or the playing one) and songs a service offered for any seed since the app started.
+A song picked from the library alone does not make its artist related; a restored Queue keeps no autoplay mark, so
+its entries count as the user's own.
 
 **Radio** (the second part built) starts from any playable song row or the player bar. The seed plays, or goes on if it
 is current, and the upcoming entries become the radio. A seed with a YouTube Music ref asks for its YouTube Music

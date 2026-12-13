@@ -199,6 +199,11 @@ rank up; skipped songs rank down. Rules:
 - At most 2 songs by one artist in a row, counted over the end of the Queue. This limit is never relaxed.
 - Only songs with something to play from: not a Spotify song without a Match, one SoundCloud will not stream or a
   made-up sample of a `--list` run's library.
+- **Related** songs come first, ranked among themselves by their signals; any other song only when no related one
+  may come next (one that is left can still wait out the two-in-a-row artist limit). Related are songs by an artist of a recently heard song (one of the last 20 not skipped, or the playing
+  one; the user's own or one a service offered, never a pick from the library alone, though a restored Queue's entries count as the user's own) and songs a service has offered
+  for any seed since the app started (copies count as one song). A **Radio**'s own favourites follow the same
+  rule, against the artists of its seed and what was offered for its seeds.
 
 The weights are data (`recs/taste.rs`). A thread of its own copies the library into memory through a separate
 read-only connection, at start and about a second after a change; a pick reads that copy only, so the player never
@@ -236,9 +241,9 @@ skipped (finished, or 30 s listened; the playing one once it has had that long),
 **Clear queue** end it. The songs are mixed and ruled as a radio's and appended as autoplay entries, in place of the
 waiting picks that came from the library alone or followed another song; a pick that has played, or that the user
 moved, stays. A kept answer is used first. Requests are paced: one refill at a time, and only while a song plays. A refill that keeps a Queue
-going sends at most once per 10 minutes; a chosen song asks each service at most once per 60 s, and one that comes
-sooner asks when the minute is over, if it still plays. Both times are kept across launches, and a chosen song's
-request also starts the 10 minutes. It appends nothing unless a service offers a song neither queued nor played
+going sends at most once per 10 minutes. A chosen song, and a running radio's new seed (one not asked about yet),
+asks each service at most once per 60 s after a refill last asked it, and one that comes sooner asks when the minute
+is over, if it is still wanted. Both times are kept across launches, and every refill's request starts both. It appends nothing unless a service offers a song neither queued nor played
 lately; the **Recommender** goes on picking meanwhile, so playback never waits for a refill. A failure of any kind
 gives no Notice and no retry. A refill whose Queue was replaced changes nothing; one answered while paused or with
 repeat on appends nothing, and the song that plays on may ask again. No refill runs while a Start radio waits for its
