@@ -12,7 +12,7 @@ use tokio::task::yield_now;
 
 use super::*;
 use crate::audio::TrackLookup;
-use crate::catalog::{Results, SearchKind, SourceKind, SourceRef};
+use crate::catalog::{Results, SearchKind, SourceKind, SourceRef, TrackRow};
 use crate::library::testing::{memory, song};
 use crate::queue::Repeat;
 use crate::recs::RECENT_HISTORY;
@@ -180,6 +180,13 @@ impl Rig {
         self.player.open_song();
     }
 
+    /// Plays the song `n` as a list of its own.
+    fn play_one(&self, n: u128) {
+        let ids = vec![Uuid::from_u128(n)];
+        self.player.play_list(&self.sink, ids, 0, None).unwrap();
+        self.player.open_song();
+    }
+
     fn next_after(&self, listened: Duration) {
         self.clock.advance(listened);
         self.player.next(&self.sink).unwrap();
@@ -306,7 +313,7 @@ async fn claiming_a_refill_does_not_block_the_async_worker() {
     watcher.join().unwrap();
     holder.join().unwrap();
     assert!(before_release.recv().unwrap());
-    assert!(!result.unwrap().youtube.is_empty());
+    assert!(!result.unwrap().0.youtube.is_empty());
 }
 
 #[tokio::test]
@@ -552,4 +559,232 @@ async fn the_watcher_refills_after_a_change() {
     }
 
     assert_eq!(rig.upcoming(), [(2, false), (50, true)]);
+}
+
+/// Whether each of `songs` waits in the Queue, and none of `others`.
+fn assert_waiting(rig: &Rig, songs: std::ops::Range<u128>, others: std::ops::Range<u128>) {
+    let upcoming: HashSet<u128> = rig.upcoming().iter().map(|&(n, _)| n).collect();
+    assert!(songs.clone().all(|n| upcoming.contains(&n)), "{upcoming:?}");
+    assert!(
+        !others.clone().any(|n| upcoming.contains(&n)),
+        "{upcoming:?}"
+    );
+}
+
+#[tokio::test]
+async fn two_songs_in_a_row_queue_the_songs_of_each_ones_radio() {
+    let rig = rig(60);
+    rig.play_one(1);
+    rig.turn().await;
+    assert_waiting(&rig, 1_000..1_008, 1_008..1_016);
+
+    rig.clock.advance(MINUTE);
+    rig.play_one(2);
+    rig.turn().await;
+
+    assert_eq!(rig.youtube.asked_about(), ["video000001", "video000002"]);
+    assert_waiting(&rig, 1_008..1_016, 1_000..1_008);
+}
+
+#[tokio::test]
+async fn radio_songs_take_the_place_of_library_picks_not_yet_reached() {
+    let rig = rig(60);
+    rig.youtube.answers.forget_permits(Semaphore::MAX_PERMITS);
+    rig.play_one(1);
+    let due = rig.player.due_refill().expect("refill due");
+
+    let ((), reached) = tokio::join!(rig.fill(due), async {
+        while rig.youtube.sent() == 0 {
+            yield_now().await;
+        }
+        // The song ends before the answer: a library pick plays meanwhile.
+        rig.next_after(MINUTE);
+        assert!(!rig.upcoming().is_empty(), "more picks wait behind it");
+        let reached = rig.player.state().current;
+        assert!(rig.player.state().can_next, "playback does not stop");
+        rig.youtube.answers.add_permits(1);
+        reached
+    });
+
+    assert_eq!(rig.player.state().current, reached);
+    let upcoming = rig.upcoming();
+    let waiting: HashSet<u128> = upcoming.iter().map(|&(n, _)| n).collect();
+    assert_eq!(waiting, (1_000..1_008).collect(), "{upcoming:?}");
+}
+
+#[tokio::test]
+async fn a_seeded_refill_queues_no_unrelated_favourite() {
+    let rig = rig(20);
+    // Of the artist of the song 1, and of two others.
+    for n in [11, 10, 12] {
+        rig.library.like(&other(n)).unwrap();
+    }
+    rig.youtube.keep("video000001", &[50, 52]);
+    rig.play_one(1);
+
+    rig.turn().await;
+
+    let upcoming: HashSet<u128> = rig.upcoming().iter().map(|&(n, _)| n).collect();
+    assert_eq!(upcoming, HashSet::from([50, 52, 11]));
+}
+
+/// The song `n`, which SoundCloud has too.
+fn on_both(n: u128) -> Track {
+    let mut track = other(n);
+    track.sources.push(SourceRef {
+        kind: SourceKind::SoundCloud,
+        id: n.to_string(),
+    });
+    track
+}
+
+impl Rig {
+    /// What the watcher does after a change, giving how long it is to wait.
+    async fn attempt(&self) -> Option<Duration> {
+        let due = self.player.due_refill().expect("refill due");
+        let (player, library) = (&self.player, &self.library);
+        fill(&self.services(), player, library, due, &self.sink)
+            .await
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn two_quick_plays_send_each_service_one_request_until_the_minute_is_over() {
+    let rig = rig(20);
+    for n in [1, 2] {
+        rig.library.keep(&on_both(n)).unwrap();
+    }
+    rig.play_one(1);
+    assert_eq!(rig.attempt().await, None);
+
+    rig.clock.advance(Duration::from_secs(1));
+    rig.play_one(2);
+    let due = rig.player.due_refill().expect("refill due");
+    let (player, library) = (&rig.player, &rig.library);
+    let wait = fill(&rig.services(), player, library, due, &rig.sink)
+        .await
+        .unwrap();
+
+    assert_eq!(wait, Some(Duration::from_secs(59)));
+    assert_eq!((rig.youtube.sent(), rig.soundcloud.sent()), (1, 1));
+    assert!(rig.player.state().can_next, "the library fills in");
+    assert!(!rig.turn().await, "asked once until the wait is over");
+
+    rig.clock.advance(Duration::from_secs(59));
+    rig.player.reopen_refill(due.ticket);
+    assert_eq!(rig.attempt().await, None);
+
+    assert_eq!((rig.youtube.sent(), rig.soundcloud.sent()), (2, 2));
+}
+
+#[tokio::test]
+async fn a_chosen_song_holds_back_the_refills_that_keep_a_queue_going() {
+    let rig = rig(20);
+    rig.clock.advance(20 * MINUTE);
+    rig.play_one(1);
+    rig.turn().await;
+
+    rig.clock.advance(9 * MINUTE);
+    // A list whose last song is not the one playing.
+    rig.play(2);
+    rig.turn().await;
+
+    assert_eq!(rig.youtube.sent(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_song_the_pace_held_back_is_asked_about_once_it_may() {
+    let rig = rig(20);
+    rig.play_one(1);
+    rig.turn().await;
+    // All but 200 ms of the minute passes.
+    rig.clock.advance(Duration::from_millis(59_800));
+    rig.play_one(2);
+    let wake = Arc::new(Notify::new());
+    wake.notify_one();
+
+    tokio::select! {
+        () = watch(
+            rig.services(),
+            rig.player.clone(),
+            Arc::clone(&rig.library),
+            Arc::clone(&wake),
+            RecordingSink::default(),
+        ) => unreachable!("it goes on for good"),
+        () = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            rig.clock.advance(Duration::from_millis(200));
+            while rig.youtube.sent() < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        } => {}
+    }
+
+    assert_eq!(rig.youtube.asked_about(), ["video000001", "video000002"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_retry_that_waits_leaves_a_cleared_queue_empty() {
+    let rig = rig(20);
+    rig.play_one(1);
+    rig.turn().await;
+    // All but 200 ms of the minute passes.
+    rig.clock.advance(Duration::from_millis(59_800));
+    rig.play_one(2);
+    let wake = Arc::new(Notify::new());
+    wake.notify_one();
+
+    tokio::select! {
+        () = watch(
+            rig.services(),
+            rig.player.clone(),
+            Arc::clone(&rig.library),
+            Arc::clone(&wake),
+            RecordingSink::default(),
+        ) => unreachable!("it goes on for good"),
+        () = async {
+            // The retry is waiting when the user clears the Queue.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            rig.player.clear_queue(&rig.sink).unwrap();
+            rig.clock.advance(Duration::from_millis(200));
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        } => {}
+    }
+
+    assert_eq!(rig.youtube.asked_about(), ["video000001"]);
+    assert_eq!(rig.upcoming(), []);
+}
+
+#[tokio::test]
+async fn a_song_played_by_itself_is_queued_and_followed_by_its_radio() {
+    let rig = rig(20);
+    let track = other(3);
+    let press = rig.player.claim_press();
+    let source = track.sources[0].clone();
+    let row = TrackRow::from(&track);
+    let pending = rig.player.begin_stream(&rig.sink, press, source, row);
+    rig.player.open_stream(&pending.unwrap().unwrap());
+
+    rig.player
+        .follow_alone(&rig.sink, &rig.library, &track, press);
+    rig.turn().await;
+
+    assert_eq!(rig.youtube.asked_about(), ["video000003"]);
+    assert!(rig.upcoming().contains(&(1_000, true)));
+    assert!(!rig.player.state().current.unwrap().alone);
+}
+
+#[tokio::test]
+async fn a_replaced_song_played_by_itself_is_not_queued() {
+    let rig = rig(20);
+    let track = other(3);
+    let press = rig.player.claim_press();
+    rig.play(2);
+    let before = rig.upcoming();
+
+    rig.player
+        .follow_alone(&rig.sink, &rig.library, &track, press);
+
+    assert_eq!(rig.upcoming(), before);
 }

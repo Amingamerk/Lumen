@@ -285,6 +285,10 @@ async fn tune<Y: Source + 'static, S: Source + 'static>(
     let Some(context) = player.radio_context(ticket) else {
         return Ok(None);
     };
+    let about = recs::Seed {
+        track: seed.id,
+        ..recs::Seed::default()
+    };
     let radio = blocking(move || {
         let (history, upcoming) = (&context.history, &context.upcoming);
         Ok(recs::radio_with_tail(
@@ -293,6 +297,7 @@ async fn tune<Y: Source + 'static, S: Source + 'static>(
             history,
             context.current,
             upcoming,
+            &about,
             &offered,
         )?)
     })

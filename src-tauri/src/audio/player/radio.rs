@@ -63,14 +63,12 @@ impl<E: Engine> Player<E> {
         // The radio runs from the seed's entry.
         let seeds = |player: &mut Self| {
             player.refills.seed = player.queue.current().map(|entry| entry.key);
+            player.refills.seeds = vec![seed];
         };
         match self.queue.current().map(|entry| entry.track) {
             Some(current) if is_seed(current) => {}
             None if self.direct.as_ref().is_some_and(|d| is_seed(d.row.id)) => {
-                if let Some(direct) = &mut self.direct {
-                    self.queue.adopt(direct.key, seed);
-                    direct.queued = true;
-                }
+                self.adopt_alone(seed);
             }
             // `seed` alone is never out of range.
             _ => {
@@ -124,7 +122,9 @@ impl<E: Engine> Player<E> {
             return None;
         }
         self.drop_radio();
+        let first = self.queue.next_key();
         self.queue.replace_upcoming(songs, ticket.mark);
+        self.note_radio_picks(first);
         self.settle_radio();
         Some(self.commit())
     }

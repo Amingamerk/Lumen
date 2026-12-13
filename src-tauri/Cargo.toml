@@ -66,6 +66,10 @@ windows-native-keyring-store = "1"
 # the version `souvlaki` uses.
 windows = { version = "0.62", features = ["Media", "System_Profile", "Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
+[dev-dependencies]
+# A clock the tests can pause, so a timer needs no real wait.
+tokio = { version = "1", features = ["test-util"] }
+
 # The lean settings the Milestone 0 RAM baseline was measured with, minus
 # `panic = "abort"`: unwinding must stay on so RAII cleanup guards run.
 [profile.release]

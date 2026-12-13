@@ -41,6 +41,9 @@ impl<E: Engine> Player<E> {
             let source = source.ok_or_else(|| no_source(&track, kind))?;
             self.switch_to_stream(entry.key, &track, source, at, playing);
         }
+        // The entry keeps the choice, in place of an earlier one.
+        self.pick(entry.key, kind);
+        self.forget_ahead(entry.key);
         Ok(Some(self.commit()))
     }
 
@@ -62,11 +65,11 @@ impl<E: Engine> Player<E> {
         }
         self.end_skips();
         // The user asks for it, also after it has failed this song before.
-        self.web_failed = None;
+        self.web_failed.remove(&key);
         if !self.try_web_at(key, track, at, playing) {
             // The engine has let go of what played: the match takes it up again.
             self.set_playing(playing);
-            self.web_failed = Some(key);
+            self.mark_web_failed(key);
             self.fall_back(at);
             self.say_fell_back(key);
         }

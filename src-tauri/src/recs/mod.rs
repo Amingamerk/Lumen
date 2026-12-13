@@ -14,7 +14,7 @@ mod taste;
 
 pub use home::{Logins, rows as home_rows};
 pub use live::LibraryRecommender;
-pub use radio::{Offered, pick_with_tail as radio_with_tail, refill_with_tail};
+pub use radio::{Offered, Seed, pick_with_tail as radio_with_tail, refill_with_tail};
 #[cfg(test)]
 pub use stand_in::StaticRecommender;
 use taste::WEIGHTS;

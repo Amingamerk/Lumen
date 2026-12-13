@@ -151,8 +151,9 @@ and **Previous** passes such songs over backwards. A song matching has not reach
 yet", and several songs passed over at once make one Notice. Play on a Queue that stopped on such a song reads
 it again. With the **Spotify playback account** connected, a song matching has not reached yet that does not go to
 the **Spotify web player** is not passed over at once: its **Match** is asked for with one search, and it plays, or
-is skipped with a Notice, which counts towards the five. A live YouTube Music result empties it and plays by itself. When Next or the end of a track passes the last entry, the **Recommender** appends an **autoplay**
-pick and keeps a few upcoming. The history is the entries before the current one. The whole Queue stays in
+is skipped with a Notice, which counts towards the five. A live YouTube Music result empties it and plays by itself;
+once the library keeps it, it becomes the first entry, so that autoplay follows it. When Next or the end of a track
+passes the last entry, the **Recommender** appends an **autoplay** pick and keeps a few upcoming. The history is the entries before the current one. The whole Queue stays in
 Rust; the UI asks for the upcoming or history rows it shows, a window at a time.
 
 ### Jump
@@ -215,7 +216,8 @@ another service. SoundCloud's blocked, preview and DRM-only songs are left out. 
 once one has brought songs the other has 5 seconds left (a request already sent is let finish, and its answer is still kept). A
 newer radio, or a new list (also **Clear queue**), ends one that still waits: it sends nothing more and never changes
 the Queue; moving on in the Queue does not. The services' songs are mixed with up to 25 of the user's own (liked or
-heard, not played lately). A song's place in each list counts, YouTube Music's twice as much, and the shares add up;
+heard, not played lately, and either by an artist of the seed or offered by a service for this or an earlier seed of
+the radio). A song's place in each list counts, YouTube Music's twice as much, and the shares add up;
 a song found in several places is queued once, and the library's Track gains the ref of each service that offered it
 (a Spotify song gains none: its Match decides). Then the **Recommender**'s rules apply: each song once and not the
 seed or one queued behind it, none played lately unless nothing else is left (then the one heard longest ago first),
@@ -226,13 +228,17 @@ all the Queue is left as it is, and a Notice says so. The queued songs are kept 
 resolved only as for any queued song: the current one and the next 1-2.
 
 ### Refill
-How autoplay goes on from **Radio** when the Queue is about to run out: with repeat off, a playing queued song with at
-most 5 songs to come asks for one, once. Its seed is the last song the user queued (the last of their own songs in
+How autoplay goes on from **Radio**, and follows the song the user plays: with repeat off, a playing queued song with at
+most 5 songs to come asks for one, once, and a song of the user's own with nothing of theirs after it (a **chosen**
+song) asks at once, however many picks wait. Its seed is the last song the user queued (the last of their own songs in
 play order). A running radio, one whose seed entry has played or plays, goes by its latest song that was not
 skipped (finished, or 30 s listened; the playing one once it has had that long), else by its seed; a new list and
-**Clear queue** end it. The songs are mixed and ruled as a radio's and appended as autoplay entries. A kept answer is
-used first. Requests are paced: one refill at a time, at most one refill that sends any per 10 minutes (kept across
-launches), and only while a song plays. It appends nothing unless a service offers a song neither queued nor played
+**Clear queue** end it. The songs are mixed and ruled as a radio's and appended as autoplay entries, in place of the
+waiting picks that came from the library alone or followed another song; a pick that has played, or that the user
+moved, stays. A kept answer is used first. Requests are paced: one refill at a time, and only while a song plays. A refill that keeps a Queue
+going sends at most once per 10 minutes; a chosen song asks each service at most once per 60 s, and one that comes
+sooner asks when the minute is over, if it still plays. Both times are kept across launches, and a chosen song's
+request also starts the 10 minutes. It appends nothing unless a service offers a song neither queued nor played
 lately; the **Recommender** goes on picking meanwhile, so playback never waits for a refill. A failure of any kind
 gives no Notice and no retry. A refill whose Queue was replaced changes nothing; one answered while paused or with
 repeat on appends nothing, and the song that plays on may ask again. No refill runs while a Start radio waits for its
@@ -407,16 +413,19 @@ Queue is left as it is. Turning it off while a song plays in the web player dest
 its Match or is passed over. Live **Search** on the account is not affected.
 
 The user's pick of the service a song plays from. Pressing a source badge on a library row plays the list from that
-row and that one song from that source; anywhere else on the row plays it as usual. In the player bar, a song that
-can play from more than one source shows them as buttons, the one whose audio is loaded pressed; pressing another
-goes on with the song there from about the same place, and a paused song stays paused. Spotify is offered while the
-**Spotify playback account** is connected, another source unless its service will not stream the song. A song
-played by itself, outside the Queue (Play Spotify in Review Matches), shows no buttons: it plays from that one
-source. The choice is for that play of that song only and is not saved. A badge for a source the song has no stream
-from gives way to the usual one; a press in the player bar on a source that cannot be had is refused, and a switch
-to Spotify is refused while Spotify playback is paused. A chosen stream that does not resolve is treated as any
-other: it is retried, then the song is passed over or stops, and the user can pick another source. A chosen
-Spotify start the web player refuses or fails falls back to the song's Match.
+row and that one song from that source; anywhere else on the row plays it as usual. In the player bar, a song that can
+play from more than one source shows them as buttons, the one whose audio is loaded pressed; pressing another goes on
+with the song there from about the same place, and a paused song stays paused. Spotify is offered while the **Spotify
+playback account** is connected, another source unless its service will not stream the song. A song played by itself,
+outside the Queue (Play Spotify in Review Matches), shows no buttons: it plays from that one source. The choice is for
+that song only: its **Queue** entry keeps it, both a badge pressed to start the song and every switch in the player
+bar, so Previous and a repeating Queue start it from there again; the latest choice counts, and none is saved across
+launches. A Search result that plays by itself and then joins the Queue keeps the source it played from, picked or
+not. A badge for a source the song has no stream from gives way to the usual one; a press in the player bar on a
+source that cannot be had is refused, and a switch to Spotify is refused while Spotify playback is paused. A chosen
+stream that does not resolve is treated as any other: it is retried, then the song is passed over or stops, and the
+user can pick another source. A chosen Spotify start the web player refuses or fails falls back to the song's Match,
+and each such entry stays on its Match until Spotify is picked again.
 
 ### Spotify ad
 Something the web player shows by an ad element in the player bar, or by an ad word in a title while it names no
