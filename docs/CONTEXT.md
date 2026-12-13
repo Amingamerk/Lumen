@@ -413,17 +413,19 @@ Queue is left as it is. Turning it off while a song plays in the web player dest
 its Match or is passed over. Live **Search** on the account is not affected.
 
 The user's pick of the service a song plays from. Pressing a source badge on a library row plays the list from that
-row and that one song from that source; anywhere else on the row plays it as usual. In the player bar, a song that
-can play from more than one source shows them as buttons, the one whose audio is loaded pressed; pressing another
-goes on with the song there from about the same place, and a paused song stays paused. Spotify is offered while the
-**Spotify playback account** is connected, another source unless its service will not stream the song. A song
-played by itself, outside the Queue (Play Spotify in Review Matches), shows no buttons: it plays from that one
-source. The choice is for that song only: its **Queue** entry keeps it, so Previous and a repeating Queue start it
-from there again, a later switch takes its place, and it is not saved across launches. A badge for a source the song
-has no stream from gives way to the usual one; a press in the player bar on a source that cannot be had is refused, and a switch
-to Spotify is refused while Spotify playback is paused. A chosen stream that does not resolve is treated as any
-other: it is retried, then the song is passed over or stops, and the user can pick another source. A chosen
-Spotify start the web player refuses or fails falls back to the song's Match.
+row and that one song from that source; anywhere else on the row plays it as usual. In the player bar, a song that can
+play from more than one source shows them as buttons, the one whose audio is loaded pressed; pressing another goes on
+with the song there from about the same place, and a paused song stays paused. Spotify is offered while the **Spotify
+playback account** is connected, another source unless its service will not stream the song. A song played by itself,
+outside the Queue (Play Spotify in Review Matches), shows no buttons: it plays from that one source. The choice is for
+that song only: its **Queue** entry keeps it, both a badge pressed to start the song and every switch in the player
+bar, so Previous and a repeating Queue start it from there again; the latest choice counts, and none is saved across
+launches. A Search result that plays by itself and then joins the Queue keeps the source it played from, picked or
+not. A badge for a source the song has no stream from gives way to the usual one; a press in the player bar on a
+source that cannot be had is refused, and a switch to Spotify is refused while Spotify playback is paused. A chosen
+stream that does not resolve is treated as any other: it is retried, then the song is passed over or stops, and the
+user can pick another source. A chosen Spotify start the web player refuses or fails falls back to the song's Match,
+and each such entry stays on its Match until Spotify is picked again.
 
 ### Spotify ad
 Something the web player shows by an ad element in the player bar, or by an ad word in a title while it names no

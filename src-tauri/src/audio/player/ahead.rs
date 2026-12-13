@@ -4,6 +4,7 @@
 //! fetches no audio. As with recovery, the player only decides: whoever watches it reads
 //! the library and resolves, and hands the outcome back.
 
+use std::collections::HashMap;
 use std::fmt;
 
 use super::*;
@@ -38,8 +39,8 @@ pub type Found = Vec<Looked>;
 /// player.
 pub struct Lookup {
     tracks: Arc<dyn TrackLookup>,
-    /// The entry the user picked a source for, and that source.
-    picked: Option<(u32, SourceKind)>,
+    /// The source the user picked, for those of `entries` with one.
+    picked: HashMap<u32, SourceKind>,
     /// Entry key and Track id.
     entries: Vec<(u32, Uuid)>,
 }
@@ -63,8 +64,7 @@ impl Lookup {
                     web: false,
                 };
             };
-            let picked = self.picked.filter(|&(entry, _)| entry == key);
-            let picked = picked.map(|(_, kind)| kind);
+            let picked = self.picked.get(&key).copied();
             // As at its start: a song picked on Spotify takes the web player.
             let web = self.tracks.web_only(&track)
                 || (picked == Some(SourceKind::Spotify)
@@ -253,10 +253,13 @@ impl<E: Engine> Player<E> {
             return None;
         }
         self.ahead.looking = true;
-        let picked = self.picked;
+        let picked = entries
+            .iter()
+            .filter_map(|&(key, _)| Some((key, self.picked_for(key)?)))
+            .collect();
         Some(Lookup {
             tracks: Arc::clone(&self.tracks),
-            picked: picked.filter(|&(key, _)| self.picked_for(key).is_some()),
+            picked,
             entries,
         })
     }

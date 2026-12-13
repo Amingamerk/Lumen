@@ -68,10 +68,7 @@ impl<E: Engine> Player<E> {
         match self.queue.current().map(|entry| entry.track) {
             Some(current) if is_seed(current) => {}
             None if self.direct.as_ref().is_some_and(|d| is_seed(d.row.id)) => {
-                if let Some(direct) = &mut self.direct {
-                    self.queue.adopt(direct.key, seed);
-                    direct.queued = true;
-                }
+                self.adopt_alone(seed);
             }
             // `seed` alone is never out of range.
             _ => {

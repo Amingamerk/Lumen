@@ -693,7 +693,7 @@ async fn a_chosen_song_holds_back_the_refills_that_keep_a_queue_going() {
     assert_eq!(rig.youtube.sent(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_song_the_pace_held_back_is_asked_about_once_it_may() {
     let rig = rig(20);
     rig.play_one(1);
@@ -724,7 +724,7 @@ async fn a_song_the_pace_held_back_is_asked_about_once_it_may() {
     assert_eq!(rig.youtube.asked_about(), ["video000001", "video000002"]);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_retry_that_waits_leaves_a_cleared_queue_empty() {
     let rig = rig(20);
     rig.play_one(1);

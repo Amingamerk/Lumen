@@ -420,3 +420,138 @@ fn a_repeating_queue_leaves_a_picked_song_the_web_player_failed_to_its_match() {
 
     assert_eq!(reopens(&mut rig).service, Some(SourceKind::YouTube));
 }
+
+/// Track `n` pressed on its SoundCloud badge as a search result: it plays by
+/// itself, outside the Queue. Gives the number of the press.
+fn alone_on_soundcloud(rig: &mut Rig, n: u128) -> u64 {
+    let row = TrackRow::from(&rig.library.tracks.track(Uuid::from_u128(n)).unwrap());
+    let press = rig.player.claim_press();
+    let (key, _) = rig.player.begin_stream(soundcloud(n), row);
+    rig.player.finish_stream(key, Ok(stream("s1")));
+    rig.opens(200);
+    press
+}
+
+/// That song once the library keeps it and it is the Queue's only entry.
+fn followed_on_soundcloud(rig: &mut Rig) {
+    let press = alone_on_soundcloud(rig, 1);
+    let queued = rig.player.queue_alone(press, Uuid::from_u128(1));
+    queued.expect("it is queued");
+}
+
+#[test]
+fn previous_restarts_a_followed_search_pick_from_its_source() {
+    let mut rig = rig(1, &[], &[]);
+    rig.everywhere(1);
+    followed_on_soundcloud(&mut rig);
+
+    rig.player.previous_track().unwrap();
+
+    assert_eq!(reopens(&mut rig).service, Some(SourceKind::SoundCloud));
+}
+
+#[test]
+fn a_repeating_queue_comes_round_to_a_followed_search_pick_from_its_source() {
+    let mut rig = rig(2, &[], &[]);
+    rig.everywhere(1);
+    followed_on_soundcloud(&mut rig);
+    rig.player
+        .enqueue(Uuid::from_u128(2), Placement::Last)
+        .unwrap();
+    rig.player.set_repeat(Repeat::All);
+    rig.player.next_track().unwrap();
+    reopens(&mut rig);
+
+    let found = rig.player.due_lookup().expect("a lookup").run();
+    rig.player.learn(found);
+    let ahead = rig.player.due_ahead().expect("a fetch ahead");
+    assert_eq!(ahead.source, soundcloud(1));
+    rig.player
+        .finish_ahead(ahead.ticket, Ok(Some(NOW_S + 21_600)));
+
+    rig.player.next_track().unwrap();
+    assert_eq!(reopens(&mut rig).service, Some(SourceKind::SoundCloud));
+}
+
+#[test]
+fn a_search_pick_adopted_by_queueing_another_song_keeps_its_source() {
+    let mut rig = rig(2, &[], &[]);
+    rig.everywhere(1);
+    alone_on_soundcloud(&mut rig, 1);
+
+    rig.player
+        .enqueue(Uuid::from_u128(2), Placement::Next)
+        .unwrap();
+    rig.player.previous_track().unwrap();
+
+    assert_eq!(reopens(&mut rig).service, Some(SourceKind::SoundCloud));
+}
+
+#[test]
+fn a_search_pick_that_seeds_a_radio_keeps_its_source() {
+    let mut rig = rig(1, &[], &[]);
+    rig.everywhere(1);
+    alone_on_soundcloud(&mut rig, 1);
+    let id = Uuid::from_u128(1);
+
+    let ticket = rig.player.claim_radio();
+    rig.player.start_radio(ticket, id, id).unwrap();
+    rig.player.previous_track().unwrap();
+
+    assert_eq!(reopens(&mut rig).service, Some(SourceKind::SoundCloud));
+}
+
+#[test]
+fn a_switch_on_a_song_played_as_usual_is_kept_on_its_entry() {
+    let mut rig = rig(1, &[], &[]);
+    rig.everywhere(1);
+    rig.play(1, 0);
+    reopens(&mut rig);
+    rig.switch(SourceKind::SoundCloud);
+    reopens(&mut rig);
+
+    rig.player.previous_track().unwrap();
+
+    assert_eq!(reopens(&mut rig).service, Some(SourceKind::SoundCloud));
+}
+
+#[test]
+fn every_switched_entry_keeps_its_own_source() {
+    let mut rig = rig(2, &[], &[]);
+    rig.everywhere(1);
+    rig.everywhere(2);
+    rig.play(2, 0);
+    reopens(&mut rig);
+    rig.switch(SourceKind::SoundCloud);
+    reopens(&mut rig);
+    rig.player.next_track().unwrap();
+    reopens(&mut rig);
+    rig.switch(SourceKind::SoundCloud);
+    reopens(&mut rig);
+
+    rig.player.previous_track().unwrap();
+
+    let state = reopens(&mut rig);
+    assert_eq!(title(&state), "Track 1");
+    assert_eq!(state.service, Some(SourceKind::SoundCloud));
+}
+
+#[test]
+fn every_picked_song_the_web_player_failed_is_left_to_its_match() {
+    let mut rig = rig(2, &[1, 2], &[]);
+    rig.play_spotify(2, 0);
+    rig.event(EngineEvent::Failed);
+    reopens(&mut rig);
+    rig.player.next_track().unwrap();
+    reopens(&mut rig);
+    rig.switch(SourceKind::Spotify);
+    rig.event(EngineEvent::Failed);
+    reopens(&mut rig);
+    rig.player.set_repeat(Repeat::All);
+
+    rig.player.next_track().unwrap();
+
+    let state = reopens(&mut rig);
+    assert_eq!(title(&state), "Track 1");
+    assert_eq!(state.service, Some(SourceKind::YouTube));
+}

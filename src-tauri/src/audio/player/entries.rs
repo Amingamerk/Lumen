@@ -131,7 +131,11 @@ impl<E: Engine> Player<E> {
         source: Option<SourceKind>,
     ) -> Result<(), QueueError> {
         self.queue.replace(tracks, start)?;
-        self.picked = self.queue.current().map(|entry| entry.key).zip(source);
+        self.picked.clear();
+        self.web_failed.clear();
+        if let Some((key, kind)) = self.queue.current().map(|entry| entry.key).zip(source) {
+            self.pick(key, kind);
+        }
         self.skipped = None;
         self.end_skips();
         self.start(false, None);
@@ -217,13 +221,10 @@ impl<E: Engine> Player<E> {
                 .direct
                 .as_ref()
                 .filter(|_| !matches!(self.phase, Phase::Failed(_)));
-            let Some(direct) = standalone else {
+            let Some(alone) = standalone.map(|direct| direct.row.id) else {
                 return self.play_list(vec![id], 0).map(Some);
             };
-            self.queue.adopt(direct.key, direct.row.id);
-            if let Some(direct) = &mut self.direct {
-                direct.queued = true;
-            }
+            self.adopt_alone(alone);
         }
         match placement {
             Placement::Next => self.queue.insert_next(id),
@@ -241,10 +242,46 @@ impl<E: Engine> Player<E> {
         if !self.is_latest_press(press) || self.queue.current().is_some() || failed {
             return None;
         }
-        let direct = self.direct.as_mut()?;
+        self.adopt_alone(id).then(|| self.commit())
+    }
+
+    /// The song that plays by itself becomes the Queue's only entry, as `id`,
+    /// which keeps the source it plays from. `false` if no song plays.
+    pub(super) fn adopt_alone(&mut self, id: Uuid) -> bool {
+        let Some(direct) = &mut self.direct else {
+            return false;
+        };
         direct.queued = true;
-        self.queue.adopt(direct.key, id);
-        Some(self.commit())
+        let (key, kind) = (direct.key, direct.source.as_ref().map(|source| source.kind));
+        self.queue.adopt(key, id);
+        if let Some(kind) = kind {
+            self.pick(key, kind);
+        }
+        true
+    }
+
+    /// Keeps `kind` as the source the entry `key` plays from. What is kept of
+    /// entries that have left the Queue is dropped.
+    pub(super) fn pick(&mut self, key: u32, kind: SourceKind) {
+        let queued = self.queued_keys();
+        self.picked.retain(|key, _| queued.contains(key));
+        self.picked.insert(key, kind);
+    }
+
+    /// Notes that the web player has failed the entry `key`, as [`Self::pick`]
+    /// keeps a source.
+    pub(super) fn mark_web_failed(&mut self, key: u32) {
+        let queued = self.queued_keys();
+        self.web_failed.retain(|key| queued.contains(key));
+        self.web_failed.insert(key);
+    }
+
+    fn queued_keys(&self) -> HashSet<u32> {
+        let entries = self.queue.history().iter().chain(self.queue.upcoming());
+        entries
+            .chain(self.queue.current())
+            .map(|entry| entry.key)
+            .collect()
     }
 
     /// Takes one upcoming entry out. The current one is refused.
@@ -328,8 +365,8 @@ impl<E: Engine> Player<E> {
     /// time it starts. Spotify is left alone once its web player has failed the
     /// song.
     pub(super) fn picked_for(&self, key: u32) -> Option<SourceKind> {
-        let (_, kind) = self.picked.filter(|&(entry, _)| entry == key)?;
-        let failed = kind == SourceKind::Spotify && self.web_failed == Some(key);
+        let kind = self.picked.get(&key).copied()?;
+        let failed = kind == SourceKind::Spotify && self.web_failed.contains(&key);
         (!failed).then_some(kind)
     }
 
