@@ -304,12 +304,15 @@ async fn matching_cannot_forget_the_sign_in_in_the_middle_of_an_update() {
     let f = fixture();
     f.imported_nothing().await;
     f.log_in_to_update();
-    f.token_flow();
+    let sent = f.http.sent();
+    // The player page, the update's first request, waits for the test.
+    let held = f.http.hold();
+    f.ok(SERVER_TIME);
+    f.ok(token(false));
+    f.ok(CLIENT_TOKEN);
     f.page(0, &[]);
     f.ok(list(vec![listed(1, "One", "a")]));
     f.ok(contents(&[4]));
-    let sent = f.http.sent();
-    let held = f.http.hold();
 
     tokio::join!(f.spotify.update(), async {
         while f.http.sent() < sent + 1 {
