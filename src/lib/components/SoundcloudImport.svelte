@@ -2,11 +2,13 @@
 <script lang="ts">
   import DownloadSimpleIcon from 'phosphor-svelte/lib/DownloadSimpleIcon';
   import { countLabel, formatNumber } from '../format';
+  import { updateStep } from '../libraryUpdate';
   import type { SoundcloudImportStore } from '../stores/soundcloudImport.svelte';
   import type { LibraryStore } from '../stores/library.svelte';
   import type { PlaylistsStore } from '../stores/playlists.svelte';
   import type { QueuePlacement } from '../ipc';
   import EmptyState from './EmptyState.svelte';
+  import UpdateActions from './UpdateActions.svelte';
   import TrackTable from './TrackTable.svelte';
 
   interface Props {
@@ -51,7 +53,9 @@
 {#if status}
   {@const start = START[status.state]}
   <div class="mt-6" role="status">
-    {#if status.state === 'importing'}
+    {#if status.state === 'importing' && status.update}
+      <p>{updateStep(status)}</p>
+    {:else if status.state === 'importing'}
       <p>
         {#if status.playlists}
           Importing playlists: {formatNumber(status.playlists.done)} of
@@ -63,19 +67,24 @@
     {:else if status.state === 'paused'}
       <p>The last import was not finished.</p>
     {:else if status.state === 'stopped'}
-      <p>The import stopped: {status.message}.</p>
+      <p>The {status.update ? 'update' : 'import'} stopped: {status.message}.</p>
     {:else if status.state === 'done'}
-      <p>Import finished</p>
+      <p>{status.update ? 'Update finished' : 'Import finished'}</p>
     {/if}
   </div>
 
   <div class="mt-3 flex flex-wrap gap-2">
-    {#if start}
+    {#if status.updatable}
+      <UpdateActions
+        onupdate={() => void imports.update()}
+        onimport={() => void imports.start()}
+      />
+    {:else if start}
       <button type="button" class="chip" onclick={() => void imports.start()}>{start}</button>
     {/if}
     {#if status.state !== 'idle' && status.state !== 'done'}
       <button type="button" class="chip" onclick={() => void imports.cancel()}>
-        Cancel import
+        Cancel {status.update ? 'update' : 'import'}
       </button>
     {/if}
   </div>

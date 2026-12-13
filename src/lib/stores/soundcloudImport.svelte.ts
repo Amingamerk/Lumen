@@ -7,6 +7,8 @@ import { TrackWindow } from './trackWindow.svelte';
  */
 export class SoundcloudImportStore {
   status = $state.raw<SoundcloudImport | null>(null);
+  /** Told each newer status, so no step of an update is missed. */
+  onstatus: ((status: SoundcloudImport) => void) | null = null;
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
   failedAt = $state.raw(0);
@@ -37,6 +39,11 @@ export class SoundcloudImportStore {
     return this.#send(() => this.#bridge.importFromSoundcloud());
   }
 
+  /** Reads only what is new since the last import. */
+  update(): Promise<void> {
+    return this.#send(() => this.#bridge.updateFromSoundcloud());
+  }
+
   cancel(): Promise<void> {
     return this.#send(() => this.#bridge.cancelSoundcloudImport());
   }
@@ -56,7 +63,9 @@ export class SoundcloudImportStore {
   }
 
   #apply(status: SoundcloudImport) {
-    if (!this.status || status.revision > this.status.revision) this.status = status;
+    if (this.status && status.revision <= this.status.revision) return;
+    this.status = status;
+    this.onstatus?.(status);
   }
 
   async #send(command: () => Promise<void>): Promise<void> {

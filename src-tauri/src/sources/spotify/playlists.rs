@@ -80,7 +80,19 @@ fn playlist(data: &Value) -> Option<SpotifyPlaylist> {
         // One that could never be fetched would hide the songs' pictures.
         cover_url: page::cover(&data["images"]["items"][0]["sources"])
             .filter(|url| art::allowed_address(url).is_some()),
+        marker: marker(data),
     })
+}
+
+/// What changes with a playlist's songs: its revision, or else how many there
+/// are, if the list says.
+fn marker(data: &Value) -> Option<String> {
+    let revision = data["revisionId"]
+        .as_str()
+        .filter(|revision| !revision.is_empty());
+    revision
+        .map(str::to_owned)
+        .or_else(|| count(&data["content"]["totalCount"]).map(|songs| format!("{songs} songs")))
 }
 
 /// A page is only read if Lumen knows all it holds: a reply or an item of

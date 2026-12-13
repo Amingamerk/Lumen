@@ -86,6 +86,8 @@ mod tests {
                  DROP TABLE youtube_staging; DROP TABLE youtube_queue;
                  DROP INDEX playlists_by_youtube;
                  ALTER TABLE playlists DROP COLUMN youtube_id;
+                 ALTER TABLE playlists DROP COLUMN marker;
+                 DROP TABLE left_out_playlists;
                  PRAGMA user_version = 3;",
             )
             .unwrap();

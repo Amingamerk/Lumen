@@ -69,6 +69,14 @@ pub async fn import_from_youtube(handle: State<'_, YoutubeImportHandle>) -> Resu
     Ok(())
 }
 
+/// Reads only what is new since the last import. The outcome arrives as events.
+#[tauri::command]
+pub async fn update_from_youtube(handle: State<'_, YoutubeImportHandle>) -> Result<(), IpcError> {
+    let import = Arc::clone(handle.import()?);
+    tauri::async_runtime::spawn(async move { import.update().await });
+    Ok(())
+}
+
 /// Gives up on the import. The sign-in stays.
 #[tauri::command]
 pub async fn cancel_youtube_import(handle: State<'_, YoutubeImportHandle>) -> Result<(), IpcError> {

@@ -163,12 +163,89 @@ pub fn playlists(reply: &Value, continued: bool) -> Option<ListPage> {
             youtube_id: id.to_owned(),
             name: name.trim().to_owned(),
             cover_url: cover(tile),
+            marker: marker(tile),
         });
     }
     (understood || (!unknown && buttons <= 1)).then(|| ListPage {
         playlists,
         next,
         owner: owner(reply),
+    })
+}
+
+/// The words YouTube Music writes after a playlist's count of songs, in the
+/// language of the session. A line in a language not listed here gives no
+/// marker, so its playlist is read again.
+const SONG_WORDS: &[&str] = &[
+    // English.
+    "song",
+    "songs",
+    "track",
+    "tracks",
+    // Danish, Norwegian, Swedish and Dutch.
+    "sang",
+    "sange",
+    "sanger",
+    "nummer",
+    "nummers",
+    "numre",
+    "låt",
+    "låtar",
+    // German, French, Spanish, Portuguese, Italian and Polish.
+    "Titel",
+    "titre",
+    "titres",
+    "chanson",
+    "chansons",
+    "morceau",
+    "morceaux",
+    "canción",
+    "canciones",
+    "música",
+    "músicas",
+    "faixa",
+    "faixas",
+    "brano",
+    "brani",
+    "utwór",
+    "utwory",
+    "utworów",
+    // Russian.
+    "трек",
+    "трека",
+    "треков",
+    "песня",
+    "песни",
+    "песен",
+    "композиция",
+    "композиции",
+    "композиций",
+    // Japanese, Chinese and Korean.
+    "曲",
+    "首",
+    "首歌曲",
+    "곡",
+];
+
+/// The line under a playlist's name, if it counts its songs, which then change
+/// it. Any other line says nothing of them.
+fn marker(tile: &Value) -> Option<String> {
+    let runs = tile["subtitle"]["runs"].as_array()?;
+    let line: String = runs.iter().filter_map(text).collect();
+    line.split('•')
+        .any(|part| counts_songs(part.trim()))
+        .then_some(line)
+}
+
+/// Whether `part` is a number followed by a word for songs. A capped count,
+/// such as "5,000+", is not: it stays as songs come and go.
+fn counts_songs(part: &str) -> bool {
+    // Some languages group thousands with a mark or a space.
+    let marks = |c: char| c.is_ascii_digit() || c.is_whitespace() || ".,".contains(c);
+    SONG_WORDS.iter().any(|word| {
+        part.strip_suffix(word).is_some_and(|count| {
+            count.starts_with(|c: char| c.is_ascii_digit()) && count.chars().all(marks)
+        })
     })
 }
 
@@ -858,5 +935,43 @@ mod tests {
         let page = playlists(&only_new, false).unwrap();
 
         assert_eq!((page.playlists.len(), page.next), (0, None));
+    }
+
+    #[test]
+    fn only_a_line_that_counts_songs_is_a_marker() {
+        let tile = |runs: &[&str]| {
+            let runs: Vec<Value> = runs.iter().map(|text| json!({"text": text})).collect();
+            json!({"subtitle": {"runs": runs}})
+        };
+        for counts in [
+            "1 song",
+            "12 songs",
+            "1 track",
+            "40 tracks",
+            "86 sange",
+            "1 sang",
+            "1.234 Titel",
+            "1\u{a0}234 titres",
+            "12曲",
+        ] {
+            let line = tile(&["Playlist", " • ", counts]);
+            assert!(marker(&line).is_some(), "{counts}");
+        }
+        // The count may come in runs of its own.
+        assert!(marker(&tile(&["Playlist", " • ", "12", " songs"])).is_some());
+        for other in [
+            // A capped count stays the same as songs come and go.
+            "5,000+ songs",
+            "100+ songs",
+            "50 Cent",
+            "1.2M views",
+            "2024",
+            "1 subscriber",
+            "Love Songs",
+            "50 Cent's songs",
+        ] {
+            let line = tile(&["Playlist", " • ", other]);
+            assert_eq!(marker(&line), None, "{other}");
+        }
     }
 }

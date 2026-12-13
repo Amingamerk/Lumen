@@ -781,6 +781,7 @@ export function fakeBridge({ announce = true } = {}) {
       return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
     },
     importFromSoundcloud: () => command('importFromSoundcloud'),
+    updateFromSoundcloud: () => command('updateFromSoundcloud'),
     cancelSoundcloudImport: () => command('cancelSoundcloudImport'),
     async onSoundcloudImportChanged(handler: (status: SoundcloudImport) => void) {
       bridge.calls.push('onSoundcloudImportChanged');
@@ -808,6 +809,7 @@ export function fakeBridge({ announce = true } = {}) {
       return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
     },
     importFromYoutube: () => command('importFromYoutube'),
+    updateFromYoutube: () => command('updateFromYoutube'),
     cancelYoutubeImport: () => command('cancelYoutubeImport'),
     async onYoutubeImportChanged(handler: (status: YoutubeImport) => void) {
       bridge.calls.push('onYoutubeImportChanged');
@@ -835,6 +837,7 @@ export function fakeBridge({ announce = true } = {}) {
       return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
     },
     importFromSpotify: () => command('importFromSpotify'),
+    updateFromSpotify: () => command('updateFromSpotify'),
     cancelSpotifyImport: () => command('cancelSpotifyImport'),
     async onSpotifyImportChanged(handler: (status: SpotifyImport) => void) {
       bridge.calls.push('onSpotifyImportChanged');

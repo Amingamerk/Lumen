@@ -11,6 +11,8 @@ use crate::sources::youtube::testing::{
 };
 use crate::sources::youtube::{Account, Cookie, GateView, Response, Session};
 
+mod update;
+
 const NOW: u64 = 1_700_000_000_000;
 
 const LIKED_PAGE: &str = include_str!("../fixtures/import_liked.json");

@@ -7,6 +7,8 @@ import { TrackWindow } from './trackWindow.svelte';
  */
 export class YoutubeImportStore {
   status = $state.raw<YoutubeImport | null>(null);
+  /** Told each newer status, so no step of an update is missed. */
+  onstatus: ((status: YoutubeImport) => void) | null = null;
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
   failedAt = $state.raw(0);
@@ -37,6 +39,11 @@ export class YoutubeImportStore {
     return this.#send(() => this.#bridge.importFromYoutube());
   }
 
+  /** Reads only what is new since the last import. */
+  update(): Promise<void> {
+    return this.#send(() => this.#bridge.updateFromYoutube());
+  }
+
   cancel(): Promise<void> {
     return this.#send(() => this.#bridge.cancelYoutubeImport());
   }
@@ -56,7 +63,9 @@ export class YoutubeImportStore {
   }
 
   #apply(status: YoutubeImport) {
-    if (!this.status || status.revision > this.status.revision) this.status = status;
+    if (this.status && status.revision <= this.status.revision) return;
+    this.status = status;
+    this.onstatus?.(status);
   }
 
   async #send(command: () => Promise<void>): Promise<void> {

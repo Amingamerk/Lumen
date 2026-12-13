@@ -16,6 +16,7 @@ use super::web::{self, AccessToken, ClientToken, PAGE_SIZE, Signed, TokenError};
 use super::{Session, isrc};
 use crate::library::{Library, LibraryError, QueuedPlaylist, SpotifyImport};
 use crate::secrets::{ChunkedSecret, SecretError, SecretStore};
+use crate::sources::import::UpdateRun;
 use crate::sources::youtube::{
     Gate, GateClock, GateError, GateView, Kind, Request, Response, ServiceError, Transport,
     TransportError, Verdict,
@@ -74,6 +75,12 @@ pub struct ImportStatus {
     /// A sign-in is stored with no import left to use it: matching may still
     /// look songs up with it.
     pub sign_in_kept: bool,
+    /// The run shown is an update, not an import.
+    pub update: bool,
+    /// See [`crate::sources::ImportStatus::updatable`].
+    pub updatable: bool,
+    /// What the update changed, once it is done.
+    pub changes: Option<crate::sources::import::UpdateChanges>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -241,6 +248,12 @@ struct Inner {
     generation: u64,
     /// The login attempt that may still finish.
     attempt: u64,
+    /// The attempt that signs in for an update, which starts no import.
+    update_attempt: Option<u64>,
+    /// From the sign-in of an update, or its start, to its end. The sign-in is
+    /// kept meanwhile: an update has nothing queued yet to say it needs it.
+    updating: bool,
+    update: UpdateRun,
     /// How many runs have ended, and the generation of the latest one.
     ended: u64,
     ended_generation: u64,
@@ -285,6 +298,9 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             inner: Mutex::new(Inner {
                 generation: 0,
                 attempt: 0,
+                update_attempt: None,
+                updating: false,
+                update: UpdateRun::default(),
                 ended: 0,
                 ended_generation: 0,
                 revision: 0,
@@ -322,6 +338,30 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         LoginAttempt(inner.attempt)
     }
 
+    /// Like [`Self::begin_login`], for a sign-in an update asked for.
+    pub fn begin_update_login(&self) -> LoginAttempt {
+        let attempt = self.begin_login();
+        self.lock().update_attempt = Some(attempt.0);
+        attempt
+    }
+
+    /// Makes the login that is open the one for an update, or for an import:
+    /// the latest request says which.
+    pub fn retarget_login(&self, update: bool) {
+        let mut inner = self.lock();
+        inner.update_attempt = update.then_some(inner.attempt);
+    }
+
+    /// Whether an update is to run or running.
+    pub fn updating(&self) -> bool {
+        self.lock().updating
+    }
+
+    /// Whether an update needs a new login.
+    pub fn needs_login_to_update(&self) -> bool {
+        self.session().is_none()
+    }
+
     /// Stores the captured session and the import it is for. A login after one
     /// expired in a lookup is for the lookups alone: it starts no import. False
     /// when the attempt is no longer the current one.
@@ -334,11 +374,15 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         if attempt.0 != inner.attempt {
             return Ok(false);
         }
+        let for_update = inner.update_attempt == Some(attempt.0);
         let for_lookups = self.stored().is_some_and(|session| session.expired)
             && matches!(self.pending(), Ok(None))
             && matches!(self.library.spotify_lookups_pending(), Ok(true));
         self.save(session)?;
-        let state = if for_lookups {
+        let state = if for_update {
+            inner.update = UpdateRun::new(true);
+            ImportState::Importing
+        } else if for_lookups {
             ImportState::Done
         } else {
             if let Err(error) = self.library.begin_spotify_import() {
@@ -346,9 +390,11 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                 self.forget();
                 return Err(error.into());
             }
+            inner.update = UpdateRun::default();
             ImportState::Importing
         };
         // Used up only now, so a failure above can still be reported.
+        inner.updating = for_update;
         inner.attempt += 1;
         inner.generation += 1;
         self.change(&mut inner, state);
@@ -361,6 +407,9 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         let mut inner = self.lock();
         let current = attempt.0 == inner.attempt;
         if current {
+            if inner.update_attempt == Some(attempt.0) {
+                inner.update = UpdateRun::new(true);
+            }
             let message = message.to_owned();
             self.change(&mut inner, ImportState::Stopped { message });
         }
@@ -417,10 +466,11 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         self.stored().is_some()
     }
 
-    /// Forgets a sign-in that nothing is left to use for, and says so.
+    /// Forgets a sign-in that nothing is left to use for, and says so. Not one
+    /// an update is about to use, or using.
     pub fn release_unused(&self) {
         let mut inner = self.lock();
-        if self.release() {
+        if !inner.updating && self.release() {
             let state = inner.state.clone();
             self.change(&mut inner, state);
         }
@@ -431,6 +481,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         let mut inner = self.lock();
         inner.generation += 1;
         inner.attempt += 1;
+        inner.updating = false;
         // Both are tried: neither may keep the other from happening.
         let forgotten = self.secrets.clear();
         let ended = self.library.end_spotify_import();
@@ -443,17 +494,45 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     /// when going on needs the user. A call made while a run of the same login
     /// was going ends with it: how that run ended is the user's to answer.
     pub async fn run(&self) {
-        let ended_before = self.lock().ended;
+        self.go(false).await;
+    }
+
+    /// Brings the library in step with what has changed since the last import,
+    /// if it is the same account's, and goes on as [`Self::run`] does.
+    pub async fn update(&self) {
+        self.go(true).await;
+    }
+
+    async fn go(&self, update: bool) {
+        let ended_before = {
+            let mut inner = self.lock();
+            // Before the turn is waited for: matching may look meanwhile.
+            inner.updating |= update;
+            inner.ended
+        };
         let mut turn = self.turn.lock().await;
         let generation = {
-            let inner = self.lock();
+            let mut inner = self.lock();
             if inner.ended != ended_before && inner.ended_generation == inner.generation {
+                inner.updating &= !update;
                 return;
+            }
+            // Going on with what an update left unfinished is still that update.
+            let unfinished = matches!(self.pending(), Ok(Some(_)));
+            if !(inner.update.on && unfinished) {
+                inner.update = UpdateRun::new(update);
+            }
+            if update {
+                self.change(&mut inner, ImportState::Importing);
             }
             inner.generation
         };
         let tokens = turn.tokens(generation);
-        self.import(generation, tokens).await;
+        if update {
+            self.bring_up_to_date(generation, tokens).await;
+        } else {
+            self.import(generation, tokens).await;
+        }
         let mut inner = self.lock();
         // After a run that failed, the next request starts the flow over.
         if inner.state != ImportState::Done {
@@ -461,6 +540,17 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         }
         inner.ended += 1;
         inner.ended_generation = generation;
+        // A newer login or a cancel has the say over what follows.
+        if !update || inner.generation != generation {
+            return;
+        }
+        inner.updating = false;
+        // With nothing left to use it for, the sign-in goes now: the next one
+        // may be another account's. An expired one stays, to say so.
+        if inner.state != ImportState::Expired && self.release() {
+            let state = inner.state.clone();
+            self.change(&mut inner, state);
+        }
     }
 
     async fn import(&self, generation: u64, tokens: &mut Tokens) {
@@ -569,6 +659,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         let finished = match self.store(import, page) {
             Ok((finished, wrote)) => {
                 if let Some(id) = wrote {
+                    inner.update.wrote(&self.library, &id);
                     (self.wrote_playlist)(&id);
                 }
                 finished
@@ -958,20 +1049,32 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
 
     fn snapshot(&self, inner: &Inner) -> ImportStatus {
         let import = self.library.spotify_import().ok().flatten();
+        let under_way = matches!(
+            inner.state,
+            ImportState::Importing | ImportState::CoolingDown { .. }
+        );
         ImportStatus {
+            update: inner.update.on,
+            updatable: !under_way
+                && import.is_some_and(|import| import.finished && import.liked_done),
+            changes: (inner.update.on && inner.state == ImportState::Done)
+                .then(|| inner.update.changes()),
             sign_in_kept: matches!(self.pending(), Ok(None)) && self.signed_in(),
             revision: inner.revision,
             state: inner.state.clone(),
             imported: self.library.spotify_count().unwrap_or(0),
             read: import.map_or(0, |import| import.next_offset),
             total: import.and_then(|import| import.total),
-            playlists: import.filter(|import| import.list_done).map(|import| {
-                let queued = self.library.spotify_queued().unwrap_or(0);
-                PlaylistProgress {
-                    done: import.found.saturating_sub(queued),
-                    total: import.found,
-                }
-            }),
+            // An update's own playlists are known once they are queued.
+            playlists: import
+                .filter(|import| import.list_done && (!inner.update.on || inner.update.queued))
+                .map(|import| {
+                    let queued = self.library.spotify_queued().unwrap_or(0);
+                    PlaylistProgress {
+                        done: import.found.saturating_sub(queued),
+                        total: import.found,
+                    }
+                }),
         }
     }
 
@@ -1001,6 +1104,7 @@ fn unreadable(error: &LibraryError) -> ImportState {
 }
 
 mod lookup;
+mod update;
 
 pub use lookup::LookupError;
 

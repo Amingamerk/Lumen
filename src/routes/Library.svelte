@@ -15,6 +15,7 @@
   import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircleIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
   import { untrack } from 'svelte';
+  import LibraryUpdates from '../lib/components/LibraryUpdates.svelte';
   import ReviewMatches from '../lib/components/ReviewMatches.svelte';
   import SoundcloudImport from '../lib/components/SoundcloudImport.svelte';
   import SpotifyImport from '../lib/components/SpotifyImport.svelte';
@@ -325,6 +326,33 @@
 
 <div class="page library">
   <h1 class="page-title">Library</h1>
+
+  <LibraryUpdates
+    progress={source === null}
+    services={[
+      {
+        source: 'youtube',
+        status: youtubeImport.status,
+        ready: account === 'connected',
+        update: () => void youtubeImport.update(),
+        cancel: () => void youtubeImport.cancel(),
+      },
+      {
+        source: 'soundcloud',
+        status: soundcloudImport.status,
+        ready: true,
+        update: () => void soundcloudImport.update(),
+        cancel: () => void soundcloudImport.cancel(),
+      },
+      {
+        source: 'spotify',
+        status: spotify.status,
+        ready: true,
+        update: () => void spotify.update(),
+        cancel: () => void spotify.cancel(),
+      },
+    ]}
+  />
 
   {#if libraryProblem && !problemClosed}
     <div class="alert mt-8" {@attach escapeCloses(dismissProblem)}>

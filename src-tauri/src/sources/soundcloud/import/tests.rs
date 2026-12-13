@@ -8,6 +8,8 @@ use crate::sources::soundcloud::testing::{CLIENT_ID, Service, connected, ok, sta
 use crate::sources::youtube::testing::{FakeClock, FakeTransport, TempDir};
 use crate::sources::youtube::{GateView, PauseReason, Response};
 
+mod update;
+
 const NOW: u64 = 1_700_000_000_000;
 const LIKES: &str = "https://api-v2.soundcloud.com/users/42/track_likes";
 const LISTS: &str = "https://api-v2.soundcloud.com/users/42/playlists_without_albums";

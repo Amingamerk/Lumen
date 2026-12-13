@@ -892,6 +892,7 @@ mod tests {
         let import = library.spotify_import().unwrap().unwrap();
         let queued = QueuedPlaylist {
             playlist: SpotifyPlaylist {
+                marker: None,
                 spotify_id: "list".to_owned(),
                 name: "Night shift".to_owned(),
                 cover_url: None,

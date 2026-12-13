@@ -14,16 +14,19 @@ import type {
   TrackSlice,
 } from '../ipc';
 
+/** An import status that says nothing of an update. */
+const NO_UPDATE = { update: false, updatable: false, changes: null };
+
 export function soundcloudImport(
   change: Partial<SoundcloudImport> & Pick<SoundcloudImport, 'state'> = { state: 'idle' },
 ): SoundcloudImport {
-  return { revision: 0, imported: 0, read: 0, playlists: null, ...change } as SoundcloudImport;
+  return { ...NO_UPDATE, revision: 0, imported: 0, read: 0, playlists: null, ...change } as SoundcloudImport;
 }
 
 export function youtubeImport(
   change: Partial<YoutubeImport> & Pick<YoutubeImport, 'state'> = { state: 'idle' },
 ): YoutubeImport {
-  return { revision: 0, imported: 0, read: 0, playlists: null, ...change } as YoutubeImport;
+  return { ...NO_UPDATE, revision: 0, imported: 0, read: 0, playlists: null, ...change } as YoutubeImport;
 }
 
 export function spotifyImport(
@@ -36,6 +39,7 @@ export function spotifyImport(
     total: null,
     playlists: null,
     signInKept: false,
+    ...NO_UPDATE,
     ...change,
   } as SpotifyImport;
 }

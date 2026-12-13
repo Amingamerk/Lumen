@@ -217,6 +217,14 @@ pub async fn import_from_soundcloud(handle: State<'_, SoundCloudHandle>) -> Resu
     Ok(())
 }
 
+/// Reads only what is new since the last import. The outcome arrives as events.
+#[tauri::command]
+pub async fn update_from_soundcloud(handle: State<'_, SoundCloudHandle>) -> Result<(), IpcError> {
+    let import = Arc::clone(handle.import()?);
+    tauri::async_runtime::spawn(async move { import.update().await });
+    Ok(())
+}
+
 /// Gives up on the import. The sign-in stays.
 #[tauri::command]
 pub async fn cancel_soundcloud_import(handle: State<'_, SoundCloudHandle>) -> Result<(), IpcError> {
@@ -557,6 +565,9 @@ mod tests {
             imported: 3,
             read: 4,
             playlists: Some(PlaylistProgress { done: 1, total: 2 }),
+            update: false,
+            updatable: false,
+            changes: None,
         };
 
         assert_eq!(
@@ -567,7 +578,10 @@ mod tests {
                 "message": "why",
                 "imported": 3,
                 "read": 4,
-                "playlists": { "done": 1, "total": 2 }
+                "playlists": { "done": 1, "total": 2 },
+                "update": false,
+                "updatable": false,
+                "changes": null
             })
         );
     }

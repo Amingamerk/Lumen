@@ -4,8 +4,9 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use uuid::Uuid;
 
+use super::update::{Listable, ListedPlaylist, put_on_top};
 use super::{Library, LibraryError, playlists, sql_int, tracks};
-use crate::catalog::{MAX_SLICE, Track, TrackSlice};
+use crate::catalog::{MAX_SLICE, SourceKind, Track, TrackSlice};
 
 /// A playlist as YouTube Music lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +14,8 @@ pub struct YoutubePlaylist {
     pub youtube_id: String,
     pub name: String,
     pub cover_url: Option<String>,
+    /// What changes with its songs, if YouTube Music says.
+    pub marker: Option<String>,
 }
 
 /// One row of a list of songs, as an import read it.
@@ -51,6 +54,17 @@ pub struct YoutubeImport {
     pub found: usize,
     /// Nothing is left to read.
     pub finished: bool,
+}
+
+impl Listable for YoutubePlaylist {
+    fn listed(&self) -> ListedPlaylist<'_> {
+        ListedPlaylist {
+            service_id: &self.youtube_id,
+            name: &self.name,
+            cover_url: self.cover_url.as_deref(),
+            marker: self.marker.as_deref(),
+        }
+    }
 }
 
 impl Library {
@@ -138,16 +152,69 @@ impl Library {
         for playlist in playlists {
             // A list that shifted between two pages can name one twice.
             after.found += tx.execute(
-                "INSERT OR IGNORE INTO youtube_queue (youtube_id, ordinal, name, cover_url)
-                 VALUES (?1, ?2, ?3, ?4)",
+                QUEUE,
                 params![
                     playlist.youtube_id,
                     sql_int(after.found),
                     playlist.name,
-                    playlist.cover_url
+                    playlist.cover_url,
+                    playlist.marker
                 ],
             )?;
         }
+        let stored = settle(&tx, &after)?;
+        tx.commit()?;
+        Ok(stored)
+    }
+
+    /// Puts the liked songs an update read, newest first, on top of those the
+    /// import of `run` listed.
+    pub fn add_youtube_likes(
+        &self,
+        entries: &[YoutubeEntry],
+        run: u32,
+    ) -> Result<(), LibraryError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let mut ids = Vec::with_capacity(entries.len());
+        for entry in entries {
+            ids.extend(keep(&tx, entry)?);
+        }
+        put_on_top(&tx, SourceKind::YouTube, run, &ids)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Queues the playlists an update has to read, as the rest of the finished
+    /// import `last`, and gives the progress as stored.
+    pub fn queue_youtube_update(
+        &self,
+        playlists: &[YoutubePlaylist],
+        last: &YoutubeImport,
+    ) -> Result<YoutubeImport, LibraryError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM youtube_queue", [])?;
+        for (ordinal, playlist) in playlists.iter().enumerate() {
+            tx.execute(
+                QUEUE,
+                params![
+                    playlist.youtube_id,
+                    sql_int(ordinal),
+                    playlist.name,
+                    playlist.cover_url,
+                    playlist.marker
+                ],
+            )?;
+        }
+        let after = YoutubeImport {
+            next_page: None,
+            pages: 0,
+            failures: 0,
+            failed_page: None,
+            found: playlists.len(),
+            ..last.clone()
+        };
         let stored = settle(&tx, &after)?;
         tx.commit()?;
         Ok(stored)
@@ -158,7 +225,7 @@ impl Library {
         let next = self
             .conn()
             .query_row(
-                "SELECT youtube_id, name, cover_url FROM youtube_queue
+                "SELECT youtube_id, name, cover_url, marker FROM youtube_queue
                  ORDER BY ordinal, rowid LIMIT 1",
                 [],
                 playlist_of,
@@ -208,6 +275,11 @@ impl Library {
     ) -> Result<YoutubeImport, LibraryError> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO left_out_playlists (playlist_id, marker, left_at)
+             SELECT 'youtube-' || youtube_id, marker, ?2 FROM youtube_queue WHERE youtube_id = ?1",
+            params![youtube_id, sql_int(self.now_ms())],
+        )?;
         tx.execute(
             "DELETE FROM youtube_queue WHERE youtube_id = ?1",
             [youtube_id],
@@ -297,6 +369,9 @@ impl Library {
     }
 }
 
+const QUEUE: &str = "INSERT OR IGNORE INTO youtube_queue
+    (youtube_id, ordinal, name, cover_url, marker) VALUES (?1, ?2, ?3, ?4, ?5)";
+
 /// A new import from the start, in place of the `last` one.
 fn start_over(
     conn: &Connection,
@@ -361,7 +436,7 @@ fn liked_ids(conn: &Connection, limit: i64, offset: i64) -> Result<Vec<Uuid>, Li
 fn complete(tx: &Transaction<'_>, youtube_id: &str) -> Result<Option<String>, LibraryError> {
     let ready = tx
         .query_row(
-            "SELECT youtube_id, name, cover_url FROM youtube_queue WHERE youtube_id = ?1",
+            "SELECT youtube_id, name, cover_url, marker FROM youtube_queue WHERE youtube_id = ?1",
             [youtube_id],
             playlist_of,
         )
@@ -382,6 +457,7 @@ fn playlist_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<YoutubePlaylist> {
         youtube_id: row.get(0)?,
         name: row.get(1)?,
         cover_url: row.get(2)?,
+        marker: row.get(3)?,
     })
 }
 
@@ -476,6 +552,7 @@ mod tests {
 
     fn mix(id: &str) -> YoutubePlaylist {
         YoutubePlaylist {
+            marker: None,
             youtube_id: id.to_owned(),
             name: format!("Mix {id}"),
             cover_url: None,
