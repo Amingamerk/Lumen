@@ -321,6 +321,14 @@ const STEPS: &[&str] = &[
         PRIMARY KEY (youtube_id, position)
     ) STRICT;
     ",
+    // 20: What a service said changes with an imported playlist's songs when
+    // they were last read, so an update reads only the ones that changed.
+    "
+    ALTER TABLE playlists ADD COLUMN marker TEXT;
+    ALTER TABLE spotify_queue ADD COLUMN marker TEXT;
+    ALTER TABLE soundcloud_queue ADD COLUMN marker TEXT;
+    ALTER TABLE youtube_queue ADD COLUMN marker TEXT;
+    ",
 ];
 
 /// The version a fresh database ends at.

@@ -36,6 +36,7 @@
   import { SpotifyPlaybackStore } from './lib/stores/spotifyPlayback.svelte';
   import { SoundcloudImportStore } from './lib/stores/soundcloudImport.svelte';
   import { YoutubeImportStore } from './lib/stores/youtubeImport.svelte';
+  import { UpdateReport } from './lib/libraryUpdate';
   import { LogsStore } from './lib/stores/logs.svelte';
   import { UpdatesStore } from './lib/stores/updates.svelte';
   import { TrayStore } from './lib/stores/tray.svelte';
@@ -251,7 +252,13 @@
     }
   }
 
+  // What an update changed is told in one notice, wherever the user is.
+  const updateReport = new UpdateReport((message) => player.say(message));
+
   onMount(() => {
+    youtubeImport.onstatus = (status) => updateReport.see('youtube', status);
+    soundcloudImport.onstatus = (status) => updateReport.see('soundcloud', status);
+    spotify.onstatus = (status) => updateReport.see('spotify', status);
     const connections = [
       store.connect(),
       catalog.connect(),

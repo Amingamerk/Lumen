@@ -52,7 +52,7 @@ const SPOTIFY_WEB_PLAYBACK_CHANGED = 'spotify-web-playback-changed';
 /** Must match the name in src-tauri/src/ipc/matching.rs. */
 const MATCHING_CHANGED = 'matching-changed';
 
-export const libraryBridge: Pick<Bridge, 'getLibrarySummary' | 'likeTrack' | 'unlikeTrack' | 'getLikedIds' | 'getLikedSlice' | 'getRecentSlice' | 'playList' | 'onLikesChanged' | 'onHistoryChanged' | 'getPlaylists' | 'getArtworkColor' | 'getPlaylistSlice' | 'createPlaylist' | 'renamePlaylist' | 'deletePlaylist' | 'addToPlaylist' | 'removeFromPlaylist' | 'onPlaylistsChanged' | 'getAccountStatus' | 'signIn' | 'disconnect' | 'disconnectAllServices' | 'onAccountChanged' | 'onSignInFailed' | 'getYoutubeStatus' | 'resumeYoutube' | 'getAboutInfo' | 'getDiagnostics' | 'openLicensesFolder' | 'getYtdlpAutoUpdate' | 'setYtdlpAutoUpdate' | 'getCloseToTray' | 'setCloseToTray' | 'backUpLibrary' | 'openBackupsFolder' | 'takeBackupProblem' | 'onBackupFailed' | 'openLogsFolder' | 'getAvailableUpdate' | 'onUpdateAvailable' | 'openReleasePage' | 'onYoutubeStatusChanged' | 'getSoundcloudStatus' | 'connectSoundcloud' | 'disconnectSoundcloud' | 'checkSoundcloud' | 'resumeSoundcloud' | 'onSoundcloudChanged' | 'getSoundcloudImport' | 'getSoundcloudSlice' | 'importFromSoundcloud' | 'cancelSoundcloudImport' | 'onSoundcloudImportChanged' | 'getYoutubeImport' | 'getYoutubeSlice' | 'importFromYoutube' | 'cancelYoutubeImport' | 'onYoutubeImportChanged' | 'getSpotifyPlayback' | 'getSpotifyWebPlayback' | 'setSpotifyWebPlayback' | 'onSpotifyWebPlaybackChanged' | 'connectSpotifyPlayback' | 'disconnectSpotifyPlayback' | 'onSpotifyPlaybackChanged' | 'getSpotifyImport' | 'getSpotifySlice' | 'importFromSpotify' | 'cancelSpotifyImport' | 'onSpotifyImportChanged' | 'getMatching' | 'resumeMatching' | 'onMatchingChanged' | 'getReviewSlice' | 'playMatch' | 'acceptMatch' | 'searchReplacements' | 'replaceMatch' | 'keepSpotifyMatch' | 'playSpotifyMatch'> = {
+export const libraryBridge: Pick<Bridge, 'getLibrarySummary' | 'likeTrack' | 'unlikeTrack' | 'getLikedIds' | 'getLikedSlice' | 'getRecentSlice' | 'playList' | 'onLikesChanged' | 'onHistoryChanged' | 'getPlaylists' | 'getArtworkColor' | 'getPlaylistSlice' | 'createPlaylist' | 'renamePlaylist' | 'deletePlaylist' | 'addToPlaylist' | 'removeFromPlaylist' | 'onPlaylistsChanged' | 'getAccountStatus' | 'signIn' | 'disconnect' | 'disconnectAllServices' | 'onAccountChanged' | 'onSignInFailed' | 'getYoutubeStatus' | 'resumeYoutube' | 'getAboutInfo' | 'getDiagnostics' | 'openLicensesFolder' | 'getYtdlpAutoUpdate' | 'setYtdlpAutoUpdate' | 'getCloseToTray' | 'setCloseToTray' | 'backUpLibrary' | 'openBackupsFolder' | 'takeBackupProblem' | 'onBackupFailed' | 'openLogsFolder' | 'getAvailableUpdate' | 'onUpdateAvailable' | 'openReleasePage' | 'onYoutubeStatusChanged' | 'getSoundcloudStatus' | 'connectSoundcloud' | 'disconnectSoundcloud' | 'checkSoundcloud' | 'resumeSoundcloud' | 'onSoundcloudChanged' | 'getSoundcloudImport' | 'getSoundcloudSlice' | 'importFromSoundcloud' | 'updateFromSoundcloud' | 'cancelSoundcloudImport' | 'onSoundcloudImportChanged' | 'getYoutubeImport' | 'getYoutubeSlice' | 'importFromYoutube' | 'updateFromYoutube' | 'cancelYoutubeImport' | 'onYoutubeImportChanged' | 'getSpotifyPlayback' | 'getSpotifyWebPlayback' | 'setSpotifyWebPlayback' | 'onSpotifyWebPlaybackChanged' | 'connectSpotifyPlayback' | 'disconnectSpotifyPlayback' | 'onSpotifyPlaybackChanged' | 'getSpotifyImport' | 'getSpotifySlice' | 'importFromSpotify' | 'updateFromSpotify' | 'cancelSpotifyImport' | 'onSpotifyImportChanged' | 'getMatching' | 'resumeMatching' | 'onMatchingChanged' | 'getReviewSlice' | 'playMatch' | 'acceptMatch' | 'searchReplacements' | 'replaceMatch' | 'keepSpotifyMatch' | 'playSpotifyMatch'> = {
   getLibrarySummary: () => invoke<LibrarySummary>('get_library_summary'),
   likeTrack: (trackId) => invoke('like_track', { trackId }),
   unlikeTrack: (trackId) => invoke('unlike_track', { trackId }),
@@ -116,12 +116,14 @@ export const libraryBridge: Pick<Bridge, 'getLibrarySummary' | 'likeTrack' | 'un
   getSoundcloudSlice: (offset, limit) =>
     invoke<TrackSlice>('get_soundcloud_slice', { offset, limit }),
   importFromSoundcloud: () => invoke('import_from_soundcloud'),
+  updateFromSoundcloud: () => invoke('update_from_soundcloud'),
   cancelSoundcloudImport: () => invoke('cancel_soundcloud_import'),
   onSoundcloudImportChanged: (handler) =>
     listen<SoundcloudImport>(SOUNDCLOUD_IMPORT_CHANGED, (event) => handler(event.payload)),
   getYoutubeImport: () => invoke<YoutubeImport>('get_youtube_import'),
   getYoutubeSlice: (offset, limit) => invoke<TrackSlice>('get_youtube_slice', { offset, limit }),
   importFromYoutube: () => invoke('import_from_youtube'),
+  updateFromYoutube: () => invoke('update_from_youtube'),
   cancelYoutubeImport: () => invoke('cancel_youtube_import'),
   onYoutubeImportChanged: (handler) =>
     listen<YoutubeImport>(YOUTUBE_IMPORT_CHANGED, (event) => handler(event.payload)),
@@ -138,6 +140,7 @@ export const libraryBridge: Pick<Bridge, 'getLibrarySummary' | 'likeTrack' | 'un
   getSpotifySlice: (offset, limit) =>
     invoke<TrackSlice>('get_spotify_slice', { offset, limit }),
   importFromSpotify: () => invoke('import_from_spotify'),
+  updateFromSpotify: () => invoke('update_from_spotify'),
   cancelSpotifyImport: () => invoke('cancel_spotify_import'),
   onSpotifyImportChanged: (handler) =>
     listen<SpotifyImport>(SPOTIFY_IMPORT_CHANGED, (event) => handler(event.payload)),

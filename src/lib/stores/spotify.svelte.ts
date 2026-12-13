@@ -8,6 +8,8 @@ import { TrackWindow } from './trackWindow.svelte';
  */
 export class SpotifyStore {
   status = $state.raw<SpotifyImport | null>(null);
+  /** Told each newer status, so no step of an update is missed. */
+  onstatus: ((status: SpotifyImport) => void) | null = null;
   matching = $state.raw<Matching | null>(null);
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
@@ -39,6 +41,11 @@ export class SpotifyStore {
   /** Starts a new import or goes on with the unfinished one. */
   start(): Promise<boolean> {
     return this.#send(() => this.#bridge.importFromSpotify());
+  }
+
+  /** Reads only what is new since the last import. */
+  update(): Promise<boolean> {
+    return this.#send(() => this.#bridge.updateFromSpotify());
   }
 
   cancel(): Promise<boolean> {
@@ -104,7 +111,9 @@ export class SpotifyStore {
   }
 
   #apply(status: SpotifyImport) {
-    if (!this.status || status.revision > this.status.revision) this.status = status;
+    if (this.status && status.revision <= this.status.revision) return;
+    this.status = status;
+    this.onstatus?.(status);
   }
 
   #applyMatching(status: Matching) {

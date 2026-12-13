@@ -340,6 +340,25 @@ videos, so they play with no Match. A song that is gone or cannot be played is l
 knows it; podcast episodes are left out. The states and **Cancel import** are those of the SoundCloud import. It
 goes on where it stopped for the same account, and starts over for another one.
 
+### Update
+Once a service has been imported, **Update** (in its part of the Library) and **Update all** bring the library in step
+without reading everything again; **Import again**, in the menu beside Update, is the full import. An update runs only
+when asked, never by itself, and only for the account the last import was made with. It reads the liked songs from the
+newest until a page ends in songs that import already listed, and puts the new ones on top of that service's list, in
+the service's order. It then reads the list of playlists, and reads only the playlists that are new or changed: by
+Spotify's revision id, on SoundCloud by the song count and the time of the last change, and on YouTube Music by the
+line under the playlist's name that counts its songs. A playlist whose listing says none of these is read again. A new
+name needs no read. A playlist gone from the service keeps its local copy, and songs unliked since stay: an update does
+not see removals further down, and on YouTube Music not a change that leaves a playlist's song count as it was. A
+reply of an unknown shape writes nothing, and the new liked songs are written in one step, so a cancelled or failed
+update leaves none half done. It can be updated once an import has read all the liked songs and nothing of it is left
+unfinished. One that stops in its playlists is gone on with like an import. A notice says what changed
+("12 new liked songs, 2 playlists updated" or "Already up to date").
+
+Account: SoundCloud and YouTube Music name the account, and another one is refused. Spotify's replies do not, so an
+update is refused unless a liked song of the last import turns up within the first five pages, or a listed playlist was
+imported before; **Import again** is the way for another account.
+
 ### Spotify import
 "Import from Spotify" in the Library reads the liked songs and then the playlists the user owns or follows, once,
 a page of 50 at a time from the web player's Pathfinder queries. The liked songs go into **Imported from Spotify**: a list of its own in Spotify's order, apart from the user's

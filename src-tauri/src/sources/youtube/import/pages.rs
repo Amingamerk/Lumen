@@ -163,6 +163,7 @@ pub fn playlists(reply: &Value, continued: bool) -> Option<ListPage> {
             youtube_id: id.to_owned(),
             name: name.trim().to_owned(),
             cover_url: cover(tile),
+            marker: marker(tile),
         });
     }
     (understood || (!unknown && buttons <= 1)).then(|| ListPage {
@@ -170,6 +171,20 @@ pub fn playlists(reply: &Value, continued: bool) -> Option<ListPage> {
         next,
         owner: owner(reply),
     })
+}
+
+/// The line under a playlist's name, if it counts something: its songs, which
+/// then change it. A line that counts nothing says nothing of them.
+fn marker(tile: &Value) -> Option<String> {
+    let runs = tile["subtitle"]["runs"].as_array()?;
+    let counts = |run: &Value| {
+        run["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with(|first: char| first.is_ascii_digit()))
+    };
+    runs.iter()
+        .any(counts)
+        .then(|| runs.iter().filter_map(text).collect())
 }
 
 /// What holds the way on, and the items, of a further page in either shape.

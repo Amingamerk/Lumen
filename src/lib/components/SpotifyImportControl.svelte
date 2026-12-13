@@ -2,8 +2,10 @@
 <script lang="ts">
   import { releasePointerFocus } from '../focus';
   import { formatNumber } from '../format';
+  import { updateStep } from '../libraryUpdate';
   import type { SpotifyStore } from '../stores/spotify.svelte';
   import ConnectNoticeDialog from './ConnectNoticeDialog.svelte';
+  import UpdateActions from './UpdateActions.svelte';
 
   interface Props {
     spotify: SpotifyStore;
@@ -30,6 +32,12 @@
     coolingDown: null,
   } as const;
 
+  /** Starts an import, after the notice a first sign-in gets. */
+  function startImport() {
+    if (fresh) asking = true;
+    else void spotify.start();
+  }
+
   const clock = (ms: number) =>
     new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 </script>
@@ -43,7 +51,9 @@
 {#if status}
   {@const start = START[status.state]}
   <div class="mt-6" role="status">
-    {#if status.state === 'importing'}
+    {#if status.state === 'importing' && status.update}
+      <p>{updateStep(status)}</p>
+    {:else if status.state === 'importing'}
       <p>
         {#if status.playlists}
           Importing playlists: {formatNumber(status.playlists.done)} of
@@ -58,31 +68,33 @@
       </p>
     {:else if status.state === 'coolingDown'}
       <p>
-        Spotify asked Lumen to slow down. The import goes on after {clock(status.untilMs)}.
+        Spotify asked Lumen to slow down. The {status.update ? 'update' : 'import'} goes on after
+        {clock(status.untilMs)}.
       </p>
     {:else if status.state === 'paused'}
-      <p>The import is paused because Spotify did not answer as it should.</p>
+      <p>
+        The {status.update ? 'update' : 'import'} is paused because Spotify did not answer as it
+        should.
+      </p>
     {:else if status.state === 'stopped'}
-      <p>The import stopped: {status.message}.</p>
+      <p>The {status.update ? 'update' : 'import'} stopped: {status.message}.</p>
     {:else if status.state === 'expired'}
       <p>Your Spotify sign-in expired. Log in again to go on.</p>
     {:else if status.state === 'done'}
-      <p>Import finished</p>
+      <p>{status.update ? 'Update finished' : 'Import finished'}</p>
     {/if}
   </div>
 
   <div class="mt-3 flex flex-wrap gap-2">
-    {#if start}
+    {#if status.updatable}
+      <UpdateActions onupdate={() => void spotify.update()} onimport={startImport} />
+    {:else if start}
       <button
         type="button"
         class="chip"
         onclick={(event) => {
-          if (fresh) {
-            releasePointerFocus(event);
-            asking = true;
-          } else {
-            void spotify.start();
-          }
+          if (fresh) releasePointerFocus(event);
+          startImport();
         }}
       >
         {start}
@@ -95,7 +107,7 @@
       </button>
     {:else if status.state !== 'idle' && status.state !== 'done'}
       <button type="button" class="chip" onclick={() => void spotify.cancel()}>
-        Cancel import
+        Cancel {status.update ? 'update' : 'import'}
       </button>
     {/if}
   </div>

@@ -80,6 +80,10 @@ fn playlist(data: &Value) -> Option<SpotifyPlaylist> {
         // One that could never be fetched would hide the songs' pictures.
         cover_url: page::cover(&data["images"]["items"][0]["sources"])
             .filter(|url| art::allowed_address(url).is_some()),
+        marker: data["revisionId"]
+            .as_str()
+            .filter(|revision| !revision.is_empty())
+            .map(str::to_owned),
     })
 }
 

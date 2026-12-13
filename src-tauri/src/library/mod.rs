@@ -31,6 +31,7 @@ mod spotify;
 mod spotify_gate;
 mod streams;
 mod tracks;
+mod update;
 mod writer;
 mod youtube;
 
@@ -52,6 +53,7 @@ pub use soundcloud::{
 pub use spotify::{QueuedPlaylist, SpotifyImport, SpotifyPlaylist};
 pub use streams::StoredStream;
 pub use tracks::Owner;
+pub use update::{Listable, Listed, PlaylistContent};
 pub use writer::HistoryWriter;
 pub use youtube::{YoutubeEntry, YoutubeImport, YoutubePlaylist};
 

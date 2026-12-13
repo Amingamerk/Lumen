@@ -1,0 +1,224 @@
+//! The update of the last import: the liked songs from the newest until the
+//! known ones, the list of playlists, and only the playlists that are new or
+//! have another revision.
+
+use super::{Failure, Got, ImportState, Spotify, Tokens, Want, last_page, unreadable};
+use crate::catalog::{SourceKind, Track};
+use crate::library::{LibraryError, SpotifyImport, SpotifyPlaylist};
+use crate::secrets::SecretStore;
+use crate::sources::import::{NO_IMPORT, NewLikes, OTHER_ACCOUNT, sort_listed};
+use crate::sources::spotify::Session;
+use crate::sources::youtube::{GateClock, GateError, Transport};
+
+/// Pages of liked songs without one of the last import's after which the account
+/// is taken to be another.
+const ACCOUNT_PAGES: usize = 5;
+/// Pages of one list after which it is taken to have no end.
+const MAX_PAGES: usize = 500;
+
+/// Why an update goes no further.
+enum End {
+    /// The state has been said, or the run was given up.
+    Said,
+    Failed(&'static str),
+    Library(LibraryError),
+}
+
+impl From<LibraryError> for End {
+    fn from(error: LibraryError) -> Self {
+        Self::Library(error)
+    }
+}
+
+/// The update under way: what each of its requests goes with.
+struct Run<'a> {
+    generation: u64,
+    tokens: &'a mut Tokens,
+    session: Session,
+}
+
+impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
+    /// Reads what is new since the last import.
+    pub(super) async fn bring_up_to_date(&self, generation: u64, tokens: &mut Tokens) {
+        let end = match self.read_changes(generation, tokens).await {
+            Ok(()) => return,
+            Err(end) => end,
+        };
+        let state = match end {
+            End::Said => return,
+            End::Failed(message) => ImportState::Stopped {
+                message: message.to_owned(),
+            },
+            End::Library(error) => unreadable(&error),
+        };
+        self.show(generation, state);
+    }
+
+    async fn read_changes(&self, generation: u64, tokens: &mut Tokens) -> Result<(), End> {
+        let last = self.library.spotify_import()?;
+        // Only playlists are left: that is what is gone on with.
+        if last.is_some_and(|last| !last.finished && last.liked_done && last.list_done) {
+            self.import(generation, tokens).await;
+            return Ok(());
+        }
+        let last = last
+            .filter(|last| last.finished && last.liked_done)
+            .ok_or(End::Failed(NO_IMPORT))?;
+        let Some(session) = self.session() else {
+            self.show(generation, ImportState::Expired);
+            return Err(End::Said);
+        };
+        let mut run = Run {
+            generation,
+            tokens,
+            session,
+        };
+
+        let had_likes = self
+            .library
+            .import_listed_likes(SourceKind::Spotify, last.run)?;
+        let (likes, total) = self.new_likes(&mut run, last, had_likes).await?;
+        let listed = self.listed(&mut run).await?;
+        if !likes.met_known && !self.same_account(&listed, had_likes)? {
+            return Err(End::Failed(OTHER_ACCOUNT));
+        }
+
+        let (top, new) = likes.into_top();
+        let (changed, refreshed) = {
+            let mut inner = self.lock();
+            if inner.generation != generation {
+                return Err(End::Said);
+            }
+            if !top.is_empty() {
+                self.library.add_spotify_likes(&top, last.run)?;
+            }
+            inner.update.added(new);
+            let sorted = sort_listed(&self.library, SourceKind::Spotify, listed)?;
+            let sorted = inner.update.take(sorted);
+            let after = SpotifyImport { total, ..last };
+            self.library.queue_spotify_update(&sorted.0, after)?;
+            inner.update.queued = true;
+            self.change(&mut inner, ImportState::Importing);
+            sorted
+        };
+        for id in refreshed {
+            (self.wrote_playlist)(&id);
+        }
+        if changed.is_empty() {
+            self.finish(generation);
+        } else {
+            self.pause_between_pages().await;
+            self.import(generation, run.tokens).await;
+        }
+        Ok(())
+    }
+
+    /// Spotify's replies here name no account, so with none of the liked songs
+    /// known one of the listed playlists has to be, unless the last import left
+    /// nothing to compare with.
+    fn same_account(
+        &self,
+        listed: &[SpotifyPlaylist],
+        had_likes: bool,
+    ) -> Result<bool, LibraryError> {
+        for playlist in listed {
+            let id = &playlist.spotify_id;
+            if self
+                .library
+                .has_imported_playlist(SourceKind::Spotify, id)?
+            {
+                return Ok(true);
+            }
+        }
+        let playlists = self.library.playlists()?;
+        let imported = |from| from == Some(SourceKind::Spotify);
+        Ok(!had_likes && !playlists.iter().any(|one| imported(one.imported_from)))
+    }
+
+    /// The liked songs down to those the last import listed, and how many
+    /// Spotify says there are now.
+    async fn new_likes(
+        &self,
+        run: &mut Run<'_>,
+        last: SpotifyImport,
+        had_likes: bool,
+    ) -> Result<(NewLikes<Track>, Option<usize>), End> {
+        let mut likes = NewLikes::start();
+        let mut offset = 0;
+        for page in 1.. {
+            let Got::Liked(found) = self.ask(run, || Want::Liked(offset)).await? else {
+                return Err(End::Failed("Spotify did not answer as expected"));
+            };
+            offset += found.returned;
+            let total = found.total.or(last.total);
+            let ends = last_page(found.returned, offset, total);
+            let mut songs = Vec::with_capacity(found.songs.len());
+            for (_, song) in found.songs {
+                let Some(source) = song.sources.first() else {
+                    continue;
+                };
+                let id = source.id.clone();
+                let known = self
+                    .library
+                    .liked_by_import(SourceKind::Spotify, &id, last.run)?;
+                songs.push((id, song, known));
+            }
+            if likes.page(songs, ends) {
+                return Ok((likes, total));
+            }
+            if had_likes && !likes.met_known && page >= ACCOUNT_PAGES {
+                return Err(End::Failed(OTHER_ACCOUNT));
+            }
+            if page >= MAX_PAGES {
+                break;
+            }
+            self.pause_between_pages().await;
+        }
+        Err(End::Failed("Spotify did not answer as expected"))
+    }
+
+    /// Every playlist of the library's list.
+    async fn listed(&self, run: &mut Run<'_>) -> Result<Vec<SpotifyPlaylist>, End> {
+        let mut listed = Vec::new();
+        let mut offset = 0;
+        for _ in 0..MAX_PAGES {
+            self.pause_between_pages().await;
+            let Got::List(found) = self.ask(run, || Want::List(offset)).await? else {
+                return Err(End::Failed("Spotify did not answer as expected"));
+            };
+            offset += found.returned;
+            listed.extend(found.playlists.into_iter().map(|(_, playlist)| playlist));
+            if last_page(found.returned, offset, found.total) {
+                return Ok(listed);
+            }
+        }
+        Err(End::Failed("Spotify did not answer as expected"))
+    }
+
+    /// One page, waiting out a cool-down as an import does.
+    async fn ask(&self, run: &mut Run<'_>, want: impl Fn() -> Want) -> Result<Got, End> {
+        loop {
+            if !self.show(run.generation, ImportState::Importing) {
+                return Err(End::Said);
+            }
+            let page = self.next_page(run.generation, run.tokens, &run.session, want());
+            match page.await {
+                Ok(page) => return Ok(page),
+                Err(Failure::RateLimited | Failure::Gate(GateError::CoolingDown)) => {
+                    if !self.wait_out_cooldown(run.generation).await {
+                        return Err(End::Said);
+                    }
+                }
+                Err(Failure::Gate(GateError::Superseded)) => return Err(End::Said),
+                Err(Failure::Refused) => {
+                    self.expire(run.generation, run.session.clone());
+                    return Err(End::Said);
+                }
+                Err(failure) => {
+                    self.stop(run.generation, failure);
+                    return Err(End::Said);
+                }
+            }
+        }
+    }
+}

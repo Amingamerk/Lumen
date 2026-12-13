@@ -440,10 +440,25 @@ export interface PlaylistsChanged {
   changed: string | null;
 }
 
+// Updates of an import. Mirrors src-tauri/src/sources/import.rs.
+
+/** What an update added or changed. */
+export type UpdateChanges = { songs: number; playlists: number };
+
+/** What every import says of updating it. */
+export type UpdateStatus = {
+  /** The run shown is an update, not an import. */
+  update: boolean;
+  /** An import has read the likes and left nothing unfinished, so it can be updated. */
+  updatable: boolean;
+  /** What the update changed, once it is done. */
+  changes: UpdateChanges | null;
+};
+
 // The SoundCloud import. Mirrors src-tauri/src/sources/import.rs.
 
 /** Where the import of the SoundCloud likes and playlists stands. */
-export type SoundcloudImport = {
+export type SoundcloudImport = UpdateStatus & {
   /** Rises with every change, so an older one can be dropped. */
   revision: number;
   /** How many songs the imported list holds. */
@@ -460,7 +475,7 @@ export type SoundcloudImport = {
 // The YouTube Music import. Mirrors src-tauri/src/sources/import.rs.
 
 /** Where the import of the YouTube Music liked songs and playlists stands. */
-export type YoutubeImport = {
+export type YoutubeImport = UpdateStatus & {
   /** Rises with every change, so an older one can be dropped. */
   revision: number;
   /** How many songs the imported list holds. */
@@ -477,7 +492,7 @@ export type YoutubeImport = {
 // The Spotify import. Mirrors src-tauri/src/sources/spotify/service.rs.
 
 /** Where the import of the Spotify liked songs and playlists stands. */
-export type SpotifyImport = {
+export type SpotifyImport = UpdateStatus & {
   /** Rises with every change, so an older one can be dropped. */
   revision: number;
   /** How many songs the imported list holds. */
@@ -697,6 +712,7 @@ export interface Bridge {
   /** Starts an import, or goes on with the unfinished one. */
   importFromSoundcloud(): Promise<void>;
   /** Gives up on the import. The sign-in stays. */
+  updateFromSoundcloud(): Promise<void>;
   cancelSoundcloudImport(): Promise<void>;
   onSoundcloudImportChanged(handler: (status: SoundcloudImport) => void): Promise<() => void>;
 
@@ -706,6 +722,7 @@ export interface Bridge {
   /** Starts an import, or goes on with the unfinished one. */
   importFromYoutube(): Promise<void>;
   /** Gives up on the import. The sign-in stays. */
+  updateFromYoutube(): Promise<void>;
   cancelYoutubeImport(): Promise<void>;
   onYoutubeImportChanged(handler: (status: YoutubeImport) => void): Promise<() => void>;
 
@@ -733,6 +750,7 @@ export interface Bridge {
    */
   importFromSpotify(): Promise<void>;
   /** Gives up on the import and forgets the sign-in. */
+  updateFromSpotify(): Promise<void>;
   cancelSpotifyImport(): Promise<void>;
   onSpotifyImportChanged(handler: (status: SpotifyImport) => void): Promise<() => void>;
 

@@ -145,14 +145,46 @@ pub async fn import_from_spotify<R: Runtime>(
         matching::go_on(&app);
         return Ok(());
     }
+    sign_in(app, &handle, service, false)
+}
+
+/// Reads only what is new since the last import, after a new login if the last
+/// one is forgotten.
+#[tauri::command]
+pub async fn update_from_spotify<R: Runtime>(
+    app: AppHandle<R>,
+    handle: State<'_, SpotifyHandle>,
+) -> Result<(), IpcError> {
+    let service = Arc::clone(handle.service()?);
+    if !service.needs_login_to_update() {
+        // The user asking is what ends a pause.
+        service.resume();
+        tauri::async_runtime::spawn(async move { service.update().await });
+        matching::go_on(&app);
+        return Ok(());
+    }
+    sign_in(app, &handle, service, true)
+}
+
+/// Opens the login window, or shows the one already open.
+fn sign_in<R: Runtime>(
+    app: AppHandle<R>,
+    handle: &SpotifyHandle,
+    service: Arc<Service>,
+    update: bool,
+) -> Result<(), IpcError> {
     let _opening = lock(&handle.opening);
     if let Some(window) = app.get_webview_window(LOGIN_WINDOW) {
         window.unminimize()?;
         return Ok(window.set_focus()?);
     }
-    let attempt = service.begin_login();
+    let attempt = if update {
+        service.begin_update_login()
+    } else {
+        service.begin_login()
+    };
     open_login(&app)?;
-    tauri::async_runtime::spawn(watch_login(app, service, attempt));
+    tauri::async_runtime::spawn(watch_login(app, service, attempt, update));
     Ok(())
 }
 
@@ -208,8 +240,14 @@ fn open_login<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 }
 
 /// Waits for the session cookie, stores the session, destroys the window and
-/// starts the import. Ends quietly when the user closes the window.
-async fn watch_login<R: Runtime>(app: AppHandle<R>, service: Arc<Service>, attempt: LoginAttempt) {
+/// starts the import or the update. Ends quietly when the user closes the
+/// window.
+async fn watch_login<R: Runtime>(
+    app: AppHandle<R>,
+    service: Arc<Service>,
+    attempt: LoginAttempt,
+    update: bool,
+) {
     let started = Instant::now();
     let session = loop {
         tokio::time::sleep(COOKIE_CHECK).await;
@@ -239,7 +277,11 @@ async fn watch_login<R: Runtime>(app: AppHandle<R>, service: Arc<Service>, attem
     if stored {
         // A new sign-in is what an expired one waited for.
         matching::go_on(&app);
-        service.run().await;
+        if update {
+            service.update().await;
+        } else {
+            service.run().await;
+        }
     }
 }
 

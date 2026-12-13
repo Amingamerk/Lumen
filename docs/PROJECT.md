@@ -221,6 +221,9 @@ ordinary user's client and stay quiet.
   an hour, and sends nothing for a page that is held, that is no longer wanted at its turn, or while the gate or the
   account lets nothing through. Nothing is retried.
 - **Spotify import is paced.** Fetch pages slowly, once, and cache. Re-import only on request.
+- **Updating an import asks for less.** For each service an update reads liked songs only down to the known ones and
+  only the new or changed playlists, through the same session, gate, pacing and 429 handling as the import. It runs only
+  on request, never on a timer.
 - **YouTube Music import is paced.** It starts only on request and reads one `browse` page at a time through the
   YouTube Music gate, with a further 1-2 s (random) between pages, so a search or a song can go in between. A `429`,
   a refused session or a failed request stops it, and nothing is retried until the user asks.
@@ -564,6 +567,18 @@ A list whose way on stops working is read from its first page again, and a playl
 unreadable for three tries, is left out; its local copy stays. A sign-in made since goes on only for the same
 account. `ipc/youtube_import.rs` owns the commands and the progress event. What both this and the SoundCloud import
 tell the UI is `sources/import.rs`.
+
+Each of the three imports has an **update** (`update.rs` in `sources/youtube/import/`, `sources/soundcloud/import/`
+and `sources/spotify/service/`). It reads the liked songs from the newest until a page ends in songs the last import
+listed, holds them in memory and writes them on top of that service's list in one step (`library/update.rs`). It then
+reads the whole list of playlists and puts the new and changed ones in the import's own queue, so they are read,
+retried, cancelled and resumed as in an import. What changes with a playlist's songs is kept with it
+(`playlists.marker`): Spotify's `revisionId`, SoundCloud's `track_count` and `last_modified`, or the YouTube Music
+line under the name when it counts songs; without one the playlist is read again, as is each playlist on the first
+update after an import made before markers were kept. SoundCloud and YouTube Music name the account, and an update
+refuses another one before it writes anything. Spotify's replies do not: there a liked song of the last import has to
+turn up within five pages, or a listed playlist has to have been imported. `sources/import.rs` holds what the three
+share.
 
 `sources/mod.rs` holds the `Source` trait, `sources/headers.rs` builds consistent web-client headers, and `sources/youtube/source.rs` implements `Source` over the service.
 
