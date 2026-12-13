@@ -202,9 +202,10 @@ impl Library {
             .optional()?;
         let unchanged = match &left_out {
             Some((marker, left_at)) => {
-                let waited = sql_int(self.now_ms()).saturating_sub(*left_at);
-                marker.as_deref() == listed.marker
-                    && (marker.is_some() || waited < sql_int(RETRY_AFTER_MS))
+                // Either way from now, so a clock that was set back does not
+                // hold it for longer.
+                let waited = sql_int(self.now_ms()).abs_diff(*left_at);
+                marker.as_deref() == listed.marker && (marker.is_some() || waited < RETRY_AFTER_MS)
             }
             None => local.as_ref().is_some_and(|(_, _, marker)| {
                 listed.marker.is_some() && marker.as_deref() == listed.marker
@@ -299,6 +300,20 @@ mod tests {
         // It failed again: another week.
         leave_out(&library, None);
         assert!(!read_again(&library, None));
+    }
+
+    #[test]
+    fn a_clock_set_back_does_not_hold_a_left_out_playlist_for_longer() {
+        let (library, _clock) = memory();
+        leave_out(&library, None);
+        // Left out, as it reads now, three weeks ahead: the clock was set back.
+        let ahead = sql_int(library.now_ms()) + 3 * sql_int(RETRY_AFTER_MS);
+        library
+            .conn()
+            .execute("UPDATE left_out_playlists SET left_at = ?1", [ahead])
+            .unwrap();
+
+        assert!(read_again(&library, None));
     }
 
     #[test]

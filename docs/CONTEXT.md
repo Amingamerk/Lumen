@@ -370,8 +370,8 @@ unfinished. One that stops in its playlists is gone on with like an import. A no
 
 Account: SoundCloud and YouTube Music name the account, and another one is refused. Spotify's replies do not, so where
 the last import listed three or more liked songs, the ones read have to end, within the first five pages, in three of
-them. Where the whole list holds fewer than three of them, since some were unliked, those left have to end it, and the
-playlists decide: two of the import's have to be listed, unless it left fewer than two. Where the import listed fewer
+them. Where the whole list holds fewer than three of them, since some were unliked, those left have to end it (where all were unliked, it is
+refused), and the playlists decide: two of the import's have to be listed, unless it left fewer than two. Where the import listed fewer
 than three liked songs, the playlists decide alone, and five pages with none of those songs on them are still refused.
 An update only adds, so it goes on where there is too little to tell. **Import again** is the way for another account.
 
