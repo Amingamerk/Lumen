@@ -555,3 +555,20 @@ fn every_picked_song_the_web_player_failed_is_left_to_its_match() {
     assert_eq!(title(&state), "Track 1");
     assert_eq!(state.service, Some(SourceKind::YouTube));
 }
+
+#[test]
+fn a_spotify_preview_that_joins_a_queue_is_not_kept_as_a_choice() {
+    let mut rig = rig(2, &[1, 2], &[]);
+    rig.player.play_spotify(Uuid::from_u128(1)).unwrap();
+    rig.opens(200);
+
+    rig.player
+        .enqueue(Uuid::from_u128(2), Placement::Next)
+        .unwrap();
+    rig.player.next_track().unwrap();
+    assert_eq!(rig.resolve(), "v2");
+    rig.opens(200);
+    rig.player.previous_track().unwrap();
+
+    assert_eq!(rig.resolve(), "v1");
+}

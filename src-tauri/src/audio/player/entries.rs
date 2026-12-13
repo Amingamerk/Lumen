@@ -246,13 +246,16 @@ impl<E: Engine> Player<E> {
     }
 
     /// The song that plays by itself becomes the Queue's only entry, as `id`,
-    /// which keeps the source it plays from. `false` if no song plays.
+    /// which keeps the source it plays from. A song the web player plays by
+    /// itself is a preview or has no match, so no choice is kept for it.
+    /// `false` if no song plays.
     pub(super) fn adopt_alone(&mut self, id: Uuid) -> bool {
         let Some(direct) = &mut self.direct else {
             return false;
         };
         direct.queued = true;
-        let (key, kind) = (direct.key, direct.source.as_ref().map(|source| source.kind));
+        let kind = direct.source.as_ref().map(|source| source.kind);
+        let (key, kind) = (direct.key, kind.filter(|_| !direct.web));
         self.queue.adopt(key, id);
         if let Some(kind) = kind {
             self.pick(key, kind);
