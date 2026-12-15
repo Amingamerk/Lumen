@@ -15,6 +15,8 @@ impl<E: Engine> Player<E> {
             phase: Phase::Open,
             presses: 0,
             radio: 0,
+            picked: HashMap::new(),
+            session: Default::default(),
             refills: Refills::default(),
             playing: false,
             restored_position: None,
@@ -29,7 +31,7 @@ impl<E: Engine> Player<E> {
             handover: Handover::default(),
             wanted: None,
             unfound: Vec::new(),
-            web_failed: None,
+            web_failed: HashSet::new(),
             web_failures: 0,
             gave_up: None,
             dropped: None,
@@ -421,6 +423,10 @@ impl<E: Engine> Player<E> {
         before: Option<u32>,
     ) -> Result<Option<PlayerState>, PlayerError> {
         let moved = self.queue.move_before(key, before)?;
+        if moved {
+            // The user put it there: a refill leaves it.
+            self.refills.keep(key);
+        }
         Ok(moved.then(|| self.commit()))
     }
 
@@ -530,9 +536,13 @@ impl<E: Engine> Player<E> {
                     return None;
                 }
                 if self.on_web() {
-                    self.web_failed = self.direct.as_ref().map(|direct| direct.key);
+                    let failed = self.direct.as_ref().map(|direct| direct.key);
+                    if let Some(key) = failed {
+                        self.mark_web_failed(key);
+                    }
                     self.fall_back(self.reached());
-                    if let Some(key) = self.web_failed {
+                    if let Some(key) = failed {
+                        self.forget_ahead(key);
                         self.say_fell_back(key);
                     }
                 } else if self.recoverable() {

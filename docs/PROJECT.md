@@ -210,17 +210,24 @@ ordinary user's client and stay quiet.
   nothing is sent. `401`/`403` expires the YouTube Music session; SoundCloud first follows its one re-scrape and one
   retry. A newer radio or a new list ends a request that still waits. Its songs are resolved only as any queued songs
   are.
-- **Refills are paced.** The one thing that asks for a radio by itself is the **refill** of a Queue about to run out
-  (section 4). It asks the same one request per service, through the same gates, only for a song with no kept answer,
-  one refill at a time, at most one refill that sends requests per 10 minutes (the time is kept in the library, so a
-  restart does not reset it) and only while a song plays with repeat off. Skipping quickly sends nothing more. A
-  request that is no longer wanted at its turn (paused, repeat on, a new list) is not sent. A `429`, a cool-down, a
-  paused gate or any other failure is not retried and not told: autoplay goes on from the library.
+- **Refills are paced.** The one thing that asks for a radio by itself is the **refill** (section 4). It asks the
+  same one request per service, through the same gates, only for a song with no kept answer, one refill at a time and
+  only while a song plays with repeat off. A refill that keeps a Queue going sends requests at most once per 10
+  minutes. A song of the user's own with nothing of theirs after it does not wait for that, nor does a running
+  radio's new seed (one not asked about yet) once the Queue is about to run out: each may ask each service at most
+  once per 60 s after a refill last asked it, and one that comes sooner asks when the minute is over, if it is still
+  wanted. Both times are kept in the library, so a restart does not reset them, and every refill's request starts
+  both. A seed with a kept answer waits for neither. Skipping quickly sends nothing more. A request that is no longer wanted at its turn (paused, repeat on, a new list, a newer
+  song of the user's) is not sent. A `429`, a cool-down, a paused gate or any other failure is not retried and not
+  told: autoplay goes on from the library.
 - **A hit page is one `browse` request**, sent only when the user opens an album, artist or playlist from a search
   result, through the YouTube Music gate like any other request. It reads the first page of songs only, is cached for
   an hour, and sends nothing for a page that is held, that is no longer wanted at its turn, or while the gate or the
   account lets nothing through. Nothing is retried.
 - **Spotify import is paced.** Fetch pages slowly, once, and cache. Re-import only on request.
+- **Updating an import asks for less.** For each service an update reads liked songs only down to the known ones and
+  only the new or changed playlists, through the same session, gate, pacing and 429 handling as the import. It runs only
+  on request, never on a timer.
 - **YouTube Music import is paced.** It starts only on request and reads one `browse` page at a time through the
   YouTube Music gate, with a further 1-2 s (random) between pages, so a search or a song can go in between. A `429`,
   a refused session or a failed request stops it, and nothing is retried until the user asks.
@@ -444,12 +451,19 @@ count and are picked as one. None of the last 50 different songs played repeats,
 oldest first); at most 2 songs by one artist come in a row; a song with nothing to play from is never picked. A
 pick sends no request and reads a copy of the library held in memory.
 
+A pick stays close to the session: songs **related** to it come before all others, ranked among themselves as above,
+and the rest are picked only when no related song may come next (the two-in-a-row artist limit still holds). Related are songs by an artist of a recently heard song
+(one of the last 20 not skipped, or the playing one) and songs a service offered for any seed since the app started.
+A song picked from the library alone does not make its artist related; a restored Queue keeps no autoplay mark, so
+its entries count as the user's own.
+
 **Radio** (the second part built) starts from any playable song row or the player bar. The seed plays, or goes on if it
 is current, and the upcoming entries become the radio. A seed with a YouTube Music ref asks for its YouTube Music
 radio, one with a SoundCloud ref (each its own or its Match's) for SoundCloud's related songs, both at once (section
 3c); no search is made to find the seed on another service, and blocked, preview and DRM-protected songs are left out.
 Once one service has brought songs, the other has 5 s before the radio goes on without it. The two lists and up to 25
-songs of the own history (liked or heard, not played lately) are mixed: each place in a list is worth that list's
+songs of the own history (liked or heard, not played lately, and either by an artist of the seed or offered by a
+service for this or an earlier seed of the radio) are mixed: each place in a list is worth that list's
 weight divided by the place (YouTube Music 2, SoundCloud 1, history 1, as data), a song's shares add up, and the
 highest come first. A song found on several services is listed once and keeps all its refs (a Spotify song gains none;
 two Tracks the library already holds stay two). The Autoplay rules then apply: each song once and not the seed, none
@@ -467,12 +481,15 @@ kept answers when Home is opened and sends no service request; they do not chang
 card plays its row from that card.
 
 **Refill** (the fourth part built) keeps autoplay going from radio. With repeat off, a playing queued song with at most
-5 songs to come asks once for more. The seed is the last of the user's own songs in play order; while a radio runs
+5 songs to come asks once for more, and a song of the user's own with nothing of theirs after it asks at once, so
+autoplay follows the song that plays (a Search result that plays by itself becomes the Queue's first entry for this).
+The seed is the last of the user's own songs in play order; while a radio runs
 (its seed has played or plays) it is instead the latest of the radio's songs that was not skipped (finished, or 30 s
 listened), else the radio's seed. The songs are built as a radio's are, from kept answers first and otherwise by one
 paced request per service (section 3c), and appended as autoplay entries under the same rules, counted over the whole
-Queue. Nothing is appended unless a service offers a song that is neither queued nor played lately; Autoplay's picks
-from the library cover everything else, so playback never waits for a refill. A new list or a newer radio ends a
+Queue. They take the place of the waiting picks that came from the library alone or followed another song; a pick
+that has played, or that the user moved, stays. Nothing is appended unless a service offers a song that is neither
+queued nor played lately; Autoplay's picks from the library cover everything else, so playback never waits for a refill. A new list or a newer radio ends a
 refill that waits, which then changes nothing; one that answers while paused or with repeat on appends nothing.
 **Clear queue** also ends the running radio.
 
@@ -511,11 +528,15 @@ The 2026-12 redesign is specified in [design/redesign.md](design/redesign.md); w
 - Keyboard: Space play/pause, Ctrl+F search, Ctrl+Left/Right prev/next, Shift+Left/Right seek 5 s back or
   forward, Ctrl+Up/Down volume, Alt+Left/Right (or the mouse's side buttons) back and forward. Media keys work
   globally.
-- Mini-player mode later.
+- **Mini player**: the tray menu's **Mini player** entry shrinks the main window into a small always-on-top
+  player without a title bar (cover, title and artists, previous/play/next, seek; a press on its background moves
+  it), in the bottom-right corner of the screen. Its **Full window** button (or the tray entry, which then says
+  so) restores the normal size, place and maximized state. It is the same window and webview, so it costs no
+  memory; it is never remembered across launches, and its place never replaces the saved window geometry.
 
 ## 6. Project structure
 
-The layout is summarized in [CLAUDE.md](../CLAUDE.md) under "Repo layout". Rust code lives in `src-tauri/src/` (`main.rs` entrypoint, `lib.rs` Tauri setup and command/protocol registration, `shell.rs` for safe Windows shell executable paths, `guard.rs` for keeping a long-running loop alive across a panic in one of its steps, `state/` for navigation/search/catalog state, `secrets.rs` for chunked Credential Manager storage via `keyring-core`, `startup.rs` for the message box shown when Lumen cannot start, `release/` for the daily check for a newer Lumen release, with its commands in `ipc/release.rs`), split into `ipc/`, `catalog/`, `audio/`, `queue/`, `sources/`, `resolver/`, `library/`, `matching/`, `recs/`, `art/` and `media/` and `logging/` (the log file). The Svelte 5 app lives in `src/` (`routes/`: `Home`, `Search`, `Library`, `Playlist`, `HitPage`; `lib/stores/` mirroring Rust events; `lib/components/` including `Sidebar`, `PlayerBar`, `TrackList`, `TrackTable`, `PlaylistCard`, `TrackCard`, `Shelf`, `QueuePanel`, `ReviewMatches`). Spikes live in `spikes/`, developer scripts in `scripts/`, and docs in `docs/` (the redesign spec in `docs/design/`). `catalog/` holds the domain
+The layout is summarized in [CLAUDE.md](../CLAUDE.md) under "Repo layout". Rust code lives in `src-tauri/src/` (`main.rs` entrypoint, `lib.rs` Tauri setup and command/protocol registration, `shell.rs` for safe Windows shell executable paths, `guard.rs` for keeping a long-running loop alive across a panic in one of its steps, `state/` for navigation/search/catalog state, `secrets.rs` for chunked Credential Manager storage via `keyring-core`, `startup.rs` for the message box shown when Lumen cannot start, `release/` for the daily check for a newer Lumen release, with its commands in `ipc/release.rs`), split into `ipc/`, `catalog/`, `audio/`, `queue/`, `sources/`, `resolver/`, `library/`, `matching/`, `recs/`, `art/` and `media/` and `logging/` (the log file). The Svelte 5 app lives in `src/` (`routes/`: `Home`, `Search`, `Library`, `Playlist`, `HitPage`; `lib/stores/` mirroring Rust events; `lib/components/` including `Sidebar`, `PlayerBar`, `TrackList`, `TrackTable`, `PlaylistCard`, `TrackCard`, `Shelf`, `QueuePanel`, `ReviewMatches`; `preview/`: the dev-only UI preview on sample data, `pnpm preview:ui`). Spikes live in `spikes/`, developer scripts in `scripts/`, and docs in `docs/` (the redesign spec in `docs/design/`). `catalog/` holds the domain
 shapes, the views built from them, search and Track slices; its static fixtures (sample playlists and albums,
 and a generated 5,000-Track playlist) are used by tests and, through `--list`, to fill a throwaway library. The
 app itself starts with an empty catalog. `library/` keeps Tracks, likes, history (`listening.rs`), Home data (`home.rs`), local playlists
@@ -564,6 +585,22 @@ A list whose way on stops working is read from its first page again, and a playl
 unreadable for three tries, is left out; its local copy stays. A sign-in made since goes on only for the same
 account. `ipc/youtube_import.rs` owns the commands and the progress event. What both this and the SoundCloud import
 tell the UI is `sources/import.rs`.
+
+Each of the three imports has an **update** (`update.rs` in `sources/youtube/import/`, `sources/soundcloud/import/`
+and `sources/spotify/service/`). It reads the liked songs from the newest until a page ends in songs the last import
+listed, holds them in memory and writes them on top of that service's list in one step (`library/update.rs`). It then
+reads the whole list of playlists and puts the new and changed ones in the import's own queue, so they are read,
+retried, cancelled and resumed as in an import. What changes with a playlist's songs is kept with it
+(`playlists.marker`): Spotify's `revisionId` (else its count of songs, where the list gives one), SoundCloud's
+`track_count` and `last_modified`, or the YouTube Music line under the name when it counts songs (in a language listed
+in `youtube/import/pages.rs`); without one the playlist is read again, as is each playlist on the first update after an
+import made before markers were kept. A playlist that could not be read is kept with what its listing then said
+(`left_out_playlists`) and is asked for again only once that differs, after 7 days where the listing said nothing, or
+by a full import. SoundCloud and YouTube Music name the account, and an update refuses another one before it writes
+anything. Spotify's replies do not: there the read of the liked songs has to end in three the last import listed, within
+five pages; where fewer than three can be read, its playlists have to tell, and where it left too few of both, the
+update goes on. The Spotify sign-in is not forgotten while an update runs.
+`sources/import.rs` holds what the three share.
 
 `sources/mod.rs` holds the `Source` trait, `sources/headers.rs` builds consistent web-client headers, and `sources/youtube/source.rs` implements `Source` over the service.
 

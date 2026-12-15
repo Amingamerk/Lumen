@@ -361,6 +361,9 @@ mod tests {
             total: None,
             playlists: None,
             sign_in_kept: false,
+            update: false,
+            updatable: false,
+            changes: None,
         };
 
         assert_eq!(import_state(&stopped, true), ServiceState::Connected);

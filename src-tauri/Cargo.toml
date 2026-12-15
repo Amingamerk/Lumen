@@ -1,6 +1,6 @@
 [package]
 name = "lumen"
-version = "1.2.0"
+version = "1.3.0"
 description = "Lightweight Windows desktop music player"
 edition = "2024"
 publish = false
@@ -41,7 +41,9 @@ sha2 = "0.10"
 sha1 = "0.11"
 # Media keys and the Windows media overlay; its default features are Linux's.
 souvlaki = { version = "0.9", default-features = false }
-tauri = { version = "2", features = [] }
+# `tray-icon`: the icon in the notification area that keeps Lumen playing with
+# the window closed.
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2"
 # The temporary cookie file, removed when its guard drops.
 tempfile = "3"
@@ -63,6 +65,10 @@ windows-native-keyring-store = "1"
 # Empties the media overlay, which `souvlaki` cannot, and names the app there;
 # the version `souvlaki` uses.
 windows = { version = "0.62", features = ["Media", "System_Profile", "Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+# A clock the tests can pause, so a timer needs no real wait.
+tokio = { version = "1", features = ["test-util"] }
 
 # The lean settings the Milestone 0 RAM baseline was measured with, minus
 # `panic = "abort"`: unwinding must stay on so RAII cleanup guards run.

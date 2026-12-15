@@ -10,11 +10,13 @@ pub mod backups;
 mod break_url;
 pub mod diagnostics;
 pub mod disconnect_all;
+pub mod hidden;
 pub mod home;
 pub mod library;
 mod login_window;
 pub mod matching;
 pub mod media;
+pub mod mini;
 pub mod panels;
 pub mod playback;
 pub mod player;
@@ -29,6 +31,7 @@ pub mod spotify;
 pub mod spotify_playback;
 pub mod spotify_player;
 pub mod spotify_search;
+pub mod tray;
 pub mod window_state;
 pub mod youtube;
 pub mod youtube_import;
@@ -111,11 +114,16 @@ impl<R: Runtime> EventSink for AppHandle<R> {
 
     fn player_changed(&self, state: &PlayerState) -> Result<(), IpcError> {
         media::changed(self, state);
+        tray::playing_changed(self, state);
         Ok(self.emit(player::PLAYER_CHANGED, state)?)
     }
 
     fn player_position(&self, position: &PlayerPosition) -> Result<(), IpcError> {
+        // The overlay always hears the time; the window only while it is seen.
         media::position(self, *position);
+        if !hidden::ui_wants_positions(self) {
+            return Ok(());
+        }
         Ok(self.emit(player::PLAYER_POSITION, position)?)
     }
 
@@ -143,6 +151,7 @@ pub fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        hidden::window_shown(app);
     }
 }
 

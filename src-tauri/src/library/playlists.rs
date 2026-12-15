@@ -5,6 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 use uuid::Uuid;
 
+use super::update::cover_id;
 use super::{
     Library, LibraryError, SoundcloudPlaylist, SpotifyPlaylist, YoutubePlaylist, matches, tracks,
 };
@@ -125,12 +126,21 @@ pub(super) fn replace_imported(
     let id = format!("spotify-{}", from.spotify_id);
     let cover_id = cover_id(from.cover_url.as_deref());
     tx.execute(
-        "INSERT INTO playlists (id, name, spotify_id, cover_id, cover_url)
-         VALUES (?1, ?2, ?3, ?4, ?5)
+        "INSERT INTO playlists (id, name, spotify_id, cover_id, cover_url, marker)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT(id) DO UPDATE SET
-            name = excluded.name, cover_id = excluded.cover_id, cover_url = excluded.cover_url",
-        params![id, from.name, from.spotify_id, cover_id, from.cover_url],
+            name = excluded.name, cover_id = excluded.cover_id, cover_url = excluded.cover_url,
+            marker = excluded.marker",
+        params![
+            id,
+            from.name,
+            from.spotify_id,
+            cover_id,
+            from.cover_url,
+            from.marker
+        ],
     )?;
+    read_again(tx, &id)?;
     tx.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [&id])?;
     // Left out items leave gaps in the staged places; entries have none.
     tx.execute(
@@ -142,9 +152,13 @@ pub(super) fn replace_imported(
     Ok(id)
 }
 
-/// A new picture is asked for under a new id, so an old one is not shown.
-fn cover_id(url: Option<&str>) -> Option<String> {
-    url.map(|url| Uuid::new_v5(&Uuid::NAMESPACE_URL, url.as_bytes()).to_string())
+/// A playlist that has been read is no longer one that was left out.
+fn read_again(tx: &Transaction<'_>, id: &str) -> Result<(), LibraryError> {
+    tx.execute(
+        "DELETE FROM left_out_playlists WHERE playlist_id = ?1",
+        [id],
+    )?;
+    Ok(())
 }
 
 /// Like [`replace_imported`], for a playlist from SoundCloud.
@@ -155,12 +169,21 @@ pub(super) fn replace_from_soundcloud(
     let id = format!("soundcloud-{}", from.soundcloud_id);
     let cover_id = cover_id(from.cover_url.as_deref());
     tx.execute(
-        "INSERT INTO playlists (id, name, soundcloud_id, cover_id, cover_url)
-         VALUES (?1, ?2, ?3, ?4, ?5)
+        "INSERT INTO playlists (id, name, soundcloud_id, cover_id, cover_url, marker)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT(id) DO UPDATE SET
-            name = excluded.name, cover_id = excluded.cover_id, cover_url = excluded.cover_url",
-        params![id, from.name, from.soundcloud_id, cover_id, from.cover_url],
+            name = excluded.name, cover_id = excluded.cover_id, cover_url = excluded.cover_url,
+            marker = excluded.marker",
+        params![
+            id,
+            from.name,
+            from.soundcloud_id,
+            cover_id,
+            from.cover_url,
+            from.marker
+        ],
     )?;
+    read_again(tx, &id)?;
     tx.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [&id])?;
     tx.execute(
         "INSERT INTO playlist_entries (playlist_id, position, track_id)
@@ -179,12 +202,21 @@ pub(super) fn replace_from_youtube(
     let id = format!("youtube-{}", from.youtube_id);
     let cover_id = cover_id(from.cover_url.as_deref());
     tx.execute(
-        "INSERT INTO playlists (id, name, youtube_id, cover_id, cover_url)
-         VALUES (?1, ?2, ?3, ?4, ?5)
+        "INSERT INTO playlists (id, name, youtube_id, cover_id, cover_url, marker)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT(id) DO UPDATE SET
-            name = excluded.name, cover_id = excluded.cover_id, cover_url = excluded.cover_url",
-        params![id, from.name, from.youtube_id, cover_id, from.cover_url],
+            name = excluded.name, cover_id = excluded.cover_id, cover_url = excluded.cover_url,
+            marker = excluded.marker",
+        params![
+            id,
+            from.name,
+            from.youtube_id,
+            cover_id,
+            from.cover_url,
+            from.marker
+        ],
     )?;
+    read_again(tx, &id)?;
     tx.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [&id])?;
     // Songs left out leave no gaps: the staged places are counted anew.
     tx.execute(
@@ -557,6 +589,7 @@ mod tests {
         let (library, _) = memory();
         let import = library.begin_spotify_import().unwrap();
         let from = SpotifyPlaylist {
+            marker: None,
             spotify_id: "abc".to_owned(),
             name: "Theirs".to_owned(),
             cover_url: None,

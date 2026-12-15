@@ -6,6 +6,7 @@ import { AppStore } from '../stores/app.svelte';
 import { CatalogStore } from '../stores/catalog.svelte';
 import { LibraryStore } from '../stores/library.svelte';
 import { PanelsStore } from '../stores/panels.svelte';
+import { MiniPlayerStore } from '../stores/miniPlayer.svelte';
 import { PlayerStore } from '../stores/player.svelte';
 import { PlaylistsStore } from '../stores/playlists.svelte';
 import { QueueStore } from '../stores/queue.svelte';
@@ -16,6 +17,7 @@ import { SpotifyPlaybackStore } from '../stores/spotifyPlayback.svelte';
 import { BackupsStore } from '../stores/backups.svelte';
 import { UpdatesStore } from '../stores/updates.svelte';
 import { ReleaseStore } from '../stores/release.svelte';
+import { TrayStore } from '../stores/tray.svelte';
 import { YoutubeStore } from '../stores/youtube.svelte';
 import { YoutubeImportStore } from '../stores/youtubeImport.svelte';
 
@@ -37,8 +39,10 @@ export function appStores(bridge: Bridge) {
     soundcloudImport: new SoundcloudImportStore(bridge),
     youtubeImport: new YoutubeImportStore(bridge),
     updates: new UpdatesStore(bridge),
+    tray: new TrayStore(bridge),
     backups: new BackupsStore(bridge),
     release: new ReleaseStore(bridge),
     panels: new PanelsStore(bridge),
+    mini: new MiniPlayerStore(bridge),
   };
 }

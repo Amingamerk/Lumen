@@ -79,7 +79,15 @@ fn playlist(item: &Value) -> Option<SoundcloudPlaylist> {
         soundcloud_id: item["id"].as_u64()?.to_string(),
         name: name.chars().take(MAX_NAME_CHARS).collect(),
         cover_url: item["artwork_url"].as_str().and_then(search::picture),
+        marker: marker(item),
     })
+}
+
+/// How many songs the listed playlist has, and when it was last changed.
+fn marker(item: &Value) -> Option<String> {
+    let count = item["track_count"].as_u64()?;
+    let modified = item["last_modified"].as_str().unwrap_or_default();
+    Some(format!("{count} {modified}"))
 }
 
 /// The songs of the playlist `id`.

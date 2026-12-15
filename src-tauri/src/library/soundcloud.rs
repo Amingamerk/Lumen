@@ -4,6 +4,7 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use uuid::Uuid;
 
+use super::update::{Listable, ListedPlaylist, put_on_top};
 use super::{Library, LibraryError, playlists, sql_int, tracks};
 use crate::catalog::{MAX_SLICE, Playability, SourceKind, Track, TrackSlice, Unplayable};
 
@@ -13,6 +14,8 @@ pub struct SoundcloudPlaylist {
     pub soundcloud_id: String,
     pub name: String,
     pub cover_url: Option<String>,
+    /// What changes with its songs, if SoundCloud says.
+    pub marker: Option<String>,
 }
 
 /// A song as an import read it.
@@ -51,6 +54,17 @@ pub struct SoundcloudImport {
     pub found: usize,
     /// Nothing is left to read.
     pub finished: bool,
+}
+
+impl Listable for SoundcloudPlaylist {
+    fn listed(&self) -> ListedPlaylist<'_> {
+        ListedPlaylist {
+            service_id: &self.soundcloud_id,
+            name: &self.name,
+            cover_url: self.cover_url.as_deref(),
+            marker: self.marker.as_deref(),
+        }
+    }
 }
 
 impl Library {
@@ -122,16 +136,67 @@ impl Library {
         for (ordinal, playlist) in playlists {
             // A list that shifted between two pages can name one twice.
             after.found += tx.execute(
-                "INSERT OR IGNORE INTO soundcloud_queue (soundcloud_id, ordinal, name, cover_url)
-                 VALUES (?1, ?2, ?3, ?4)",
+                QUEUE,
                 params![
                     playlist.soundcloud_id,
                     sql_int(*ordinal),
                     playlist.name,
-                    playlist.cover_url
+                    playlist.cover_url,
+                    playlist.marker
                 ],
             )?;
         }
+        let stored = settle(&tx, &after)?;
+        tx.commit()?;
+        Ok(stored)
+    }
+
+    /// Puts the liked songs an update read, newest first, on top of those the
+    /// import of `run` listed.
+    pub fn add_soundcloud_likes(
+        &self,
+        songs: &[SoundcloudSong],
+        run: u32,
+    ) -> Result<(), LibraryError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let ids = songs
+            .iter()
+            .map(|song| keep(&tx, song))
+            .collect::<Result<Vec<_>, _>>()?;
+        put_on_top(&tx, SourceKind::SoundCloud, run, &ids)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Queues the playlists an update has to read, as the rest of the finished
+    /// import `last`, and gives the progress as stored.
+    pub fn queue_soundcloud_update(
+        &self,
+        playlists: &[SoundcloudPlaylist],
+        last: &SoundcloudImport,
+    ) -> Result<SoundcloudImport, LibraryError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        clear_queue(&tx)?;
+        for (ordinal, playlist) in playlists.iter().enumerate() {
+            tx.execute(
+                QUEUE,
+                params![
+                    playlist.soundcloud_id,
+                    sql_int(ordinal),
+                    playlist.name,
+                    playlist.cover_url,
+                    playlist.marker
+                ],
+            )?;
+        }
+        let after = SoundcloudImport {
+            next_page: None,
+            pages: 0,
+            found: playlists.len(),
+            ..last.clone()
+        };
         let stored = settle(&tx, &after)?;
         tx.commit()?;
         Ok(stored)
@@ -144,13 +209,13 @@ impl Library {
         let next = self
             .conn()
             .query_row(
-                "SELECT soundcloud_id, name, cover_url, opened FROM soundcloud_queue
+                "SELECT soundcloud_id, name, cover_url, marker, opened FROM soundcloud_queue
                  ORDER BY ordinal, rowid LIMIT 1",
                 [],
                 |row| {
                     Ok(QueuedSoundcloudPlaylist {
                         playlist: playlist_of(row)?,
-                        opened: row.get(3)?,
+                        opened: row.get(4)?,
                     })
                 },
             )
@@ -303,6 +368,11 @@ impl Library {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute(
+            "INSERT OR REPLACE INTO left_out_playlists (playlist_id, marker, left_at)
+             SELECT 'soundcloud-' || soundcloud_id, marker, ?2 FROM soundcloud_queue WHERE soundcloud_id = ?1",
+            params![soundcloud_id, sql_int(self.now_ms())],
+        )?;
+        tx.execute(
             "DELETE FROM soundcloud_queue WHERE soundcloud_id = ?1",
             [soundcloud_id],
         )?;
@@ -371,6 +441,9 @@ impl Library {
         })
     }
 }
+
+const QUEUE: &str = "INSERT OR IGNORE INTO soundcloud_queue
+    (soundcloud_id, ordinal, name, cover_url, marker) VALUES (?1, ?2, ?3, ?4, ?5)";
 
 /// A negative `limit` is no limit.
 fn liked_ids(conn: &Connection, limit: i64, offset: i64) -> Result<Vec<Uuid>, LibraryError> {
@@ -476,7 +549,7 @@ fn fill(
 fn complete(tx: &Transaction<'_>, soundcloud_id: &str) -> Result<Option<String>, LibraryError> {
     let ready = tx
         .query_row(
-            "SELECT soundcloud_id, name, cover_url FROM soundcloud_queue
+            "SELECT soundcloud_id, name, cover_url, marker FROM soundcloud_queue
              WHERE soundcloud_id = ?1 AND NOT EXISTS (
                 SELECT 1 FROM soundcloud_staging
                 WHERE soundcloud_id = ?1 AND track_id IS NULL
@@ -501,6 +574,7 @@ fn playlist_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<SoundcloudPlaylist> 
         soundcloud_id: row.get(0)?,
         name: row.get(1)?,
         cover_url: row.get(2)?,
+        marker: row.get(3)?,
     })
 }
 
@@ -606,6 +680,7 @@ mod tests {
 
     fn mix(id: &str) -> SoundcloudPlaylist {
         SoundcloudPlaylist {
+            marker: None,
             soundcloud_id: id.to_owned(),
             name: format!("Mix {id}"),
             cover_url: None,

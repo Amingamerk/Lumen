@@ -321,6 +321,25 @@ const STEPS: &[&str] = &[
         PRIMARY KEY (youtube_id, position)
     ) STRICT;
     ",
+    // 20: What a service said changes with an imported playlist's songs when
+    // they were last read, so an update reads only the ones that changed.
+    "
+    ALTER TABLE playlists ADD COLUMN marker TEXT;
+    ALTER TABLE spotify_queue ADD COLUMN marker TEXT;
+    ALTER TABLE soundcloud_queue ADD COLUMN marker TEXT;
+    ALTER TABLE youtube_queue ADD COLUMN marker TEXT;
+    ",
+    // 21: The imported playlists that could not be read, each with what the
+    // service then said changes with its songs, so an update asks for one
+    // again only once that differs, and when it was left out, for those the
+    // service says nothing of.
+    "
+    CREATE TABLE left_out_playlists (
+        playlist_id TEXT PRIMARY KEY,
+        marker TEXT,
+        left_at INTEGER NOT NULL
+    ) STRICT;
+    ",
 ];
 
 /// The version a fresh database ends at.

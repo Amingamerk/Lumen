@@ -122,6 +122,37 @@ impl PlayerHandle {
         lock(&self.player).restore_queue(saved)
     }
 
+    /// Keeps `track`, which the play command `press` plays by itself, and
+    /// queues it, so that autoplay follows it. A library that fails leaves it
+    /// playing by itself. It writes, so it belongs on a blocking thread.
+    pub fn follow_alone(
+        &self,
+        sink: &impl EventSink,
+        library: &Library,
+        track: &Track,
+        press: u64,
+    ) {
+        let kept = match library.keep(track) {
+            Ok(kept) => kept,
+            Err(error) => return tracing::warn!("could not keep the song that plays: {error}"),
+        };
+        if let Err(error) = command(self, sink, |p| Ok(p.queue_alone(press, kept))) {
+            tracing::warn!("could not queue the song that plays: {error}");
+        }
+    }
+
+    /// The song that waits for its stream as `pending` gets one and starts.
+    #[cfg(test)]
+    pub(in crate::ipc) fn open_stream(&self, pending: &Pending) {
+        let media = Media::Stream {
+            url: "https://a.googlevideo.com/x".to_owned(),
+            headers: Vec::new(),
+            expires_at: None,
+        };
+        pending.finish(Ok(media));
+        lock(&self.player).on_engine_event(EngineEvent::Loaded);
+    }
+
     /// The song that is current, as the library would keep it.
     pub fn current_track(&self) -> Option<Track> {
         lock(&self.player).current_track()
@@ -333,6 +364,22 @@ impl PlayerHandle {
         lock(&self.player).wants_refill(ticket)
     }
 
+    pub fn serve_refill(&self, ticket: RefillTicket) {
+        lock(&self.player).serve_refill(ticket);
+    }
+
+    pub fn reopen_refill(&self, ticket: RefillTicket) {
+        lock(&self.player).reopen_refill(ticket);
+    }
+
+    pub fn radio_seeds(&self) -> Vec<Uuid> {
+        lock(&self.player).radio_seeds()
+    }
+
+    pub fn note_offered(&self, songs: &[Uuid]) {
+        lock(&self.player).note_offered(songs);
+    }
+
     pub fn refill_context(&self, ticket: RefillTicket) -> Option<RadioContext> {
         lock(&self.player).refill_context(ticket)
     }
@@ -366,6 +413,11 @@ impl PlayerHandle {
             sink.player_changed(state)?;
         }
         Ok(changed.is_some())
+    }
+
+    #[cfg(test)]
+    pub fn clear_queue(&self, sink: &impl EventSink) -> Result<(), IpcError> {
+        command(self, sink, |p| Ok(p.clear_queue()))
     }
 
     #[cfg(test)]

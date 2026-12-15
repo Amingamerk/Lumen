@@ -4,6 +4,7 @@
 //! fetches no audio. As with recovery, the player only decides: whoever watches it reads
 //! the library and resolves, and hands the outcome back.
 
+use std::collections::HashMap;
 use std::fmt;
 
 use super::*;
@@ -38,6 +39,8 @@ pub type Found = Vec<Looked>;
 /// player.
 pub struct Lookup {
     tracks: Arc<dyn TrackLookup>,
+    /// The source the user picked, for those of `entries` with one.
+    picked: HashMap<u32, SourceKind>,
     /// Entry key and Track id.
     entries: Vec<(u32, Uuid)>,
 }
@@ -54,11 +57,22 @@ impl Lookup {
     /// Reads the library, so it belongs on a blocking thread.
     pub fn run(&self) -> Found {
         let looked = |&(key, id)| {
-            let track = self.tracks.track(id);
-            let source = track
-                .as_ref()
-                .and_then(|track| self.tracks.stream_source(track));
-            let web = track.is_some_and(|track| self.tracks.web_only(&track));
+            let Some(track) = self.tracks.track(id) else {
+                return Looked {
+                    key,
+                    source: None,
+                    web: false,
+                };
+            };
+            let picked = self.picked.get(&key).copied();
+            // As at its start: a song picked on Spotify takes the web player.
+            let web = self.tracks.web_only(&track)
+                || (picked == Some(SourceKind::Spotify)
+                    && self.tracks.web_media(&track).is_some()
+                    && self.tracks.web_ready());
+            let source = (!web)
+                .then(|| self.tracks.stream_picked(&track, picked))
+                .flatten();
             Looked { key, source, web }
         };
         self.entries.iter().map(looked).collect()
@@ -239,8 +253,13 @@ impl<E: Engine> Player<E> {
             return None;
         }
         self.ahead.looking = true;
+        let picked = entries
+            .iter()
+            .filter_map(|&(key, _)| Some((key, self.picked_for(key)?)))
+            .collect();
         Some(Lookup {
             tracks: Arc::clone(&self.tracks),
+            picked,
             entries,
         })
     }
@@ -260,6 +279,12 @@ impl<E: Engine> Player<E> {
     pub fn drop_lookup(&mut self) {
         self.ahead.looking = false;
         self.ahead.outdated = false;
+    }
+
+    /// Has the entry `key` read again, as what it plays from may have changed.
+    pub(super) fn forget_ahead(&mut self, key: u32) {
+        self.ahead.sources.retain(|looked| looked.key != key);
+        self.ahead.outdated = self.ahead.looking;
     }
 
     /// What plays some songs has changed: the entries to come are read again,

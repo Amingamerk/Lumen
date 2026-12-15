@@ -147,6 +147,18 @@ Test-Case 'the app starts on the secondary screen and the caller variable comes 
     } finally { $env:LUMEN_TEST_SCREEN = $before }
 }
 
+Test-Case 'every launch quits when its window closes, so Stop-App sees it exit' {
+    . (Join-Path $PSScriptRoot 'ram-run-ui.ps1')
+    $seen = @{}
+    function Get-Process { }
+    function Get-Hwnd { [IntPtr]1 }
+    function Start-Process { param($FilePath, $ArgumentList, [switch]$PassThru) $seen.args = @($ArgumentList); [pscustomobject]@{ Id = 1 } }
+    $null = Start-App 'x'
+    Assert-Equal '--quit-on-close' ($seen.args -join ' ') 'no arguments'
+    $null = Start-App 'x' @('--list', '--keep-list')
+    Assert-Equal '--list --keep-list --quit-on-close' ($seen.args -join ' ') 'with arguments'
+}
+
 Write-Host "$script:passed passed, $script:failed failed"
 if ($script:failed -gt 0) { exit 1 }
 exit 0

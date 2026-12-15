@@ -7,6 +7,7 @@ import type { CatalogStore } from './stores/catalog.svelte';
 import type { LibraryStore } from './stores/library.svelte';
 import type { LogsStore } from './stores/logs.svelte';
 import type { PanelsStore } from './stores/panels.svelte';
+import type { MiniPlayerStore } from './stores/miniPlayer.svelte';
 import type { PlayerStore } from './stores/player.svelte';
 import type { PlaylistsStore } from './stores/playlists.svelte';
 import type { QueueStore } from './stores/queue.svelte';
@@ -16,6 +17,7 @@ import type { SoundcloudImportStore } from './stores/soundcloudImport.svelte';
 import type { YoutubeImportStore } from './stores/youtubeImport.svelte';
 import type { SpotifyStore } from './stores/spotify.svelte';
 import type { SpotifyPlaybackStore } from './stores/spotifyPlayback.svelte';
+import type { TrayStore } from './stores/tray.svelte';
 import type { UpdatesStore } from './stores/updates.svelte';
 import type { YoutubeStore } from './stores/youtube.svelte';
 
@@ -35,10 +37,12 @@ export interface AppProps {
   soundcloudImport?: SoundcloudImportStore;
   youtubeImport?: YoutubeImportStore;
   updates?: UpdatesStore;
+  tray?: TrayStore;
   backups?: BackupsStore;
   logs?: LogsStore;
   release?: ReleaseStore;
   panels?: PanelsStore;
+  mini?: MiniPlayerStore;
 }
 
 export function createAppActions(

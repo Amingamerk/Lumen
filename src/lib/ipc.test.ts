@@ -156,6 +156,8 @@ const invokeCases: InvokeCase[] = [
     [{ enabled: false }],
     false,
   ],
+  ['getCloseToTray', 'getCloseToTray', [], 'get_close_to_tray', undefined, true],
+  ['setCloseToTray', 'setCloseToTray', [false], 'set_close_to_tray', [{ enabled: false }], false],
   [
     'getSpotifyWebPlayback',
     'getSpotifyWebPlayback',

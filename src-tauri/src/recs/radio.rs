@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use uuid::Uuid;
 
+use super::Near;
 use super::taste::{PickContext, Snapshot, WEIGHTS};
 use crate::catalog::{SourceKind, Track};
 use crate::library::{Library, LibraryError, LibrarySong, Listening};
@@ -20,6 +21,9 @@ pub struct Radio {
     pub songs: Vec<Uuid>,
     /// They are the library's own picks, as nothing offered was left.
     pub own: bool,
+    /// Library ids of the songs that are offered for this seed or an earlier
+    /// one: the offers and what the library has of them.
+    pub related: Vec<Uuid>,
 }
 
 /// What the services offered for a radio, each in its own order.
@@ -40,8 +44,18 @@ impl Offered {
     }
 }
 
+/// What the songs of a mix are to be like.
+#[derive(Debug, Clone, Default)]
+pub struct Seed {
+    /// The song the radio is of. The user's own songs that are mixed in are by
+    /// one of its artists, or have been offered for it or an earlier seed.
+    pub track: Uuid,
+    /// What the services offered for the radio's earlier seeds.
+    pub earlier: Offered,
+}
+
 /// The songs to queue behind `current`: those `offered`, mixed with the user's
-/// own songs, or else picks from the library alone. The offered songs queued
+/// own songs that relate to the seed, or else picks from the library alone. The offered songs queued
 /// are kept in the library. `history` is what the Queue holds before `current`
 /// and `upcoming` what stays behind it.
 #[cfg(test)]
@@ -52,15 +66,11 @@ pub fn pick(
     upcoming: &[Uuid],
     offered: &Offered,
 ) -> Result<Radio, LibraryError> {
-    mix(
-        library,
-        history,
-        history,
-        current,
-        upcoming,
-        offered,
-        Thin::Own,
-    )
+    let seed = Seed {
+        track: current,
+        ..Seed::default()
+    };
+    pick_with_tail(library, history, history, current, upcoming, &seed, offered)
 }
 
 /// Picks a radio while holding back only recently played songs, but applying
@@ -71,17 +81,16 @@ pub fn pick_with_tail(
     tail: &[Uuid],
     current: Uuid,
     upcoming: &[Uuid],
+    seed: &Seed,
     offered: &Offered,
 ) -> Result<Radio, LibraryError> {
-    mix(
-        library,
+    let context = Context {
         recently_played,
         tail,
         current,
         upcoming,
-        offered,
-        Thin::Own,
-    )
+    };
+    mix(library, &context, seed, offered, Thin::Own)
 }
 
 /// The songs a Queue that is about to run out goes on with: as [`pick`] mixes
@@ -98,32 +107,40 @@ pub fn refill(
     if offered.youtube.is_empty() && offered.soundcloud.is_empty() {
         return Ok(Vec::new());
     }
-    refill_with_tail(library, history, history, current, upcoming, offered)
+    let seed = Seed {
+        track: current,
+        ..Seed::default()
+    };
+    let radio = refill_with_tail(library, history, history, current, upcoming, &seed, offered)?;
+    Ok(radio.songs)
 }
 
 /// Refills from offers while holding back recently played songs separately from
-/// the full Queue tail used for artist spacing.
+/// the full Queue tail used for artist spacing. No song is queued if no offer
+/// is new, but what relates to them is told all the same.
 pub fn refill_with_tail(
     library: &Library,
     recently_played: &[Uuid],
     tail: &[Uuid],
     current: Uuid,
     upcoming: &[Uuid],
+    seed: &Seed,
     offered: &Offered,
-) -> Result<Vec<Uuid>, LibraryError> {
+) -> Result<Radio, LibraryError> {
     if offered.youtube.is_empty() && offered.soundcloud.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Radio {
+            songs: Vec::new(),
+            own: false,
+            related: Vec::new(),
+        });
     }
-    let radio = mix(
-        library,
+    let context = Context {
         recently_played,
         tail,
         current,
         upcoming,
-        offered,
-        Thin::Nothing,
-    )?;
-    Ok(radio.songs)
+    };
+    mix(library, &context, seed, offered, Thin::Nothing)
 }
 
 /// What a mix holds when it has nothing offered to give.
@@ -135,21 +152,57 @@ enum Thin {
     Nothing,
 }
 
+/// Where in the Queue a mix goes.
+struct Context<'a> {
+    recently_played: &'a [Uuid],
+    tail: &'a [Uuid],
+    current: Uuid,
+    upcoming: &'a [Uuid],
+}
+
 fn mix(
     library: &Library,
-    recently_played: &[Uuid],
-    tail: &[Uuid],
-    current: Uuid,
-    upcoming: &[Uuid],
+    context: &Context<'_>,
+    seed: &Seed,
     offered: &Offered,
     thin: Thin,
 ) -> Result<Radio, LibraryError> {
+    let &Context {
+        recently_played,
+        tail,
+        current,
+        upcoming,
+    } = context;
     let mut listening = library.listening()?;
     let held = add_offers(&mut listening, offered);
+    // Beside the current offers, so a copy of an earlier one is known as such.
+    add_offers(&mut listening, &seed.earlier);
     let snapshot = Snapshot::new(&WEIGHTS, &listening);
     let now_ms = library.now_ms();
     let [youtube, soundcloud] = offered.ids();
-    let favourites = snapshot.favourites(&WEIGHTS, now_ms, recently_played, OWN_LENGTH);
+    // Unrelated favourites would follow every song alike.
+    let related: HashSet<usize> = offered
+        .all()
+        .chain(seed.earlier.all())
+        .filter_map(|track| snapshot.song_of(track.id))
+        .collect();
+    let artists = snapshot.artists_of(&[seed.track]);
+    // Every copy the library or an offer has of an offered song.
+    let related_ids: HashSet<Uuid> = listening
+        .songs
+        .iter()
+        .map(|song| song.track.id)
+        .filter(|&id| {
+            let song = snapshot.song_of(id);
+            song.is_some_and(|song| related.contains(&song))
+        })
+        .collect();
+    let favourites: Vec<Uuid> = snapshot
+        .favourites(&WEIGHTS, now_ms, recently_played, usize::MAX)
+        .into_iter()
+        .filter(|&id| snapshot.relates(id, &related, &artists))
+        .take(OWN_LENGTH)
+        .collect();
     let mut songs = snapshot.radio_with_tail(
         &WEIGHTS,
         recently_played,
@@ -194,6 +247,10 @@ fn mix(
                     current,
                     upcoming: &queued,
                     failed: &[],
+                    near: Near {
+                        songs: &[seed.track],
+                        offered: Some(&related_ids),
+                    },
                 },
             );
             let Some(next) = next else { break };
@@ -202,8 +259,18 @@ fn mix(
         songs = queued.split_off(upcoming.len());
     }
     let library_songs = &listening.songs[..held];
-    keep_offered(library, &snapshot, library_songs, offered, &mut songs)?;
-    Ok(Radio { songs, own })
+    // A favourite's pick may be a copy an earlier seed offered, which the
+    // library does not have yet.
+    let all = Offered {
+        youtube: [&offered.youtube[..], &seed.earlier.youtube[..]].concat(),
+        soundcloud: [&offered.soundcloud[..], &seed.earlier.soundcloud[..]].concat(),
+    };
+    keep_offered(library, &snapshot, library_songs, &all, &mut songs)?;
+    Ok(Radio {
+        songs,
+        own,
+        related: related_ids.into_iter().collect(),
+    })
 }
 
 /// Adds the offered songs the library has not under their ids to `listening`,

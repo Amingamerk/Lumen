@@ -13,6 +13,7 @@
   import type { SoundcloudStore } from '../lib/stores/soundcloud.svelte';
   import type { SpotifyStore } from '../lib/stores/spotify.svelte';
   import type { SpotifyPlaybackStore } from '../lib/stores/spotifyPlayback.svelte';
+  import type { TrayStore } from '../lib/stores/tray.svelte';
   import type { UpdatesStore } from '../lib/stores/updates.svelte';
   import type { YoutubeStore } from '../lib/stores/youtube.svelte';
 
@@ -24,16 +25,18 @@
     spotify: SpotifyStore;
     spotifyAccount: SpotifyPlaybackStore;
     updates: UpdatesStore;
+    tray: TrayStore;
     backups: BackupsStore;
     logs: LogsStore;
   }
 
-  let { about, account, youtube, soundcloud, spotify, spotifyAccount, updates, backups, logs }: Props =
+  let { about, account, youtube, soundcloud, spotify, spotifyAccount, updates, tray, backups, logs }: Props =
     $props();
 
   const uid = $props.id();
   const spotifyImportId = `${uid}-spotify-import`;
   const ytdlpId = `${uid}-ytdlp`;
+  const trayId = `${uid}-tray`;
   const logsId = `${uid}-logs`;
   const diagnosticsId = `${uid}-diagnostics`;
   let disconnectAllAsking = $state(false);
@@ -60,6 +63,7 @@
   // Asked when the page opens, so the start of the app asks nothing more.
   onMount(() => {
     void updates.connect();
+    void tray.connect();
     void about.connect();
   });
 </script>
@@ -167,6 +171,30 @@
           await updates.setYtdlpAutoUpdate(toggle.checked);
           // A refused change leaves the store as it was; the box follows it.
           toggle.checked = updates.ytdlpAutoUpdate ?? true;
+        }}
+      />
+    </div>
+    <div class="setting">
+      <div>
+        <p id="{trayId}-title" class="font-semibold">Keep playing in the tray when the window is closed</p>
+        <p id="{trayId}-detail" class="text-ink-faint mt-1 text-sm">
+          Closing the window leaves Lumen in the notification area, so the music goes on. Quit Lumen
+          from the tray icon's menu.
+        </p>
+      </div>
+      <input
+        type="checkbox"
+        role="switch"
+        class="setting-switch"
+        aria-labelledby="{trayId}-title"
+        aria-describedby="{trayId}-detail"
+        checked={tray.closeToTray ?? true}
+        disabled={tray.closeToTray === null}
+        onchange={async (event) => {
+          const toggle = event.currentTarget;
+          await tray.setCloseToTray(toggle.checked);
+          // A refused change leaves the store as it was; the box follows it.
+          toggle.checked = tray.closeToTray ?? true;
         }}
       />
     </div>

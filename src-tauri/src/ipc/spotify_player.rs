@@ -647,7 +647,7 @@ fn set_muted(platform: &tauri::webview::PlatformWebview, muted: bool) -> windows
 }
 
 /// From a low target the window's browser gives up what memory it can.
-fn set_memory_target(
+pub(super) fn set_memory_target(
     platform: &tauri::webview::PlatformWebview,
     level: COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL,
 ) -> windows_core::Result<()> {

@@ -1,6 +1,7 @@
 //! The import of the likes and playlists: started by the user, one request at a
 //! time through the gate, stopped by anything that goes wrong, and taken up
-//! again where it was when the user asks.
+//! again where it was when the user asks. An update (`update.rs`) asks only for
+//! what is new since.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -8,8 +9,11 @@ use super::service::{Got, Want};
 use super::{SoundCloud, StreamFault};
 use crate::library::{Library, LibraryError, QueuedSoundcloudPlaylist, SoundcloudImport};
 use crate::secrets::SecretStore;
+use crate::sources::import::UpdateRun;
 use crate::sources::youtube::{GateClock, Transport};
 pub use crate::sources::{ImportState, ImportStatus, PlaylistProgress};
+
+mod update;
 
 /// Songs asked for by id in one request, as many as the web API takes.
 const SONGS_PER_REQUEST: usize = 50;
@@ -44,6 +48,7 @@ struct Inner {
     generation: u64,
     running: bool,
     state: ImportState,
+    update: UpdateRun,
 }
 
 impl<S, T, C> Import<S, T, C>
@@ -79,6 +84,7 @@ where
                 } else {
                     ImportState::Idle
                 },
+                update: UpdateRun::default(),
             }),
         }
     }
@@ -96,6 +102,16 @@ where
     /// Takes up the unfinished import, or starts a new one, and runs it until it
     /// is done or something stops it. Does nothing while one runs.
     pub async fn run(&self) {
+        self.go(false).await;
+    }
+
+    /// Brings the library in step with what has changed since the last import,
+    /// for the same account, and goes on as [`Self::run`] does.
+    pub async fn update(&self) {
+        self.go(true).await;
+    }
+
+    async fn go(&self, update: bool) {
         let generation = {
             let mut inner = self.lock();
             if inner.running {
@@ -103,10 +119,25 @@ where
             }
             inner.running = true;
             inner.generation += 1;
+            // Going on with what an update left unfinished is still that update.
+            let unfinished = matches!(
+                self.library.soundcloud_import(),
+                Ok(Some(SoundcloudImport {
+                    finished: false,
+                    ..
+                }))
+            );
+            if !(inner.update.on && unfinished) {
+                inner.update = UpdateRun::new(update);
+            }
             self.change(&mut inner, ImportState::Importing);
             inner.generation
         };
-        let outcome = self.drive(generation).await;
+        let outcome = if update {
+            self.bring_up_to_date(generation).await
+        } else {
+            self.drive(generation).await
+        };
         let mut inner = self.lock();
         // Given up meanwhile.
         if inner.generation != generation {
@@ -138,7 +169,18 @@ where
     async fn drive(&self, generation: u64) -> Result<(), String> {
         let wanted = || self.lock().generation == generation;
         let (login, user) = self.account.account(wanted).await.map_err(why)?;
-        let mut import = self.keep(generation, |library| library.begin_soundcloud_import(user))?;
+        let import = self.keep(generation, |library| library.begin_soundcloud_import(user))?;
+        self.read_queue(generation, login, import).await
+    }
+
+    /// Reads what `import` still has to, from the sign-in of `login`.
+    async fn read_queue(
+        &self,
+        generation: u64,
+        login: u64,
+        mut import: SoundcloudImport,
+    ) -> Result<(), String> {
+        let wanted = || self.lock().generation == generation;
         // How many songs are still to be asked for one at a time, after an empty
         // reply for them together.
         let mut alone = 0;
@@ -316,6 +358,7 @@ where
     ) -> Result<SoundcloudImport, String> {
         let (after, wrote) = self.keep(generation, change)?;
         if let Some(id) = wrote {
+            self.lock().update.wrote(&self.library, &id);
             (self.wrote_playlist)(&id);
         }
         Ok(after)
@@ -336,13 +379,23 @@ where
             state: inner.state.clone(),
             imported: self.library.soundcloud_count().unwrap_or(0),
             read,
-            playlists: import.filter(|import| import.list_done).map(|import| {
-                let queued = self.library.soundcloud_queued().unwrap_or(0);
-                PlaylistProgress {
-                    done: import.found.saturating_sub(queued),
-                    total: import.found,
-                }
-            }),
+            update: inner.update.on,
+            updatable: !inner.running
+                && import
+                    .as_ref()
+                    .is_some_and(|import| import.finished && import.liked_done),
+            changes: (inner.update.on && inner.state == ImportState::Done)
+                .then(|| inner.update.changes()),
+            // An update's own playlists are known once they are queued.
+            playlists: import
+                .filter(|import| import.list_done && (!inner.update.on || inner.update.queued))
+                .map(|import| {
+                    let queued = self.library.soundcloud_queued().unwrap_or(0);
+                    PlaylistProgress {
+                        done: import.found.saturating_sub(queued),
+                        total: import.found,
+                    }
+                }),
         }
     }
 

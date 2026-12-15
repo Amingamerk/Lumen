@@ -114,6 +114,7 @@ export function fakeBridge({ announce = true } = {}) {
   const accountHandlers = new Set<(status: AccountStatus) => void>();
   const signInFailureHandlers = new Set<(reason: string) => void>();
   const youtubeHandlers = new Set<(status: ServiceStatus) => void>();
+  const miniPlayerHandlers = new Set<(on: boolean) => void>();
   const soundcloudHandlers = new Set<(status: SoundcloudStatus) => void>();
   const spotifyPlaybackHandlers = new Set<(status: SpotifyPlayback) => void>();
   const webPlaybackHandlers = new Set<(enabled: boolean) => void>();
@@ -469,6 +470,43 @@ export function fakeBridge({ announce = true } = {}) {
       return enabled;
     },
     openLogsFolder: () => command('openLogsFolder'),
+    /** What `getCloseToTray` answers. */
+    closeToTray: true,
+    async getCloseToTray(): Promise<boolean> {
+      bridge.calls.push('getCloseToTray');
+      return bridge.closeToTray;
+    },
+    async setCloseToTray(enabled: boolean): Promise<boolean> {
+      await command('setCloseToTray', enabled);
+      bridge.closeToTray = enabled;
+      return enabled;
+    },
+    /** What `getMiniPlayer` answers; `setMiniPlayer` changes it and tells the listeners. */
+    miniPlayer: false,
+    get miniPlayerListeners() {
+      return miniPlayerHandlers.size;
+    },
+    emitMiniPlayer(on: boolean) {
+      bridge.miniPlayer = on;
+      for (const handler of miniPlayerHandlers) handler(on);
+    },
+    async getMiniPlayer(): Promise<boolean> {
+      bridge.calls.push('getMiniPlayer');
+      return bridge.miniPlayer;
+    },
+    async setMiniPlayer(on: boolean): Promise<boolean> {
+      await command('setMiniPlayer', on);
+      if (bridge.miniPlayer !== on) bridge.emitMiniPlayer(on);
+      return on;
+    },
+    dragMiniPlayer: () => command('dragMiniPlayer'),
+    async onMiniPlayerChanged(handler: (on: boolean) => void) {
+      bridge.calls.push('onMiniPlayerChanged');
+      miniPlayerHandlers.add(handler);
+      return () => {
+        miniPlayerHandlers.delete(handler);
+      };
+    },
     async onYoutubeStatusChanged(handler: (status: ServiceStatus) => void) {
       bridge.calls.push('onYoutubeStatusChanged');
       youtubeHandlers.add(handler);
@@ -770,6 +808,7 @@ export function fakeBridge({ announce = true } = {}) {
       return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
     },
     importFromSoundcloud: () => command('importFromSoundcloud'),
+    updateFromSoundcloud: () => command('updateFromSoundcloud'),
     cancelSoundcloudImport: () => command('cancelSoundcloudImport'),
     async onSoundcloudImportChanged(handler: (status: SoundcloudImport) => void) {
       bridge.calls.push('onSoundcloudImportChanged');
@@ -797,6 +836,7 @@ export function fakeBridge({ announce = true } = {}) {
       return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
     },
     importFromYoutube: () => command('importFromYoutube'),
+    updateFromYoutube: () => command('updateFromYoutube'),
     cancelYoutubeImport: () => command('cancelYoutubeImport'),
     async onYoutubeImportChanged(handler: (status: YoutubeImport) => void) {
       bridge.calls.push('onYoutubeImportChanged');
@@ -824,6 +864,7 @@ export function fakeBridge({ announce = true } = {}) {
       return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
     },
     importFromSpotify: () => command('importFromSpotify'),
+    updateFromSpotify: () => command('updateFromSpotify'),
     cancelSpotifyImport: () => command('cancelSpotifyImport'),
     async onSpotifyImportChanged(handler: (status: SpotifyImport) => void) {
       bridge.calls.push('onSpotifyImportChanged');

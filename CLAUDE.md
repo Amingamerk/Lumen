@@ -85,7 +85,8 @@ lumen/
 │  ├─ lib/components/    AppShell, TopBar, MainFrame, Sidebar, PlayerBar, TrackList, TrackTable, PlaylistCard, TrackCard, QueuePanel, ReviewMatches, dialogs
 │  ├─ lib/components/ui/ shared primitives: Button, IconButton, Chip, Card, Shelf, SongShelf, track row blocks, ContextMenu, Tooltip
 │  ├─ lib/stores/        state mirrored from Rust events
-│  └─ routes/            Home, Search, Library, Playlist, HitPage
+│  ├─ routes/            Home, Search, Library, Playlist, HitPage
+│  └─ preview/           UI preview in a normal browser on sample data (`pnpm preview:ui`, dev only)
 ├─ spikes/               Milestone 0 and #79 spike records
 ├─ scripts/              binary fetcher, RAM measurement (ram-run, measure-ram), milestone checks
 ├─ docs/                 PROJECT.md (spec), CONTEXT.md (glossary), ram-baseline.md, design/, adr/, agents/

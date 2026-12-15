@@ -412,12 +412,15 @@ fn a_spotify_song_gains_no_ref_from_a_radio() {
 }
 
 #[test]
-fn the_users_own_history_is_mixed_in() {
+fn the_users_own_songs_by_the_seeds_artist_are_mixed_in() {
     let mut shelf = Shelf::new();
-    shelf.library.like(&song(2)).unwrap();
+    let theirs = |n: u128| by(n, "Artist 1");
+    shelf.library.like(&theirs(2)).unwrap();
     // Known, but never liked or heard: no sign of the user's taste.
-    shelf.library.keep(&song(3)).unwrap();
-    shelf.finish(4);
+    shelf.library.keep(&theirs(3)).unwrap();
+    shelf.play(&theirs(4), 200_000, EndReason::Finished);
+    // A favourite that has nothing to do with the seed.
+    shelf.library.like(&song(5)).unwrap();
     for n in 100..150 {
         shelf.library.keep(&song(n)).unwrap();
         shelf.play(&song(n), 1_000, EndReason::Skipped);
@@ -428,8 +431,31 @@ fn the_users_own_history_is_mixed_in() {
     let songs = numbers(&radio.songs);
     assert_eq!(songs[0], 10);
     assert!(songs.contains(&2) && songs.contains(&4), "{songs:?}");
-    assert!(!songs.contains(&3), "{songs:?}");
+    assert!(!songs.contains(&3) && !songs.contains(&5), "{songs:?}");
     assert!(!radio.own);
+}
+
+#[test]
+fn a_favourite_offered_for_an_earlier_seed_is_mixed_into_a_refill() {
+    let shelf = Shelf::new();
+    for n in [7, 8] {
+        shelf.library.like(&song(n)).unwrap();
+    }
+    let seed = Seed {
+        track: id(1),
+        earlier: Offered {
+            youtube: vec![song(7)],
+            soundcloud: Vec::new(),
+        },
+    };
+    let offered = Offered {
+        youtube: vec![song(10)],
+        soundcloud: Vec::new(),
+    };
+
+    let songs = refill_with_tail(&shelf.library, &[], &[], id(1), &[], &seed, &offered).unwrap();
+
+    assert_eq!(numbers(&songs.songs), [10, 7]);
 }
 
 #[test]
@@ -563,8 +589,7 @@ impl Shelf {
 #[test]
 fn a_refill_mixes_and_keeps_the_offered_songs_like_a_radio() {
     let mut shelf = Shelf::new();
-    shelf.library.keep(&song(2)).unwrap();
-    shelf.finish(2);
+    shelf.play(&by(2, "Artist 1"), 200_000, EndReason::Finished);
     for n in 100..150 {
         shelf.library.keep(&song(n)).unwrap();
         shelf.finish(n);
@@ -572,7 +597,8 @@ fn a_refill_mixes_and_keeps_the_offered_songs_like_a_radio() {
 
     let songs = shelf.refill(&[], &[], &[song(10), song(11)]);
 
-    // The user's own song is mixed in behind the offered ones it ties with.
+    // The user's own song by that artist is mixed in behind the offered ones it
+    // ties with; no other song of theirs is.
     assert_eq!(songs, [10, 11, 2]);
     assert_eq!(shelf.library.track(id(11)).unwrap(), Some(song(11)));
 }
@@ -615,4 +641,29 @@ fn a_refill_with_nothing_new_offered_is_empty() {
     assert!(shelf.refill(&[], &[], &[]).is_empty());
     assert!(shelf.refill(&[], &[], &[song(10), song(11)]).is_empty());
     assert!(shelf.refill(&[], &[12], &[song(12)]).is_empty());
+}
+
+#[test]
+fn a_mix_tells_every_copy_of_what_was_offered() {
+    let shelf = Shelf::new();
+    // The library has song 10 under another id too.
+    let copy = Track {
+        id: id(20),
+        sources: vec![SourceRef {
+            kind: SourceKind::SoundCloud,
+            id: "twin20".to_owned(),
+        }],
+        ..song(10)
+    };
+    shelf.library.keep(&copy).unwrap();
+    shelf.library.keep(&song(30)).unwrap();
+
+    let radio = shelf.radio(&[song(10), song(11)]);
+
+    assert_eq!(numbers(&sorted(radio.related)), [10, 11, 20]);
+}
+
+fn sorted(mut ids: Vec<Uuid>) -> Vec<Uuid> {
+    ids.sort_unstable();
+    ids
 }

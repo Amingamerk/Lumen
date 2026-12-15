@@ -4,8 +4,9 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
+use super::update::{Listable, ListedPlaylist, put_on_top};
 use super::{Library, LibraryError, matches, playlists, sql_int, tracks};
-use crate::catalog::{MAX_SLICE, Track, TrackSlice};
+use crate::catalog::{MAX_SLICE, SourceKind, Track, TrackSlice};
 
 /// A playlist as Spotify lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +14,8 @@ pub struct SpotifyPlaylist {
     pub spotify_id: String,
     pub name: String,
     pub cover_url: Option<String>,
+    /// The revision Spotify gives its songs.
+    pub marker: Option<String>,
 }
 
 /// A playlist whose songs are still being read.
@@ -41,6 +44,17 @@ pub struct SpotifyImport {
     pub found: usize,
     /// Nothing is left to read.
     pub finished: bool,
+}
+
+impl Listable for SpotifyPlaylist {
+    fn listed(&self) -> ListedPlaylist<'_> {
+        ListedPlaylist {
+            service_id: &self.spotify_id,
+            name: &self.name,
+            cover_url: self.cover_url.as_deref(),
+            marker: self.marker.as_deref(),
+        }
+    }
 }
 
 impl Library {
@@ -106,16 +120,61 @@ impl Library {
         for (ordinal, playlist) in playlists {
             // A list that shifted between two pages can name one twice.
             after.found += tx.execute(
-                "INSERT OR IGNORE INTO spotify_queue (spotify_id, ordinal, name, cover_url)
-                 VALUES (?1, ?2, ?3, ?4)",
+                QUEUE,
                 params![
                     playlist.spotify_id,
                     sql_int(*ordinal),
                     playlist.name,
-                    playlist.cover_url
+                    playlist.cover_url,
+                    playlist.marker
                 ],
             )?;
         }
+        let stored = settle(&tx, after)?;
+        tx.commit()?;
+        Ok(stored)
+    }
+
+    /// Puts the liked songs an update read, newest first, on top of those the
+    /// import of `run` listed.
+    pub fn add_spotify_likes(&self, songs: &[Track], run: u32) -> Result<(), LibraryError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let ids = songs
+            .iter()
+            .map(|song| tracks::ensure(&tx, song))
+            .collect::<Result<Vec<_>, _>>()?;
+        put_on_top(&tx, SourceKind::Spotify, run, &ids)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Queues the playlists an update has to read, as the rest of the finished
+    /// import `last`, and gives the progress as stored.
+    pub fn queue_spotify_update(
+        &self,
+        playlists: &[SpotifyPlaylist],
+        last: SpotifyImport,
+    ) -> Result<SpotifyImport, LibraryError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        clear_queue(&tx)?;
+        for (ordinal, playlist) in playlists.iter().enumerate() {
+            tx.execute(
+                QUEUE,
+                params![
+                    playlist.spotify_id,
+                    sql_int(ordinal),
+                    playlist.name,
+                    playlist.cover_url,
+                    playlist.marker
+                ],
+            )?;
+        }
+        let after = SpotifyImport {
+            found: playlists.len(),
+            ..last
+        };
         let stored = settle(&tx, after)?;
         tx.commit()?;
         Ok(stored)
@@ -126,7 +185,7 @@ impl Library {
         let next = self
             .conn()
             .query_row(
-                "SELECT spotify_id, name, cover_url, next_offset FROM spotify_queue
+                "SELECT spotify_id, name, cover_url, marker, next_offset FROM spotify_queue
                  ORDER BY ordinal, rowid LIMIT 1",
                 [],
                 |row| {
@@ -135,8 +194,9 @@ impl Library {
                             spotify_id: row.get(0)?,
                             name: row.get(1)?,
                             cover_url: row.get(2)?,
+                            marker: row.get(3)?,
                         },
-                        next_offset: usize::try_from(row.get::<_, i64>(3)?).unwrap_or(0),
+                        next_offset: usize::try_from(row.get::<_, i64>(4)?).unwrap_or(0),
                     })
                 },
             )
@@ -204,6 +264,11 @@ impl Library {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute(
+            "INSERT OR REPLACE INTO left_out_playlists (playlist_id, marker, left_at)
+             SELECT 'spotify-' || spotify_id, marker, ?2 FROM spotify_queue WHERE spotify_id = ?1",
+            params![spotify_id, sql_int(self.now_ms())],
+        )?;
+        tx.execute(
             "DELETE FROM spotify_queue WHERE spotify_id = ?1",
             [spotify_id],
         )?;
@@ -257,6 +322,9 @@ impl Library {
         })
     }
 }
+
+const QUEUE: &str = "INSERT OR IGNORE INTO spotify_queue
+    (spotify_id, ordinal, name, cover_url, marker) VALUES (?1, ?2, ?3, ?4, ?5)";
 
 fn count(conn: &Connection) -> Result<usize, LibraryError> {
     let count: i64 = conn.query_row("SELECT COUNT(*) FROM spotify_likes", [], |row| row.get(0))?;

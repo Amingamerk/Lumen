@@ -11,7 +11,11 @@ use crate::library::{EndReason, PlayId, PlayLog};
 /// The play being listened to.
 pub(super) struct Listen {
     /// The Queue entry or direct playback it belongs to.
-    key: u32,
+    pub(super) key: u32,
+    /// The song, under the id the Queue holds it by.
+    pub(super) track: Uuid,
+    /// The user queued it: it is no autoplay pick.
+    pub(super) own: bool,
     play: PlayId,
     /// Time already counted.
     listened: Duration,
@@ -46,7 +50,9 @@ impl<E: Engine> Player<E> {
                 .since
                 .map_or(Duration::ZERO, |s| now.saturating_sub(s));
             let listened = listen.listened + running;
-            self.note_heard(listen.key, listened, reason == EndReason::Finished);
+            if self.note_heard(listen.key, listened, reason == EndReason::Finished) {
+                self.session.hear(listen.track, listen.own);
+            }
             self.log.ended(listen.play, listened, reason);
         }
     }
@@ -111,8 +117,11 @@ impl<E: Engine> Player<E> {
             return;
         };
         let play = self.log.started(&track, self.clock.wall_ms());
+        let entry = self.queue.current().filter(|entry| entry.key == key);
         self.listen = Some(Listen {
             key,
+            track: entry.map_or(track.id, |entry| entry.track),
+            own: entry.is_none_or(|entry| !entry.autoplay),
             play,
             listened: Duration::ZERO,
             since: Some(self.clock.monotonic()),
