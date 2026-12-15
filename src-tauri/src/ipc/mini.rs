@@ -25,7 +25,7 @@ pub const MINI_PLAYER_CHANGED: &str = "mini-player-changed";
 /// The mini player's inner size, in logical pixels.
 const MINI_WIDTH: f64 = 360.0;
 const MINI_HEIGHT: f64 = 120.0;
-/// The normal window's smallest size, as in `tauri.conf.json`.
+/// The normal window's smallest size when `tauri.conf.json` names none.
 const NORMAL_MIN_WIDTH: f64 = 880.0;
 const NORMAL_MIN_HEIGHT: f64 = 560.0;
 /// The normal window's size when there is no place to go back to.
@@ -204,6 +204,19 @@ fn turn_on<R: Runtime>(window: &WebviewWindow<R>, mini: &MiniPlayer) -> Result<(
     Ok(())
 }
 
+/// The normal window's smallest size, as `tauri.conf.json` sets it.
+fn normal_min_size<R: Runtime>(window: &WebviewWindow<R>) -> LogicalSize<f64> {
+    let (width, height) = window
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|config| config.label == window.label())
+        .and_then(|config| config.min_width.zip(config.min_height))
+        .unwrap_or((NORMAL_MIN_WIDTH, NORMAL_MIN_HEIGHT));
+    LogicalSize::new(width, height)
+}
+
 fn turn_off<R: Runtime>(window: &WebviewWindow<R>, mini: &MiniPlayer) {
     if !mini.is_on() {
         return;
@@ -215,12 +228,14 @@ fn turn_off<R: Runtime>(window: &WebviewWindow<R>, mini: &MiniPlayer) {
     try_to("allow maximizing", window.set_maximizable(true));
     try_to(
         "bring the smallest size back",
-        window.set_min_size(Some(LogicalSize::new(NORMAL_MIN_WIDTH, NORMAL_MIN_HEIGHT))),
+        window.set_min_size(Some(normal_min_size(window))),
     );
     match normal {
         Some(normal) => {
-            try_to("restore the size", window.set_size(normal.size));
+            // Place first: arriving on a screen with another scale resizes the
+            // window, so the size is set where it will stay.
             try_to("restore the place", window.set_position(normal.position));
+            try_to("restore the size", window.set_size(normal.size));
             if normal.maximized {
                 try_to("maximize", window.maximize());
             }

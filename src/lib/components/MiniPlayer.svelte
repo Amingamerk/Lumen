@@ -68,10 +68,15 @@
       {@const artists = track.artists.join(', ')}
       <p class="truncate font-semibold" title={track.title}>{track.title}</p>
       <p class="text-ink-faint truncate text-[12px]" title={artists} role="status">
-        {WORDS[status] ?? artists}
+        {mini.error ?? WORDS[status] ?? artists}
       </p>
     {:else}
       <p class="text-ink-soft truncate">Nothing is playing</p>
+      {#if mini.error}
+        <p class="text-ink-faint truncate text-[12px]" title={mini.error} role="status">
+          {mini.error}
+        </p>
+      {/if}
     {/if}
   </div>
 
@@ -186,6 +191,12 @@
 
   .mini-seek {
     grid-area: seek;
+  }
+
+  /* A notice sits over the small window's foot, not above a player bar it has no room for. */
+  :global(body:has(.mini) .toast) {
+    bottom: 8px;
+    max-width: calc(100vw - 16px);
   }
 
   .mini :global(.icon-btn:is(:disabled, [aria-disabled='true']):hover) {

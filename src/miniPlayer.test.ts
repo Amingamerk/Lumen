@@ -8,9 +8,10 @@ import { appStores, fakeBridge, playerState } from './lib/testing';
 async function openApp(bridge = fakeBridge()) {
   bridge.accountStatus = 'connected';
   bridge.snapshotState = playerState();
-  render(App, { props: appStores(bridge) });
+  const stores = appStores(bridge);
+  render(App, { props: stores });
   await screen.findByRole('link', { name: 'Night shift, playlist' });
-  return bridge;
+  return Object.assign(bridge, { stores });
 }
 
 const miniPlayer = () => screen.queryByRole('region', { name: 'Mini player' });
@@ -41,6 +42,17 @@ describe('mini player', () => {
     await fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
 
     expect(bridge.commands).toEqual([['togglePlay']]);
+    expect(miniPlayer()).toBeTruthy();
+  });
+
+  it('still shows a notice, such as a skipped song', async () => {
+    const bridge = await openApp();
+    bridge.emitMiniPlayer(true);
+    await waitFor(() => expect(miniPlayer()).toBeTruthy());
+
+    bridge.stores.player.notice = { message: 'Skipped a song with no match', from: 'playback' };
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Skipped a song with no match');
     expect(miniPlayer()).toBeTruthy();
   });
 });

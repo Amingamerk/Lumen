@@ -214,10 +214,10 @@
     openSearch();
   }
 
-  /** The side buttons of a mouse walk the route history too. */
   /** The shortcuts the mini player has no page for. */
   const PAGE_SHORTCUTS = new Set(['focus-search', 'back', 'forward']);
 
+  /** The side buttons of a mouse walk the route history too. */
   function onmouseup(event: MouseEvent) {
     if (event.button !== 3 && event.button !== 4) return;
     event.preventDefault();
@@ -474,15 +474,15 @@
       onclose={() => playlists.stopChoosing()}
     />
   {/if}
-
-  <!-- A new notice is a new element, so it is announced again. -->
-  {#key player.notice}
-    {#if player.notice}
-      <Toast
-        message={player.notice.message}
-        info={player.notice.from === 'info'}
-        ondismiss={() => player.dismissNotice()}
-      />
-    {/if}
-  {/key}
 {/if}
+
+<!-- A new notice is a new element, so it is announced again. The mini player shows it too. -->
+{#key player.notice}
+  {#if player.notice}
+    <Toast
+      message={player.notice.message}
+      info={player.notice.from === 'info'}
+      ondismiss={() => player.dismissNotice()}
+    />
+  {/if}
+{/key}

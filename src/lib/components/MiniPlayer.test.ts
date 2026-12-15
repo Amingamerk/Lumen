@@ -44,6 +44,14 @@ describe('MiniPlayer', () => {
     await waitFor(() => expect(region().getByText('Could not play')).toBeTruthy());
   });
 
+  it('says when Rust could not do what it was asked', async () => {
+    const { mini, region } = open(playerState());
+
+    mini.error = 'Could not give the full window back';
+    await waitFor(() => expect(region().getByText('Could not give the full window back')).toBeTruthy());
+    expect(region().queryByText('Mira Sol, Juno Park')).toBeNull();
+  });
+
   it('asks Rust to play, pause and change songs', async () => {
     const { bridge, button } = open(playerState({ canNext: true, canPrevious: true }));
 
