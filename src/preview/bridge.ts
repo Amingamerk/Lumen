@@ -289,6 +289,10 @@ export function previewBridge() {
     },
   });
 
+  // `?mini` in the address opens the preview as the mini player; there is no
+  // tray here to turn it on.
+  bridge.miniPlayer = new URLSearchParams(globalThis.location?.search ?? '').has('mini');
+
   schedule();
   forget();
 

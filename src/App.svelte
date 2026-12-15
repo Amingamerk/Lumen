@@ -4,6 +4,7 @@
   import ErrorBanner from './lib/components/ErrorBanner.svelte';
   import MainFrame from './lib/components/MainFrame.svelte';
   import PlayerBar from './lib/components/PlayerBar.svelte';
+  import MiniPlayer from './lib/components/MiniPlayer.svelte';
   import PlaylistPicker from './lib/components/PlaylistPicker.svelte';
   import QueuePanel from './lib/components/QueuePanel.svelte';
   import NowPlayingView from './lib/components/NowPlayingView.svelte';
@@ -42,6 +43,7 @@
   import { TrayStore } from './lib/stores/tray.svelte';
   import { ReleaseStore } from './lib/stores/release.svelte';
   import { PanelsStore } from './lib/stores/panels.svelte';
+  import { MiniPlayerStore } from './lib/stores/miniPlayer.svelte';
   import { providePlayback, provideSwitchedOff } from './lib/playback';
   import { provideNowPlaying } from './lib/nowPlaying';
   import { provideRadio } from './lib/radio';
@@ -68,6 +70,7 @@
     logs = new LogsStore(tauriBridge),
     release = new ReleaseStore(tauriBridge),
     panels = new PanelsStore(tauriBridge),
+    mini = new MiniPlayerStore(tauriBridge),
   }: AppProps = $props();
 
   // With it, songs still waiting for a match can be played.
@@ -104,6 +107,7 @@
     about,
     release,
     panels,
+    mini,
   ]);
 
   /** Sessions that are over, each with its own login. Never the Spotify import. */
@@ -210,10 +214,14 @@
     openSearch();
   }
 
+  /** The shortcuts the mini player has no page for. */
+  const PAGE_SHORTCUTS = new Set(['focus-search', 'back', 'forward']);
+
   /** The side buttons of a mouse walk the route history too. */
   function onmouseup(event: MouseEvent) {
     if (event.button !== 3 && event.button !== 4) return;
     event.preventDefault();
+    if (mini.on) return;
     // A dialog keeps the page behind it where it is, as the keyboard shortcuts do.
     if (document.querySelector('[aria-modal="true"]')) return;
     void (event.button === 3 ? store.back() : store.forward());
@@ -223,6 +231,7 @@
     const shortcut = shortcutFor(event);
     if (!shortcut) return;
     event.preventDefault();
+    if (mini.on && PAGE_SHORTCUTS.has(shortcut.action)) return;
     switch (shortcut.action) {
       case 'toggle':
         void player.togglePlay();
@@ -274,6 +283,7 @@
       youtubeImport.connect(),
       release.connect(),
       panels.connect(),
+      mini.connect(),
       backups.connect({ say: (message) => player.say(message), warn: (message) => player.warn(message) }),
     ];
     return () => {
@@ -284,7 +294,9 @@
 
 <svelte:window {onkeydown} {onmouseup} />
 
-<a class="skip-link" href="#main">Skip to content</a>
+{#if !mini.on}
+  <a class="skip-link" href="#main">Skip to content</a>
+{/if}
 
 {#snippet sidebar()}
   <Sidebar
@@ -432,34 +444,39 @@
   />
 {/snippet}
 
-{#if nowPlayingOpen}
-  <NowPlayingView
-    {player}
-    {queue}
-    {library}
-    onclose={() => (nowPlayingOpen = false)}
+<!-- The mini player is the whole window; Rust has shrunk it. -->
+{#if mini.on}
+  <MiniPlayer {player} {mini} />
+{:else}
+  {#if nowPlayingOpen}
+    <NowPlayingView
+      {player}
+      {queue}
+      {library}
+      onclose={() => (nowPlayingOpen = false)}
+    />
+  {/if}
+
+  <AppShell
+    {panels}
+    left={sidebar}
+    main={mainView}
+    right={queueOpen ? queuePanel : undefined}
+    player={playerBar}
   />
+
+  {#if playlists.picking}
+    <PlaylistPicker
+      title={playlists.picking.title}
+      playlists={playlists.playlists}
+      onchoose={(playlistId) => void addTo(playlistId)}
+      oncreate={(name) => void createAndAdd(name)}
+      onclose={() => playlists.stopChoosing()}
+    />
+  {/if}
 {/if}
 
-<AppShell
-  {panels}
-  left={sidebar}
-  main={mainView}
-  right={queueOpen ? queuePanel : undefined}
-  player={playerBar}
-/>
-
-{#if playlists.picking}
-  <PlaylistPicker
-    title={playlists.picking.title}
-    playlists={playlists.playlists}
-    onchoose={(playlistId) => void addTo(playlistId)}
-    oncreate={(name) => void createAndAdd(name)}
-    onclose={() => playlists.stopChoosing()}
-  />
-{/if}
-
-<!-- A new notice is a new element, so it is announced again. -->
+<!-- A new notice is a new element, so it is announced again. The mini player shows it too. -->
 {#key player.notice}
   {#if player.notice}
     <Toast

@@ -6,6 +6,7 @@ import { AppStore } from '../stores/app.svelte';
 import { CatalogStore } from '../stores/catalog.svelte';
 import { LibraryStore } from '../stores/library.svelte';
 import { PanelsStore } from '../stores/panels.svelte';
+import { MiniPlayerStore } from '../stores/miniPlayer.svelte';
 import { PlayerStore } from '../stores/player.svelte';
 import { PlaylistsStore } from '../stores/playlists.svelte';
 import { QueueStore } from '../stores/queue.svelte';
@@ -42,5 +43,6 @@ export function appStores(bridge: Bridge) {
     backups: new BackupsStore(bridge),
     release: new ReleaseStore(bridge),
     panels: new PanelsStore(bridge),
+    mini: new MiniPlayerStore(bridge),
   };
 }

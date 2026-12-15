@@ -186,7 +186,7 @@ impl Debouncer {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct WindowSnapshot {
     rect: Rect,
     maximized: bool,
@@ -491,34 +491,44 @@ fn make_snapshot(
     }
 }
 
+/// The geometry worth saving: none while the window is the mini player, so the
+/// saved geometry stays the normal window's.
+fn normal_only(mini: bool, snapshot: Option<WindowSnapshot>) -> Option<WindowSnapshot> {
+    snapshot.filter(|_| !mini)
+}
+
 /// Synchronously saves the main window's latest geometry, for an exit that
 /// sends no `CloseRequested` (Quit from the tray menu).
 pub fn flush_main<R: Runtime>(app: &AppHandle<R>) {
     if let Some(writer) = app.try_state::<WindowStateWriter>() {
+        // The mini player's place is never saved: the last normal one is.
         let snapshot = app
             .get_webview_window(MAIN_WINDOW)
             .and_then(|window| snapshot_webview(&window));
-        writer.flush(snapshot);
+        writer.flush(normal_only(super::mini::is_on(app), snapshot));
     }
 }
 
 /// Records move/resize events and synchronously flushes the latest geometry on close.
+/// While the window is the mini player, its place and size are not recorded,
+/// so the saved geometry stays the normal window's.
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     if window.label() != MAIN_WINDOW {
         return;
     }
+    let mini = super::mini::is_on(window.app_handle());
 
     match event {
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
             if let Some(writer) = window.app_handle().try_state::<WindowStateWriter>()
-                && let Some(snapshot) = snapshot(window)
+                && let Some(snapshot) = normal_only(mini, snapshot(window))
             {
                 writer.record(snapshot);
             }
         }
         WindowEvent::CloseRequested { .. } => {
             if let Some(writer) = window.app_handle().try_state::<WindowStateWriter>() {
-                writer.flush(snapshot(window));
+                writer.flush(normal_only(mini, snapshot(window)));
             }
         }
         _ => {}
@@ -529,7 +539,7 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
 mod tests {
     use super::{
         Debouncer, Geometry, GeometryTracker, Launch, Rect, RestorePlan, WindowSnapshot,
-        centered_on, parse, restore_plan, serialize,
+        centered_on, normal_only, parse, restore_plan, serialize,
     };
     use std::time::Duration;
 
@@ -736,5 +746,22 @@ mod tests {
             restore_plan(Launch::Normal, Some(saved), &monitors, Some(PRIMARY)),
             RestorePlan::Saved(saved)
         );
+    }
+
+    #[test]
+    fn the_mini_player_geometry_is_never_saved() {
+        let snapshot = WindowSnapshot {
+            rect: Rect {
+                x: 10,
+                y: 20,
+                width: 360,
+                height: 120,
+            },
+            maximized: false,
+            minimized: false,
+        };
+        assert_eq!(normal_only(true, Some(snapshot)), None);
+        assert_eq!(normal_only(false, Some(snapshot)), Some(snapshot));
+        assert_eq!(normal_only(false, None), None);
     }
 }

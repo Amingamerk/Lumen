@@ -670,6 +670,14 @@ export interface Bridge {
   getCloseToTray(): Promise<boolean>;
   /** Turns that on or off. Answers with the switch as Rust kept it. */
   setCloseToTray(enabled: boolean): Promise<boolean>;
+  /** Whether the window is the mini player. It never is at launch. */
+  getMiniPlayer(): Promise<boolean>;
+  /** Turns the window into the mini player or back. Answers with the mode as it now is. */
+  setMiniPlayer(on: boolean): Promise<boolean>;
+  /** Moves the mini player with the mouse, from a press on its background. */
+  dragMiniPlayer(): Promise<void>;
+  /** The window became the mini player (`true`) or the normal window again. */
+  onMiniPlayerChanged(handler: (on: boolean) => void): Promise<() => void>;
 
   /** The newer release found before anyone listened, else `null`. */
   getAvailableUpdate(): Promise<AvailableUpdate | null>;
@@ -775,6 +783,8 @@ export interface Bridge {
 
 /** Must match NAVIGATION_CHANGED in src-tauri/src/ipc/mod.rs. */
 const NAVIGATION_CHANGED = 'navigation-changed';
+/** Must match MINI_PLAYER_CHANGED in src-tauri/src/ipc/mini.rs. */
+const MINI_PLAYER_CHANGED = 'mini-player-changed';
 /** Must match the name in src-tauri/src/ipc/search.rs. */
 const SEARCH_CHANGED = 'search-changed';
 
@@ -799,6 +809,11 @@ export const tauriBridge: Bridge = {
     listen<SearchView>(SEARCH_CHANGED, (event) => handler(event.payload)),
   onNavigationChanged: (handler) =>
     listen<NavigationState>(NAVIGATION_CHANGED, (event) => handler(event.payload)),
+  getMiniPlayer: () => invoke<boolean>('get_mini_player'),
+  setMiniPlayer: (on) => invoke<boolean>('set_mini_player', { on }),
+  dragMiniPlayer: () => invoke('drag_mini_player'),
+  onMiniPlayerChanged: (handler) =>
+    listen<boolean>(MINI_PLAYER_CHANGED, (event) => handler(event.payload)),
   ...playerBridge,
   ...libraryBridge,
 };

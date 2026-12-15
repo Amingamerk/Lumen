@@ -132,6 +132,8 @@ fn build_and_run(
                 // After the library, whose switch it reads, and the player its
                 // menu drives.
                 ipc::tray::start(app.handle(), quit_on_close);
+                // Never on at launch; the tray menu and the window turn it on.
+                app.manage(ipc::mini::MiniPlayer::default());
                 // Last: it follows the player, and needs the window.
                 ipc::media::start(app.handle());
                 ipc::window_state::restore_and_start(app.handle(), list)?;
@@ -219,6 +221,9 @@ fn build_and_run(
             ipc::ytdlp_update::set_ytdlp_auto_update,
             ipc::tray::get_close_to_tray,
             ipc::tray::set_close_to_tray,
+            ipc::mini::get_mini_player,
+            ipc::mini::set_mini_player,
+            ipc::mini::drag_mini_player,
             ipc::spotify_player::get_spotify_web_playback,
             ipc::spotify_player::set_spotify_web_playback,
             ipc::spotify::get_spotify_import,
