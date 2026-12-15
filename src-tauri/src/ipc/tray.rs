@@ -25,6 +25,21 @@ const TRAY_ID: &str = "lumen";
 const IDLE_TOOLTIP: &str = "Lumen";
 /// The most characters Windows shows in a tray tooltip.
 const TOOLTIP_MAX: usize = 127;
+/// The mini player entry, while the window is normal and while it is the mini player.
+const MINI_PLAYER_LABEL: &str = "Mini player";
+const FULL_WINDOW_LABEL: &str = "Full window";
+
+/// What the mini player entry says.
+fn mini_player_label(on: bool) -> &'static str {
+    if on {
+        FULL_WINDOW_LABEL
+    } else {
+        MINI_PLAYER_LABEL
+    }
+}
+
+/// The mini player entry of the menu, so its words can follow the window.
+struct MiniPlayerEntry<R: Runtime>(MenuItem<R>);
 
 /// What the close button does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +73,7 @@ where
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MenuAction {
     Show,
+    MiniPlayer,
     TogglePlay,
     Next,
     Previous,
@@ -65,8 +81,9 @@ enum MenuAction {
 }
 
 impl MenuAction {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Show,
+        Self::MiniPlayer,
         Self::TogglePlay,
         Self::Next,
         Self::Previous,
@@ -76,6 +93,7 @@ impl MenuAction {
     fn id(self) -> &'static str {
         match self {
             Self::Show => "show",
+            Self::MiniPlayer => "mini-player",
             Self::TogglePlay => "toggle-play",
             Self::Next => "next",
             Self::Previous => "previous",
@@ -86,6 +104,7 @@ impl MenuAction {
     fn label(self) -> &'static str {
         match self {
             Self::Show => "Show Lumen",
+            Self::MiniPlayer => MINI_PLAYER_LABEL,
             Self::TogglePlay => "Play / Pause",
             Self::Next => "Next",
             Self::Previous => "Previous",
@@ -203,10 +222,12 @@ fn show_icon<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let item = |action: MenuAction| {
         MenuItem::with_id(app, action.id(), action.label(), true, None::<&str>)
     };
+    let mini_player = item(MenuAction::MiniPlayer)?;
     let menu = Menu::with_items(
         app,
         &[
             &item(MenuAction::Show)?,
+            &mini_player,
             &PredefinedMenuItem::separator(app)?,
             &item(MenuAction::TogglePlay)?,
             &item(MenuAction::Next)?,
@@ -238,7 +259,18 @@ fn show_icon<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         builder = builder.icon(icon.clone());
     }
     builder.build(app)?;
+    app.manage(MiniPlayerEntry(mini_player));
     Ok(())
+}
+
+/// Makes the mini player entry say what choosing it does now. Called on the
+/// main thread, by the mini player's command and the menu.
+pub fn mini_player_changed<R: Runtime>(app: &AppHandle<R>, on: bool) {
+    if let Some(entry) = app.try_state::<MiniPlayerEntry<R>>()
+        && let Err(error) = entry.0.set_text(mini_player_label(on))
+    {
+        tracing::warn!("could not name the mini player entry: {error}");
+    }
 }
 
 fn run<R: Runtime>(app: &AppHandle<R>, action: MenuAction) {
@@ -247,6 +279,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, action: MenuAction) {
             super::focus_main_window(app);
             Ok(())
         }
+        MenuAction::MiniPlayer => super::mini::toggle(app).map(|_| ()),
         MenuAction::TogglePlay => super::player::toggle_play(app.clone(), app.state()),
         MenuAction::Next => super::player::next_track(app.clone(), app.state()),
         MenuAction::Previous => super::player::previous_track(app.clone(), app.state()),
@@ -376,6 +409,13 @@ mod tests {
             tooltip(Some(("Bj\u{00f6}rk", name.as_slice()))),
             "Bj\u{00f6}rk - \u{5b87}\u{591a}\u{7530}"
         );
+    }
+
+    #[test]
+    fn the_mini_player_entry_says_what_choosing_it_does() {
+        assert_eq!(MenuAction::MiniPlayer.label(), "Mini player");
+        assert_eq!(mini_player_label(false), "Mini player");
+        assert_eq!(mini_player_label(true), "Full window");
     }
 
     #[test]

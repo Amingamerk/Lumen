@@ -495,22 +495,28 @@ fn make_snapshot(
 /// sends no `CloseRequested` (Quit from the tray menu).
 pub fn flush_main<R: Runtime>(app: &AppHandle<R>) {
     if let Some(writer) = app.try_state::<WindowStateWriter>() {
+        // The mini player's place is never saved: the last normal one is.
         let snapshot = app
             .get_webview_window(MAIN_WINDOW)
+            .filter(|_| !super::mini::is_on(app))
             .and_then(|window| snapshot_webview(&window));
         writer.flush(snapshot);
     }
 }
 
 /// Records move/resize events and synchronously flushes the latest geometry on close.
+/// While the window is the mini player, its place and size are not recorded,
+/// so the saved geometry stays the normal window's.
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     if window.label() != MAIN_WINDOW {
         return;
     }
+    let mini = super::mini::is_on(window.app_handle());
 
     match event {
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
-            if let Some(writer) = window.app_handle().try_state::<WindowStateWriter>()
+            if !mini
+                && let Some(writer) = window.app_handle().try_state::<WindowStateWriter>()
                 && let Some(snapshot) = snapshot(window)
             {
                 writer.record(snapshot);
@@ -518,7 +524,7 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
         }
         WindowEvent::CloseRequested { .. } => {
             if let Some(writer) = window.app_handle().try_state::<WindowStateWriter>() {
-                writer.flush(snapshot(window));
+                writer.flush(if mini { None } else { snapshot(window) });
             }
         }
         _ => {}

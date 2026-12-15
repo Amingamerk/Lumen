@@ -528,7 +528,11 @@ The 2026-12 redesign is specified in [design/redesign.md](design/redesign.md); w
 - Keyboard: Space play/pause, Ctrl+F search, Ctrl+Left/Right prev/next, Shift+Left/Right seek 5 s back or
   forward, Ctrl+Up/Down volume, Alt+Left/Right (or the mouse's side buttons) back and forward. Media keys work
   globally.
-- Mini-player mode later.
+- **Mini player**: the tray menu's **Mini player** entry shrinks the main window into a small always-on-top
+  player without a title bar (cover, title and artists, previous/play/next, seek; a press on its background moves
+  it), in the bottom-right corner of the screen. Its **Full window** button (or the tray entry, which then says
+  so) restores the normal size, place and maximized state. It is the same window and webview, so it costs no
+  memory; it is never remembered across launches, and its place never replaces the saved window geometry.
 
 ## 6. Project structure
 

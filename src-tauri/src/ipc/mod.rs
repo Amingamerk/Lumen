@@ -16,6 +16,7 @@ pub mod library;
 mod login_window;
 pub mod matching;
 pub mod media;
+pub mod mini;
 pub mod panels;
 pub mod playback;
 pub mod player;

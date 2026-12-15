@@ -114,6 +114,7 @@ export function fakeBridge({ announce = true } = {}) {
   const accountHandlers = new Set<(status: AccountStatus) => void>();
   const signInFailureHandlers = new Set<(reason: string) => void>();
   const youtubeHandlers = new Set<(status: ServiceStatus) => void>();
+  const miniPlayerHandlers = new Set<(on: boolean) => void>();
   const soundcloudHandlers = new Set<(status: SoundcloudStatus) => void>();
   const spotifyPlaybackHandlers = new Set<(status: SpotifyPlayback) => void>();
   const webPlaybackHandlers = new Set<(enabled: boolean) => void>();
@@ -479,6 +480,32 @@ export function fakeBridge({ announce = true } = {}) {
       await command('setCloseToTray', enabled);
       bridge.closeToTray = enabled;
       return enabled;
+    },
+    /** What `getMiniPlayer` answers; `setMiniPlayer` changes it and tells the listeners. */
+    miniPlayer: false,
+    get miniPlayerListeners() {
+      return miniPlayerHandlers.size;
+    },
+    emitMiniPlayer(on: boolean) {
+      bridge.miniPlayer = on;
+      for (const handler of miniPlayerHandlers) handler(on);
+    },
+    async getMiniPlayer(): Promise<boolean> {
+      bridge.calls.push('getMiniPlayer');
+      return bridge.miniPlayer;
+    },
+    async setMiniPlayer(on: boolean): Promise<boolean> {
+      await command('setMiniPlayer', on);
+      if (bridge.miniPlayer !== on) bridge.emitMiniPlayer(on);
+      return on;
+    },
+    dragMiniPlayer: () => command('dragMiniPlayer'),
+    async onMiniPlayerChanged(handler: (on: boolean) => void) {
+      bridge.calls.push('onMiniPlayerChanged');
+      miniPlayerHandlers.add(handler);
+      return () => {
+        miniPlayerHandlers.delete(handler);
+      };
     },
     async onYoutubeStatusChanged(handler: (status: ServiceStatus) => void) {
       bridge.calls.push('onYoutubeStatusChanged');
