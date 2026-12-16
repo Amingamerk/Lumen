@@ -63,6 +63,13 @@ pub(super) fn songs(body: &str) -> Option<Results> {
     search::parse(body, web::SEARCH_PAGE)
 }
 
+/// How a request is sent.
+#[derive(Clone, Copy)]
+pub(super) enum Method {
+    Get,
+    Post,
+}
+
 /// What a public request gave.
 pub(super) enum Page {
     Body(String),

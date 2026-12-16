@@ -1,8 +1,12 @@
 use super::*;
 
 impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
-    /// One request as the signed-in user. A 401 or 403 looks the id up again and
-    /// asks once more; a second refusal expires the session.
+    /// One request as the signed-in user. A token that runs out is replaced
+    /// first. A 401 or 403 replaces the token, unless that was just done, then
+    /// looks the id up again; a refusal after all that expires the session.
+    ///
+    /// The caller holds `turn`: a refresh token works once, so two of these
+    /// must not overlap.
     pub(super) async fn signed<R, F, P>(
         &self,
         run: Run<'_>,
@@ -14,18 +18,87 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         F: Fn(&Session, &str) -> Request + Sync,
         P: Fn(&str) -> Option<R> + Sync,
     {
+        let mut refreshed = false;
+        if session.needs_refresh(self.clock.wall_ms() / 1_000) {
+            self.refresh_oauth_token(run, session).await?;
+            refreshed = true;
+        }
         match self.ask(run, session, request, parse).await {
             Err(Failure::Refused) => {}
             other => return other,
         }
         let jitter = random_wait(self.clock.jitter(), 1_000);
         self.clock.sleep(RETRY_PAUSE + jitter).await;
+        if !refreshed && session.refresh_token.is_some() {
+            self.refresh_oauth_token(run, session).await?;
+            match self.ask(run, session, request, parse).await {
+                Err(Failure::Refused) => {}
+                other => return other,
+            }
+        }
         self.renew_client_id(run, session).await?;
         let again = self.ask(run, session, request, parse).await;
         if matches!(again, Err(Failure::Refused)) {
             self.expire(run.generation);
         }
         again
+    }
+
+    /// Trades the refresh token for new tokens, and saves them before they are
+    /// used. Only a refusal expires the session: after anything else the same
+    /// refresh token is tried again later.
+    async fn refresh_oauth_token(
+        &self,
+        run: Run<'_>,
+        session: &mut Session,
+    ) -> Result<(), Failure> {
+        let refresh_token = session.refresh_token.as_deref().ok_or(Failure::Refused)?;
+        let claims = session.jwt_claims();
+        let client_id = claims
+            .client_id
+            .as_deref()
+            .or(session.client_id.as_deref())
+            .ok_or(Failure::NoClientId)?;
+        let request = web::refresh(session, client_id, refresh_token);
+        let judge = |reply: Response| match reply.status {
+            // Neutral: only an answer from the web API is progress.
+            200 => match web::parse_refresh(&reply.body) {
+                Some(tokens) => (Verdict::Neutral, Ok(tokens)),
+                None if web::names_a_captcha(&reply.body) => {
+                    (Verdict::BotCheck, Err(Failure::BotCheck))
+                }
+                None => (Verdict::Failure, Err(Failure::Unexpected)),
+            },
+            400 | 401 | 403 if web::names_a_captcha(&reply.body) => {
+                (Verdict::BotCheck, Err(Failure::BotCheck))
+            }
+            400 | 401 | 403 => (Verdict::Rejected, Err(Failure::Refused)),
+            _ => (Verdict::Failure, Err(Failure::Unexpected)),
+        };
+        let refreshed = match self.send(run, Method::Post, request, judge).await {
+            Ok(tokens) => tokens,
+            Err(failure) => {
+                if failure == Failure::Refused {
+                    self.expire(run.generation);
+                }
+                return Err(failure);
+            }
+        };
+        let new_access = refreshed.access_token;
+        let new_refresh = refreshed
+            .refresh_token
+            .or_else(|| session.refresh_token.clone());
+        // Saved even if nobody wants the answer any more: the old refresh token
+        // is spent.
+        self.update(run.generation, |stored| {
+            stored.pin_login_id();
+            stored.oauth_token = new_access.clone();
+            stored.refresh_token = new_refresh.clone();
+        })?;
+        session.pin_login_id();
+        session.oauth_token = new_access;
+        session.refresh_token = new_refresh;
+        Ok(())
     }
 
     pub(super) async fn ask<R, F, P>(
@@ -57,7 +130,8 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             404 if run.song => (Verdict::Neutral, Err(Failure::Gone)),
             _ => (Verdict::Failure, Err(Failure::Unexpected)),
         };
-        self.send(run, request(session, client_id), judge).await
+        self.send(run, Method::Get, request(session, client_id), judge)
+            .await
     }
 
     /// Sends one request through the gate. A bot check and a 429 are read here;
@@ -65,6 +139,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
     pub(super) async fn send<R>(
         &self,
         run: Run<'_>,
+        method: Method,
         request: Request,
         judge: impl FnOnce(Response) -> (Verdict, Result<R, Failure>),
     ) -> Result<R, Failure> {
@@ -81,7 +156,11 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             if !current() {
                 return (Verdict::Neutral, Err(Failure::Superseded));
             }
-            match self.transport.get(request).await {
+            let sent = match method {
+                Method::Get => self.transport.get(request).await,
+                Method::Post => self.transport.post(request).await,
+            };
+            match sent {
                 // Nothing reached SoundCloud.
                 Err(TransportError::Connect) => (Verdict::Neutral, Err(Failure::Offline)),
                 Err(TransportError::Timeout | TransportError::Other) => {

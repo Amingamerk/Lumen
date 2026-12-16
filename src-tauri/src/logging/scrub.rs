@@ -28,6 +28,12 @@ static OAUTH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\boauth\s+[\w.~+/=\-]+").expect("the oauth pattern is valid")
 });
 
+/// A JSON web token, which is secret also with no name before it. Its header is
+/// JSON, so it starts with the encoding of `{"`.
+static JWT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\beyJ[\w\-]*\.[\w\-]+\.[\w\-]+").expect("the jwt pattern is valid")
+});
+
 /// A name and its value, as `name=value`, `name: value` or in JSON. Whether the
 /// name is a secret's is decided by [`is_secret_name`].
 static PAIR: LazyLock<Regex> = LazyLock::new(|| {
@@ -122,11 +128,12 @@ fn is_secret_name(name: &str) -> bool {
 /// the events themselves are written without secrets.
 pub fn scrub(text: &str) -> Cow<'_, str> {
     let mut scrubbed = Cow::Borrowed(text);
-    let steps: [(&Regex, &str); 4] = [
+    let steps: [(&Regex, &str); 5] = [
         (&ADDRESS, "${scheme}${host}/..."),
         (&HEADER, "${name}: [hidden]"),
         (&BEARER, "Bearer [hidden]"),
         (&OAUTH, "OAuth [hidden]"),
+        (&JWT, "[hidden]"),
     ];
     for (pattern, replacement) in steps {
         if let Cow::Owned(replaced) = pattern.replace_all(&scrubbed, replacement) {
@@ -253,6 +260,49 @@ mod tests {
 
         assert!(!scrubbed.contains("12345"));
         assert!(scrubbed.contains("and went on"));
+    }
+
+    #[test]
+    fn refresh_tokens_are_hidden_in_cookies_pairs_and_json() {
+        for line in [
+            "found oauth_refresh_token=FAKErefresh here",
+            "found oauth_refresh_token: FAKErefresh here",
+            "sent refresh_token=FAKErefresh",
+            r#"reply {"refresh_token":"FAKErefresh","scope":"x"}"#,
+            r#"reply {"refresh_token": "FAKE+re/fresh=="}"#,
+        ] {
+            let scrubbed = scrub(line);
+            assert!(!scrubbed.contains("FAKE"), "{line} became {scrubbed}");
+            assert!(scrubbed.contains("[hidden]"), "{scrubbed}");
+        }
+    }
+
+    #[test]
+    fn the_form_body_of_a_token_refresh_is_hidden() {
+        let scrubbed =
+            scrub("client_id=FAKEid&grant_type=refresh_token&refresh_token=FAKE%2Brefresh%2F%3D");
+
+        assert_eq!(
+            scrubbed,
+            "client_id=[hidden]&grant_type=refresh_token&refresh_token=[hidden]"
+        );
+    }
+
+    #[test]
+    fn a_jwt_is_hidden_with_or_without_a_name_before_it() {
+        let jwt = "eyJhbGciOiJub25lIn0.eyJleHAiOjF9.RkFLRXNpZ25hdHVyZQ";
+        for line in [
+            format!("could not read {jwt}"),
+            format!("sent OAuth {jwt}"),
+            format!("oauth_token={jwt}"),
+            format!(r#"{{"access_token":"{jwt}"}}"#),
+            format!("({jwt}) was refused"),
+        ] {
+            let scrubbed = scrub(&line);
+            for part in jwt.split('.') {
+                assert!(!scrubbed.contains(part), "{line} became {scrubbed}");
+            }
+        }
     }
 
     #[test]

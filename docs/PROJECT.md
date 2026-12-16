@@ -124,7 +124,7 @@ Measure at the end of every milestone (3-launch `scripts/ram-run.ps1`; never per
 | HTTP | `reqwest` |
 | YouTube / YouTube Music stream resolving | **`yt-dlp` sidecar (primary)**, run as `yt-dlp -J`, bundled together with **Deno** (JS runtime yt-dlp needs since 2025.11.12). Pinned version, auto-updated. |
 | YouTube Music account, search, library | In-app login; ytmusicapi-style browser auth (the logged-in web cookies + web client headers). The same cookies are passed to yt-dlp. `rustypipe` optional for search and metadata only (see decisions below) |
-| SoundCloud | In-app login; the web login's OAuth token plus the scraped public `client_id` (same method yt-dlp uses) against the web client's internal API |
+| SoundCloud | In-app login; the web login's OAuth token (renewed with its rotating refresh token) plus the scraped public `client_id` (same method yt-dlp uses) against the web client's internal API |
 | Spotify | In-app login; web player token derived from the login cookie (`sp_dc`), metadata import (playlists, liked songs) via Pathfinder + `spclient`, plus optional web-player playback & live search on a separate free playback account ([ADR 0004](adr/0004-spotify-playback-web-player.md)). Most fragile part: Spotify changed token generation in 2025 (TOTP), expect breakage. No developer app. |
 | Audio playback | **libmpv** via the `libmpv2` crate (streaming, buffering, gapless, codecs), plus hidden WebView2 Spotify web player per ADR 0004 |
 | Database | SQLite via **`rusqlite`** (lighter and faster to build than `sqlx`) |
@@ -154,8 +154,9 @@ Lumen has no developer apps and no API keys. Each service is connected by loggin
 3. Rust uses the web clients' internal APIs with that session:
    - **YouTube Music:** ytmusicapi-style browser auth (cookies + web client headers). The same cookies are
      handed to yt-dlp for resolving.
-   - **SoundCloud:** the OAuth token from the web login, plus the scraped `client_id`. Likes are read from
-     `/users/{id}/track_likes`.
+   - **SoundCloud:** the OAuth token from the web login, plus the scraped `client_id`. The token lasts about a
+     day and is renewed at `secure.soundcloud.com/oauth/token` with the login's `oauth_refresh_token`, which works
+     once and is replaced in the same reply. Likes are read from `/users/{id}/track_likes`.
    - **Spotify:** the web player access token obtained from the `sp_dc` cookie (TOTP), plus a `client-token`.
      Library pages come from Pathfinder `fetchLibraryTracks`. Playback (Milestone 9) uses a separate account
      signed in to the hidden web player window; the two sessions are never mixed ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
@@ -207,8 +208,9 @@ ordinary user's client and stay quiet.
   of its requests does. The answers are kept in the library for 24 hours for that login, so the same seed sends
   nothing, also after a restart; a new login and a disconnect drop that service's. A `429` or `Retry-After` starts
   the cool-down without a retry, a bot check (also a captcha) pauses, and while signed out, cooling down or paused
-  nothing is sent. `401`/`403` expires the YouTube Music session; SoundCloud first follows its one re-scrape and one
-  retry. A newer radio or a new list ends a request that still waits. Its songs are resolved only as any queued songs
+  nothing is sent. `401`/`403` expires the YouTube Music session; SoundCloud first tries one token refresh and then
+  its one re-scrape, each with one retry. A refused refresh (`400`/`401`/`403`) expires the SoundCloud session at once;
+  a refresh that fails on `429`, a bot check, `5xx` or the network leaves it. A newer radio or a new list ends a request that still waits. Its songs are resolved only as any queued songs
   are.
 - **Refills are paced.** The one thing that asks for a radio by itself is the **refill** (section 4). It asks the
   same one request per service, through the same gates, only for a song with no kept answer, one refill at a time and
