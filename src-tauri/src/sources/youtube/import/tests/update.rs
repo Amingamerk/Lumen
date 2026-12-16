@@ -556,3 +556,55 @@ async fn a_first_import_cancelled_with_nothing_read_is_not_updatable() {
     f.stopped("import first");
     assert_eq!(f.transport.sent(), 0);
 }
+
+/// More pages of liked songs than an unverified update may read, none of them
+/// known, and the playlists a full read would go on to.
+fn foreign_likes(f: &Fixture, owner: &str) {
+    f.liked_by(owner, &["otherVid000"], Some("page0"));
+    for page in 1..7 {
+        let next = format!("page{page}");
+        let video = format!("otherVid{page:03}");
+        f.more(&[video.as_str()], (page < 6).then_some(next.as_str()));
+    }
+    f.marked(owner, &[("PL9", "Theirs", "1 song")]);
+    f.songs(&["theirVideo1"], None);
+}
+
+fn refused_within_the_budget(f: &Fixture, sent: usize, playlists: usize) {
+    f.stopped("another account");
+    assert_eq!(f.transport.sent(), sent + 5);
+    assert_eq!(f.liked(), ["likedVideo1", "likedVideo2", "likedVideo3"]);
+    assert_eq!(f.library.playlists().unwrap().len(), playlists);
+}
+
+#[tokio::test]
+async fn another_accounts_cancelled_re_import_does_not_vouch_for_it() {
+    let f = Fixture::new();
+    f.imported().await;
+    let playlists = f.library.playlists().unwrap().len();
+    sign_in_again(&f.account);
+    let (_, login) = f.account.ready_login().unwrap();
+    f.library.begin_youtube_import(&login).unwrap();
+    f.import.cancel();
+    assert_eq!(f.library.youtube_import().unwrap().unwrap().owner, None);
+    let sent = f.transport.sent();
+    foreign_likes(&f, "someone else");
+
+    f.import.update().await;
+
+    refused_within_the_budget(&f, sent, playlists);
+}
+
+#[tokio::test]
+async fn songs_without_an_import_row_tell_another_account_within_a_few_pages() {
+    let f = Fixture::new();
+    f.imported().await;
+    let playlists = f.library.playlists().unwrap().len();
+    f.library.execute_for_test("DELETE FROM youtube_import");
+    let sent = f.transport.sent();
+    foreign_likes(&f, "someone else");
+
+    f.import.update().await;
+
+    refused_within_the_budget(&f, sent, playlists);
+}

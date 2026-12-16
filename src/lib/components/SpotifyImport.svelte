@@ -55,6 +55,7 @@
   // for again. They stay until the answers come.
   let shown = 0;
   $effect(() => {
+    if (!showSongs) return;
     const now = matched;
     untrack(() => {
       if (now === shown) return;

@@ -7,7 +7,7 @@ use super::{Import, MAX_PAGES, PAGE_PAUSE, PAGE_SPREAD, unsaved, why};
 use crate::catalog::SourceKind;
 use crate::library::{Library, LibraryError, YoutubeEntry, YoutubeImport, YoutubePlaylist};
 use crate::secrets::SecretStore;
-use crate::sources::import::{NO_IMPORT, NewLikes, OTHER_ACCOUNT, sort_listed};
+use crate::sources::import::{ACCOUNT_PAGES, NO_IMPORT, NewLikes, OTHER_ACCOUNT, sort_listed};
 use crate::sources::youtube::account::Generation;
 use crate::sources::youtube::client::Continuation;
 use crate::sources::youtube::gate::GateClock;
@@ -62,11 +62,15 @@ impl<S: SecretStore, T: Transport, C: GateClock> Import<S, T, C> {
             .import_like_count(kind, likes_run)
             .map_err(|e| unsaved(&e))?;
 
+        // With no record of the import, or with one given up before it read
+        // any likes or named its account, only the songs can tell the account.
+        let unverified = had > 0 && (!recorded || likes_run != last.run && last.owner.is_none());
         let likes = self
-            .new_likes(generation, signed_in, &login, &mut last, likes_run)
+            .new_likes(
+                generation, signed_in, &login, &mut last, likes_run, unverified,
+            )
             .await?;
-        // With no record of the import, only its songs can tell the account.
-        if !recorded && had > 0 && !likes.met_known {
+        if unverified && !likes.met_known {
             return Err(OTHER_ACCOUNT.to_owned());
         }
         let (top, new) = likes.into_top();
@@ -108,6 +112,7 @@ impl<S: SecretStore, T: Transport, C: GateClock> Import<S, T, C> {
         login: &str,
         last: &mut YoutubeImport,
         run: u32,
+        unverified: bool,
     ) -> Result<NewLikes<YoutubeEntry>, String> {
         let mut likes = NewLikes::start();
         let mut from: Option<Continuation> = None;
@@ -134,6 +139,9 @@ impl<S: SecretStore, T: Transport, C: GateClock> Import<S, T, C> {
             let entries = self.judged(songs.entries, run).map_err(|e| unsaved(&e))?;
             if likes.page(entries, ends) {
                 break;
+            }
+            if unverified && !likes.met_known && page + 1 >= ACCOUNT_PAGES {
+                return Err(OTHER_ACCOUNT.to_owned());
             }
             // A list that does not move on, or has no end.
             if songs.next == from || page + 1 >= MAX_PAGES {

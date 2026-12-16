@@ -91,12 +91,12 @@
     <div class="service-actions">
     {#if disconnected}
       <button type="button" class="chip" onclick={onsettings}>Open Settings</button>
-    {:else if status.updatable}
+    {:else if status.updatable && connected}
       <UpdateActions
         onupdate={() => void imports.update()}
         onimport={() => void imports.start()}
       />
-    {:else if start}
+    {:else if start && connected}
       <button type="button" class="chip" onclick={() => void imports.start()}>{start}</button>
     {/if}
     {#if status.state !== 'idle' && status.state !== 'done'}

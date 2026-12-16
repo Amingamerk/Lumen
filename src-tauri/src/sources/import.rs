@@ -19,6 +19,10 @@ pub(crate) const OTHER_ACCOUNT: &str =
 /// update to read no further. More than one, as a song liked anew moves up.
 pub(crate) const KNOWN_TAIL: usize = 3;
 
+/// Pages of liked songs within which the last import's have to turn up, where
+/// nothing surer tells the account, or the account is taken to be another.
+pub(crate) const ACCOUNT_PAGES: usize = 5;
+
 /// The liked songs an update reads, newest first, until it reaches those the
 /// last import listed.
 pub(crate) struct NewLikes<T> {

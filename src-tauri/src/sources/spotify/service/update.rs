@@ -8,13 +8,12 @@ use super::{Failure, Got, ImportState, Spotify, Tokens, Want, last_page, unreada
 use crate::catalog::{SourceKind, Track};
 use crate::library::{LibraryError, SpotifyImport, SpotifyPlaylist};
 use crate::secrets::SecretStore;
-use crate::sources::import::{KNOWN_TAIL, NO_IMPORT, NewLikes, OTHER_ACCOUNT, sort_listed};
+use crate::sources::import::{
+    ACCOUNT_PAGES, KNOWN_TAIL, NO_IMPORT, NewLikes, OTHER_ACCOUNT, sort_listed,
+};
 use crate::sources::spotify::Session;
 use crate::sources::youtube::{GateClock, GateError, Transport};
 
-/// Pages of liked songs within which the last import's have to turn up, or the
-/// account is taken to be another.
-const ACCOUNT_PAGES: usize = 5;
 /// Playlists of the last import that have to be listed where its liked songs
 /// cannot tell. One may well be followed by another account too.
 const ACCOUNT_PLAYLISTS: usize = 2;

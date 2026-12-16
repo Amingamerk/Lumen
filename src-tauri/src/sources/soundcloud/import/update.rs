@@ -6,7 +6,7 @@ use super::{Import, MAX_PAGES, unsaved, why};
 use crate::catalog::SourceKind;
 use crate::library::{LibraryError, SoundcloudImport, SoundcloudPlaylist, SoundcloudSong};
 use crate::secrets::SecretStore;
-use crate::sources::import::{NO_IMPORT, NewLikes, OTHER_ACCOUNT, sort_listed};
+use crate::sources::import::{ACCOUNT_PAGES, NO_IMPORT, NewLikes, OTHER_ACCOUNT, sort_listed};
 use crate::sources::soundcloud::StreamFault;
 use crate::sources::soundcloud::service::{Got, Want};
 use crate::sources::youtube::{GateClock, Transport};
@@ -65,9 +65,14 @@ where
             .import_like_count(kind, likes_run)
             .map_err(|e| unsaved(&e))?;
 
-        let likes = self.new_likes(generation, login, user, likes_run).await?;
-        // With no record of the import, only its songs can tell the account.
-        if !recorded && had > 0 && !likes.met_known {
+        // With no record of the import, or with one given up before it read
+        // any likes, which names whoever began it, only the songs can tell
+        // the account.
+        let unverified = had > 0 && (!recorded || likes_run != last.run);
+        let likes = self
+            .new_likes(generation, login, user, likes_run, unverified)
+            .await?;
+        if unverified && !likes.met_known {
             return Err(OTHER_ACCOUNT.to_owned());
         }
         let (top, new) = likes.into_top();
@@ -109,6 +114,7 @@ where
         login: u64,
         user: u64,
         run: u32,
+        unverified: bool,
     ) -> Result<NewLikes<SoundcloudSong>, String> {
         let mut likes = NewLikes::start();
         let mut next: Option<String> = None;
@@ -135,6 +141,9 @@ where
             }
             if likes.page(songs, ends) {
                 break;
+            }
+            if unverified && !likes.met_known && page + 1 >= ACCOUNT_PAGES {
+                return Err(OTHER_ACCOUNT.to_owned());
             }
             // A list that does not move on, or has no end.
             if found.next == next || page + 1 >= MAX_PAGES {
