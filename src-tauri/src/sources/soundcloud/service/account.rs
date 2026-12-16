@@ -7,8 +7,8 @@ use super::super::session::Profile;
 use super::scrape::{self, Found};
 use super::web;
 use super::{
-    Announce, Failure, Inner, LoginAttempt, MAX_BROKEN_BUNDLES, MAX_REDIRECTS, Page, Public, Run,
-    Status,
+    Announce, Failure, Inner, LoginAttempt, MAX_BROKEN_BUNDLES, MAX_REDIRECTS, Method, Page,
+    Public, Run, Status,
 };
 use crate::library::Library;
 use crate::secrets::{ChunkedSecret, SecretError, SecretStore};
@@ -311,7 +311,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         for _ in 0..=MAX_REDIRECTS {
             let request = web::page(session, &url);
             let judge = |reply| kind.judge(&url, reply);
-            match self.send(run, request, judge).await? {
+            match self.send(run, Method::Get, request, judge).await? {
                 Page::Body(body) => return Ok(Some(body)),
                 Page::Broken => return Ok(None),
                 Page::Redirect(target) => url = target,

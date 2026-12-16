@@ -523,18 +523,22 @@ in the web player, with no Match standing in if it will not play.
 The one logged-in state per service, captured from the in-app login window: cookies or tokens, the headers
 that must stay consistent with that login (`User-Agent`, language) and an expired flag. Stored in Windows
 Credential Manager. Rejected credentials (401, 403, logged-out or anonymous replies) mark it expired and
-require a new login. A SoundCloud 401/403 first gets one `client_id` re-scrape and one retry. A 403 on a
-Stream URL does not expire the Session.
+require a new login. A SoundCloud 401/403 first gets one token refresh and one `client_id` re-scrape, each with
+one retry. A 403 on a Stream URL does not expire the Session.
 
 The SoundCloud login window lets the page open one provider popup (Google, Apple or Facebook sign-in). The popup
 shares the login window's InPrivate session, may load only HTTPS pages, opens no window of its own and is destroyed
 with the login window, so nothing outlives the login; its address is never logged.
 
-For SoundCloud, the Session is the web login's `oauth_token`, the User-Agent and language of the login page, the web
+For SoundCloud, the Session is the web login's `oauth_token` and `oauth_refresh_token`, a name for the login that
+stays while they change (kept radios belong to it), the User-Agent and language of the login page, the web
 player's public `client_id` and who is signed in. A new login, or **Check again**, finds the `client_id` if none is
 kept (the home page, then its script bundles from last to first, at most 20) and asks who is signed in; starting
-Lumen asks nothing. A 401 or 403 looks the `client_id` up once and asks once more, and a second refusal expires the
-Session. A refused transcoding address, asked right after the track answered, gets no re-scrape: the other form is
+Lumen asks nothing. A token with five minutes or less left is refreshed before the next request. The refresh token
+works once, so the new pair is saved before it is used. A 401 or 403 refreshes the token (unless this request just
+did) and asks again, then looks the `client_id` up once and asks once more, and a last refusal expires the Session.
+A refresh refused with 400, 401 or 403 expires it at once; one that meets a 429, a bot check, a 5xx or the network
+does not, and is tried again by a later request. A login without a refresh token skips all of this. A refused transcoding address, asked right after the track answered, gets no re-scrape: the other form is
 asked, and if neither is given the song is unplayable. If that second look-up itself fails, the Session stays and
 the reason is shown. A redirect is followed only for a public page and only to a SoundCloud host; the token never
 follows one.
@@ -570,8 +574,8 @@ YouTube, Spotify and SoundCloud each have a gate, with the same rules and a stat
   gate's file while Lumen is closed is the only override.
 - For Spotify, only a page of songs or one song's metadata counts as a success, so the token flow between two
   tries wipes no failure or backoff. A 401 or 403 on a request without the cookie or access token counts as a bot check.
-- For SoundCloud, each request also waits up to 0.5 s at random, only a signed-in reply counts as a success,
-  a 401 or 403 that names a captcha counts as a bot check, and so does any 401 or 403 on the home page.
+- For SoundCloud, each request also waits up to 0.5 s at random, only a signed-in reply counts as a success (a token
+  refresh does not), a 401 or 403 that names a captcha counts as a bot check, and so does any 401 or 403 on the home page.
 
 ## Boundaries
 

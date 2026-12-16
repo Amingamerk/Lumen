@@ -10,7 +10,7 @@ use tokio::task::yield_now;
 use super::*;
 use crate::catalog::{SourceKind, SourceRef, Track};
 use crate::library::testing::{memory, song};
-use crate::sources::soundcloud::session::fake::{TOKEN, session};
+use crate::sources::soundcloud::session::fake::{REFRESH, TOKEN, jwt, session};
 use crate::sources::soundcloud::testing::{
     CLIENT_ID, Service, connected, ok, status, web_player, without_client_id,
 };
@@ -468,4 +468,35 @@ async fn a_kept_answer_is_read_without_a_request() {
     assert_eq!(f.service.kept_related(&own), Some(songs));
     assert_eq!(f.service.kept_related(&seed(SourceKind::YouTube)), None);
     assert_eq!(f.transport.sent(), 1);
+}
+
+#[tokio::test]
+async fn kept_radios_survive_a_new_token_also_for_a_login_stored_without_a_name() {
+    let f = fixture();
+    let now_s = f.clock.wall_ms() / 1_000;
+    let until = |exp: u64| jwt(&serde_json::json!({ "exp": exp }));
+    f.service
+        .update(f.service.generation(), |stored| {
+            stored.oauth_token = until(now_s + 1_000);
+            stored.refresh_token = Some(REFRESH.to_owned());
+            stored.login_id = None;
+        })
+        .unwrap();
+    let login = f.service.shown_login();
+    f.answer(ok(RELATED.to_owned()));
+    let first = f.radio().await.unwrap();
+
+    f.clock.advance(Duration::from_secs(800));
+    let tokens = serde_json::json!({
+        "access_token": until(now_s + 90_000),
+        "refresh_token": "FAKErefreshFAKE0002"
+    });
+    f.answer(ok(tokens.to_string()));
+    f.answer(ok(RELATED.to_owned()));
+    f.service.radio("456", || true).await.unwrap();
+    assert_eq!(f.transport.methods(), ["GET", "POST", "GET"]);
+
+    assert_eq!(f.service.shown_login(), login);
+    assert_eq!(f.radio().await.unwrap(), first);
+    assert_eq!(f.transport.sent(), 3);
 }
