@@ -63,8 +63,8 @@ impl<S: SecretStore, T: Transport, C: GateClock> Import<S, T, C> {
             .map_err(|e| unsaved(&e))?;
 
         // With no record of the import, or with one given up before it read
-        // any likes or named its account, only the songs can tell the account.
-        let unverified = had > 0 && (!recorded || likes_run != last.run && last.owner.is_none());
+        // any likes, only the songs can tell the account.
+        let unverified = had > 0 && (!recorded || likes_run != last.run);
         let likes = self
             .new_likes(
                 generation, signed_in, &login, &mut last, likes_run, unverified,
