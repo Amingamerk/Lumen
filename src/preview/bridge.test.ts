@@ -74,6 +74,35 @@ describe('previewBridge', () => {
     expect((await bridge.getQueue(0, 1)).items[0].track.id).toBe(rows[3].id);
   });
 
+  it('plays a hit page as the queue, or one album on it', async () => {
+    bridge = previewBridge();
+    const row = (n: number, album: string | null) => ({
+      id: `p${n}`,
+      title: `Page song ${n}`,
+      artists: ['Ada Brook'],
+      album,
+      durationMs: 180_000,
+      hasArt: false,
+      sources: [],
+    });
+    bridge.pages = {
+      r1: {
+        hit: { id: 'r1', kind: 'artist', title: 'Ada Brook', by: [], detail: null, hasArt: false, openable: true },
+        status: 'ready',
+        tracks: [row(1, null), row(2, 'Blue Moon'), row(3, null), row(4, 'Blue Moon')],
+      },
+    };
+    const { last } = watch();
+
+    await bridge.playHitPage('r1', 2, 'p3');
+    expect(last().current?.track.id).toBe('p3');
+    expect([last().history, last().upcoming]).toEqual([2, 1]);
+
+    await bridge.playHitPage('r1', 1, 'p4', undefined, 'Blue Moon');
+    expect(last().current?.track.id).toBe('p4');
+    expect([last().history, last().upcoming]).toEqual([1, 0]);
+  });
+
   it('jumps to, removes and clears queue entries', async () => {
     bridge = previewBridge();
     const queue = await bridge.getQueue(0, 10);

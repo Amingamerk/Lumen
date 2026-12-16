@@ -73,6 +73,8 @@ impl<E: Engine> Player<E> {
             // `seed` alone is never out of range.
             _ => {
                 self.start_list(vec![seed], 0, None).ok()?;
+                // The new list forgot that this radio's songs are awaited.
+                self.await_radio();
                 seeds(self);
                 return Some(self.commit());
             }

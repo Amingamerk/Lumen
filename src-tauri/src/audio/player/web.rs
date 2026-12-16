@@ -161,6 +161,7 @@ impl<E: Engine> Player<E> {
             return Err(PlayerError::WebUnavailable);
         }
         self.drop_radio();
+        self.refills.reset();
         let key = self.queue.clear();
         self.skipped = None;
         self.direct = Some(on_the_web(key, false, media, &track, Duration::ZERO));

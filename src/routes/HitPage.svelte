@@ -20,7 +20,7 @@
   import Tooltip from '../lib/components/ui/Tooltip.svelte';
   import TrackTable from '../lib/components/TrackTable.svelte';
   import { countLabel, hitLabel } from '../lib/format';
-  import type { QueuePlacement, TrackRow } from '../lib/ipc';
+  import type { QueuePlacement, SourceKind, TrackRow } from '../lib/ipc';
   import { usePageTint } from '../lib/pageTint.svelte';
   import { usePlayback } from '../lib/playback';
   import { useRadio } from '../lib/radio';
@@ -39,7 +39,8 @@
     /** Whether the Queue is shuffled, as Rust says. */
     shuffle: boolean;
     onshuffle: () => void;
-    onplay: (trackId: string) => void;
+    /** Plays the song at `position` among the page's songs, or among those of `album`. */
+    onplay: (position: number, trackId: string, source?: SourceKind, album?: string) => void;
     onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
     onback: () => void;
     /** Opens Settings, where the accounts are. */
@@ -79,7 +80,8 @@
   const artist = $derived(page?.hit.kind === 'artist');
 
   /** The accent play button starts the page's top playable song. */
-  const firstPlayable = $derived(tracks.find((track) => playable(track)));
+  const firstPlayableIndex = $derived(tracks.findIndex((track) => playable(track)));
+  const firstPlayable = $derived(firstPlayableIndex >= 0 ? tracks[firstPlayableIndex] : undefined);
 
   /** Whether the Spotify playback account is connected, and the radio a row may start. */
   const connected = usePlayback();
@@ -115,6 +117,8 @@
     track: TrackRow;
     /** How many songs on the page are on it. */
     count: number;
+    /** Where playing the album starts: its first playable song, counted among its own songs. */
+    play: { position: number; track: TrackRow } | null;
   }
 
   /** The artist's albums under Popular, from the songs the page lists. */
@@ -124,9 +128,10 @@
     for (const track of tracks) {
       const name = track.album;
       if (!name) continue;
-      const disc = found.get(name);
-      if (disc) disc.count += 1;
-      else found.set(name, { name, track, count: 1 });
+      let disc = found.get(name);
+      if (!disc) found.set(name, (disc = { name, track, count: 0, play: null }));
+      if (!disc.play && playable(track)) disc.play = { position: disc.count, track };
+      disc.count += 1;
     }
     return [...found.values()].slice(0, DISC_MAX);
   });
@@ -206,7 +211,7 @@
             size="lg"
             class="hero-play"
             disabled={!firstPlayable}
-            onclick={() => firstPlayable && void onplay(firstPlayable.id)}
+            onclick={() => firstPlayable && onplay(firstPlayableIndex, firstPlayable.id)}
           >
             <PlayIcon size={24} weight="fill" aria-hidden="true" />
           </IconButton>
@@ -277,7 +282,7 @@
         tracks={popularList}
         labelledby="hit-popular"
         compact
-        onplay={(position) => void onplay(topTracks[position].id)}
+        onplay={(position, source) => onplay(position, topTracks[position].id, source)}
         liked={(trackId) => library.isLiked(trackId)}
         onlike={(trackId) => void library.toggle(trackId)}
         onadd={(track) => playlists.choose({ trackId: track.id, title: track.title })}
@@ -304,7 +309,7 @@
       <TrackTable
         tracks={listed}
         labelledby="hit-songs"
-        onplay={(position) => void onplay(tracks[position].id)}
+        onplay={(position, source) => onplay(position, tracks[position].id, source)}
         liked={(trackId) => library.isLiked(trackId)}
         onlike={(trackId) => void library.toggle(trackId)}
         onadd={(track) => playlists.choose({ trackId: track.id, title: track.title })}
@@ -318,13 +323,13 @@
     <div class="hit-list">
       <Shelf title="Discography">
         {#each discs as disc (disc.name)}
-          {@const discPlayable = playable(disc.track)}
+          {@const play = disc.play}
           <li class="min-w-0">
             <Card
               title={disc.name}
               label="Play {disc.name}"
-              off={!discPlayable}
-              onplay={discPlayable ? () => void onplay(disc.track.id) : undefined}
+              off={!play}
+              onplay={play ? () => onplay(play.position, play.track.id, undefined, disc.name) : undefined}
             >
               {#snippet cover()}
                 <CoverArt

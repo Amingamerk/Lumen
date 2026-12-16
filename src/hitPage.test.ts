@@ -122,9 +122,14 @@ describe('Opening a search hit', () => {
     );
 
     const names = bridge.commands.map(([name]) => name);
-    expect(names).toContain('playSearchResult');
+    expect(names).not.toContain('playSearchResult');
     expect(names).toContain('queueTrack');
-    expect(bridge.commands.find(([name]) => name === 'playSearchResult')?.[1]).toBe('t1');
+    expect(bridge.commands.find(([name]) => name === 'playHitPage')).toEqual([
+      'playHitPage',
+      'a1',
+      0,
+      't1',
+    ]);
     expect(sidebar().queryAllByRole('link', { current: 'page' })).toHaveLength(0);
   });
 
@@ -271,7 +276,7 @@ describe('Opening a search hit', () => {
     await fireEvent.click(main().getByRole('button', { name: 'Shuffle' }));
 
     expect(bridge.commands).toEqual([
-      ['playSearchResult', 't1'],
+      ['playHitPage', 'a1', 0, 't1'],
       ['toggleShuffle'],
     ]);
     expect(main().getByRole('button', { name: 'Shuffle' }).getAttribute('aria-pressed')).toBe('false');
@@ -280,6 +285,32 @@ describe('Opening a search hit', () => {
     await waitFor(() =>
       expect(main().getByRole('button', { name: 'Shuffle' }).getAttribute('aria-pressed')).toBe('true'),
     );
+  });
+
+  it('plays a later song of a page from its place on the page', async () => {
+    const bridge = await openSearch();
+    bridge.pages.a1 = albumPage({ tracks: manyTracks(4) });
+    await fireEvent.click(main().getByRole('link', { name: 'Open Night Market' }));
+    const songs = await screen.findByRole('region', { name: 'Songs' });
+
+    await fireEvent.click(
+      await within(songs).findByRole('button', { name: 'Play Song 3 by Ada Brook' }),
+    );
+
+    expect(bridge.commands).toEqual([['playHitPage', 'a1', 2, 't3']]);
+  });
+
+  it('plays a page from its first playable song, at that song\u2019s place', async () => {
+    const bridge = await openSearch();
+    const songs = manyTracks(3);
+    songs[0].unplayable = 'gone';
+    bridge.pages.a1 = albumPage({ tracks: songs });
+    await fireEvent.click(main().getByRole('link', { name: 'Open Night Market' }));
+    await screen.findByRole('region', { name: 'Songs' });
+
+    await fireEvent.click(main().getByRole('button', { name: 'Play Night Market' }));
+
+    expect(bridge.commands).toEqual([['playHitPage', 'a1', 1, 't2']]);
   });
 
   it('offers a radio from a page behind its more button', async () => {
@@ -307,7 +338,7 @@ describe('Opening a search hit', () => {
 
     await waitFor(() => expect(rows()).toHaveLength(5));
     await fireEvent.click(within(popular).getByRole('button', { name: 'Play Song 1 by Ada Brook' }));
-    expect(bridge.commands.find(([name]) => name === 'playSearchResult')?.[1]).toBe('t1');
+    expect(bridge.commands).toEqual([['playHitPage', 'r1', 0, 't1']]);
 
     await fireEvent.click(within(popular).getByRole('button', { name: 'Show more popular songs' }));
 
@@ -329,6 +360,35 @@ describe('Opening a search hit', () => {
 
     await fireEvent.click(within(discs).getByRole('button', { name: 'Play Blue Moon' }));
 
-    expect(bridge.commands.find(([name]) => name === 'playSearchResult')?.[1]).toBe('t2');
+    expect(bridge.commands).toEqual([['playHitPage', 'r1', 0, 't2', undefined, 'Blue Moon']]);
+  });
+
+  it('plays an album of an artist from its first playable song', async () => {
+    const bridge = await openSearch();
+    const songs = manyTracks(11);
+    songs[1].unplayable = 'gone';
+    bridge.pages.r1 = albumPage({ hit: artist, tracks: songs });
+    await fireEvent.click(
+      within(screen.getByRole('region', { name: 'Top result' })).getByRole('button', { name: 'Open Ada Brook' }),
+    );
+    const discs = await screen.findByRole('region', { name: 'Discography' });
+
+    await fireEvent.click(within(discs).getByRole('button', { name: 'Play Blue Moon' }));
+
+    expect(bridge.commands).toEqual([['playHitPage', 'r1', 1, 't4', undefined, 'Blue Moon']]);
+  });
+
+  it('does not offer to play an album of which no song can play', async () => {
+    const bridge = await openSearch();
+    const songs = manyTracks(5);
+    for (const song of songs) if (song.album) song.unplayable = 'gone';
+    bridge.pages.r1 = albumPage({ hit: artist, tracks: songs });
+    await fireEvent.click(
+      within(screen.getByRole('region', { name: 'Top result' })).getByRole('button', { name: 'Open Ada Brook' }),
+    );
+    const discs = await screen.findByRole('region', { name: 'Discography' });
+
+    expect(within(discs).getByText('Blue Moon')).toBeTruthy();
+    expect(within(discs).queryByRole('button', { name: 'Play Blue Moon' })).toBeNull();
   });
 });

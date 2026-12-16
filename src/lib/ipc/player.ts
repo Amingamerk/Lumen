@@ -13,12 +13,14 @@ const PLAYER_POSITION = 'player-position';
 /** Must match the name in src-tauri/src/ipc/spotify_player.rs. */
 const SPOTIFY_AD_SKIPPED = 'spotify-ad-skipped';
 
-export const playerBridge: Pick<Bridge, 'getPlayerState' | 'getQueue' | 'getQueueHistory' | 'playSearchResult' | 'togglePlay' | 'switchSource' | 'nextTrack' | 'previousTrack' | 'seek' | 'seekBy' | 'setVolume' | 'changeVolume' | 'moveQueueEntry' | 'queueTrack' | 'startRadio' | 'jumpToQueueEntry' | 'removeQueueEntry' | 'clearQueue' | 'toggleShuffle' | 'cycleRepeat' | 'toggleQueue' | 'onPlayerChanged' | 'onPlayerPosition' | 'onSpotifyAdSkipped'> = {
+export const playerBridge: Pick<Bridge, 'getPlayerState' | 'getQueue' | 'getQueueHistory' | 'playSearchResult' | 'playHitPage' | 'togglePlay' | 'switchSource' | 'nextTrack' | 'previousTrack' | 'seek' | 'seekBy' | 'setVolume' | 'changeVolume' | 'moveQueueEntry' | 'queueTrack' | 'startRadio' | 'jumpToQueueEntry' | 'removeQueueEntry' | 'clearQueue' | 'toggleShuffle' | 'cycleRepeat' | 'toggleQueue' | 'onPlayerChanged' | 'onPlayerPosition' | 'onSpotifyAdSkipped'> = {
   getPlayerState: () => invoke<PlayerState>('get_player_state'),
   getQueue: (offset, limit) => invoke<QueueSlice>('get_queue', { offset, limit }),
   getQueueHistory: (offset, limit) =>
     invoke<QueueSlice>('get_queue_history', { offset, limit }),
   playSearchResult: (trackId, source) => invoke('play_search_result', { trackId, source }),
+  playHitPage: (id, position, trackId, source, album) =>
+    invoke('play_hit_page', { id, position, trackId, source, album }),
   togglePlay: () => invoke('toggle_play'),
   switchSource: (source) => invoke('switch_source', { source }),
   nextTrack: () => invoke('next_track'),

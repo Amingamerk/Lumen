@@ -131,6 +131,7 @@ impl<E: Engine> Player<E> {
         source: Option<SourceKind>,
     ) -> Result<(), QueueError> {
         self.queue.replace(tracks, start)?;
+        self.refills.reset();
         self.picked.clear();
         self.web_failed.clear();
         if let Some((key, kind)) = self.queue.current().map(|entry| entry.key).zip(source) {
@@ -150,6 +151,7 @@ impl<E: Engine> Player<E> {
         let position = Duration::from_millis(saved.position_ms);
         let start = saved.current_index();
         self.queue.restore_saved(saved.tracks(), start).ok()?;
+        self.refills.reset();
         self.direct = None;
         self.playing = false;
         self.phase = Phase::Open;
@@ -327,6 +329,9 @@ impl<E: Engine> Player<E> {
         // The user asked for an empty Queue: no radio runs on, and this song
         // asks for nothing.
         self.refills.seed = None;
+        self.refills.seeds.clear();
+        self.refills.picks.clear();
+        self.refills.picks_for = None;
         let cleared = self.queue.clear_upcoming();
         self.settle_radio();
         cleared.then(|| self.commit())
@@ -519,7 +524,7 @@ impl<E: Engine> Player<E> {
             let entries = self.queue.history().len() + 1 + self.queue.upcoming().len();
             let round = self.queue.repeat() == Repeat::All && passed >= entries;
             let earlier = self.skipped.take();
-            if !round && passed < limit && self.advance() {
+            if !round && passed < limit && self.advance_skip(entry.autoplay) {
                 self.skipped = skipped.or(earlier);
                 at = Duration::ZERO;
                 continue;
@@ -532,9 +537,21 @@ impl<E: Engine> Player<E> {
         }
     }
 
+    /// Moves on from an entry that cannot be played. Only a pick is followed
+    /// by another: a list of the user's that ends in songs nothing can play
+    /// stops, rather than turn into a radio.
+    fn advance_skip(&mut self, autoplay: bool) -> bool {
+        if autoplay {
+            self.advance()
+        } else {
+            self.queue.advance()
+        }
+    }
+
     /// The current queued song cannot be played. Says so and goes on with the
     /// next entry; with none to go on to, or too many passed over, it stops.
     pub(super) fn skip_entry(&mut self, reason: &str) {
+        let autoplay = self.queue.current().is_some_and(|entry| entry.autoplay);
         let failed_pick = self
             .queue
             .current()
@@ -553,7 +570,7 @@ impl<E: Engine> Player<E> {
         // A repeating Queue does not come round to a song it just passed over.
         let entries = self.queue.history().len() + 1 + self.queue.upcoming().len();
         let round = self.queue.repeat() == Repeat::All && self.skips + 1 >= entries;
-        if self.skips < MAX_SKIPS && !round && self.advance() {
+        if self.skips < MAX_SKIPS && !round && self.advance_skip(autoplay) {
             self.skips += 1;
             self.skipped = Some(skipped);
             self.start_entry();

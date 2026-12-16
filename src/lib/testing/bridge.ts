@@ -239,6 +239,14 @@ export function fakeBridge({ announce = true } = {}) {
       bridge.historyRequests.push({ offset, limit });
       return bridge.answerHistory(offset, limit);
     },
+    playHitPage: (id: string, position: number, trackId: string, source?: SourceKind, album?: string) =>
+      command(
+        'playHitPage',
+        id,
+        position,
+        trackId,
+        ...(album !== undefined ? [source, album] : source ? [source] : []),
+      ),
     playSearchResult: (trackId: string, source?: SourceKind) =>
       command('playSearchResult', trackId, ...(source ? [source] : [])),
     togglePlay: () => command('togglePlay'),

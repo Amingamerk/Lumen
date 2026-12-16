@@ -592,3 +592,182 @@ fn a_pick_stays_near_the_users_songs_and_the_offered_ones_heard_lately() {
     }
     assert_eq!(*near.lock().unwrap(), [1]);
 }
+
+// A Queue that replaces another starts with nothing remembered of its refills.
+
+/// A radio that runs and has asked for a refill, and one more that is awaited,
+/// so that every part of what a refill remembers is set.
+fn rig_with_refills_remembered() -> Rig {
+    let mut rig = rig();
+    rig.radio(1, &[2, 3, 4, 5, 6, 7]);
+    rig.next_after(LONG);
+    rig.clock.advance(LONG);
+    rig.due().unwrap();
+    rig.player.claim_radio();
+    let refills = &rig.player.refills;
+    assert!(refills.seed.is_some() && !refills.seeds.is_empty());
+    assert!(!refills.picks.is_empty() && refills.picks_for.is_some());
+    assert!(refills.asked.is_some() && refills.awaited.is_some());
+    rig
+}
+
+fn assert_forgotten(player: &Player<FakeEngine>, name: &str) {
+    let refills = &player.refills;
+    assert_eq!(refills.seed, None, "{name}");
+    assert!(refills.seeds.is_empty(), "{name}");
+    assert!(refills.picks.is_empty(), "{name}");
+    assert_eq!(refills.picks_for, None, "{name}");
+    assert_eq!(refills.asked, None, "{name}");
+    assert_eq!(refills.awaited, None, "{name}");
+}
+
+#[test]
+fn a_new_list_forgets_the_refills_of_the_one_before_it() {
+    let mut rig = rig_with_refills_remembered();
+
+    rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
+
+    assert_forgotten(&rig.player, "play_list");
+}
+
+#[test]
+fn a_new_list_of_samples_forgets_the_refills_of_the_one_before_it() {
+    let engine = crate::audio::SimulatedEngine::new(crate::audio::SystemClock::default());
+    let catalog = Arc::new(Catalog::default());
+    let tracks = catalog.listed("night-shift").unwrap().to_vec();
+    let mut player = Player::new(engine, catalog, Box::new(Silent));
+    player.play_tracks(tracks.clone(), 0).unwrap();
+    let key = player.queue.current().unwrap().key;
+    player.refills.seed = Some(key);
+    player.refills.seeds = vec![tracks[0]];
+    player.refills.picks = [key].into();
+    player.refills.picks_for = Some(key);
+    player.refills.asked = Some(key);
+    player.refills.awaited = Some(player.radio);
+
+    player.play_tracks(tracks, 0).unwrap();
+
+    let refills = &player.refills;
+    assert_eq!((refills.seed, refills.picks_for), (None, None));
+    assert!(refills.seeds.is_empty() && refills.picks.is_empty());
+    assert_eq!((refills.asked, refills.awaited), (None, None));
+}
+
+#[test]
+fn media_played_by_itself_forgets_the_refills_of_the_queue() {
+    let mut rig = rig_with_refills_remembered();
+
+    let media = Media::File("song.mp3".into());
+    rig.player
+        .play_media(media, TrackRow::untagged("A file".to_owned()));
+
+    assert_forgotten(&rig.player, "play_media");
+}
+
+#[test]
+fn a_stream_played_by_itself_forgets_the_refills_of_the_queue() {
+    let mut rig = rig_with_refills_remembered();
+
+    rig.player.begin_stream(
+        SourceRef::youtube("v1"),
+        TrackRow::untagged("Track 1".to_owned()),
+    );
+
+    assert_forgotten(&rig.player, "begin_stream");
+}
+
+/// Every song has a Spotify version the web player can start.
+struct OnSpotify(FakeTracks);
+
+impl TrackLookup for OnSpotify {
+    fn track(&self, id: Uuid) -> Option<crate::catalog::Track> {
+        self.0.track(id)
+    }
+
+    fn web_media(&self, track: &crate::catalog::Track) -> Option<Media> {
+        Some(Media::Spotify {
+            track_id: "4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+            title: track.title.clone(),
+        })
+    }
+
+    fn web_ready(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_spotify_song_played_by_itself_forgets_the_refills_of_the_queue() {
+    let mut rig = rig_with_refills_remembered();
+    rig.player
+        .set_tracks(Box::new(OnSpotify(FakeTracks::of(30))));
+
+    rig.player.play_spotify(id(9)).unwrap();
+
+    assert_forgotten(&rig.player, "play_spotify");
+}
+
+#[test]
+fn a_radio_on_another_song_is_still_awaited_once_its_seed_plays() {
+    let mut rig = rig();
+    rig.play(2);
+    let ticket = rig.player.claim_radio();
+
+    rig.player.start_radio(ticket, id(7), id(7)).unwrap();
+    rig.open();
+
+    assert_eq!(rig.player.refills.awaited, Some(rig.player.radio));
+    assert_eq!(rig.due(), None, "its songs are awaited");
+    assert_eq!(rig.player.radio_seeds(), [id(7)]);
+}
+
+#[test]
+fn a_list_that_is_refused_leaves_the_refills_as_they_were() {
+    let mut rig = rig_with_refills_remembered();
+    let before = {
+        let r = &rig.player.refills;
+        (
+            r.seed,
+            r.seeds.clone(),
+            r.picks.clone(),
+            r.picks_for,
+            r.asked,
+            r.awaited,
+        )
+    };
+
+    assert!(rig.player.play_list(FakeTracks::ids(3), 3).is_err());
+
+    let r = &rig.player.refills;
+    let after = (
+        r.seed,
+        r.seeds.clone(),
+        r.picks.clone(),
+        r.picks_for,
+        r.asked,
+        r.awaited,
+    );
+    assert_eq!(after, before);
+}
+
+#[test]
+fn a_restored_queue_forgets_the_refills_of_the_one_before_it() {
+    let mut rig = rig_with_refills_remembered();
+    let saved = rig.player.saved_queue().unwrap();
+
+    rig.player.restore_queue(saved).unwrap();
+
+    assert_forgotten(&rig.player, "restore_queue");
+}
+
+#[test]
+fn a_cleared_queue_forgets_the_radios_seeds_and_picks() {
+    let mut rig = rig();
+    rig.radio(1, &[2, 3, 4]);
+
+    rig.player.clear_queue().unwrap();
+
+    let refills = &rig.player.refills;
+    assert_eq!((refills.seed, refills.picks_for), (None, None));
+    assert!(refills.seeds.is_empty() && refills.picks.is_empty());
+}

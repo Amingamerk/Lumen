@@ -51,6 +51,20 @@ describe('player store', () => {
     expect(player.notice).toEqual({ message: 'From your own history.', from: 'command' });
   });
 
+  it('plays a song of a hit page with where it is on the page', async () => {
+    const { bridge, player } = await connected();
+
+    await player.playHitPage('a1', 3, 't4');
+    await player.playHitPage('a1', 0, 't1', 'soundcloud');
+    await player.playHitPage('r1', 1, 't6', undefined, 'Blue Moon');
+
+    expect(bridge.commands).toEqual([
+      ['playHitPage', 'a1', 3, 't4'],
+      ['playHitPage', 'a1', 0, 't1', 'soundcloud'],
+      ['playHitPage', 'r1', 1, 't6', undefined, 'Blue Moon'],
+    ]);
+  });
+
   it('sends every command with its arguments', async () => {
     const { bridge, player } = await connected();
 

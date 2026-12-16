@@ -576,6 +576,11 @@ export interface Bridge {
   // The answer to each of these arrives as an event.
   /** Without a `source`, the row plays from its usual one. */
   playSearchResult(trackId: string, source?: SourceKind): Promise<void>;
+  /**
+   * Plays a song of the hit page `id` with the page's songs as the Queue, or those of one
+   * `album` on it. `position` is the row among those songs, `trackId` the song it shows.
+   */
+  playHitPage(id: string, position: number, trackId: string, source?: SourceKind, album?: string): Promise<void>;
   togglePlay(): Promise<void>;
   /** Goes on with the current song from another of its sources. */
   switchSource(source: SourceKind): Promise<void>;
