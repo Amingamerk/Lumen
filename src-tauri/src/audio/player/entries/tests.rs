@@ -1173,3 +1173,116 @@ fn a_jump_to_a_song_nothing_can_play_passes_over_it_with_a_notice() {
     assert_eq!(title(&state), "Track 4");
     assert!(state.skipped.is_some());
 }
+
+// A list of the user's that cannot play stops: no radio takes its place.
+
+#[test]
+fn a_playlist_of_unmatched_songs_stops_instead_of_going_on_with_a_pick() {
+    let mut rig = rig_with(3, Box::new(Offers(Uuid::from_u128(99))));
+    rig.tracks.add(FakeTracks::track(99));
+    for n in 1..=3 {
+        unmatched(&rig, n);
+    }
+
+    let state = rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
+
+    assert_eq!(title(&state), "Track 3");
+    assert_eq!(state.status, PlaybackStatus::Error);
+    assert_eq!(state.upcoming, 0);
+    assert!(upcoming_titles(&rig).is_empty());
+    assert_eq!(rig.due(), None);
+}
+
+#[test]
+fn a_playlist_of_barred_songs_stops_instead_of_going_on_with_a_pick() {
+    let mut rig = rig_with(99, Box::new(Offers(Uuid::from_u128(99))));
+    for n in 1..=3 {
+        let mut song = FakeTracks::track(n);
+        song.sources = vec![SourceRef::soundcloud(&n.to_string())];
+        rig.tracks.add(song);
+    }
+    rig.player.set_tracks(Box::new(Barred(rig.tracks.clone())));
+
+    let state = rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
+
+    assert_eq!(title(&state), "Track 3");
+    assert_eq!(state.status, PlaybackStatus::Error);
+    assert_eq!(state.upcoming, 0);
+    assert!(upcoming_titles(&rig).is_empty());
+    assert_eq!(rig.due(), None);
+}
+
+#[test]
+fn the_last_entry_failing_to_resolve_does_not_go_on_with_a_pick() {
+    let mut rig = rig_with(99, Box::new(Offers(Uuid::from_u128(99))));
+    rig.player.play_list(FakeTracks::ids(2), 1).unwrap();
+    let (ticket, _) = rig.due().unwrap();
+
+    let state = rig
+        .player
+        .finish_fetch(ticket, Err(no_stream(true)))
+        .unwrap();
+
+    assert_eq!(title(&state), "Track 2");
+    assert_eq!(state.status, PlaybackStatus::Error);
+    assert_eq!(state.upcoming, 0);
+    assert!(upcoming_titles(&rig).is_empty());
+    assert_eq!(rig.due(), None);
+}
+
+/// Offers the first of its songs that is neither current nor queued nor
+/// played.
+struct OffersInTurn(Vec<Uuid>);
+
+impl Recommender for OffersInTurn {
+    fn recommend(&self, history: &[Uuid], current: Uuid, upcoming: &[Uuid]) -> Option<Uuid> {
+        let taken = |id: &Uuid| *id == current || upcoming.contains(id) || history.contains(id);
+        self.0.iter().copied().find(|id| !taken(id))
+    }
+}
+
+#[test]
+fn an_unmatched_pick_is_passed_over_for_another_pick() {
+    let picks = vec![Uuid::from_u128(98), Uuid::from_u128(99)];
+    let mut rig = rig_with(99, Box::new(OffersInTurn(picks)));
+    unmatched(&rig, 98);
+    rig.player.play_list(FakeTracks::ids(1), 0).unwrap();
+    rig.open();
+
+    let state = rig.end();
+
+    assert_eq!(title(&state), "Track 99");
+    assert!(state.current.as_ref().unwrap().autoplay);
+    assert_eq!(state.status, PlaybackStatus::Loading);
+}
+
+#[test]
+fn a_pick_that_fails_to_resolve_is_passed_over_for_another_pick() {
+    let picks = vec![Uuid::from_u128(98), Uuid::from_u128(99)];
+    let mut rig = rig_with(99, Box::new(OffersInTurn(picks)));
+    rig.player.play_list(FakeTracks::ids(1), 0).unwrap();
+    rig.open();
+    let state = rig.end();
+    assert_eq!(title(&state), "Track 98");
+    // Whatever waits behind the pick is taken out: the next one must be picked.
+    let waiting: Vec<u32> = rig
+        .player
+        .queue_slice(0, 50)
+        .items
+        .iter()
+        .map(|i| i.key)
+        .collect();
+    for key in waiting {
+        rig.player.remove_queue_entry(key).unwrap();
+    }
+    let (ticket, _) = rig.due().unwrap();
+
+    let state = rig
+        .player
+        .finish_fetch(ticket, Err(no_stream(true)))
+        .unwrap();
+
+    assert_eq!(title(&state), "Track 99");
+    assert!(state.current.as_ref().unwrap().autoplay);
+    assert_eq!(state.status, PlaybackStatus::Loading);
+}

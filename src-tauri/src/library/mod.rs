@@ -213,6 +213,19 @@ impl Library {
         tracks::ensure(&self.conn(), track)
     }
 
+    /// As [`Self::keep`] for each of `tracks`, in one transaction. The ids are
+    /// in the order of `tracks`.
+    pub fn keep_all(&self, tracks: &[Track]) -> Result<Vec<Uuid>, LibraryError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let kept = tracks
+            .iter()
+            .map(|track| tracks::ensure(&tx, track))
+            .collect::<Result<Vec<_>, _>>()?;
+        tx.commit()?;
+        Ok(kept)
+    }
+
     /// Where the picture asked for under `id`, a Track's or an imported
     /// playlist's cover, comes from. The webview never sees it; the art cache
     /// fetches it.
@@ -371,6 +384,24 @@ mod tests {
         );
         assert_eq!(library.artwork_url(Uuid::from_u128(2)).unwrap(), None);
         assert_eq!(library.artwork_url(Uuid::from_u128(3)).unwrap(), None);
+    }
+
+    #[test]
+    fn keeping_songs_together_gives_their_ids_in_the_order_they_came() {
+        let (library, _) = testing::memory();
+        let held = testing::song(1);
+        library.keep(&held).unwrap();
+        let mut again = testing::song(2);
+        again.sources = held.sources.clone();
+        let songs = [testing::song(5), again, testing::song(3), testing::song(5)];
+
+        let kept = library.keep_all(&songs).unwrap();
+
+        assert_eq!(kept, [5, 1, 3, 5].map(Uuid::from_u128));
+        for id in kept {
+            assert!(library.track(id).unwrap().is_some());
+        }
+        assert_eq!(library.track(Uuid::from_u128(2)).unwrap(), None);
     }
 
     #[test]

@@ -420,7 +420,8 @@
         {id}
         shuffle={player.state?.shuffle ?? false}
         onshuffle={() => void player.toggleShuffle()}
-        onplay={(trackId) => void player.playSearchResult(trackId)}
+        onplay={(position, trackId, source, album) =>
+          void player.playHitPage(id, position, trackId, source, album)}
         onqueue={queueTrack}
         onback={() => void store.navigate({ view: 'search' })}
         onsettings={openSettings}

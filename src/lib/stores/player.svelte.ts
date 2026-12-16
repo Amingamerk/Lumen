@@ -65,6 +65,10 @@ export class PlayerStore {
     };
   }
 
+  playHitPage(id: string, position: number, trackId: string, source?: SourceKind, album?: string) {
+    return this.#send(() => this.#bridge.playHitPage(id, position, trackId, source, album));
+  }
+
   playSearchResult(trackId: string, source?: SourceKind) {
     return this.#send(() => this.#bridge.playSearchResult(trackId, source));
   }

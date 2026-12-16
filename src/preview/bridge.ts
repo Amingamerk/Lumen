@@ -238,6 +238,12 @@ export function previewBridge() {
       if (at < 0) playFrom([rowFor(trackId)], 0);
       else playFrom(rows, at);
     },
+    async playHitPage(id: string, position: number, trackId: string, _source?: unknown, album?: string) {
+      const listed = bridge.pages[id]?.tracks ?? [];
+      const rows = album === undefined ? listed : listed.filter((row) => row.album === album);
+      const at = rows[position]?.id === trackId ? position : rows.findIndex((row) => row.id === trackId);
+      if (at >= 0) playFrom(rows, at);
+    },
     async playSearchResult(trackId: string) {
       playFrom([rowFor(trackId)], 0);
     },

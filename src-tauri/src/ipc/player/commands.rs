@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use tauri::{AppHandle, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 use uuid::Uuid;
 
 use super::super::library::{LibraryHandle, blocking, find_track};
@@ -152,6 +152,72 @@ fn play_on_spotify(
     }
     let spotify = Some(SourceKind::Spotify);
     player.if_latest(sink, press, |p| p.play_list_from(vec![kept], 0, spotify))
+}
+
+/// Plays a song from the page of the hit `id`, with the page's songs as the
+/// Queue, or those of one `album` on it. `position` is the row that was pressed
+/// and `track_id` the song it showed.
+#[tauri::command]
+pub async fn play_hit_page<R: Runtime>(
+    app: AppHandle<R>,
+    id: Uuid,
+    position: usize,
+    track_id: Uuid,
+    source: Option<SourceKind>,
+    album: Option<String>,
+) -> Result<(), IpcError> {
+    // The app's lock is released before the player's is taken.
+    let tracks = lock(&app.state::<SharedState>()).page_tracks(id, album.as_deref())?;
+    // A press on a song the page does not list overtakes nothing.
+    start_of_tracks(&tracks, position, track_id)?;
+    let player = app.state::<PlayerHandle>().inner().clone();
+    // Claimed before anything is awaited, so presses keep their order.
+    let press = player.claim_press();
+    let library = app.state::<LibraryHandle>().inner().clone();
+    let pick = PagePick {
+        position,
+        track_id,
+        source,
+    };
+    blocking(move || play_page_tracks(&player, library.library()?, &app, &tracks, pick, press))
+        .await
+}
+
+/// The song of a page that was pressed, and the source it was asked from.
+struct PagePick {
+    position: usize,
+    track_id: Uuid,
+    source: Option<SourceKind>,
+}
+
+/// The row of `tracks` that plays first: `position` if the song is there, as a
+/// page may list one twice, and the song's first row otherwise.
+fn start_of_tracks(tracks: &[Track], position: usize, track_id: Uuid) -> Result<usize, IpcError> {
+    if tracks.get(position).is_some_and(|t| t.id == track_id) {
+        return Ok(position);
+    }
+    let found = tracks.iter().position(|t| t.id == track_id);
+    found.ok_or(IpcError::Player(PlayerError::UnknownTrack { id: track_id }))
+}
+
+/// Keeps the songs of a page and plays them as the Queue from the one picked,
+/// unless a later play command was made.
+fn play_page_tracks(
+    player: &PlayerHandle,
+    library: &Library,
+    sink: &impl EventSink,
+    tracks: &[Track],
+    pick: PagePick,
+    press: u64,
+) -> Result<(), IpcError> {
+    // Found by the page's own ids: a song the library holds already is kept
+    // under another. The kept ids are in the same order.
+    let start = start_of_tracks(tracks, pick.position, pick.track_id)?;
+    if !player.is_latest_press(press) {
+        return Ok(());
+    }
+    let ids = library.keep_all(tracks)?;
+    player.if_latest(sink, press, |p| p.play_list_from(ids, start, pick.source))
 }
 
 #[tauri::command]
@@ -686,6 +752,126 @@ mod tests {
         assert!(handle.state().current.is_none());
         assert!(sink.states.borrow().is_empty());
         assert_eq!(library.track(hit.id).unwrap(), None);
+    }
+
+    /// The songs `1..=count`, as the page of a hit lists them.
+    fn page_songs(count: u128) -> Vec<Track> {
+        (1..=count).map(FakeTracks::track).collect()
+    }
+
+    fn pick(tracks: &[Track], position: usize) -> PagePick {
+        PagePick {
+            position,
+            track_id: tracks[position].id,
+            source: None,
+        }
+    }
+
+    #[test]
+    fn the_start_of_a_page_is_the_row_that_was_pressed() {
+        let mut tracks = page_songs(3);
+        tracks.push(tracks[0].clone());
+        let first = tracks[0].id;
+
+        // A song listed twice plays from the row it was pressed on.
+        assert_eq!(start_of_tracks(&tracks, 3, first).unwrap(), 3);
+        // A row that has moved is found by its song.
+        assert_eq!(start_of_tracks(&tracks, 2, tracks[1].id).unwrap(), 1);
+        assert_eq!(start_of_tracks(&tracks, 99, tracks[2].id).unwrap(), 2);
+        let id = Uuid::from_u128(999);
+        assert!(matches!(
+            start_of_tracks(&tracks, 0, id),
+            Err(IpcError::Player(PlayerError::UnknownTrack { id: unknown })) if unknown == id
+        ));
+    }
+
+    #[test]
+    fn a_song_of_a_page_plays_with_the_rest_of_the_page_as_its_queue() {
+        let library = Arc::new(memory().0);
+        let (handle, _) = web_player(&library);
+        let sink = RecordingSink::default();
+        let tracks = page_songs(12);
+        let press = handle.claim_press();
+
+        play_page_tracks(&handle, &library, &sink, &tracks, pick(&tracks, 3), press).unwrap();
+
+        let state = handle.state();
+        assert_eq!(state.current.unwrap().track.title, tracks[3].title);
+        assert_eq!((state.history, state.upcoming), (3, 8));
+        let upcoming: Vec<Uuid> = lock(&handle.player)
+            .queue_slice(0, 20)
+            .items
+            .into_iter()
+            .map(|item| item.track.id)
+            .collect();
+        let after: Vec<Uuid> = tracks[4..].iter().map(|track| track.id).collect();
+        assert_eq!(upcoming, after);
+        assert_eq!(sink.states.borrow().len(), 1);
+        handle.open_song();
+        assert_eq!(handle.state().status, PlaybackStatus::Playing);
+        assert_eq!(lock(&handle.player).due_refill(), None);
+    }
+
+    #[test]
+    fn a_song_of_a_page_the_library_holds_under_another_id_plays_as_that_track() {
+        let library = Arc::new(memory().0);
+        let (handle, _) = web_player(&library);
+        let sink = RecordingSink::default();
+        let tracks = page_songs(8);
+        let mut held = tracks[2].clone();
+        held.id = Uuid::from_u128(777);
+        library.keep(&held).unwrap();
+        let press = handle.claim_press();
+
+        play_page_tracks(&handle, &library, &sink, &tracks, pick(&tracks, 2), press).unwrap();
+
+        let state = handle.state();
+        assert_eq!(state.current.unwrap().track.id, held.id);
+        assert_eq!((state.history, state.upcoming), (2, 5));
+    }
+
+    #[test]
+    fn a_page_press_a_later_one_overtook_changes_nothing() {
+        let library = Arc::new(memory().0);
+        let (handle, engine) = web_player(&library);
+        let sink = RecordingSink::default();
+        let tracks = page_songs(4);
+        let first = handle.claim_press();
+        handle.claim_press();
+
+        play_page_tracks(&handle, &library, &sink, &tracks, pick(&tracks, 1), first).unwrap();
+
+        assert!(handle.state().current.is_none());
+        assert!(engine.fake().loads.is_empty());
+        assert!(sink.states.borrow().is_empty());
+        assert_eq!(library.track(tracks[1].id).unwrap(), None);
+    }
+
+    #[test]
+    fn a_song_that_is_not_on_the_page_is_refused_and_the_queue_stays() {
+        let library = Arc::new(memory().0);
+        let (handle, _) = web_player(&library);
+        let sink = RecordingSink::default();
+        let tracks = page_songs(4);
+        let press = handle.claim_press();
+        play_page_tracks(&handle, &library, &sink, &tracks, pick(&tracks, 1), press).unwrap();
+        let before = handle.state();
+        let id = Uuid::from_u128(999);
+        let unknown = PagePick {
+            position: 1,
+            track_id: id,
+            source: None,
+        };
+        let press = handle.claim_press();
+
+        let error = play_page_tracks(&handle, &library, &sink, &tracks, unknown, press);
+
+        assert!(matches!(
+            error,
+            Err(IpcError::Player(PlayerError::UnknownTrack { id: refused })) if refused == id
+        ));
+        assert_eq!(handle.state(), before);
+        assert_eq!(sink.states.borrow().len(), 1);
     }
 
     #[test]

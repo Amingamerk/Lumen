@@ -170,6 +170,7 @@ fn build_and_run(
             ipc::player::get_player_state,
             ipc::player::play_collection,
             ipc::player::play_search_result,
+            ipc::player::play_hit_page,
             ipc::player::toggle_play,
             ipc::player::switch_source,
             ipc::player::next_track,

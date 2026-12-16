@@ -151,6 +151,7 @@ impl<E: Engine> Player<E> {
     /// before or after it. A failure to load it shows in the state.
     pub fn play_media(&mut self, media: Media, row: TrackRow) -> PlayerState {
         self.drop_radio();
+        self.refills.reset();
         let key = self.queue.clear();
         self.skipped = None;
         self.direct = Some(Direct {
@@ -171,6 +172,7 @@ impl<E: Engine> Player<E> {
     pub fn begin_stream(&mut self, source: SourceRef, row: TrackRow) -> (u32, PlayerState) {
         self.restored_position = None;
         self.drop_radio();
+        self.refills.reset();
         let key = self.queue.clear();
         self.skipped = None;
         self.stop_engine();
@@ -260,6 +262,7 @@ impl<E: Engine> Player<E> {
         self.queue.replace(tracks, start)?;
         self.claim_press();
         self.drop_radio();
+        self.refills.reset();
         self.skipped = None;
         self.direct = None;
         self.play_current();

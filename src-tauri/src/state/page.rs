@@ -271,6 +271,71 @@ mod page_tests {
         assert!(state.is_page_wanted(other));
     }
 
+    /// The album's page, open and answered with `tracks`.
+    fn answered(tracks: Vec<crate::catalog::Track>) -> (AppState, Uuid) {
+        let mut state = state_with_album();
+        state.navigate(album_route()).unwrap();
+        let id = Uuid::from_u128(42);
+        state.page_for(id, false).unwrap();
+        state.finish_page(id, Ok(tracks)).unwrap();
+        (state, id)
+    }
+
+    #[test]
+    fn a_ready_page_gives_all_its_songs_in_order() {
+        let (state, id) = answered(album_songs());
+
+        assert_eq!(state.page_tracks(id, None), Ok(album_songs()));
+    }
+
+    #[test]
+    fn a_page_gives_the_songs_of_one_album_when_asked_for_it() {
+        let album = |n, title: &str, name: Option<&str>| {
+            let mut track = song(title);
+            track.id = Uuid::from_u128(n);
+            track.album = name.map(str::to_owned);
+            track
+        };
+        let songs = vec![
+            album(1, "First", Some("Dawn")),
+            album(2, "Loose", None),
+            album(3, "Second", Some("Dusk")),
+            album(4, "Third", Some("Dawn")),
+        ];
+        let (state, id) = answered(songs.clone());
+
+        let dawn = vec![songs[0].clone(), songs[3].clone()];
+        assert_eq!(state.page_tracks(id, Some("Dawn")), Ok(dawn));
+        assert_eq!(state.page_tracks(id, Some("Noon")), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn only_the_open_page_that_is_ready_gives_songs() {
+        let id = Uuid::from_u128(42);
+        let refused = Err(StateError::NoPage { id });
+
+        let mut state = state_with_album();
+        assert_eq!(state.page_tracks(id, None), refused, "closed");
+
+        state.navigate(album_route()).unwrap();
+        state.page_for(id, false).unwrap();
+        assert_eq!(state.page_tracks(id, None), refused, "loading");
+
+        state.finish_page(id, Err(ServiceError::Offline)).unwrap();
+        assert_eq!(state.page_tracks(id, None), refused, "failed");
+
+        let (empty, _) = answered(Vec::new());
+        assert_eq!(empty.page_tracks(id, None), refused, "empty");
+
+        let (ready, _) = answered(album_songs());
+        let other = Uuid::from_u128(43);
+        assert_eq!(
+            ready.page_tracks(other, None),
+            Err(StateError::NoPage { id: other }),
+            "another page"
+        );
+    }
+
     #[test]
     fn a_hit_and_a_song_of_either_service_have_pictures_by_id() {
         let mut state = AppState::default();

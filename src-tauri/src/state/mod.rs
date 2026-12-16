@@ -364,6 +364,22 @@ impl AppState {
         Ok(PageAsk::Ask(page.hit.clone()))
     }
 
+    /// The songs of the open page `id`, in the order it lists them, or those
+    /// of one `album` among them. Refused unless that page is the one that is
+    /// open and its songs are in.
+    pub fn page_tracks(&self, id: Uuid, album: Option<&str>) -> Result<Vec<Track>, StateError> {
+        let page = self
+            .opened
+            .as_ref()
+            .filter(|page| page.hit.id == id && page.status == PageStatus::Ready)
+            .ok_or(StateError::NoPage { id })?;
+        let listed = page.tracks.iter();
+        Ok(listed
+            .filter(|track| album.is_none_or(|name| track.album.as_deref() == Some(name)))
+            .cloned()
+            .collect())
+    }
+
     /// Whether the page of `id` is still the one that is open, as a request for
     /// its songs waits its turn.
     pub fn is_page_wanted(&self, id: Uuid) -> bool {
