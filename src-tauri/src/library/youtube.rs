@@ -212,6 +212,10 @@ impl Library {
             pages: 0,
             failures: 0,
             failed_page: None,
+            // An update has read the likes and the list, whatever an import
+            // given up before it had.
+            liked_done: true,
+            list_done: true,
             found: playlists.len(),
             ..last.clone()
         };
@@ -382,7 +386,12 @@ fn start_over(
     let import = YoutubeImport {
         run: last.map_or(1, |import| import.run.saturating_add(1)),
         login: login.to_owned(),
-        owner: owner.map(str::to_owned),
+        // With the same sign-in it is still the same account, should this
+        // import be given up before a reply names it.
+        owner: owner.map(str::to_owned).or_else(|| {
+            last.filter(|import| import.login == login)
+                .and_then(|import| import.owner.clone())
+        }),
         next_page: None,
         pages: 0,
         failures: 0,

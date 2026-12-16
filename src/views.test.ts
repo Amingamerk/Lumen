@@ -653,6 +653,7 @@ describe('Library', () => {
   it('filters its sections by the source chip, with the import along', async () => {
     const bridge = fakeBridge();
     bridge.lists[0].importedFrom = 'soundcloud';
+    bridge.soundcloud.account = 'connected';
     await openLibrary(bridge);
 
     await fireEvent.click(main().getByRole('button', { name: /YouTube\s+Music/ }));

@@ -45,7 +45,8 @@ async function openReview(rows: ReviewRow[], { connected = false } = {}) {
   await waitFor(() => expect(bridge.calls).toContain('getSpotifyImport'));
   await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
   await fireEvent.click(await main().findByRole('button', { name: 'Spotify' }));
-  await fireEvent.click(await main().findByRole('button', { name: 'Review matches' }));
+  await fireEvent.click(await main().findByRole('button', { name: 'More import actions' }));
+  await fireEvent.click(await screen.findByRole('menuitem', { name: 'Review doubtful matches' }));
   return bridge;
 }
 

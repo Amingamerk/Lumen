@@ -194,6 +194,10 @@ impl Library {
         let after = SoundcloudImport {
             next_page: None,
             pages: 0,
+            // An update has read the likes and the list, whatever an import
+            // given up before it had.
+            liked_done: true,
+            list_done: true,
             found: playlists.len(),
             ..last.clone()
         };

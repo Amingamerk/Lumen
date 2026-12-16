@@ -395,6 +395,66 @@
     --source: var(--color-soundcloud);
   }
 
+  /* On a card the cover is a square lamp: the heart lit from behind in the
+     source's tint, falling off into the night. Gradients only, no filters. */
+  .card-cover .liked-cover {
+    position: relative;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
+    overflow: hidden;
+    container-type: inline-size;
+    border-radius: var(--radius-card);
+    background:
+      radial-gradient(
+        circle at 50% 48%,
+        color-mix(in oklab, var(--source) 40%, transparent),
+        transparent 60%
+      ),
+      radial-gradient(
+        120% 90% at 10% 0%,
+        color-mix(in oklab, var(--source) 26%, transparent),
+        transparent 68%
+      ),
+      linear-gradient(
+        160deg,
+        color-mix(in oklab, var(--source) 20%, var(--color-raise)),
+        color-mix(in oklab, var(--source) 7%, var(--color-night))
+      );
+    box-shadow:
+      inset 0 0 0 1px color-mix(in oklab, var(--source) 16%, transparent),
+      inset 0 1px 0 color-mix(in oklab, var(--color-ink) 14%, transparent);
+    color: color-mix(in oklab, var(--source) 72%, var(--color-ink));
+  }
+
+  .card-cover .liked-cover > svg {
+    width: clamp(44px, 34cqi, 64px);
+    height: clamp(44px, 34cqi, 64px);
+  }
+
+  /* A service's header in the Library: where its import stands, and what can
+     be done about it, on one line while it fits. */
+  .service-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    margin-top: 16px;
+  }
+
+  .service-status {
+    min-width: 0;
+    color: var(--color-ink-soft);
+    font-size: 14px;
+  }
+
+  .service-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
   /* The rail: icons and covers, centred, with no scrollbar to squeeze them. */
   .sidebar[data-rail],
   .sidebar[data-rail] .playlist-nav {

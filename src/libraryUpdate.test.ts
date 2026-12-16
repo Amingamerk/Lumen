@@ -3,7 +3,14 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
 import { changesMessage } from './lib/libraryUpdate';
-import { appStores, fakeBridge, soundcloudImport, spotifyImport, youtubeImport } from './lib/testing';
+import {
+  appStores,
+  fakeBridge,
+  soundcloudImport,
+  soundcloudStatus,
+  spotifyImport,
+  youtubeImport,
+} from './lib/testing';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
@@ -14,6 +21,7 @@ const service = (name: RegExp) => main().findByRole('button', { name });
 async function openLibrary() {
   const bridge = fakeBridge();
   bridge.accountStatus = 'connected';
+  bridge.soundcloud = soundcloudStatus({ account: 'connected' });
   bridge.youtubeImported = youtubeImport({ state: 'idle', updatable: true });
   bridge.soundcloudImported = soundcloudImport({ state: 'idle', updatable: true });
   bridge.spotify = spotifyImport({ state: 'done', updatable: true });

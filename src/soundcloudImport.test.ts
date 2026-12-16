@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
 import type { SoundcloudImport, TrackRow } from './lib/ipc';
-import { appStores, fakeBridge, soundcloudImport, tracks } from './lib/testing';
+import { appStores, fakeBridge, soundcloudImport, soundcloudStatus, tracks } from './lib/testing';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
@@ -17,11 +17,14 @@ const liked = (title: string, id: string): TrackRow => ({
   sources: [{ source: 'soundcloud', badge: 'SC' }],
 });
 
-async function openImport(bridge = fakeBridge()) {
+async function openImport(bridge = fakeBridge(), account: 'connected' | 'disconnected' = 'connected') {
+  bridge.soundcloud = soundcloudStatus({ account });
   render(App, { props: appStores(bridge) });
   await waitFor(() => expect(bridge.calls).toContain('getSoundcloudImport'));
   await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
   await fireEvent.click(await main().findByRole('button', { name: 'SoundCloud' }));
+  // The imported songs are listed under the Liked songs chip.
+  await fireEvent.click(main().getByRole('radio', { name: 'Liked songs' }));
   return bridge;
 }
 
@@ -42,9 +45,9 @@ describe('the SoundCloud import', () => {
   });
 
   it('sends the user to Settings to log in, not to the sidebar', async () => {
-    const bridge = await openImport();
+    const bridge = await openImport(fakeBridge(), 'disconnected');
 
-    expect(main().getByText(/Log in to SoundCloud in Settings/)).toBeTruthy();
+    expect(await main().findByText(/SoundCloud is not connected/)).toBeTruthy();
     expect(screen.getByRole('main').textContent).not.toContain('sidebar');
     await fireEvent.click(button('Open Settings'));
 

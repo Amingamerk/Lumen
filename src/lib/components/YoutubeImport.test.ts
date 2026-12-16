@@ -38,13 +38,22 @@ describe('YoutubeImport', () => {
     expect(bridge.commands).toEqual([['importFromYoutube']]);
   });
 
-  it.each(['disconnected', 'expired'] as const)(
-    'sends the user to Settings instead while the account is %s',
-    async (account) => {
-      const { onsettings } = open(youtubeImport({ state: 'idle' }), { account });
+  it.each([
+    ['disconnected', 0, /YouTube Music is not connected/],
+    ['disconnected', 12, /YouTube Music is not connected/],
+    ['expired', 12, /Your YouTube Music sign-in has expired/],
+  ] as const)(
+    'sends the user to Settings instead while the account is %s with %i songs',
+    async (account, imported, text) => {
+      const { onsettings } = open(youtubeImport({ state: 'idle', imported, updatable: imported > 0 }), {
+        account,
+      });
 
       expect(button('Import from YouTube Music')).toBeNull();
-      expect(screen.getByText(/Log in to YouTube Music in Settings/)).toBeTruthy();
+      expect(button('Update')).toBeNull();
+      expect(button('More import actions')).toBeNull();
+      expect(screen.getByRole('status').textContent).toMatch(text);
+      expect(screen.getAllByRole('button', { name: 'Open Settings' })).toHaveLength(1);
       await fireEvent.click(screen.getByRole('button', { name: 'Open Settings' }));
 
       expect(onsettings).toHaveBeenCalledOnce();

@@ -14,6 +14,7 @@ use super::page::{self, LikedPage, PageError};
 use super::playlists::{self, Contents, ListPage};
 use super::web::{self, AccessToken, ClientToken, PAGE_SIZE, Signed, TokenError};
 use super::{Session, isrc};
+use crate::catalog::SourceKind;
 use crate::library::{Library, LibraryError, QueuedPlaylist, SpotifyImport};
 use crate::secrets::{ChunkedSecret, SecretError, SecretStore};
 use crate::sources::import::UpdateRun;
@@ -1053,16 +1054,23 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             inner.state,
             ImportState::Importing | ImportState::CoolingDown { .. }
         );
+        let imported = self.library.spotify_count().unwrap_or(0);
+        let finished = import.is_none_or(|import| import.finished);
+        let has_data = imported > 0
+            || self
+                .library
+                .has_imported_playlists(SourceKind::Spotify)
+                .unwrap_or(false)
+            || import.is_some_and(|import| import.liked_done);
         ImportStatus {
             update: inner.update.on,
-            updatable: !under_way
-                && import.is_some_and(|import| import.finished && import.liked_done),
+            updatable: !under_way && finished && has_data,
             changes: (inner.update.on && inner.state == ImportState::Done)
                 .then(|| inner.update.changes()),
             sign_in_kept: matches!(self.pending(), Ok(None)) && self.signed_in(),
             revision: inner.revision,
             state: inner.state.clone(),
-            imported: self.library.spotify_count().unwrap_or(0),
+            imported,
             read: import.map_or(0, |import| import.next_offset),
             total: import.and_then(|import| import.total),
             // An update's own playlists are known once they are queued.

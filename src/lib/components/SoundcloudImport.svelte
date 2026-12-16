@@ -6,7 +6,7 @@
   import type { SoundcloudImportStore } from '../stores/soundcloudImport.svelte';
   import type { LibraryStore } from '../stores/library.svelte';
   import type { PlaylistsStore } from '../stores/playlists.svelte';
-  import type { QueuePlacement } from '../ipc';
+  import type { QueuePlacement, SoundcloudStatus } from '../ipc';
   import EmptyState from './EmptyState.svelte';
   import UpdateActions from './UpdateActions.svelte';
   import TrackTable from './TrackTable.svelte';
@@ -15,14 +15,20 @@
     imports: SoundcloudImportStore;
     library: LibraryStore;
     playlists: PlaylistsStore;
+    /** The SoundCloud sign-in, which an import reads through; `null` until known. */
+    account: SoundcloudStatus['account'] | null;
+    /** Whether the liked songs are listed under the header. */
+    showSongs?: boolean;
     onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
     /** Opens Settings, where SoundCloud is connected. */
     onsettings: () => void;
   }
 
-  let { imports, library, playlists, onqueue, onsettings }: Props = $props();
+  let { imports, library, playlists, account, showSongs = true, onqueue, onsettings }: Props = $props();
 
   const status = $derived(imports.status);
+  const connected = $derived(account === 'connected');
+  const disconnected = $derived(account !== null && !connected);
 
   /** What the button that goes on says, if there is one in this state. */
   const START = {
@@ -52,7 +58,8 @@
 
 {#if status}
   {@const start = START[status.state]}
-  <div class="mt-6" role="status">
+  <div class="service-bar">
+    <div class="service-status" role="status">
     {#if status.state === 'importing' && status.update}
       <p>{updateStep(status)}</p>
     {:else if status.state === 'importing'}
@@ -71,15 +78,25 @@
     {:else if status.state === 'done'}
       <p>{status.update ? 'Update finished' : 'Import finished'}</p>
     {/if}
-  </div>
+      {#if disconnected}
+        <p>
+          {account === 'expired'
+            ? 'Your SoundCloud sign-in has expired.'
+            : 'SoundCloud is not connected.'}
+          Connect it in Settings to import or update.
+        </p>
+      {/if}
+    </div>
 
-  <div class="mt-3 flex flex-wrap gap-2">
-    {#if status.updatable}
+    <div class="service-actions">
+    {#if disconnected}
+      <button type="button" class="chip" onclick={onsettings}>Open Settings</button>
+    {:else if status.updatable && connected}
       <UpdateActions
         onupdate={() => void imports.update()}
         onimport={() => void imports.start()}
       />
-    {:else if start}
+    {:else if start && connected}
       <button type="button" class="chip" onclick={() => void imports.start()}>{start}</button>
     {/if}
     {#if status.state !== 'idle' && status.state !== 'done'}
@@ -87,9 +104,12 @@
         Cancel {status.update ? 'update' : 'import'}
       </button>
     {/if}
+    </div>
   </div>
 
-  {#if status.imported > 0}
+  {#if !showSongs}
+    <!-- The page lists what else was imported. -->
+  {:else if status.imported > 0}
     <section class="mt-6" aria-labelledby="library-soundcloud">
       <h2 id="library-soundcloud" class="shelf-title mb-2">
         Imported from SoundCloud <span class="text-ink-faint text-[15px] font-normal">
@@ -111,10 +131,7 @@
     </section>
   {:else if status.state === 'idle'}
     <EmptyState Icon={DownloadSimpleIcon} title="Nothing imported yet">
-      Log in to SoundCloud in Settings, then import your likes and playlists. Lumen reads them
-      once, when you ask.
-      <br />
-      <button type="button" class="chip mt-4" onclick={onsettings}>Open Settings</button>
+      Import your likes and playlists. Lumen reads them once, when you ask.
     </EmptyState>
   {/if}
 {/if}

@@ -172,6 +172,10 @@ impl Library {
             )?;
         }
         let after = SpotifyImport {
+            // An update has read the likes and the list, whatever an import
+            // given up before it had.
+            liked_done: true,
+            list_done: true,
             found: playlists.len(),
             ..last
         };
