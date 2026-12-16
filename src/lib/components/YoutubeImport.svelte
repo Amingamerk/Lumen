@@ -17,15 +17,18 @@
     playlists: PlaylistsStore;
     /** The YouTube Music sign-in, which an import reads through. */
     account: AccountStatus | null;
+    /** Whether the liked songs are listed under the header. */
+    showSongs?: boolean;
     onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
     /** Opens Settings, where YouTube Music is connected. */
     onsettings: () => void;
   }
 
-  let { imports, library, playlists, account, onqueue, onsettings }: Props = $props();
+  let { imports, library, playlists, account, showSongs = true, onqueue, onsettings }: Props = $props();
 
   const status = $derived(imports.status);
   const connected = $derived(account === 'connected');
+  const disconnected = $derived(account !== null && !connected);
 
   /** What the button that goes on says, if there is one in this state. */
   const START = {
@@ -55,7 +58,8 @@
 
 {#if status}
   {@const start = START[status.state]}
-  <div class="mt-6" role="status">
+  <div class="service-bar">
+    <div class="service-status" role="status">
     {#if status.state === 'importing' && status.update}
       <p>{updateStep(status)}</p>
     {:else if status.state === 'importing'}
@@ -74,10 +78,20 @@
     {:else if status.state === 'done'}
       <p>{status.update ? 'Update finished' : 'Import finished'}</p>
     {/if}
-  </div>
+      {#if disconnected}
+        <p>
+          {account === 'expired'
+            ? 'Your YouTube Music sign-in has expired.'
+            : 'YouTube Music is not connected.'}
+          Connect it in Settings to import or update.
+        </p>
+      {/if}
+    </div>
 
-  <div class="mt-3 flex flex-wrap gap-2">
-    {#if status.updatable && connected}
+    <div class="service-actions">
+    {#if disconnected}
+      <button type="button" class="chip" onclick={onsettings}>Open Settings</button>
+    {:else if status.updatable && connected}
       <UpdateActions
         onupdate={() => void imports.update()}
         onimport={() => void imports.start()}
@@ -90,9 +104,12 @@
         Cancel {status.update ? 'update' : 'import'}
       </button>
     {/if}
+    </div>
   </div>
 
-  {#if status.imported > 0}
+  {#if !showSongs}
+    <!-- The page lists what else was imported. -->
+  {:else if status.imported > 0}
     <section class="mt-6" aria-labelledby="library-youtube">
       <h2 id="library-youtube" class="shelf-title mb-2">
         Imported from YouTube Music <span class="text-ink-faint text-[15px] font-normal">
@@ -114,14 +131,7 @@
     </section>
   {:else if status.state === 'idle'}
     <EmptyState Icon={DownloadSimpleIcon} title="Nothing imported yet">
-      {#if connected}
-        Import your liked songs and playlists. Lumen reads them once, when you ask.
-      {:else}
-        Log in to YouTube Music in Settings, then import your liked songs and playlists. Lumen
-        reads them once, when you ask.
-        <br />
-        <button type="button" class="chip mt-4" onclick={onsettings}>Open Settings</button>
-      {/if}
+      Import your liked songs and playlists. Lumen reads them once, when you ask.
     </EmptyState>
   {/if}
 {/if}

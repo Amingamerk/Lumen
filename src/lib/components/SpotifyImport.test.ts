@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { fakeBridge, matching, spotifyImport } from '../testing';
+import { LibraryStore } from '../stores/library.svelte';
+import { PlaylistsStore } from '../stores/playlists.svelte';
 import { SpotifyStore } from '../stores/spotify.svelte';
 import type { Matching, SpotifyImport as SpotifyImportState } from '../ipc';
 import SpotifyImport from './SpotifyImport.svelte';
@@ -12,6 +14,9 @@ vi.mock('../ipc', async (original) => ({
 interface Options {
   error?: string | null;
   matching?: Matching | null;
+  showMatching?: boolean;
+  showSongs?: boolean;
+  onreview?: () => void;
 }
 
 function open(status: SpotifyImportState | null, options: Options = {}) {
@@ -21,8 +26,23 @@ function open(status: SpotifyImportState | null, options: Options = {}) {
   spotify.error = options.error ?? null;
   spotify.matching = options.matching ?? null;
   const onplay = vi.fn();
-  render(SpotifyImport, { spotify, onplay });
+  const { showMatching, showSongs, onreview } = options;
+  render(SpotifyImport, {
+    spotify,
+    library: new LibraryStore(bridge),
+    playlists: new PlaylistsStore(bridge),
+    onqueue: vi.fn(),
+    showMatching,
+    showSongs,
+    onreview,
+    onplay,
+  });
   return { bridge, spotify, onplay };
+}
+
+async function choose(item: string) {
+  await fireEvent.click(screen.getByRole('button', { name: 'More import actions' }));
+  await fireEvent.click(screen.getByRole('menuitem', { name: item }));
 }
 
 describe('SpotifyImport', () => {
@@ -114,10 +134,43 @@ describe('SpotifyImport', () => {
     const { bridge } = open(spotifyImport({ state: 'done', imported: 0, read: 1, total: 1, playlists: null, signInKept: true }));
 
     expect(await screen.findByText('Import finished')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Forget Spotify sign-in' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Forget Spotify sign-in' })).toBeNull();
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Forget Spotify sign-in' }));
+    await choose('Forget Spotify sign-in');
     expect(bridge.commands).toEqual([['cancelSpotifyImport']]);
+  });
+
+  it('keeps Update in front, with the rest in the menu', async () => {
+    const onreview = vi.fn();
+    open(
+      spotifyImport({ state: 'done', imported: 3, updatable: true, signInKept: true }),
+      { onreview, showSongs: false },
+    );
+
+    expect(screen.getByRole('button', { name: 'Update' })).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: 'More import actions' }));
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual([
+      'Import again',
+      'Review doubtful matches',
+      'Forget Spotify sign-in',
+    ]);
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Review doubtful matches' }));
+    expect(onreview).toHaveBeenCalledOnce();
+  });
+
+  it('offers the review in a menu of its own when there is no update', async () => {
+    open(spotifyImport({ state: 'done', imported: 3 }), { onreview: vi.fn(), showSongs: false });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'More import actions' }));
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual([
+      'Review doubtful matches',
+    ]);
+  });
+
+  it('has no menu with nothing to put in it', () => {
+    open(spotifyImport({ state: 'done', imported: 0 }), { onreview: vi.fn() });
+
+    expect(screen.queryByRole('button', { name: 'More import actions' })).toBeNull();
   });
 
   it('does not offer a cancel for a done import', async () => {
@@ -148,7 +201,7 @@ describe('SpotifyImport', () => {
   it('says why matching waits and can resume it', async () => {
     const { bridge } = open(
       spotifyImport({ state: 'done', imported: 0, read: 3, total: 3, playlists: null, signInKept: false }),
-      { matching: matching({ state: 'waiting', message: 'Log in to YouTube Music to match your songs', total: 3 }) },
+      { showMatching: true, matching: matching({ state: 'waiting', message: 'Log in to YouTube Music to match your songs', total: 3 }) },
     );
 
     expect(await screen.findByText(/Matching waits: Log in to YouTube Music/)).toBeTruthy();
@@ -161,10 +214,20 @@ describe('SpotifyImport', () => {
   it('says how many of the imported songs matched', async () => {
     open(
       spotifyImport({ state: 'done', imported: 0, read: 3, total: 3, playlists: null, signInKept: false }),
-      { matching: matching({ state: 'done', matched: 2, total: 3 }) },
+      { showMatching: true, matching: matching({ state: 'done', matched: 2, total: 3 }) },
     );
 
     expect(await screen.findByText('2 of 3 matched')).toBeTruthy();
+  });
+
+  it('says nothing of matching unless asked to', () => {
+    open(spotifyImport({ state: 'done', imported: 0, read: 3, total: 3 }), {
+      matching: matching({ state: 'waiting', message: 'Log in to YouTube Music', total: 3 }),
+    });
+
+    expect(screen.queryByText(/matched/)).toBeNull();
+    expect(screen.queryByText(/Matching waits/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Resume matching' })).toBeNull();
   });
 
   it('sends nothing when the notice is cancelled or escaped', async () => {

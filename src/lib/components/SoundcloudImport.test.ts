@@ -4,7 +4,7 @@ import { fakeBridge, soundcloudImport } from '../testing';
 import { LibraryStore } from '../stores/library.svelte';
 import { PlaylistsStore } from '../stores/playlists.svelte';
 import { SoundcloudImportStore } from '../stores/soundcloudImport.svelte';
-import type { SoundcloudImport as SoundcloudImportState } from '../ipc';
+import type { SoundcloudImport as SoundcloudImportState, SoundcloudStatus } from '../ipc';
 import SoundcloudImport from './SoundcloudImport.svelte';
 
 vi.mock('../ipc', async (original) => ({
@@ -13,6 +13,8 @@ vi.mock('../ipc', async (original) => ({
 
 interface Options {
   error?: string | null;
+  account?: SoundcloudStatus['account'] | null;
+  showSongs?: boolean;
 }
 
 function open(status: SoundcloudImportState | null, options: Options = {}) {
@@ -23,11 +25,54 @@ function open(status: SoundcloudImportState | null, options: Options = {}) {
   const library = new LibraryStore(bridge);
   const playlists = new PlaylistsStore(bridge);
   const onqueue = vi.fn();
-  render(SoundcloudImport, { imports, library, playlists, onqueue, onsettings: vi.fn() });
-  return { bridge };
+  const onsettings = vi.fn();
+  const account = options.account === undefined ? 'connected' : options.account;
+  const { showSongs } = options;
+  render(SoundcloudImport, { imports, library, playlists, account, showSongs, onqueue, onsettings });
+  return { bridge, onsettings };
 }
 
 describe('SoundcloudImport', () => {
+  it.each([
+    ['disconnected', 0, /SoundCloud is not connected/],
+    ['disconnected', 12, /SoundCloud is not connected/],
+    ['expired', 12, /Your SoundCloud sign-in has expired/],
+  ] as const)(
+    'offers only Settings while the account is %s with %i songs',
+    async (account, imported, text) => {
+      const { onsettings } = open(
+        soundcloudImport({ state: 'done', imported, updatable: imported > 0 }),
+        { account },
+      );
+
+      expect(screen.getByRole('status').textContent).toMatch(text);
+      expect(screen.getAllByRole('button', { name: 'Open Settings' })).toHaveLength(1);
+      expect(screen.queryByRole('button', { name: 'Update' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'More import actions' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Import from SoundCloud' })).toBeNull();
+      await fireEvent.click(screen.getByRole('button', { name: 'Open Settings' }));
+      expect(onsettings).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('offers an update and a full import in the menu', async () => {
+    const { bridge } = open(soundcloudImport({ state: 'done', imported: 3, updatable: true }));
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'More import actions' }));
+    expect(screen.getAllByRole('menuitem')).toHaveLength(1);
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Import again' }));
+
+    expect(bridge.commands).toEqual([['updateFromSoundcloud'], ['importFromSoundcloud']]);
+  });
+
+  it('is only a header without its songs', () => {
+    open(soundcloudImport({ state: 'done', imported: 3, updatable: true }), { showSongs: false });
+
+    expect(screen.getByRole('button', { name: 'Update' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: /^Imported from SoundCloud/ })).toBeNull();
+  });
+
   it('offers to start the import and shows the empty state while none has come in', async () => {
     const { bridge } = open(soundcloudImport({ state: 'idle' }));
 

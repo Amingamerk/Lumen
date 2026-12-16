@@ -403,3 +403,156 @@ async fn a_playlist_that_stays_unreadable_stops_no_later_update() {
     assert_eq!(f.state(), ImportState::Done);
     assert_eq!(f.asked_since(sent), ["VLLM", "FEmusic_liked_playlists"]);
 }
+
+/// An import made again and given up before it read anything.
+fn cancel_a_re_import(f: &Fixture) {
+    let login = f.library.youtube_import().unwrap().unwrap().login;
+    f.library.begin_youtube_import(&login).unwrap();
+    f.import.cancel();
+}
+
+#[tokio::test]
+async fn a_re_import_cancelled_before_the_likes_is_still_updated() {
+    let f = Fixture::new();
+    f.imported().await;
+    cancel_a_re_import(&f);
+    assert!(f.import.status().updatable);
+    let sent = f.transport.sent();
+    f.songs(
+        &["newVideo001", "likedVideo1", "likedVideo2", "likedVideo3"],
+        Some("more"),
+    );
+    f.marked(
+        "datasync",
+        &[("PL1", "One", "1 song"), ("PL2", "Two", "1 song")],
+    );
+
+    f.import.update().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(
+        f.liked(),
+        ["newVideo001", "likedVideo1", "likedVideo2", "likedVideo3"]
+    );
+    assert_eq!(f.asked_since(sent), ["VLLM", "FEmusic_liked_playlists"]);
+    let import = f.library.youtube_import().unwrap().unwrap();
+    assert!(import.finished && import.liked_done && import.list_done);
+    assert!(f.import.status().updatable);
+}
+
+#[tokio::test]
+async fn a_re_import_cancelled_before_the_likes_still_knows_its_account() {
+    let f = Fixture::new();
+    f.imported().await;
+    let owner = f.library.youtube_import().unwrap().unwrap().owner;
+    assert!(owner.is_some());
+    cancel_a_re_import(&f);
+    assert_eq!(f.library.youtube_import().unwrap().unwrap().owner, owner);
+    f.liked_by(
+        "someone else",
+        &["likedVideo1", "likedVideo2", "likedVideo3"],
+        None,
+    );
+
+    f.import.update().await;
+
+    f.stopped("another account");
+}
+
+#[tokio::test]
+async fn partial_likes_of_a_cancelled_first_import_are_updated() {
+    let f = Fixture::new();
+    f.songs(&["likedVideo1", "likedVideo2", "likedVideo3"], Some("two"));
+    f.status(500);
+    f.import.run().await;
+    assert!(matches!(f.state(), ImportState::Stopped { .. }));
+    assert!(!f.import.status().updatable);
+    f.import.cancel();
+    assert!(f.import.status().updatable);
+
+    f.clock.advance(Duration::from_secs(3600));
+    f.songs(
+        &["newVideo001", "likedVideo1", "likedVideo2", "likedVideo3"],
+        Some("more"),
+    );
+    f.marked("datasync", &[]);
+    f.import.update().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(
+        f.liked(),
+        ["newVideo001", "likedVideo1", "likedVideo2", "likedVideo3"]
+    );
+}
+
+#[tokio::test]
+async fn imported_playlists_alone_are_updatable() {
+    let f = Fixture::new();
+    f.imported().await;
+    cancel_a_re_import(&f);
+    f.library.execute_for_test("DELETE FROM youtube_likes");
+    assert!(f.import.status().updatable);
+    f.songs(&["likedVideo1", "likedVideo2", "likedVideo3"], None);
+    f.marked(
+        "datasync",
+        &[("PL1", "One", "1 song"), ("PL2", "Two", "1 song")],
+    );
+
+    f.import.update().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.liked(), ["likedVideo1", "likedVideo2", "likedVideo3"]);
+}
+
+#[tokio::test]
+async fn songs_without_an_import_row_are_updated() {
+    let f = Fixture::new();
+    f.imported().await;
+    f.library.execute_for_test("DELETE FROM youtube_import");
+    assert!(f.import.status().updatable);
+    f.songs(
+        &["newVideo001", "likedVideo1", "likedVideo2", "likedVideo3"],
+        Some("more"),
+    );
+    f.marked(
+        "datasync",
+        &[("PL1", "One", "1 song"), ("PL2", "Two", "1 song")],
+    );
+
+    f.import.update().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(
+        f.liked(),
+        ["newVideo001", "likedVideo1", "likedVideo2", "likedVideo3"]
+    );
+    let import = f.library.youtube_import().unwrap().unwrap();
+    assert!(import.finished && import.liked_done);
+    assert_eq!(import.run, 1);
+}
+
+#[tokio::test]
+async fn songs_without_an_import_row_are_not_updated_from_another_account() {
+    let f = Fixture::new();
+    f.imported().await;
+    f.library.execute_for_test("DELETE FROM youtube_import");
+    f.liked_by("someone else", &["otherVideo1"], None);
+
+    f.import.update().await;
+
+    f.stopped("another account");
+    assert_eq!(f.liked(), ["likedVideo1", "likedVideo2", "likedVideo3"]);
+}
+
+#[tokio::test]
+async fn a_first_import_cancelled_with_nothing_read_is_not_updatable() {
+    let f = Fixture::new();
+    f.library.begin_youtube_import("login").unwrap();
+    f.import.cancel();
+    assert!(!f.import.status().updatable);
+
+    f.import.update().await;
+
+    f.stopped("import first");
+    assert_eq!(f.transport.sent(), 0);
+}

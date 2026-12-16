@@ -12,6 +12,7 @@ use super::client::Continuation;
 use super::gate::{GateClock, GateError};
 use super::service::{ServiceError, YouTube};
 use super::transport::Transport;
+use crate::catalog::SourceKind;
 use crate::library::{Library, LibraryError, YoutubeImport};
 use crate::secrets::SecretStore;
 use crate::sources::import::UpdateRun;
@@ -357,16 +358,21 @@ impl<S: SecretStore, T: Transport, C: GateClock> Import<S, T, C> {
     fn snapshot(&self, inner: &Inner) -> ImportStatus {
         let import = self.library.youtube_import().ok().flatten();
         let read = import.as_ref().map_or(0, |import| import.read);
+        let imported = self.library.youtube_count().unwrap_or(0);
+        let finished = import.as_ref().is_none_or(|import| import.finished);
+        let has_data = imported > 0
+            || self
+                .library
+                .has_imported_playlists(SourceKind::YouTube)
+                .unwrap_or(false)
+            || import.as_ref().is_some_and(|import| import.liked_done);
         ImportStatus {
             revision: inner.revision,
             state: inner.state.clone(),
-            imported: self.library.youtube_count().unwrap_or(0),
+            imported,
             read,
             update: inner.update.on,
-            updatable: !inner.running
-                && import
-                    .as_ref()
-                    .is_some_and(|import| import.finished && import.liked_done),
+            updatable: !inner.running && finished && has_data,
             changes: (inner.update.on && inner.state == ImportState::Done)
                 .then(|| inner.update.changes()),
             // An update's own playlists are known once they are queued.

@@ -388,6 +388,7 @@
           {soundcloudImport}
           {youtubeImport}
           account={account.status}
+          soundcloud={soundcloud.status}
           artists={library.artists}
           onwantartists={() => void library.loadArtists()}
           onartist={(name) => {

@@ -25,18 +25,54 @@ impl<S: SecretStore, T: Transport, C: GateClock> Import<S, T, C> {
         {
             return self.drive(generation).await;
         }
-        let Some(mut last) = last.filter(|last| last.finished && last.liked_done) else {
+        let kind = SourceKind::YouTube;
+        let has_data = self.has_data(last.as_ref()).map_err(|e| unsaved(&e))?;
+        if !has_data || last.as_ref().is_some_and(|last| !last.finished) {
             return Err(NO_IMPORT.to_owned());
-        };
+        }
         let (signed_in, login) = self.account.ready_login().map_err(why)?;
+        let recorded = last.is_some();
+        let mut last = match last {
+            Some(last) => last,
+            None => YoutubeImport {
+                run: self
+                    .library
+                    .latest_likes_run(kind)
+                    .map_err(|e| unsaved(&e))?
+                    .unwrap_or(1),
+                login: login.clone(),
+                owner: None,
+                next_page: None,
+                pages: 0,
+                failures: 0,
+                failed_page: None,
+                read: 0,
+                liked_done: true,
+                list_done: true,
+                found: 0,
+                finished: true,
+            },
+        };
+        let likes_run = self
+            .library
+            .likes_run(kind, last.run)
+            .map_err(|e| unsaved(&e))?;
+        let had = self
+            .library
+            .import_like_count(kind, likes_run)
+            .map_err(|e| unsaved(&e))?;
 
         let likes = self
-            .new_likes(generation, signed_in, &login, &mut last)
+            .new_likes(generation, signed_in, &login, &mut last, likes_run)
             .await?;
+        // With no record of the import, only its songs can tell the account.
+        if !recorded && had > 0 && !likes.met_known {
+            return Err(OTHER_ACCOUNT.to_owned());
+        }
         let (top, new) = likes.into_top();
         if !top.is_empty() {
             self.keep(generation, |library| {
-                library.add_youtube_likes(&top, last.run)
+                library.add_youtube_likes(&top, likes_run)
             })?;
         }
         self.lock().update.added(new);
@@ -56,7 +92,14 @@ impl<S: SecretStore, T: Transport, C: GateClock> Import<S, T, C> {
         self.read_on(generation, signed_in, import, true).await
     }
 
-    /// The liked songs down to the known ones. Puts the sign-in and account of
+    /// Whether there is anything of an import to bring up to date.
+    fn has_data(&self, last: Option<&YoutubeImport>) -> Result<bool, LibraryError> {
+        Ok(last.is_some_and(|last| last.liked_done)
+            || self.library.youtube_count()? > 0
+            || self.library.has_imported_playlists(SourceKind::YouTube)?)
+    }
+
+    /// The liked songs down to the ones the import of `run` listed. Puts the sign-in and account of
     /// the first page on `last`, if it is the account of that import.
     async fn new_likes(
         &self,
@@ -64,6 +107,7 @@ impl<S: SecretStore, T: Transport, C: GateClock> Import<S, T, C> {
         signed_in: Generation,
         login: &str,
         last: &mut YoutubeImport,
+        run: u32,
     ) -> Result<NewLikes<YoutubeEntry>, String> {
         let mut likes = NewLikes::start();
         let mut from: Option<Continuation> = None;
@@ -87,9 +131,7 @@ impl<S: SecretStore, T: Transport, C: GateClock> Import<S, T, C> {
                 last.owner = last.owner.take().or(songs.owner);
             }
             let ends = songs.next.is_none();
-            let entries = self
-                .judged(songs.entries, last.run)
-                .map_err(|e| unsaved(&e))?;
+            let entries = self.judged(songs.entries, run).map_err(|e| unsaved(&e))?;
             if likes.page(entries, ends) {
                 break;
             }

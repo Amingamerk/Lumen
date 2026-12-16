@@ -30,6 +30,16 @@ async function openImport(bridge = fakeBridge()) {
   await waitFor(() => expect(bridge.calls).toContain('getSpotifyImport'));
   await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
   await fireEvent.click(await main().findByRole('button', { name: 'Spotify' }));
+  // The imported songs are listed under the Liked songs chip.
+  await fireEvent.click(main().getByRole('radio', { name: 'Liked songs' }));
+  return bridge;
+}
+
+/** Settings, where matching is followed. */
+async function openSettings(bridge = fakeBridge()) {
+  render(App, { props: appStores(bridge) });
+  await waitFor(() => expect(bridge.calls).toContain('getSpotifyImport'));
+  await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
   return bridge;
 }
 
@@ -109,7 +119,8 @@ describe('the Spotify import', () => {
     const row = within(title.closest('[role="row"]') as HTMLElement);
 
     expect(row.getByText('Not matched yet')).toBeTruthy();
-    expect(row.queryAllByRole('button')).toEqual([]);
+    expect(row.queryByRole('button', { name: /^Play |queue|next/i })).toBeNull();
+    expect(row.getByRole('button', { name: 'Add Harbor Lights to a playlist' })).toBeTruthy();
     expect(title.closest('[data-unmatched]')).toBeTruthy();
   });
 
@@ -179,7 +190,8 @@ describe('the Spotify import', () => {
         withState({ ...state, imported: 1, revision: 1, signInKept: true }),
       );
 
-      await fireEvent.click(await main().findByRole('button', { name: 'Forget Spotify sign-in' }));
+      await fireEvent.click(await main().findByRole('button', { name: 'More import actions' }));
+      await fireEvent.click(await screen.findByRole('menuitem', { name: 'Forget Spotify sign-in' }));
 
       expect(bridge.commands).toEqual([['cancelSpotifyImport']]);
       // No import is left to cancel, and the other button stays.
@@ -187,7 +199,10 @@ describe('the Spotify import', () => {
       expect(button(action)).toBeTruthy();
 
       bridge.emitSpotify(spotifyImport({ revision: 2, state: 'idle', imported: 1 }));
-      await waitFor(() => expect(noButton('Forget Spotify sign-in')).toBeNull());
+      await fireEvent.click(button('More import actions'));
+      await waitFor(() =>
+        expect(screen.queryByRole('menuitem', { name: 'Forget Spotify sign-in' })).toBeNull(),
+      );
     },
   );
 
@@ -241,7 +256,7 @@ describe('the Spotify import', () => {
     expect(main().queryByText('Import finished')).toBeNull();
   });
 
-  it('shows how far matching is, and plays a song once it is matched', async () => {
+  it('plays a song once it is matched, without saying how far matching is', async () => {
     const bridge = withState({ state: 'done', imported: 2000 });
     bridge.spotifySongs = [unmatched('Harbor Lights', 's1')];
     await openImport(bridge);
@@ -250,8 +265,8 @@ describe('the Spotify import', () => {
     bridge.spotifySongs = [{ ...unmatched('Harbor Lights', 's1'), unmatched: undefined }];
     bridge.emitMatching(matching({ revision: 1, state: 'matching', matched: 312, total: 2000 }));
 
-    expect(await main().findByText('312 of 2,000 matched')).toBeTruthy();
     const play = await main().findByRole('button', { name: /^Play Harbor Lights/ });
+    expect(main().queryByText(/matched/)).toBeNull();
     expect(title.closest('[data-unmatched]')).toBeNull();
     await fireEvent.click(play);
     expect(bridge.commands).toEqual([['playList', { kind: 'spotify' }, 0, 's1']]);
@@ -267,7 +282,7 @@ describe('the Spotify import', () => {
   ])('says why matching waits: %o', async (state, words, resumable) => {
     const bridge = withState({ state: 'done', imported: 1 });
     bridge.matching = matching({ ...state, total: 1 });
-    await openImport(bridge);
+    await openSettings(bridge);
 
     expect(await main().findByText(words)).toBeTruthy();
     if (!resumable) return expect(noButton('Resume matching')).toBeNull();
@@ -279,7 +294,7 @@ describe('the Spotify import', () => {
   it('ignores a matching event older than what it has heard', async () => {
     const bridge = withState({ state: 'done', imported: 3 });
     bridge.matching = matching({ revision: 5, state: 'done', matched: 2, total: 3 });
-    await openImport(bridge);
+    await openSettings(bridge);
     await main().findByText('2 of 3 matched');
 
     bridge.emitMatching(matching({ revision: 4, state: 'matching', matched: 1, total: 3 }));

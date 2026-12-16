@@ -22,6 +22,8 @@ async function openImport(bridge = fakeBridge()) {
   await waitFor(() => expect(bridge.calls).toContain('getYoutubeImport'));
   await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
   await fireEvent.click(await main().findByRole('button', { name: /^YouTube\s+Music$/ }));
+  // The imported songs are listed under the Liked songs chip.
+  await fireEvent.click(main().getByRole('radio', { name: 'Liked songs' }));
   return bridge;
 }
 

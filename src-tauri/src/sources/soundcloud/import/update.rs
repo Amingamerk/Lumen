@@ -4,7 +4,7 @@
 
 use super::{Import, MAX_PAGES, unsaved, why};
 use crate::catalog::SourceKind;
-use crate::library::{SoundcloudPlaylist, SoundcloudSong};
+use crate::library::{LibraryError, SoundcloudImport, SoundcloudPlaylist, SoundcloudSong};
 use crate::secrets::SecretStore;
 use crate::sources::import::{NO_IMPORT, NewLikes, OTHER_ACCOUNT, sort_listed};
 use crate::sources::soundcloud::StreamFault;
@@ -27,20 +27,53 @@ where
         {
             return self.drive(generation).await;
         }
-        let Some(last) = last.filter(|last| last.finished && last.liked_done) else {
+        let kind = SourceKind::SoundCloud;
+        let has_data = self.has_data(last.as_ref()).map_err(|e| unsaved(&e))?;
+        if !has_data || last.as_ref().is_some_and(|last| !last.finished) {
             return Err(NO_IMPORT.to_owned());
-        };
+        }
         let wanted = || self.lock().generation == generation;
         let (login, user) = self.account.account(wanted).await.map_err(why)?;
+        let recorded = last.is_some();
+        let last = match last {
+            Some(last) => last,
+            None => SoundcloudImport {
+                run: self
+                    .library
+                    .latest_likes_run(kind)
+                    .map_err(|e| unsaved(&e))?
+                    .unwrap_or(1),
+                user_id: user,
+                next_page: None,
+                pages: 0,
+                read: 0,
+                liked_done: true,
+                list_done: true,
+                found: 0,
+                finished: true,
+            },
+        };
         if user != last.user_id {
             return Err(OTHER_ACCOUNT.to_owned());
         }
+        let likes_run = self
+            .library
+            .likes_run(kind, last.run)
+            .map_err(|e| unsaved(&e))?;
+        let had = self
+            .library
+            .import_like_count(kind, likes_run)
+            .map_err(|e| unsaved(&e))?;
 
-        let likes = self.new_likes(generation, login, user, last.run).await?;
+        let likes = self.new_likes(generation, login, user, likes_run).await?;
+        // With no record of the import, only its songs can tell the account.
+        if !recorded && had > 0 && !likes.met_known {
+            return Err(OTHER_ACCOUNT.to_owned());
+        }
         let (top, new) = likes.into_top();
         if !top.is_empty() {
             self.keep(generation, |library| {
-                library.add_soundcloud_likes(&top, last.run)
+                library.add_soundcloud_likes(&top, likes_run)
             })?;
         }
         self.lock().update.added(new);
@@ -58,6 +91,15 @@ where
         })?;
         self.lock().update.queued = true;
         self.read_queue(generation, login, import).await
+    }
+
+    /// Whether there is anything of an import to bring up to date.
+    fn has_data(&self, last: Option<&SoundcloudImport>) -> Result<bool, LibraryError> {
+        Ok(last.is_some_and(|last| last.liked_done)
+            || self.library.soundcloud_count()? > 0
+            || self
+                .library
+                .has_imported_playlists(SourceKind::SoundCloud)?)
     }
 
     /// The likes down to those the import of `run` listed.

@@ -603,3 +603,134 @@ async fn a_page_of_two_known_songs_is_not_the_end_of_the_read() {
         ["fetchLibraryTracks", "fetchLibraryTracks", "libraryV3"]
     );
 }
+
+impl Fixture {
+    /// An import made again and given up before it read anything.
+    fn give_up_a_re_import(&self) {
+        self.library.begin_spotify_import().unwrap();
+        self.spotify.cancel().unwrap();
+    }
+
+    fn sign_in_to_update(&self) {
+        self.log_in_to_update();
+        self.token_flow();
+    }
+}
+
+#[tokio::test]
+async fn a_re_import_cancelled_before_the_likes_is_still_updated() {
+    let f = fixture();
+    f.imported().await;
+    f.give_up_a_re_import();
+    f.sign_in_to_update();
+    assert!(f.library.spotify_import().unwrap().unwrap().finished);
+    f.page(100, &[9, 1, 2, 3]);
+    f.ok(list(vec![listed(1, "One", "a"), listed(2, "Two", "a")]));
+
+    f.spotify.update().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.titles(), ["Song 9", "Song 1", "Song 2", "Song 3"]);
+    let import = f.library.spotify_import().unwrap().unwrap();
+    assert!(import.finished && import.liked_done && import.list_done);
+    assert!(f.spotify.status().updatable);
+}
+
+#[tokio::test]
+async fn partial_likes_of_a_cancelled_first_import_are_updated() {
+    let f = fixture();
+    f.log_in();
+    f.token_flow();
+    f.page(100, &[1, 2, 3]);
+    f.reply(500, "");
+    f.spotify.run().await;
+    assert!(matches!(f.state(), ImportState::Stopped { .. }));
+    assert_eq!(f.titles(), ["Song 1", "Song 2", "Song 3"]);
+    assert!(!f.spotify.status().updatable);
+    f.spotify.cancel().unwrap();
+    assert!(f.spotify.status().updatable);
+
+    f.clock.advance(Duration::from_secs(600));
+    f.log_in_to_update();
+    f.token_flow();
+    f.page(100, &[9, 1, 2, 3]);
+    f.ok(list(vec![]));
+    f.spotify.update().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.titles(), ["Song 9", "Song 1", "Song 2", "Song 3"]);
+}
+
+#[tokio::test]
+async fn imported_playlists_alone_are_updatable() {
+    let f = fixture();
+    f.imported().await;
+    f.give_up_a_re_import();
+    f.library.execute_for_test("DELETE FROM spotify_likes");
+    assert!(f.spotify.status().updatable);
+    f.sign_in_to_update();
+    f.page(3, &[1, 2, 3]);
+    f.ok(list(vec![listed(1, "One", "a"), listed(2, "Two", "a")]));
+
+    f.spotify.update().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.titles(), ["Song 1", "Song 2", "Song 3"]);
+}
+
+#[tokio::test]
+async fn songs_without_an_import_row_are_updated() {
+    let f = fixture();
+    f.imported().await;
+    f.give_up_a_re_import();
+    f.library.execute_for_test("DELETE FROM spotify_import");
+    assert!(f.spotify.status().updatable);
+    f.sign_in_to_update();
+    f.page(100, &[9, 1, 2, 3]);
+    f.ok(list(vec![listed(1, "One", "a"), listed(2, "Two", "a")]));
+
+    f.spotify.update().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.titles(), ["Song 9", "Song 1", "Song 2", "Song 3"]);
+    let import = f.library.spotify_import().unwrap().unwrap();
+    assert!(import.finished && import.liked_done);
+    assert_eq!(import.run, 1);
+}
+
+#[tokio::test]
+async fn songs_without_an_import_row_are_not_updated_from_another_account() {
+    let f = fixture();
+    f.imported().await;
+    f.give_up_a_re_import();
+    f.library.execute_for_test("DELETE FROM spotify_import");
+    f.sign_in_to_update();
+    f.page(2, &[70, 71]);
+    f.ok(list(vec![listed(8, "Theirs", "a")]));
+
+    f.spotify.update().await;
+
+    let ImportState::Stopped { message } = f.state() else {
+        panic!("not stopped: {:?}", f.state());
+    };
+    assert!(message.contains("another account"), "{message}");
+    assert_eq!(f.titles(), ["Song 1", "Song 2", "Song 3"]);
+}
+
+#[tokio::test]
+async fn a_first_import_cancelled_with_nothing_read_is_not_updatable() {
+    let f = fixture();
+    f.log_in();
+    f.spotify.cancel().unwrap();
+    assert!(f.library.spotify_import().unwrap().unwrap().finished);
+    assert!(!f.spotify.status().updatable);
+
+    f.log_in_to_update();
+    f.spotify.update().await;
+
+    let ImportState::Stopped { message } = f.state() else {
+        panic!("not stopped: {:?}", f.state());
+    };
+    assert!(message.contains("import first"), "{message}");
+    assert_eq!(f.http.sent(), 0);
+}

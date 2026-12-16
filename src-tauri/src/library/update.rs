@@ -164,6 +164,44 @@ impl Library {
         Ok(usize::try_from(count).unwrap_or(0))
     }
 
+    /// The latest import of `kind` that any of its liked songs here is listed
+    /// under, if there are any.
+    pub fn latest_likes_run(&self, kind: SourceKind) -> Result<Option<u32>, LibraryError> {
+        let table = likes_table(kind);
+        Ok(self
+            .conn()
+            .query_row(&format!("SELECT MAX(run) FROM {table}"), [], |row| {
+                row.get(0)
+            })?)
+    }
+
+    /// Whether any playlist imported from `kind` is here.
+    pub fn has_imported_playlists(&self, kind: SourceKind) -> Result<bool, LibraryError> {
+        let col = match kind {
+            SourceKind::YouTube => "youtube_id",
+            SourceKind::SoundCloud => "soundcloud_id",
+            SourceKind::Spotify => "spotify_id",
+        };
+        Ok(self
+            .conn()
+            .query_row(
+                &format!("SELECT 1 FROM playlists WHERE {col} IS NOT NULL LIMIT 1"),
+                [],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// The import whose liked songs an update goes on from: `run`, unless it
+    /// listed none, as one given up before it read any.
+    pub fn likes_run(&self, kind: SourceKind, run: u32) -> Result<u32, LibraryError> {
+        if self.import_like_count(kind, run)? > 0 {
+            return Ok(run);
+        }
+        Ok(self.latest_likes_run(kind)?.unwrap_or(run))
+    }
+
     /// Whether a playlist imported from `kind` is here.
     pub fn has_imported_playlist(
         &self,
@@ -242,6 +280,14 @@ impl Library {
     /// What the local playlist holds, if it is there.
     pub fn playlist_content(&self, id: &str) -> Result<Option<PlaylistContent>, LibraryError> {
         content(&self.conn(), id)
+    }
+}
+
+#[cfg(test)]
+impl Library {
+    /// Runs `sql`, for a test that needs a library no import leaves behind.
+    pub(crate) fn execute_for_test(&self, sql: &str) {
+        self.conn().execute_batch(sql).unwrap();
     }
 }
 

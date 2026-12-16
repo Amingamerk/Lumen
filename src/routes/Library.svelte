@@ -34,7 +34,13 @@
   import EmptyState from '../lib/components/EmptyState.svelte';
   import { escapeCloses, useDismissals } from '../lib/dismissed.svelte';
   import { countLabel } from '../lib/format';
-  import type { AccountStatus, LibraryArtist, QueuePlacement, SourceKind } from '../lib/ipc';
+  import type {
+    AccountStatus,
+    LibraryArtist,
+    QueuePlacement,
+    SoundcloudStatus,
+    SourceKind,
+  } from '../lib/ipc';
   import { SOURCE_BADGES, SOURCE_NAMES } from '../lib/sources';
   import {
     artistItems,
@@ -64,6 +70,8 @@
     youtubeImport: YoutubeImportStore;
     /** The YouTube Music sign-in. */
     account: AccountStatus | null;
+    /** The SoundCloud sign-in and its gate. */
+    soundcloud: SoundcloudStatus | null;
     /** The artists of the songs kept; `null` until asked for. */
     artists: LibraryArtist[] | null;
     /** Asks for the artists, while they are on show. */
@@ -83,6 +91,7 @@
     soundcloudImport,
     youtubeImport,
     account,
+    soundcloud,
     artists,
     onwantartists,
     onartist,
@@ -104,9 +113,9 @@
     liked: { kind: 'liked', source: null, special: null },
     recent: { kind: 'all', source: null, special: 'recent' },
     review: { kind: 'all', source: null, special: 'review' },
-    spotify: { kind: 'all', source: 'spotify', special: null },
-    soundcloud: { kind: 'all', source: 'soundcloud', special: null },
-    youtube: { kind: 'all', source: 'youtube', special: null },
+    spotify: { kind: 'liked', source: 'spotify', special: null },
+    soundcloud: { kind: 'liked', source: 'soundcloud', special: null },
+    youtube: { kind: 'liked', source: 'youtube', special: null },
   };
 
   let kind = $state<Kind>('all');
@@ -185,16 +194,19 @@
   });
 
   // Each section's tiles, as Rust lists them and the chips leave of them.
-  const keptBySource = (item: LibraryItem, picked: SourceKind): boolean => {
-    if (item.sources.includes(picked)) return true;
-    // The list Lumen keeps has no one source; it is YouTube Music's own.
-    return picked === 'youtube' && item.kind === 'liked' && item.part === 'liked';
-  };
   const bySource = <T extends LibraryItem>(items: T[], picked: SourceKind | null): T[] =>
-    picked === null ? items : items.filter((item) => keptBySource(item, picked));
+    picked === null ? items : items.filter((item) => item.sources.includes(picked));
 
-  /** The liked lists pinned in front of everything else. */
-  const shownLiked = $derived(kind === 'all' ? bySource(likedItems(likedCounts), source) : []);
+  /**
+   * The liked lists pinned in front of everything else. Under "Liked songs"
+   * with no source they are the imported ones: Lumen's own is the table below.
+   */
+  const shownLiked = $derived.by(() => {
+    if (kind === 'all') return bySource(likedItems(likedCounts), source);
+    if (kind === 'liked' && source === null)
+      return likedItems(likedCounts).filter((item) => item.from !== null);
+    return [];
+  });
   const shownPlaylists = $derived(
     kind === 'all' || kind === 'playlists'
       ? bySource(sortItems(playlistItems(playlists.playlists ?? []), sort), source)
@@ -215,9 +227,6 @@
     untrack(() => onwantartists());
   });
 
-  // An import to second-guess has its doubtful matches a link away.
-  const reviewable = $derived(source === 'spotify' && (spotify.status?.imported ?? 0) > 0);
-
   // A new window whenever a like or a play changes what the list holds.
   const nextLiked = successiveWindows();
   const liked = $derived.by(() => {
@@ -234,15 +243,19 @@
   const emptyMessage = $derived.by<string | null>(() => {
     if (kind === 'artists' && artists === null) return null;
     if (shownArtists.length || shownLiked.length || shownPlaylists.length) return null;
-    if (kind === 'liked' || source) return null;
-    if (kind === 'all') return 'Your library is empty';
-    return kind === 'playlists' ? 'No playlists yet' : 'No artists yet';
+    // A source's liked songs have their own header and empty state.
+    if (kind === 'liked') return null;
+    const from = source ? ` from ${SOURCE_NAMES[source]}` : '';
+    if (kind === 'playlists') return `No playlists${from} yet`;
+    if (kind === 'artists') return `No artists${from} yet`;
+    return source ? `Nothing${from} yet` : 'Your library is empty';
   });
 
   // A liked tile opens its list: the one Lumen keeps, or an import's.
-  function openLiked(part: LibraryPart) {
-    if (part === 'liked') pickKind('liked');
-    else if (part === 'spotify' || part === 'soundcloud' || part === 'youtube') pickSource(part);
+  function openLiked(item: LikedItem) {
+    kind = 'liked';
+    source = item.from;
+    special = null;
   }
 
   const dismissals = useDismissals();
@@ -256,7 +269,7 @@
 </script>
 
 {#snippet likedTile(item: LikedItem)}
-  <Card title={item.name} label={itemLabel(item)} onplay={() => openLiked(item.part)}>
+  <Card title={item.name} label={itemLabel(item)} onplay={() => openLiked(item)}>
     {#snippet cover()}
       <span class="liked-cover" data-source={item.from ?? undefined}>
         <HeartIcon size={18} weight="fill" aria-hidden="true" />
@@ -340,7 +353,7 @@
       {
         source: 'soundcloud',
         status: soundcloudImport.status,
-        ready: true,
+        ready: soundcloud?.account === 'connected',
         update: () => void soundcloudImport.update(),
         cancel: () => void soundcloudImport.cancel(),
       },
@@ -438,32 +451,6 @@
     </EmptyState>
   {:else if special === 'review'}
     <ReviewMatches {spotify} />
-  {:else if kind === 'liked'}
-    {#if summary?.likedCount}
-      <section class="mt-6" aria-labelledby="library-liked">
-        <h2 id="library-liked" class="shelf-title mb-2">
-          Liked songs <span class="text-ink-faint text-[15px] font-normal">
-            {countLabel(summary.likedCount, 'song', 'songs')}
-          </span>
-        </h2>
-        <TrackTable
-          tracks={liked}
-          labelledby="library-liked"
-          onplay={(position, source) => {
-            const row = liked.row(position);
-            if (row) void library.play({ kind: 'liked' }, position, row.id, source);
-          }}
-          liked={(id) => library.isLiked(id)}
-          onlike={(id) => void library.toggle(id)}
-          {onqueue}
-          onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
-        />
-      </section>
-    {:else}
-      <EmptyState Icon={HeartIcon} title="No liked songs yet">
-        Press the heart on a song, in the results or the player bar, to keep it here.
-      </EmptyState>
-    {/if}
   {:else}
     {#if source === 'youtube'}
       <YoutubeImport
@@ -471,29 +458,39 @@
         {library}
         {playlists}
         {account}
+        showSongs={kind === 'liked'}
         {onqueue}
         {onsettings}
       />
     {:else if source === 'soundcloud'}
-      <SoundcloudImport imports={soundcloudImport} {library} {playlists} {onqueue} {onsettings} />
+      <SoundcloudImport
+        imports={soundcloudImport}
+        {library}
+        {playlists}
+        account={soundcloud?.account ?? null}
+        showSongs={kind === 'liked'}
+        {onqueue}
+        {onsettings}
+      />
     {:else if source === 'spotify'}
       <SpotifyImport
         {spotify}
+        {library}
+        {playlists}
+        {onqueue}
+        showSongs={kind === 'liked'}
+        onreview={openReview}
         onplay={(position, id, source) =>
           void library.play({ kind: 'spotify' }, position, id, source)}
       />
-      {#if reviewable}
-        <p class="library-review-link mt-3">
-          Doubtful matches from the import:
-          <button type="button" class="chip" onclick={openReview}>Review matches</button>
-        </p>
-      {/if}
     {/if}
 
-    <div class="library-sections">
-      {#if kind === 'all' && shownLiked.length}
+    <div class="library-sections" class:mt-6={source !== null}>
+      {#if shownLiked.length}
         <section class="library-section" aria-labelledby="library-liked-songs">
-          <h2 id="library-liked-songs" class="shelf-title mb-2">Liked songs</h2>
+          <h2 id="library-liked-songs" class="shelf-title mb-2">
+            {kind === 'liked' ? 'Imported liked songs' : 'Liked songs'}
+          </h2>
           {#if view === 'grid'}
             <ItemGrid
               items={shownLiked}
@@ -518,7 +515,7 @@
                   type="button"
                   class="nav-link library-item"
                   aria-label={itemLabel(item)}
-                  onclick={() => openLiked(item.part)}
+                  onclick={() => openLiked(item)}
                 >
                   {@render rowFace(item)}
                 </button>
@@ -605,7 +602,35 @@
           {/if}
         </section>
       {/if}
+
+      {#if kind === 'liked' && source === null && summary?.likedCount}
+        <section aria-labelledby="library-liked">
+          <h2 id="library-liked" class="shelf-title mb-2">
+            Liked songs <span class="text-ink-faint text-[15px] font-normal">
+              {countLabel(summary.likedCount, 'song', 'songs')}
+            </span>
+          </h2>
+          <TrackTable
+            tracks={liked}
+            labelledby="library-liked"
+            onplay={(position, source) => {
+              const row = liked.row(position);
+              if (row) void library.play({ kind: 'liked' }, position, row.id, source);
+            }}
+            liked={(id) => library.isLiked(id)}
+            onlike={(id) => void library.toggle(id)}
+            {onqueue}
+            onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
+          />
+        </section>
+      {/if}
     </div>
+
+    {#if kind === 'liked' && source === null && !summary?.likedCount && !shownLiked.length}
+      <EmptyState Icon={HeartIcon} title="No liked songs yet">
+        Press the heart on a song, in the results or the player bar, to keep it here.
+      </EmptyState>
+    {/if}
 
     {#if emptyMessage}
       <EmptyState Icon={BooksIcon} title={emptyMessage}>
@@ -660,10 +685,5 @@
     /* The grids bleed 8px either side; the headings do not. */
     margin-inline: -8px;
     padding-inline: 8px;
-  }
-
-  .library-review-link {
-    color: var(--color-ink-soft);
-    font-size: 14px;
   }
 </style>

@@ -240,8 +240,9 @@ pub struct ImportStatus {
     pub playlists: Option<PlaylistProgress>,
     /// The run shown is an update, not an import.
     pub update: bool,
-    /// An import has read all the likes and nothing of it is left unfinished,
-    /// so an update can bring the library in step.
+    /// Nothing runs, no import is left unfinished, and there is something of
+    /// an import to go on from (imported liked songs or playlists, or likes
+    /// read to their end), so an update can bring the library in step.
     pub updatable: bool,
     /// What the update changed, once it is done.
     pub changes: Option<UpdateChanges>,
