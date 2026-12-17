@@ -107,7 +107,14 @@
         </button>
       {/if}
       {#if onall}
-        <button type="button" class="show-all" onclick={onall}>
+        <button
+          type="button"
+          class="show-all"
+          onclick={(event) => {
+            releasePointerFocus(event);
+            onall();
+          }}
+        >
           {allLabel}<span class="sr-only"> {title}</span>
         </button>
       {/if}
