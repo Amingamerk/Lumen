@@ -365,7 +365,8 @@ mod search_tests {
             spotify: Err(ServiceError::SearchPaused),
             ..nothing_cached()
         };
-        let view = state.set_search_filter(SourceFilter::Spotify, "paper", cached);
+        let view =
+            state.set_search_filter(SourceFilter::Spotify, "paper", state.search_kind(), cached);
 
         assert_eq!(view.spotify, SearchStatus::Paused);
     }
@@ -386,7 +387,8 @@ mod search_tests {
             spotify: Err(ServiceError::Changed),
             ..nothing_cached()
         };
-        let view = state.set_search_filter(SourceFilter::Spotify, "paper", cached);
+        let view =
+            state.set_search_filter(SourceFilter::Spotify, "paper", state.search_kind(), cached);
 
         assert_eq!(view.spotify, SearchStatus::Changed);
     }
@@ -463,7 +465,7 @@ mod search_tests {
         };
         state.submit_search("", SourceFilter::All);
 
-        let view = state.set_search_filter(SourceFilter::Spotify, "", cached);
+        let view = state.set_search_filter(SourceFilter::Spotify, "", state.search_kind(), cached);
         assert_eq!(shown(&view), (SearchStatus::Results, vec!["Tide"]));
 
         state.set_spotify_connected(false);
@@ -767,11 +769,17 @@ mod search_tests {
             soundcloud: clouds(&["Rain"]).map(Some),
             spotify: Ok(None),
         };
-        let sound = state.set_search_filter(SourceFilter::SoundCloud, "night", cached);
+        let sound = state.set_search_filter(
+            SourceFilter::SoundCloud,
+            "night",
+            state.search_kind(),
+            cached,
+        );
         assert_eq!(shown(&sound), (SearchStatus::Results, vec!["Rain"]));
 
         let kept = cached_youtube(songs("Kept").map(Some));
-        let tube = state.set_search_filter(SourceFilter::YouTube, "night", kept);
+        let tube =
+            state.set_search_filter(SourceFilter::YouTube, "night", state.search_kind(), kept);
         assert_eq!(shown(&tube), (SearchStatus::Results, vec!["Kept"]));
         assert!(tube.revision > sound.revision);
 
@@ -780,13 +788,33 @@ mod search_tests {
             (Err(ServiceError::Expired), SearchStatus::Blocked),
         ] {
             let found = cached_youtube(found);
-            let view = state.set_search_filter(SourceFilter::YouTube, "night", found);
+            let view =
+                state.set_search_filter(SourceFilter::YouTube, "night", state.search_kind(), found);
             assert_eq!(shown(&view), (status, vec![]));
         }
         // An answer for a query that is no longer the submitted one is ignored.
         let old = cached_youtube(songs("Old").map(Some));
-        let stale = state.set_search_filter(SourceFilter::YouTube, "old", old);
+        let stale = state.set_search_filter(SourceFilter::YouTube, "old", state.search_kind(), old);
         assert_eq!(shown(&stale), (SearchStatus::Idle, vec![]));
+    }
+
+    #[test]
+    fn a_type_chip_changed_while_the_caches_were_read_takes_none_of_their_rows() {
+        let mut state = AppState::default();
+        state.submit_search("night", SourceFilter::YouTube);
+        let (query, kind) = state.submitted();
+        let read = cached_youtube(Ok(Some(songs("Of the old chip").unwrap())));
+        let other = if kind == SearchKind::Albums {
+            SearchKind::Songs
+        } else {
+            SearchKind::Albums
+        };
+        state.set_search_kind(other, &query, nothing_cached());
+
+        let view = state.set_search_filter(SourceFilter::YouTube, &query, kind, read);
+
+        assert_eq!(view.kind, other);
+        assert!(view.tracks.is_empty());
     }
 
     #[test]
@@ -869,9 +897,19 @@ mod search_tests {
         let mut state = AppState::default();
         let ticket = submit(&mut state, "night");
 
-        let away = state.set_search_filter(SourceFilter::SoundCloud, "night", nothing_cached());
+        let away = state.set_search_filter(
+            SourceFilter::SoundCloud,
+            "night",
+            state.search_kind(),
+            nothing_cached(),
+        );
         assert_eq!(away.status, SearchStatus::Idle);
-        let back = state.set_search_filter(SourceFilter::YouTube, "night", nothing_cached());
+        let back = state.set_search_filter(
+            SourceFilter::YouTube,
+            "night",
+            state.search_kind(),
+            nothing_cached(),
+        );
 
         assert_eq!(back.status, SearchStatus::Loading);
         assert!(state.is_newest_search(&ticket));

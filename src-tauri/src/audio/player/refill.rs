@@ -68,6 +68,18 @@ impl Refills {
         *self = Self::default();
     }
 
+    /// Lets go of what is remembered about entries other than those `queued`.
+    pub(super) fn retain(&mut self, queued: &HashSet<u32>) {
+        for keys in [
+            &mut self.heard,
+            &mut self.served,
+            &mut self.picks,
+            &mut self.kept,
+        ] {
+            keys.retain(|key| queued.contains(key));
+        }
+    }
+
     /// The user has reached or placed the entry `key`: it stays.
     pub(super) fn keep(&mut self, key: u32) {
         self.kept.insert(key);

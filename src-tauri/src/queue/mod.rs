@@ -60,18 +60,24 @@ pub struct Queue {
 impl Queue {
     /// Replaces the whole Queue and makes `tracks[start]` current.
     pub fn replace(&mut self, tracks: Vec<Uuid>, start: usize) -> Result<(), QueueError> {
-        self.replace_inner(tracks, start, true)
+        let entries = tracks.into_iter().map(|track| (track, false)).collect();
+        self.replace_inner(entries, start, true)
     }
 
     /// Restores a saved play order without reshuffling it, even when shuffle is
     /// on. The saved order is the one the user was already listening to.
-    pub fn restore_saved(&mut self, tracks: Vec<Uuid>, start: usize) -> Result<(), QueueError> {
-        self.replace_inner(tracks, start, false)
+    /// Each comes with whether the Recommender picked it.
+    pub fn restore_saved(
+        &mut self,
+        entries: Vec<(Uuid, bool)>,
+        start: usize,
+    ) -> Result<(), QueueError> {
+        self.replace_inner(entries, start, false)
     }
 
     fn replace_inner(
         &mut self,
-        tracks: Vec<Uuid>,
+        tracks: Vec<(Uuid, bool)>,
         start: usize,
         reshuffle: bool,
     ) -> Result<(), QueueError> {
@@ -82,8 +88,8 @@ impl Queue {
             });
         }
         self.entries.clear();
-        for track in tracks {
-            let entry = self.entry(track, false);
+        for (track, autoplay) in tracks {
+            let entry = self.entry(track, autoplay);
             self.entries.push(entry);
         }
         self.current = start;
@@ -329,6 +335,34 @@ impl Queue {
             .ok_or(QueueError::UnknownEntry { key })
     }
 
+    /// Forgets the oldest of the Recommender's picks in the history beyond
+    /// `cap`, but never the entry `keep`. A Queue that repeats plays its
+    /// history again, so it forgets nothing. Returns whether any went.
+    pub fn forget_played_picks(&mut self, cap: usize, keep: Option<u32>) -> bool {
+        if self.repeat != Repeat::Off {
+            return false;
+        }
+        let picks = self.history().iter().filter(|e| e.autoplay).count();
+        let gone: HashSet<u32> = self
+            .history()
+            .iter()
+            .filter(|e| e.autoplay && Some(e.key) != keep)
+            .take(picks.saturating_sub(cap))
+            .map(|e| e.key)
+            .collect();
+        if gone.is_empty() {
+            return false;
+        }
+        let front = &self.entries[..self.ordered.min(self.entries.len())];
+        self.ordered -= front.iter().filter(|e| gone.contains(&e.key)).count();
+        self.entries.retain(|e| !gone.contains(&e.key));
+        self.list.retain(|e| !gone.contains(&e.key));
+        self.current -= gone.len();
+        self.forget_passes();
+        self.revision += 1;
+        true
+    }
+
     /// Grows with every change.
     pub fn revision(&self) -> u64 {
         self.revision
@@ -363,6 +397,39 @@ mod tests {
     /// Tracks 1..=5, starting at the given index.
     fn five(start: usize) -> Queue {
         queue(&[1, 2, 3, 4, 5], start)
+    }
+
+    #[test]
+    fn only_the_oldest_played_picks_beyond_the_cap_are_forgotten() {
+        let mut queue = queue(&[1], 0);
+        for n in 2..=8 {
+            queue.append_autoplay(id(n));
+        }
+        let at = queue.entries[6].key;
+        queue.jump_to(at).unwrap();
+        let kept = queue.history()[1].key;
+
+        assert!(queue.forget_played_picks(3, Some(kept)));
+
+        assert_eq!(numbers(queue.history()), [1, 2, 5, 6]);
+        assert_eq!(queue.current().unwrap().track, id(7));
+        assert_eq!(numbers(queue.upcoming()), [8]);
+        assert_eq!(queue.list.len(), 6);
+        assert!(!queue.forget_played_picks(3, Some(kept)));
+    }
+
+    #[test]
+    fn a_queue_that_repeats_forgets_no_picks() {
+        let mut queue = queue(&[1], 0);
+        for n in 2..=8 {
+            queue.append_autoplay(id(n));
+        }
+        let at = queue.entries[7].key;
+        queue.jump_to(at).unwrap();
+        queue.set_repeat(Repeat::All);
+
+        assert!(!queue.forget_played_picks(3, None));
+        assert_eq!(queue.history().len(), 7);
     }
 
     fn numbers(entries: &[Entry]) -> Vec<u128> {
@@ -406,7 +473,8 @@ mod tests {
         let mut queue = Queue::default();
         queue.set_shuffle(true);
 
-        queue.restore_saved(vec![id(1), id(2), id(3)], 1).unwrap();
+        let saved = vec![(id(1), false), (id(2), false), (id(3), false)];
+        queue.restore_saved(saved, 1).unwrap();
 
         assert_eq!(current(&queue), 2);
         assert_eq!(numbers(queue.history()), [1]);

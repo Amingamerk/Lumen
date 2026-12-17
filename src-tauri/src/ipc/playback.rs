@@ -11,7 +11,9 @@ use super::break_url::BreakUrl;
 use super::player::{Pending, PlayerHandle};
 use super::soundcloud::SoundCloudHandle;
 use super::{EventSink, IpcError};
+use crate::audio::Media;
 use crate::catalog::{SourceRef, TrackRow};
+use crate::guard;
 use crate::resolver::{ByService, Resolver, Sidecars, SoundCloudResolver, YtDlpResolver, jar_dir};
 use crate::secrets::WindowsStore;
 use crate::sources::youtube::{HttpTransport, SystemClock};
@@ -89,19 +91,88 @@ pub fn resolve_in_background<R: Runtime>(app: &AppHandle<R>, pending: Pending, s
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let resolver = Arc::clone(app.state::<Arc<AppResolver>>().inner());
+        #[cfg(debug_assertions)]
+        let loaded = |media| match pending.wanted() {
+            true => app.state::<BreakUrl>().apply(media),
+            false => media,
+        };
+        #[cfg(not(debug_assertions))]
+        let loaded = |media| media;
+        resolve_for(&pending, resolver.as_ref(), &source, &app, loaded).await;
+    });
+}
+
+/// Resolves `source` and hands `pending` the outcome, also when resolving
+/// panics, so that the song does not stay loading for good.
+async fn resolve_for(
+    pending: &Pending,
+    resolver: &impl Resolver,
+    source: &SourceRef,
+    sink: &impl EventSink,
+    loaded: impl FnOnce(Media) -> Media,
+) {
+    let finish = |outcome| {
+        if let Some(state) = pending.finish(outcome) {
+            // A failure means the window is gone: nobody is left to tell.
+            let _ = sink.player_changed(&state);
+        }
+    };
+    let give_up = || finish(Err(super::recovery::TASK_PANICKED.to_owned()));
+    let task = async {
         let outcome = resolver
-            .resolve(&source, || pending.wanted())
+            .resolve(source, || pending.wanted())
             .await
             .map(|stream| stream.media())
             .map_err(|error| error.to_string());
-        #[cfg(debug_assertions)]
-        let outcome = outcome.map(|media| match pending.wanted() {
-            true => app.state::<BreakUrl>().apply(media),
-            false => media,
-        });
-        if let Some(state) = pending.finish(outcome) {
-            // A failure means the window is gone: nobody is left to tell.
-            let _ = app.player_changed(&state);
+        finish(outcome.map(loaded));
+    };
+    guard::finishing(give_up, task).await;
+}
+
+#[cfg(test)]
+mod tests {
+
+    use super::super::tests::RecordingSink;
+    use super::*;
+    use crate::audio::{FakeEngine, PlaybackStatus};
+    use crate::resolver::{ResolveError, StreamInfo};
+
+    /// Falls over instead of resolving.
+    struct FallsOver;
+
+    impl Resolver for FallsOver {
+        async fn resolve(
+            &self,
+            _: &SourceRef,
+            _: impl Fn() -> bool + Send + Sync,
+        ) -> Result<StreamInfo, ResolveError> {
+            panic!("the resolver fell over")
         }
-    });
+
+        fn forget(&self, _: &SourceRef) {}
+
+        fn forget_all(&self) {}
+    }
+
+    #[tokio::test]
+    async fn a_resolve_that_panics_does_not_leave_its_song_loading() {
+        let player = PlayerHandle::with_tracks(
+            Arc::default(),
+            Box::new(FakeEngine::default()),
+            Box::new(crate::audio::FakeTracks::of(0)),
+        );
+        let sink = RecordingSink::default();
+        let source = SourceRef::youtube("dQw4w9WgXcQ");
+        let press = player.claim_press();
+        let row = TrackRow::untagged("Paper".to_owned());
+        let pending = player.begin_stream(&sink, press, source.clone(), row);
+        let pending = pending.unwrap().unwrap();
+
+        resolve_for(&pending, &FallsOver, &source, &sink, |media| media).await;
+
+        let state = player.state();
+        assert_eq!(state.status, PlaybackStatus::Error);
+        assert!(state.error.unwrap().contains("Lumen ran into an error"));
+        assert_eq!(sink.states.borrow().len(), 2);
+    }
 }

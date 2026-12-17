@@ -19,6 +19,8 @@ use crate::sources::youtube::SystemClock;
 mod ahead;
 mod commands;
 mod entries;
+#[cfg(test)]
+pub(crate) use entries::SNAPSHOTS;
 mod handover;
 mod history;
 mod modes;
@@ -53,6 +55,13 @@ pub const DEFAULT_VOLUME: u8 = 80;
 pub const RESTART_THRESHOLD: Duration = Duration::from_secs(3);
 /// How many Recommender picks wait in the Queue once autoplay has started.
 pub const AUTOPLAY_AHEAD: usize = 5;
+
+/// Lumen lives in the tray for weeks, so what grows with every song autoplay
+/// picks is capped. The history keeps this many played picks, and what is
+/// remembered per entry goes with the entries.
+const RETAINED_PICKS: usize = 500;
+/// The songs services have offered that are remembered, the latest ones.
+const RETAINED_OFFERS: usize = 5_000;
 
 #[cfg(test)]
 use super::SimulatedEngine;
@@ -130,6 +139,9 @@ pub struct Player<E: Engine> {
     /// Numbers the play commands: one that has to wait for something first
     /// plays only if none was made after it.
     presses: u64,
+    /// Numbers the presses of play and pause, which overtake a radio whose
+    /// seed is still resolving and nothing else.
+    toggles: u64,
     /// Numbers the radios asked for: a newer one, or a new list, ends the one
     /// that waits.
     radio: u64,
@@ -140,6 +152,9 @@ pub struct Player<E: Engine> {
     refills: Refills,
     /// What autoplay's picks stay close to.
     session: Session,
+    /// The Queue revision and current entry the Recommender last had a pick
+    /// for. Only a pick is kept: songs to pick can arrive at any time.
+    pick_waits: std::cell::Cell<Option<(u64, u32)>>,
     /// Whether it should be playing, also while still loading.
     playing: bool,
     /// A restored position, held until the user asks the queue to play.
@@ -360,6 +375,14 @@ impl<E: Engine> Player<E> {
             return false;
         }
         self.keep_picks_waiting();
+        // A radio runs for as long as the Queue holds its seed.
+        if self
+            .queue
+            .forget_played_picks(RETAINED_PICKS, self.refills.seed)
+        {
+            let queued = self.queued_keys();
+            self.refills.retain(&queued);
+        }
         true
     }
 
@@ -389,8 +412,9 @@ impl<E: Engine> Player<E> {
         // A pick passed over without a sound goes before the plays, so that
         // the limit never lets go of a play for it.
         let mut recent: Vec<Uuid> = Vec::new();
+        let mut seen: HashSet<Uuid> = self.played_tracks.iter().copied().collect();
         for entry in self.queue.history().iter().filter(|entry| entry.autoplay) {
-            if !self.played_tracks.contains(&entry.track) && !recent.contains(&entry.track) {
+            if seen.insert(entry.track) {
                 recent.push(entry.track);
             }
         }
@@ -399,6 +423,21 @@ impl<E: Engine> Player<E> {
             recent.drain(..recent.len() - RECENT_HISTORY);
         }
         recent
+    }
+
+    /// Whether the Recommender has a song for the end of the Queue. Asked with
+    /// every state that is described, so a yes is good until the Queue changes.
+    fn has_recommendation(&self) -> bool {
+        let Some(current) = self.queue.current() else {
+            return false;
+        };
+        let now = (self.queue.revision(), current.key);
+        if self.pick_waits.get() == Some(now) {
+            return true;
+        }
+        let found = self.recommendation().is_some();
+        self.pick_waits.set(found.then_some(now));
+        found
     }
 
     /// What the Recommender would put at the end of the Queue.

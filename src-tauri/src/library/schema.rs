@@ -340,6 +340,11 @@ const STEPS: &[&str] = &[
         left_at INTEGER NOT NULL
     ) STRICT;
     ",
+    // 22: Whether a saved song was one of autoplay's picks, so a restored pick
+    // is still one. The songs saved before this are taken for the user's own.
+    "
+    ALTER TABLE saved_queue ADD COLUMN autoplay INTEGER NOT NULL DEFAULT 0;
+    ",
 ];
 
 /// The version a fresh database ends at.
@@ -494,6 +499,23 @@ mod tests {
             )
             .unwrap();
         assert_eq!(saved, ("t".to_owned(), 1000));
+    }
+
+    #[test]
+    fn a_version_21_saved_queue_comes_back_as_the_users_own_songs() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        make_at(&conn, 21);
+        conn.execute_batch(
+            "INSERT INTO saved_queue (position, track_id, role) VALUES (0, 't', 'current');",
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+
+        let autoplay: bool = conn
+            .query_row("SELECT autoplay FROM saved_queue", [], |row| row.get(0))
+            .unwrap();
+        assert!(!autoplay);
     }
 
     #[test]

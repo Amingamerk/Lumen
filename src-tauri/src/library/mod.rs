@@ -46,7 +46,7 @@ pub use panels::PanelWidths;
 pub use playlists::PlaylistSummary;
 pub use queue_writer::{QueueSnapshot, SavedQueueWriter};
 pub use review::ReviewLimits;
-pub use saved_queue::SavedQueue;
+pub use saved_queue::{SavedEntry, SavedQueue};
 pub use soundcloud::{
     QueuedSoundcloudPlaylist, SoundcloudImport, SoundcloudPlaylist, SoundcloudSong,
 };

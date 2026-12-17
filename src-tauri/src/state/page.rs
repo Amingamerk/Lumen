@@ -1,3 +1,5 @@
+use tokio::sync::watch;
+
 use crate::catalog::{Hit, HitPageView, HitRow, PageStatus, Track, TrackRow};
 
 /// The page a hit opened: the hit, and the songs its service listed.
@@ -7,6 +9,37 @@ pub(super) struct OpenedPage {
     pub(super) status: PageStatus,
     /// What the service listed, kept whole: the services' own ids stay here.
     pub(super) tracks: Vec<Track>,
+    /// The request for the songs, while one is out.
+    pub(super) out: Option<Landing>,
+}
+
+/// Held by the one request for a page's songs for as long as it is out.
+/// Dropping it, answered or not, lets go of whoever waits for that.
+#[derive(Debug)]
+pub struct Asking(#[allow(dead_code)] watch::Sender<()>);
+
+/// Another's request for the same songs, to wait for.
+#[derive(Debug, Clone)]
+pub struct Landing(watch::Receiver<()>);
+
+impl Asking {
+    pub(super) fn new() -> (Self, Landing) {
+        let (sender, receiver) = watch::channel(());
+        (Self(sender), Landing(receiver))
+    }
+}
+
+impl Landing {
+    /// Whether the request is still out: one that was dropped is not.
+    pub(super) fn is_out(&self) -> bool {
+        self.0.has_changed().is_ok()
+    }
+
+    /// Returns once the request is over.
+    pub async fn over(mut self) {
+        // Nothing is ever sent: this ends when the sender is dropped.
+        while self.0.changed().await.is_ok() {}
+    }
 }
 
 impl OpenedPage {
@@ -23,12 +56,26 @@ impl OpenedPage {
 pub(super) const FAILURES: usize = 8;
 
 /// What opening a page has to do.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum PageAsk {
     /// The page is held already: nothing is sent.
     Done(HitPageView),
     /// The service has to be asked for the songs of this hit.
-    Ask(Hit),
+    Ask(Hit, Asking),
+    /// The service is being asked already: nothing is sent, and the page is
+    /// looked at again once that request is over.
+    Wait(Landing),
+}
+
+#[cfg(test)]
+impl PartialEq for PageAsk {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Done(a), Self::Done(b)) => a == b,
+            (Self::Ask(a, _), Self::Ask(b, _)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -95,7 +142,7 @@ mod page_tests {
         state.navigate(album_route()).unwrap();
         let id = Uuid::from_u128(42);
 
-        let PageAsk::Ask(hit) = state.page_for(id, false).unwrap() else {
+        let PageAsk::Ask(hit, _) = state.page_for(id, false).unwrap() else {
             panic!("nothing was asked yet");
         };
         assert_eq!(hit.page, Some(SourceRef::youtube("MPREfakeAlbum")));
@@ -107,6 +154,33 @@ mod page_tests {
         let titles: Vec<&str> = view.tracks.iter().map(|t| t.title.as_str()).collect();
         assert_eq!(titles, ["First", "Second"]);
         assert_eq!(state.page_for(id, false), Ok(PageAsk::Done(view)));
+    }
+
+    #[test]
+    fn a_page_that_is_being_asked_for_is_not_asked_for_again() {
+        let mut state = state_with_album();
+        state.navigate(album_route()).unwrap();
+        let id = Uuid::from_u128(42);
+        let first = state.page_for(id, false).unwrap();
+        assert!(matches!(first, PageAsk::Ask(..)));
+
+        for again in [false, true] {
+            assert!(matches!(state.page_for(id, again), Ok(PageAsk::Wait(_))));
+        }
+        state.finish_page(id, Ok(album_songs())).unwrap();
+        assert!(matches!(state.page_for(id, false), Ok(PageAsk::Done(_))));
+    }
+
+    #[test]
+    fn a_request_for_a_page_that_was_dropped_unanswered_is_made_again() {
+        let mut state = state_with_album();
+        state.navigate(album_route()).unwrap();
+        let id = Uuid::from_u128(42);
+        let first = state.page_for(id, false).unwrap();
+
+        drop(first);
+
+        assert!(matches!(state.page_for(id, false), Ok(PageAsk::Ask(..))));
     }
 
     #[test]
@@ -151,12 +225,12 @@ mod page_tests {
             // answered, is asked for again.
             let held = status != PageStatus::Loading;
             assert_eq!(
-                matches!(state.page_for(id, false), Ok(PageAsk::Ask(_))),
+                matches!(state.page_for(id, false), Ok(PageAsk::Ask(..))),
                 !held,
                 "{error:?}"
             );
             assert!(
-                matches!(state.page_for(id, true), Ok(PageAsk::Ask(_))),
+                matches!(state.page_for(id, true), Ok(PageAsk::Ask(..))),
                 "{error:?}"
             );
         }
@@ -198,7 +272,7 @@ mod page_tests {
             "the failure is shown again"
         );
         assert_eq!(state.page_for(first, false).unwrap(), held);
-        assert!(matches!(state.page_for(first, true), Ok(PageAsk::Ask(_))));
+        assert!(matches!(state.page_for(first, true), Ok(PageAsk::Ask(..))));
     }
 
     #[test]

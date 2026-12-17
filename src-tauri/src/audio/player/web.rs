@@ -208,8 +208,11 @@ impl<E: Engine> Player<E> {
             }
             let failed_in_a_row =
                 format!("Spotify's player failed {MAX_WEB_FAILURES} songs in a row");
-            let reason = if worn_out { &failed_in_a_row } else { STOPPED };
-            self.stop_recovering(Some(reason));
+            if worn_out {
+                self.stop_recovering(Some(&failed_in_a_row));
+            } else {
+                self.give_up_on_entry(STOPPED);
+            }
             return;
         }
         self.start_without_web(entry.key);

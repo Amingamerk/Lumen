@@ -573,6 +573,93 @@ async fn the_watcher_refills_after_a_change() {
     assert_eq!(rig.upcoming(), [(2, false), (50, true)]);
 }
 
+/// A window that falls over the first time it is told of a change.
+#[derive(Default)]
+struct FallsOverOnce {
+    inner: RecordingSink,
+    fell: std::cell::Cell<bool>,
+}
+
+impl EventSink for &FallsOverOnce {
+    fn player_changed(&self, state: &crate::audio::PlayerState) -> Result<(), IpcError> {
+        if !self.fell.replace(true) {
+            panic!("the window fell over");
+        }
+        self.inner.player_changed(state)
+    }
+
+    fn player_position(&self, position: &crate::audio::PlayerPosition) -> Result<(), IpcError> {
+        self.inner.player_position(position)
+    }
+
+    fn navigation_changed(
+        &self,
+        navigation: &crate::state::NavigationState,
+    ) -> Result<(), IpcError> {
+        self.inner.navigation_changed(navigation)
+    }
+
+    fn search_changed(&self, view: &crate::catalog::SearchView) -> Result<(), IpcError> {
+        self.inner.search_changed(view)
+    }
+
+    fn likes_changed(&self, change: &crate::ipc::library::LikesChanged) -> Result<(), IpcError> {
+        self.inner.likes_changed(change)
+    }
+
+    fn history_changed(
+        &self,
+        change: &crate::ipc::library::HistoryChanged,
+    ) -> Result<(), IpcError> {
+        self.inner.history_changed(change)
+    }
+
+    fn playlists_changed(
+        &self,
+        change: &crate::ipc::playlists::PlaylistsChanged,
+    ) -> Result<(), IpcError> {
+        self.inner.playlists_changed(change)
+    }
+}
+
+#[tokio::test]
+async fn a_refill_that_panics_does_not_end_the_ones_after_it() {
+    let rig = rig(3);
+    rig.youtube.keep("video000002", &[50]);
+    rig.youtube.keep("video000003", &[60]);
+    let sink = FallsOverOnce::default();
+    rig.play(2);
+    let wake = Arc::new(Notify::new());
+    wake.notify_one();
+
+    let watching = watch(
+        rig.services(),
+        rig.player.clone(),
+        Arc::clone(&rig.library),
+        Arc::clone(&wake),
+        &sink,
+    );
+    let script = async {
+        while !sink.fell.get() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        rig.play_one(3);
+        let refilled = async {
+            while !rig.upcoming().contains(&(60, true)) {
+                wake.notify_one();
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), refilled)
+            .await
+            .expect("the next refill still happens");
+    };
+    tokio::select! {
+        () = watching => unreachable!("it goes on for good"),
+        () = script => {}
+    }
+}
+
 /// Whether each of `songs` waits in the Queue, and none of `others`.
 fn assert_waiting(rig: &Rig, songs: std::ops::Range<u128>, others: std::ops::Range<u128>) {
     let upcoming: HashSet<u128> = rig.upcoming().iter().map(|&(n, _)| n).collect();

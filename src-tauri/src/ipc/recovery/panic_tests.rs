@@ -127,6 +127,85 @@ async fn a_panic_while_a_lookup_is_out_does_not_stop_later_lookups() {
     }
 }
 
+/// Falls over instead of resolving.
+struct FallsOver;
+
+impl Resolver for FallsOver {
+    async fn resolve(
+        &self,
+        _: &crate::catalog::SourceRef,
+        _: impl Fn() -> bool + Send + Sync,
+    ) -> Result<crate::resolver::StreamInfo, ResolveError> {
+        tokio::task::yield_now().await;
+        panic!("the resolver fell over")
+    }
+
+    fn forget(&self, _: &crate::catalog::SourceRef) {}
+
+    fn forget_all(&self) {}
+}
+
+#[tokio::test]
+async fn a_fetch_that_panics_does_not_leave_its_song_loading() {
+    let rig = rig();
+    let sink = RecordingSink::default();
+    lock(&rig.player).play_list(FakeTracks::ids(2), 0).unwrap();
+    let request = lock(&rig.player).due_fetch().expect("a fetch is due");
+
+    fetch_to_the_end(&rig.player, &FallsOver, &sink, request).await;
+
+    let state = lock(&rig.player).state();
+    assert_eq!(state.status, crate::audio::PlaybackStatus::Error);
+    assert!(state.error.unwrap().contains(TASK_PANICKED));
+    assert!(!lock(&rig.player).fetch_pending());
+    assert_eq!(sink.states.borrow().len(), 1, "the UI is told once");
+}
+
+/// One song that matching has yet to reach, with a web player account
+/// connected, so it is searched for at its turn.
+struct Unmatched;
+
+impl crate::audio::TrackLookup for Unmatched {
+    fn track(&self, id: Uuid) -> Option<crate::catalog::Track> {
+        let track = FakeTracks::track(id.as_u128());
+        Some(crate::catalog::Track {
+            sources: Vec::new(),
+            ..track
+        })
+    }
+
+    fn waiting(&self, _: Uuid) -> bool {
+        true
+    }
+
+    fn web_connected(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test]
+async fn a_match_search_that_panics_does_not_leave_its_song_loading() {
+    let rig = rig();
+    let sink = RecordingSink::default();
+    let request = {
+        let mut player = lock(&rig.player);
+        player.set_tracks(Box::new(Unmatched));
+        player.play_list(FakeTracks::ids(1), 0).unwrap();
+        player.due_match().expect("a search is due")
+    };
+
+    search_to_the_end(&rig.player, &sink, request.ticket, async {
+        tokio::task::yield_now().await;
+        panic!("the search fell over")
+    })
+    .await;
+
+    let state = lock(&rig.player).state();
+    assert_eq!(state.status, crate::audio::PlaybackStatus::Error);
+    assert!(!lock(&rig.player).awaits_match(request.ticket));
+    assert_eq!(sink.states.borrow().len(), 1, "the UI is told once");
+}
+
 #[tokio::test]
 async fn a_look_that_panics_every_time_does_not_spin_or_repeat_its_notice() {
     let rig = rig();

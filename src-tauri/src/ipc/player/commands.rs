@@ -391,20 +391,22 @@ pub async fn queue_track<R: Runtime>(
     let current = player.current_track();
     let known = known.or_else(|| current.clone().filter(|track| track.id == track_id));
     let handle = library.inner().clone();
-    let id = blocking(move || {
+    let (id, kept) = blocking(move || {
         if is_sample {
-            return Ok(track_id);
+            return Ok((track_id, None));
         }
         let track = find_track(&handle, known, track_id)?;
         let library = handle.library()?;
-        // A stand-alone song that plays now becomes the first entry.
-        if let Some(current) = current {
-            library.keep(&current)?;
-        }
-        Ok(library.keep(&track)?)
+        // A stand-alone song that plays now becomes the first entry, under the
+        // id the library keeps it as.
+        let kept = match current {
+            Some(current) => Some((current.id, library.keep(&current)?)),
+            None => None,
+        };
+        Ok((library.keep(&track)?, kept))
     })
     .await?;
-    player.enqueue(&app, id, placement)
+    player.enqueue(&app, id, placement, kept)
 }
 
 /// Plays an entry of the queue panel now: an upcoming one, with those before

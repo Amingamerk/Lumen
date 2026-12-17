@@ -201,7 +201,7 @@ pub struct SpotifyPlayer {
     /// Set once the player has its engine.
     web: std::sync::OnceLock<WebHandle>,
     /// Serializes driver shutdown with account disconnect.
-    shutdown: tokio::sync::Mutex<()>,
+    shutdown: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// The pacing history, in the library.
@@ -240,7 +240,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
         switch,
         gate,
         web: std::sync::OnceLock::new(),
-        shutdown: tokio::sync::Mutex::new(()),
+        shutdown: Arc::default(),
     });
     tell(app.clone());
 }
@@ -500,6 +500,55 @@ impl<R: Runtime> ShutdownWindow for PlayerWindowShutdown<'_, R> {
     }
 }
 
+/// The window a song is loaded into, as [`window_for`] sees it.
+trait Slot {
+    type Window;
+    fn existing(&self) -> Option<Self::Window>;
+    /// Ends what is there, ready or not, and waits for it to be gone.
+    async fn remove(&mut self);
+    async fn create(&mut self) -> Result<Self::Window, PageError>;
+}
+
+/// The window to load a song into: the one that is open and `prepared`, or a
+/// new one. `lifecycle` is held by a shutdown until the window is gone, so a
+/// window on its way out is waited for and never loaded into.
+async fn window_for<S: Slot>(
+    lifecycle: &tokio::sync::Mutex<()>,
+    slot: &mut S,
+    prepared: &mut bool,
+) -> Result<S::Window, PageError> {
+    let _lifecycle = lifecycle.lock().await;
+    if let Some(window) = slot.existing().filter(|_| *prepared) {
+        return Ok(window);
+    }
+    // One that was not made ready is never used.
+    *prepared = false;
+    slot.remove().await;
+    let window = slot.create().await?;
+    *prepared = true;
+    Ok(window)
+}
+
+struct WindowSlot<'a, R: Runtime>(&'a PlayerWindow<R>);
+
+impl<R: Runtime> Slot for WindowSlot<'_, R> {
+    type Window = WebviewWindow<R>;
+
+    fn existing(&self) -> Option<WebviewWindow<R>> {
+        self.0.window()
+    }
+
+    // Not `shutdown`: the lifecycle lock is held already.
+    async fn remove(&mut self) {
+        let mut window = PlayerWindowShutdown { app: &self.0.app };
+        shutdown_with(&mut window, tokio::time::sleep, SHUTDOWN_WAITS).await;
+    }
+
+    async fn create(&mut self) -> Result<WebviewWindow<R>, PageError> {
+        self.0.create().await
+    }
+}
+
 fn web<R: Runtime>(app: &AppHandle<R>) -> Option<WebHandle> {
     app.try_state::<SpotifyPlayer>()?.web.get().cloned()
 }
@@ -547,16 +596,14 @@ impl<R: Runtime> PlayerWindow<R> {
 
 impl<R: Runtime> Page for PlayerWindow<R> {
     async fn open(&mut self, track: &str) -> Result<(), PageError> {
-        let window = match self.window().filter(|_| self.prepared) {
-            Some(window) => window,
-            None => {
-                // One that was not made ready is never used.
-                self.close().await;
-                let window = self.create().await?;
-                self.prepared = true;
-                window
-            }
-        };
+        let lifecycle = self
+            .app
+            .try_state::<SpotifyPlayer>()
+            .map_or_else(Arc::default, |player| Arc::clone(&player.shutdown));
+        let mut prepared = self.prepared;
+        let window = window_for(&lifecycle, &mut WindowSlot(self), &mut prepared).await;
+        self.prepared = prepared;
+        let window = window?;
         let url = Url::parse(&track_url(track)).map_err(|_| PageError)?;
         window.eval(LEAVE_CALL).map_err(|_| PageError)?;
         // A full load, so nothing of the last song plays on.
@@ -719,6 +766,72 @@ fn prepare(
 }
 
 #[cfg(test)]
+mod lifecycle_tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    #[derive(Clone, Default)]
+    struct FakeSlot(Arc<Mutex<Option<&'static str>>>);
+
+    impl FakeSlot {
+        fn set(&self, window: Option<&'static str>) {
+            *self.0.lock().unwrap() = window;
+        }
+    }
+
+    impl Slot for FakeSlot {
+        type Window = &'static str;
+
+        fn existing(&self) -> Option<&'static str> {
+            *self.0.lock().unwrap()
+        }
+
+        async fn remove(&mut self) {
+            self.set(None);
+        }
+
+        async fn create(&mut self) -> Result<&'static str, PageError> {
+            self.set(Some("new"));
+            Ok("new")
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_song_is_not_loaded_into_a_window_that_is_shutting_down() {
+        let lifecycle = Arc::new(tokio::sync::Mutex::new(()));
+        let slot = FakeSlot::default();
+        slot.set(Some("old"));
+        let closing = Arc::clone(&lifecycle).lock_owned().await;
+
+        let opening = tokio::spawn({
+            let (lifecycle, mut slot) = (Arc::clone(&lifecycle), slot.clone());
+            async move { window_for(&lifecycle, &mut slot, &mut true).await }
+        });
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(!opening.is_finished());
+
+        slot.set(None);
+        drop(closing);
+
+        assert_eq!(opening.await.unwrap().ok(), Some("new"));
+    }
+
+    #[tokio::test]
+    async fn a_ready_window_is_used_again() {
+        let slot = FakeSlot::default();
+        slot.set(Some("old"));
+
+        let lifecycle = tokio::sync::Mutex::new(());
+        let (mut again, mut prepared) = (slot.clone(), true);
+
+        let window = window_for(&lifecycle, &mut again, &mut prepared);
+
+        assert_eq!(window.await.ok(), Some("old"));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::audio::{FakeEngine, FakeTracks};
@@ -754,7 +867,7 @@ mod tests {
             switch,
             gate: Arc::new(Gate::open(history, SystemClock::default(), || {})),
             web: std::sync::OnceLock::new(),
-            shutdown: tokio::sync::Mutex::new(()),
+            shutdown: Arc::default(),
         }
     }
 

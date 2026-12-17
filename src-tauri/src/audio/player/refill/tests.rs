@@ -771,3 +771,49 @@ fn a_cleared_queue_forgets_the_radios_seeds_and_picks() {
     assert_eq!((refills.seed, refills.picks_for), (None, None));
     assert!(refills.seeds.is_empty() && refills.picks.is_empty());
 }
+
+/// Never runs out: songs that have played are picked again.
+struct Endless;
+
+impl Recommender for Endless {
+    fn recommend(&self, _: &[Uuid], current: Uuid, upcoming: &[Uuid]) -> Option<Uuid> {
+        (11..30)
+            .map(id)
+            .find(|&song| song != current && !upcoming.contains(&song))
+    }
+}
+
+#[test]
+fn a_long_run_of_autoplay_keeps_the_history_and_its_bookkeeping_under_the_cap() {
+    let mut rig = rig_picking(Endless);
+    rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
+    for _ in 0..3 * RETAINED_PICKS {
+        rig.player.next_track().unwrap();
+        let key = rig.player.queue.current().unwrap().key;
+        rig.player.refills.heard.insert(key);
+        rig.player.refills.served.insert(key);
+        rig.player.refills.picks.insert(key);
+    }
+
+    let history = rig.player.queue.history();
+    assert_eq!(
+        history.iter().filter(|e| e.autoplay).count(),
+        RETAINED_PICKS
+    );
+    let own: Vec<u128> = history
+        .iter()
+        .filter(|e| !e.autoplay)
+        .map(|e| e.track.as_u128())
+        .collect();
+    assert_eq!(own, [1, 2, 3], "the user's own songs all stay");
+    let most = history.len() + 1 + rig.player.queue.upcoming().len();
+    let refills = &rig.player.refills;
+    for (name, set) in [
+        ("kept", &refills.kept),
+        ("heard", &refills.heard),
+        ("served", &refills.served),
+        ("picks", &refills.picks),
+    ] {
+        assert!(set.len() <= most + 1, "{name} holds {} keys", set.len());
+    }
+}

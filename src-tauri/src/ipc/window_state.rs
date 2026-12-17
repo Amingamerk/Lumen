@@ -259,10 +259,10 @@ impl WindowStateWriter {
 
     fn flush(&self, snapshot: Option<WindowSnapshot>) {
         let mut tracker = lock(&self.tracker);
-        if let Some(snapshot) = snapshot {
-            let _ = tracker.observe(snapshot);
-        }
-        if let Some(geometry) = tracker.current() {
+        // What was seen says whether the window is maximized; the tracker
+        // alone holds only the normal rectangle.
+        let observed = snapshot.and_then(|snapshot| tracker.observe(snapshot));
+        if let Some(geometry) = observed.or_else(|| tracker.current()) {
             let (reply, result) = mpsc::channel();
             if self.commands.send(Command::Flush(geometry, reply)).is_ok()
                 && result.recv_timeout(CLOSE_SAVE_TIMEOUT).is_err()
@@ -606,6 +606,31 @@ mod tests {
             .unwrap();
 
         assert_eq!(saved, geometry(100, 150, 1000, 700, true));
+    }
+
+    #[test]
+    fn a_window_quit_while_maximized_opens_maximized_again() {
+        let (library, _) = crate::library::testing::memory();
+        let library = std::sync::Arc::new(library);
+        let restored = geometry(100, 150, 1000, 700, false);
+        let writer = super::WindowStateWriter {
+            commands: super::start_writer(std::sync::Arc::clone(&library)).unwrap(),
+            tracker: std::sync::Mutex::new(GeometryTracker::seeded(restored)),
+        };
+        let maximized = WindowSnapshot {
+            rect: PRIMARY,
+            maximized: true,
+            minimized: false,
+        };
+
+        writer.record(maximized);
+        writer.flush(Some(maximized));
+
+        let reloaded = parse(&library.setting(super::SETTING).unwrap().unwrap());
+        assert_eq!(
+            restore_plan(Launch::Normal, reloaded, &[PRIMARY], Some(PRIMARY)),
+            RestorePlan::Saved(geometry(100, 150, 1000, 700, true))
+        );
     }
 
     #[test]

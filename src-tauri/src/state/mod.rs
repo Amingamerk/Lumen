@@ -27,7 +27,7 @@ use crate::sources::youtube::{GateError, Parsed, ServiceError, search_key};
 
 use history::{History, Visit};
 use merge::Row;
-use page::{FAILURES, OpenedPage};
+use page::{Asking, FAILURES, OpenedPage};
 use search::{SERVICES, SearchState, combined};
 
 /// The current route plus a counter that grows with every change, so the UI can
@@ -339,6 +339,7 @@ impl AppState {
             hit,
             status,
             tracks: Vec::new(),
+            out: None,
         });
     }
 
@@ -352,6 +353,11 @@ impl AppState {
             .as_mut()
             .filter(|page| page.hit.id == id)
             .ok_or(StateError::NoPage { id })?;
+        if page.status == PageStatus::Loading
+            && let Some(out) = page.out.as_ref().filter(|out| out.is_out())
+        {
+            return Ok(PageAsk::Wait(out.clone()));
+        }
         let held = match page.status {
             PageStatus::Ready | PageStatus::Empty => true,
             PageStatus::Offline | PageStatus::Unexpected | PageStatus::Blocked => !again,
@@ -361,7 +367,9 @@ impl AppState {
             return Ok(PageAsk::Done(page.view()));
         }
         page.status = PageStatus::Loading;
-        Ok(PageAsk::Ask(page.hit.clone()))
+        let (asking, landing) = Asking::new();
+        page.out = Some(landing);
+        Ok(PageAsk::Ask(page.hit.clone(), asking))
     }
 
     /// The songs of the open page `id`, in the order it lists them, or those
@@ -398,6 +406,7 @@ impl AppState {
             .as_mut()
             .filter(|page| page.hit.id == id)
             .ok_or(StateError::NoPage { id })?;
+        page.out = None;
         page.status = match outcome {
             Ok(tracks) => {
                 page.status = if tracks.is_empty() {
@@ -619,27 +628,29 @@ impl AppState {
     }
 
     /// The type chip.
+    #[cfg(test)]
     pub fn search_kind(&self) -> SearchKind {
         self.search.kind
     }
 
-    /// The query a chip change shows.
-    pub fn submitted_query(&self) -> String {
-        self.search.query.clone()
+    /// The query and the type chip a chip change shows, read as one.
+    pub fn submitted(&self) -> (String, SearchKind) {
+        (self.search.query.clone(), self.search.kind)
     }
 
-    /// Switches the source chip. `cached` is what the caches hold for `query`;
-    /// nothing is ever sent.
+    /// Switches the source chip. `cached` is what the caches hold for `query`
+    /// under the type chip `kind`; nothing is ever sent.
     pub fn set_search_filter(
         &mut self,
         filter: SourceFilter,
         query: &str,
+        kind: SearchKind,
         mut cached: Cached,
     ) -> SearchView {
         let search = &mut self.search;
         search.filter = filter;
         // Another search may have been submitted since the caches were read.
-        let current = query == search.query;
+        let current = query == search.query && kind == search.kind;
         for service in SERVICES {
             if search.includes(service) {
                 let key = search.key(service);

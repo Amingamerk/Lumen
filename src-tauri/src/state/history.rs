@@ -189,7 +189,7 @@ mod tests {
         let Route::Hit { id } = back.route else {
             panic!("not a hit page");
         };
-        assert!(matches!(state.page_for(id, false), Ok(PageAsk::Ask(_))));
+        assert!(matches!(state.page_for(id, false), Ok(PageAsk::Ask(..))));
     }
 
     #[test]

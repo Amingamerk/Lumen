@@ -14,6 +14,8 @@ impl<E: Engine> Player<E> {
             skips: 0,
             phase: Phase::Open,
             presses: 0,
+            toggles: 0,
+            pick_waits: Default::default(),
             radio: 0,
             picked: HashMap::new(),
             session: Default::default(),
@@ -91,7 +93,7 @@ impl<E: Engine> Player<E> {
         // Past the last entry there is the first one, or a pick.
         let can_go_on = upcoming > 0
             || match self.queue.repeat() {
-                Repeat::Off => self.recommendation().is_some(),
+                Repeat::Off => self.has_recommendation(),
                 Repeat::All => true,
                 Repeat::One => false,
             };
@@ -134,6 +136,10 @@ impl<E: Engine> Player<E> {
             Media::Stream { .. } => Some(direct.source.as_ref()?.kind),
             Media::File(_) | Media::Sample { .. } => None,
         }
+    }
+
+    pub fn queue_revision(&self) -> u64 {
+        self.queue.revision()
     }
 
     /// A play command has been made: it overtakes those still waiting.
@@ -271,6 +277,7 @@ impl<E: Engine> Player<E> {
 
     /// After the end or a failure, playing starts the media over.
     pub fn toggle_play(&mut self) -> Option<PlayerState> {
+        self.toggles += 1;
         if let Some(position) = self.restored_position.take() {
             self.start_entry_at(position);
             return Some(self.commit());
@@ -368,7 +375,12 @@ impl<E: Engine> Player<E> {
             return self.seek_without_stream(wanted).then(|| self.commit());
         }
         if self.restored_position.is_some() {
-            let target = wanted.min(self.duration());
+            let length = self.duration();
+            // A length nobody knows bounds nothing.
+            let target = match length.is_zero() {
+                true => wanted,
+                false => wanted.min(length),
+            };
             if target == self.position() {
                 return None;
             }

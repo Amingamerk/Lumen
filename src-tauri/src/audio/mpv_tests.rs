@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::mpv::{MpvEngine, MpvEvents, Step};
+use super::mpv::{Heard, MpvEngine, MpvEvents, Step};
 use super::{Engine, EngineError, EngineEvent, Media};
 
 const MARKER: &str = "SECRET-MARKER";
@@ -79,7 +79,7 @@ fn until(events: &mut MpvEvents, wanted: EngineEvent) -> Vec<EngineEvent> {
     let started = Instant::now();
     let mut seen = Vec::new();
     while started.elapsed() < PATIENCE {
-        if let Step::Event(event) = events.step(Duration::from_millis(100)) {
+        if let Step::Event(Heard { event, .. }) = events.step(Duration::from_millis(100)) {
             seen.push(event);
             if event == wanted {
                 return seen;
@@ -94,7 +94,7 @@ fn during(events: &mut MpvEvents, quiet: Duration) -> Vec<EngineEvent> {
     let started = Instant::now();
     let mut seen = Vec::new();
     while started.elapsed() < quiet {
-        if let Step::Event(event) = events.step(Duration::from_millis(50)) {
+        if let Step::Event(Heard { event, .. }) = events.step(Duration::from_millis(50)) {
             seen.push(event);
         }
     }
@@ -535,7 +535,7 @@ fn requests_until_while_paused(
 ) {
     let started = Instant::now();
     loop {
-        if let Step::Event(event) = events.step(Duration::from_millis(25)) {
+        if let Step::Event(Heard { event, .. }) = events.step(Duration::from_millis(25)) {
             assert_ne!(
                 event,
                 EngineEvent::Ended,
@@ -552,7 +552,7 @@ fn requests_until_while_paused(
                 engine.position() < engine.duration(),
                 "the current stream reached its end while paused"
             );
-            while let Step::Event(event) = events.step(Duration::ZERO) {
+            while let Step::Event(Heard { event, .. }) = events.step(Duration::ZERO) {
                 assert_ne!(
                     event,
                     EngineEvent::Ended,

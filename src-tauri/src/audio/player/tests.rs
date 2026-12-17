@@ -108,9 +108,9 @@ fn restoring_a_queue_stays_paused_without_resolving_or_loading_until_play() {
     let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
     player.set_tracks(Box::new(crate::audio::FakeTracks::of(3)));
     let saved = crate::library::SavedQueue {
-        history: vec![Uuid::from_u128(1)],
-        current: Uuid::from_u128(2),
-        upcoming: vec![Uuid::from_u128(3)],
+        history: vec![Uuid::from_u128(1).into()],
+        current: Uuid::from_u128(2).into(),
+        upcoming: vec![Uuid::from_u128(3).into()],
         position_ms: 12_345,
     };
 
@@ -137,15 +137,161 @@ fn restoring_a_queue_stays_paused_without_resolving_or_loading_until_play() {
 }
 
 #[test]
+fn seeking_a_restored_song_of_unknown_length_is_not_clamped_to_its_start() {
+    let tracks = crate::audio::FakeTracks::default();
+    tracks.add(crate::catalog::Track {
+        duration_ms: 0,
+        ..crate::audio::FakeTracks::track(1)
+    });
+    let mut player = Player::new(
+        FakeEngine::default(),
+        Arc::new(Catalog::empty()),
+        Box::new(Silent),
+    );
+    player.set_tracks(Box::new(tracks));
+    player
+        .restore_queue(crate::library::SavedQueue {
+            history: vec![],
+            current: Uuid::from_u128(1).into(),
+            upcoming: vec![],
+            position_ms: 60_000,
+        })
+        .unwrap();
+
+    let state = player.seek(90_000).unwrap();
+
+    assert_eq!(state.position_ms, 90_000);
+}
+
+/// Counts how often it is asked, and picks Track 9 once told to.
+#[derive(Clone, Default)]
+struct Asked {
+    times: Arc<std::sync::atomic::AtomicUsize>,
+    picks: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Recommender for Asked {
+    fn recommend(&self, _: &[Uuid], _: Uuid, _: &[Uuid]) -> Option<Uuid> {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.times.fetch_add(1, SeqCst);
+        self.picks.load(SeqCst).then_some(Uuid::from_u128(9))
+    }
+}
+
+#[test]
+fn reading_the_state_again_does_not_ask_for_another_recommendation() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let asked = Asked::default();
+    asked.picks.store(true, SeqCst);
+    let mut player = Player::new(
+        FakeEngine::default(),
+        Arc::new(Catalog::empty()),
+        Box::new(asked.clone()),
+    );
+    player.set_tracks(Box::new(crate::audio::FakeTracks::of(9)));
+    let state = player
+        .play_list(crate::audio::FakeTracks::ids(1), 0)
+        .unwrap();
+    assert!(state.can_next);
+    let times = asked.times.load(SeqCst);
+
+    for _ in 0..50 {
+        assert!(player.state().can_next);
+    }
+    player.set_volume(30).unwrap();
+
+    assert_eq!(asked.times.load(SeqCst), times);
+
+    // A Queue that changed is asked about anew.
+    asked.picks.store(false, SeqCst);
+    let state = player
+        .play_list(crate::audio::FakeTracks::ids(2), 1)
+        .unwrap();
+    assert!(!state.can_next);
+}
+
+#[test]
+fn a_recommendation_that_arrives_later_is_seen_without_a_change_to_the_queue() {
+    let asked = Asked::default();
+    let mut player = Player::new(
+        FakeEngine::default(),
+        Arc::new(Catalog::empty()),
+        Box::new(asked.clone()),
+    );
+    player.set_tracks(Box::new(crate::audio::FakeTracks::of(9)));
+    let state = player
+        .play_list(crate::audio::FakeTracks::ids(1), 0)
+        .unwrap();
+    assert!(!state.can_next);
+
+    asked.picks.store(true, std::sync::atomic::Ordering::SeqCst);
+
+    assert!(player.state().can_next);
+}
+
+#[test]
+fn a_saved_queue_keeps_which_songs_autoplay_picked_shuffled_or_not() {
+    for shuffle in [false, true] {
+        for repeat in [Repeat::Off, Repeat::All, Repeat::One] {
+            let tracks = crate::audio::FakeTracks::of(8);
+            let new = || {
+                let engine = FakeEngine::default();
+                let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
+                player.set_tracks(Box::new(tracks.clone()));
+                player.queue.set_shuffle(shuffle);
+                player.queue.set_repeat(repeat);
+                player
+            };
+            let mut before = new();
+            before
+                .play_list(crate::audio::FakeTracks::ids(5), 0)
+                .unwrap();
+            for n in 6..=8 {
+                before.queue.append_autoplay(Uuid::from_u128(n));
+            }
+            // On to a pick, so that history, the current song and what waits
+            // are each looked at.
+            let pick = before.queue.upcoming().iter().find(|e| e.autoplay);
+            before.queue.jump_to(pick.unwrap().key).unwrap();
+            let saved = before.saved_queue().unwrap();
+
+            let mut after = new();
+            after.restore_queue(saved).unwrap();
+
+            let marks = |entries: &[Entry]| -> Vec<(Uuid, bool)> {
+                entries.iter().map(|e| (e.track, e.autoplay)).collect()
+            };
+            let what = format!("shuffle {shuffle}, {repeat:?}");
+            assert_eq!(
+                marks(after.queue.history()),
+                marks(before.queue.history()),
+                "{what}"
+            );
+            assert_eq!(
+                marks(after.queue.upcoming()),
+                marks(before.queue.upcoming()),
+                "{what}"
+            );
+            let current = after.queue.current().unwrap();
+            assert_eq!(
+                (current.track, current.autoplay),
+                (Uuid::from_u128(6), true)
+            );
+            assert!(after.state().current.unwrap().autoplay, "{what}");
+        }
+    }
+}
+
+#[test]
 fn previous_on_a_restored_song_past_the_threshold_restarts_it() {
     let engine = FakeEngine::default();
     let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
     player.set_tracks(Box::new(crate::audio::FakeTracks::of(3)));
     player
         .restore_queue(crate::library::SavedQueue {
-            history: vec![Uuid::from_u128(1)],
-            current: Uuid::from_u128(2),
-            upcoming: vec![Uuid::from_u128(3)],
+            history: vec![Uuid::from_u128(1).into()],
+            current: Uuid::from_u128(2).into(),
+            upcoming: vec![Uuid::from_u128(3).into()],
             position_ms: 60_000,
         })
         .unwrap();
@@ -164,9 +310,9 @@ fn playing_a_new_list_discards_the_restored_position() {
     let mut player = Player::new(engine, Arc::new(Catalog::default()), Box::new(Silent));
     player
         .restore_queue(crate::library::SavedQueue {
-            history: vec![Uuid::from_u128(24)],
-            current: Uuid::from_u128(25),
-            upcoming: vec![Uuid::from_u128(26)],
+            history: vec![Uuid::from_u128(24).into()],
+            current: Uuid::from_u128(25).into(),
+            upcoming: vec![Uuid::from_u128(26).into()],
             position_ms: 12_345,
         })
         .unwrap();
@@ -190,7 +336,7 @@ fn beginning_a_stream_discards_the_restored_position() {
     player
         .restore_queue(crate::library::SavedQueue {
             history: vec![],
-            current: Uuid::from_u128(1),
+            current: Uuid::from_u128(1).into(),
             upcoming: vec![],
             position_ms: 12_345,
         })
@@ -213,7 +359,7 @@ fn playing_standalone_media_discards_the_restored_position() {
     player
         .restore_queue(crate::library::SavedQueue {
             history: vec![],
-            current: Uuid::from_u128(1),
+            current: Uuid::from_u128(1).into(),
             upcoming: vec![],
             position_ms: 12_345,
         })
@@ -237,7 +383,7 @@ fn seeking_a_restored_queue_keeps_it_paused_and_unloaded() {
     player
         .restore_queue(crate::library::SavedQueue {
             history: vec![],
-            current: Uuid::from_u128(1),
+            current: Uuid::from_u128(1).into(),
             upcoming: vec![],
             position_ms: 12_345,
         })
@@ -970,7 +1116,7 @@ fn play_alone(player: &mut Player<FakeEngine>, n: u128) {
 fn alone(n: u128, position_ms: u64) -> crate::library::SavedQueue {
     crate::library::SavedQueue {
         history: vec![],
-        current: Uuid::from_u128(n),
+        current: Uuid::from_u128(n).into(),
         upcoming: vec![],
         position_ms,
     }

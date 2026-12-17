@@ -89,10 +89,11 @@ async fn answer<R: Runtime>(
         let wanted = || lock(state).is_newest_search(ticket);
         let outcome = spotify_search::search(app, &ticket.query, wanted).await;
         let library = super::library::open_shared(app);
+        let mut noted = None;
         if let (Some(library), Ok(Parsed::Found(results))) = (&library, &outcome) {
-            note_owners(state, Arc::clone(library), refs_of(results)).await;
+            noted = note_owners(state, Arc::clone(library), refs_of(results)).await;
         }
-        let view = lock(state).finish_search(ticket, outcome);
+        let view = lock(state).finish_search(ticket, outcome).or(noted);
         if let Some(library) = library {
             offer_matches(state, library).await;
         }
@@ -110,7 +111,7 @@ fn announce(sink: &impl EventSink, view: Option<SearchView>) -> Result<(), IpcEr
 }
 
 /// Asks `source` for the ticket's query and chip and takes up the answer.
-/// Nothing is shown for a search that a newer one has replaced. The songs it
+/// Nothing is shown of a search that a newer one has replaced. The songs it
 /// calls playable lose the marks `library` holds on them, and those it holds
 /// show under the ids it holds them by.
 async fn search_with(
@@ -123,12 +124,15 @@ async fn search_with(
     let outcome = source
         .search(&ticket.query, ticket.kind, SEARCH_LIMIT, wanted)
         .await;
+    let mut noted = None;
     if let (Some(library), Ok(results)) = (&library, &outcome) {
         clear_marks(Arc::clone(library), results).await;
         // Before the view is made, so its rows have their ids at once.
-        note_owners(state, Arc::clone(library), refs_of(results)).await;
+        noted = note_owners(state, Arc::clone(library), refs_of(results)).await;
     }
-    let view = lock(state).finish_search(ticket, found(outcome));
+    // Rows that took new ids are announced even if a newer search has
+    // replaced this one meanwhile.
+    let view = lock(state).finish_search(ticket, found(outcome)).or(noted);
     // Before the view goes out, so no row is kept ahead of its offer.
     if let Some(library) = library {
         offer_matches(state, library).await;
@@ -244,11 +248,10 @@ pub async fn set_search_filter<R: Runtime>(
     soundcloud: State<'_, SoundCloudHandle>,
     filter: SourceFilter,
 ) -> Result<(), IpcError> {
-    let query = lock(&state).submitted_query();
-    let kind = lock(&state).search_kind();
+    let (query, kind) = lock(&state).submitted();
     spotify_player::note_search(&app, &state);
     let cached = cached(&app, &account, &soundcloud, &query, kind);
-    let view = lock(&state).set_search_filter(filter, &query, cached);
+    let view = lock(&state).set_search_filter(filter, &query, kind, cached);
     app.search_changed(&view)?;
     renote_owners(&app, &state).await
 }
@@ -264,7 +267,7 @@ pub async fn set_search_kind<R: Runtime>(
     soundcloud: State<'_, SoundCloudHandle>,
     kind: SearchKind,
 ) -> Result<(), IpcError> {
-    let query = lock(&state).submitted_query();
+    let (query, _) = lock(&state).submitted();
     spotify_player::note_search(&app, &state);
     let cached = cached(&app, &account, &soundcloud, &query, kind);
     let submitted = lock(&state).set_search_kind(kind, &query, cached);
@@ -297,9 +300,18 @@ async fn page_with(
     id: Uuid,
     retry: bool,
 ) -> Result<HitPageView, IpcError> {
-    let hit = match lock(state).page_for(id, retry)? {
-        PageAsk::Done(view) => return Ok(view),
-        PageAsk::Ask(hit) => hit,
+    let mut retry = retry;
+    let (hit, _asking) = loop {
+        let ask = lock(state).page_for(id, retry)?;
+        match ask {
+            PageAsk::Done(view) => return Ok(view),
+            PageAsk::Ask(hit, asking) => break (hit, asking),
+            PageAsk::Wait(landing) => {
+                landing.over().await;
+                // The answer it waited for is the retry's too.
+                retry = false;
+            }
+        }
     };
     let wanted = || lock(state).is_page_wanted(id);
     let outcome = match source.page(&hit, wanted).await {
@@ -505,6 +517,132 @@ mod tests {
         assert_eq!(first.tracks.len(), 1);
         assert_eq!(again, first);
         assert_eq!(source.paged(), [id]);
+    }
+
+    #[tokio::test]
+    async fn two_opens_of_a_page_at_once_send_one_request_and_both_get_its_songs() {
+        /// Answers a page once it is let.
+        struct Slow {
+            asked: std::sync::atomic::AtomicUsize,
+            answer: tokio::sync::Semaphore,
+        }
+
+        impl Source for Slow {
+            async fn search(
+                &self,
+                _: &str,
+                _: SearchKind,
+                _: usize,
+                _: impl Fn() -> bool + Send + Sync,
+            ) -> Result<Results, SourceError> {
+                Err(SourceError::Unsupported)
+            }
+
+            async fn related(
+                &self,
+                _: &SourceRef,
+                _: impl Fn() -> bool + Send + Sync,
+            ) -> Result<Vec<Track>, SourceError> {
+                Err(SourceError::Unsupported)
+            }
+
+            fn kept_related(&self, _: &SourceRef) -> Option<Vec<Track>> {
+                None
+            }
+
+            async fn page(
+                &self,
+                _: &crate::catalog::Hit,
+                _: impl Fn() -> bool + Send + Sync,
+            ) -> Result<Vec<Track>, SourceError> {
+                self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                self.answer.acquire().await.unwrap().forget();
+                Ok(vec![song(1)])
+            }
+        }
+
+        let state = opened_album();
+        let id = Uuid::from_u128(42);
+        let source = Slow {
+            asked: Default::default(),
+            answer: tokio::sync::Semaphore::new(0),
+        };
+        let release = async {
+            for _ in 0..5 {
+                tokio::task::yield_now().await;
+            }
+            source.answer.add_permits(2);
+        };
+
+        let (first, second, ()) = tokio::join!(
+            page_with(&source, &state, id, false),
+            page_with(&source, &state, id, false),
+            release
+        );
+
+        assert_eq!(source.asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let first = first.unwrap();
+        assert_eq!(first.status, crate::catalog::PageStatus::Ready);
+        assert_eq!(second.unwrap(), first);
+    }
+
+    /// Answers with nothing, and by then its own search has been replaced.
+    struct Replaced<'a>(&'a SharedState);
+
+    impl Source for Replaced<'_> {
+        async fn search(
+            &self,
+            _: &str,
+            _: SearchKind,
+            _: usize,
+            _: impl Fn() -> bool + Send + Sync,
+        ) -> Result<Results, SourceError> {
+            lock(self.0).forget_live_search(Service::SoundCloud);
+            Ok(Results::default())
+        }
+
+        async fn related(
+            &self,
+            _: &SourceRef,
+            _: impl Fn() -> bool + Send + Sync,
+        ) -> Result<Vec<Track>, SourceError> {
+            Err(SourceError::Unsupported)
+        }
+
+        fn kept_related(&self, _: &SourceRef) -> Option<Vec<Track>> {
+            None
+        }
+    }
+
+    #[tokio::test]
+    async fn rows_that_took_new_ids_are_announced_though_the_search_was_replaced() {
+        let library = Arc::new(memory().0);
+        let state = SharedState::default();
+        let submitted = lock(&state).submit_search("paper", SourceFilter::All);
+        let found = Track {
+            id: Uuid::from_u128(99),
+            ..song(1)
+        };
+        let youtube = FakeSource::answering(Ok(Results::of_songs(vec![found])));
+        let first = search_with(
+            &youtube,
+            &state,
+            &submitted.tickets[0],
+            Some(Arc::clone(&library)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(first.tracks[0].id, Uuid::from_u128(99));
+        // The song is kept while SoundCloud's search is out, and that search
+        // is replaced before its answer is taken up.
+        library.keep(&song(1)).unwrap();
+        let soundcloud = Replaced(&state);
+
+        let view = search_with(&soundcloud, &state, &submitted.tickets[1], Some(library)).await;
+
+        let view = view.expect("the rows changed, so there is a view to announce");
+        assert_eq!(view.tracks[0].id, song(1).id);
+        assert_eq!(view, lock(&state).search_view());
     }
 
     #[tokio::test]

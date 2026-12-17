@@ -12,6 +12,7 @@ use tokio::time::Instant;
 
 use super::*;
 use crate::audio::{Refill, RefillTicket};
+use crate::guard;
 
 /// A refill that keeps a Queue going sends requests at most this often.
 const PACE_MS: u64 = 10 * 60 * 1_000;
@@ -35,6 +36,20 @@ pub(super) async fn watch<Y: Source + 'static, S: Source + 'static>(
     wake: Arc<Notify>,
     sink: impl EventSink,
 ) {
+    // A refill that panics ends only itself: the next change is looked at.
+    guard::supervised("the autoplay refill", || {
+        look_after(&services, &player, &library, &wake, &sink)
+    })
+    .await;
+}
+
+async fn look_after<Y: Source + 'static, S: Source + 'static>(
+    services: &Services<Y, S>,
+    player: &PlayerHandle,
+    library: &Arc<Library>,
+    wake: &Notify,
+    sink: &impl EventSink,
+) {
     // When a refill that could not send yet is to be asked again.
     let mut again: Option<(Instant, RefillTicket)> = None;
     loop {
@@ -48,7 +63,7 @@ pub(super) async fn watch<Y: Source + 'static, S: Source + 'static>(
         let Some(due) = player.due_refill() else {
             continue;
         };
-        match fill(&services, &player, &library, due, &sink).await {
+        match fill(services, player, library, due, sink).await {
             Ok(wait) => again = wait.map(|wait| (Instant::now() + wait, due.ticket)),
             Err(error) => tracing::warn!("could not refill the queue: {error}"),
         }

@@ -117,6 +117,19 @@ impl PlayerHandle {
         lock(&self.player).queue_persistence_snapshot()
     }
 
+    /// The queue state for persistence, copied only if `wanted`: see
+    /// [`Player::queue_persistence_snapshot_if`].
+    pub(super) fn saved_queue_snapshot_if(
+        &self,
+        wanted: impl FnOnce(u64, bool) -> bool,
+    ) -> Option<(u64, Option<QueueSnapshot>)> {
+        lock(&self.player).queue_persistence_snapshot_if(wanted)
+    }
+
+    pub(super) fn queue_revision(&self) -> u64 {
+        lock(&self.player).queue_revision()
+    }
+
     /// Restores a saved queue without resolving or loading its current song.
     pub(super) fn restore_queue(&self, saved: SavedQueue) -> Option<PlayerState> {
         lock(&self.player).restore_queue(saved)
@@ -312,13 +325,16 @@ impl PlayerHandle {
     }
 
     /// Adds a song the library knows to the Queue and announces it.
+    /// `kept` is the stand-alone song's shown id and the id the library keeps
+    /// it under, if one plays.
     pub fn enqueue(
         &self,
         sink: &impl EventSink,
         track: Uuid,
         placement: Placement,
+        kept: Option<(Uuid, Uuid)>,
     ) -> Result<(), IpcError> {
-        command(self, sink, |p| p.enqueue(track, placement))
+        command(self, sink, |p| p.enqueue_behind(track, placement, kept))
     }
 
     /// A radio has been asked for: any that still waits is replaced by it.
