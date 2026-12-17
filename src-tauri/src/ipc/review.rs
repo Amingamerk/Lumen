@@ -8,7 +8,8 @@ use tauri::{AppHandle, Runtime, State};
 use uuid::Uuid;
 
 use super::account::AccountHandle;
-use super::library::{LibraryHandle, blocking};
+use super::blocking;
+use super::library::LibraryHandle;
 use super::player::PlayerHandle;
 use super::{IpcError, lock, matching, playback};
 use crate::catalog::{Candidate, ReviewSlice, SearchKind, SourceKind, SourceRef, Track, TrackRow};

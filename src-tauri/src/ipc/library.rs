@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager, Runtime, State};
 use uuid::Uuid;
 
 use super::player::PlayerHandle;
-use super::{EventSink, IpcError, SharedState, lock, spotify_player};
+use super::{EventSink, IpcError, SharedState, blocking, lock, spotify_player};
 use crate::audio::PlayerError;
 use crate::catalog::{Catalog, LONG_PLAYLIST_ID, SourceKind, Track, TrackSlice};
 use crate::library::{
@@ -191,16 +191,14 @@ fn open_library_with(
     let library = &opened.library;
     if fresh {
         let samples = Catalog::default();
-        let tracks: Vec<Track> = samples
-            .listed(LONG_PLAYLIST_ID)
-            .unwrap_or_default()
+        let playlist = samples.playlist(LONG_PLAYLIST_ID);
+        let listed = playlist.map_or(&[][..], |p| p.tracks.as_slice());
+        let tracks: Vec<Track> = listed
             .iter()
             .filter_map(|id| samples.track(*id).cloned())
             .collect();
-        let name = samples
-            .collection(LONG_PLAYLIST_ID)
-            .map_or_else(|| LONG_PLAYLIST_ID.to_owned(), |c| c.title);
-        library.create_playlist_with(LONG_PLAYLIST_ID, &name, &tracks)?;
+        let name = playlist.map_or(LONG_PLAYLIST_ID, |p| p.name.as_str());
+        library.create_playlist_with(LONG_PLAYLIST_ID, name, &tracks)?;
         // The samples are made up, so nobody is asked what plays them.
         library.give_up_all_matching()?;
     }
@@ -327,16 +325,6 @@ fn unlike_and_notify(
 ) -> Result<(), IpcError> {
     let change = handle.library()?.unlike(id)?;
     announce_like(handle, change, sink)
-}
-
-/// Runs database work on a blocking thread. Commands that wait for the library
-/// must never wait on the thread that serves the window.
-pub(super) async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, IpcError> + Send + 'static,
-) -> Result<T, IpcError> {
-    tauri::async_runtime::spawn_blocking(work)
-        .await
-        .map_err(|_| IpcError::LibraryUnavailable("the library work was cut short".to_owned()))?
 }
 
 /// The song a command is about: the one the caller already holds, or the one

@@ -314,7 +314,7 @@ fn a_stream_gets_its_headers_and_a_failure_names_no_url() {
 }
 
 #[test]
-fn refuses_headers_that_could_smuggle_in_more_and_samples() {
+fn refuses_headers_that_could_smuggle_in_more() {
     let (mut engine, _events) = engine();
 
     for (name, value) in [("X-A", "b\r\nCookie: c"), ("X-A\nB", "c"), ("", "c")] {
@@ -328,14 +328,6 @@ fn refuses_headers_that_could_smuggle_in_more_and_samples() {
             Err(EngineError::Unplayable)
         );
     }
-    let sample = Media::Sample {
-        duration: Duration::from_secs(1),
-    };
-    assert_eq!(
-        engine.load(&sample, Duration::ZERO),
-        Err(EngineError::Unplayable)
-    );
-    assert!(!engine.plays_samples());
 }
 
 /// Plays `first` and takes `next` to follow it.
@@ -442,9 +434,6 @@ fn takes_no_next_media_it_could_not_play() {
     until(&mut events, EngineEvent::Loaded);
 
     for refused in [
-        Media::Sample {
-            duration: Duration::from_secs(1),
-        },
         Media::File(scratch.0.join("gone.wav")),
         Media::Stream {
             url: "http://127.0.0.1:1/a".to_owned(),

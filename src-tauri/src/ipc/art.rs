@@ -8,7 +8,8 @@ use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 
-use super::library::{LibraryHandle, blocking};
+use super::blocking;
+use super::library::LibraryHandle;
 use super::{MAIN_WINDOW, SharedState, lock};
 use crate::art::{
     ArtCache, ArtError, CACHE_CAP_BYTES, Clock, Fetch, HttpFetch, Size, SystemClock, parse_request,
@@ -139,15 +140,14 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) -> anyhow::Result<()> {
 }
 
 /// Where a picture comes from: the results on show (a song, an album, an
-/// artist or a playlist) or the catalog, then the library.
+/// artist or a playlist), then the library.
 async fn address_of<R: Runtime>(app: &AppHandle<R>, id: Uuid) -> Option<String> {
     let state = app.state::<SharedState>();
     let known = lock(&state).result_artwork(id);
     if known.is_some() {
         return known;
     }
-    // The catalog's tracks.
-    if let Some(track) = lock(&state).known_track(id) {
+    if let Some(track) = lock(&state).result_track(id) {
         return track.artwork_url;
     }
     let library = app.try_state::<LibraryHandle>()?.inner().clone();

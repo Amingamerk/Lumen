@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::audio::{FakeEngine, FakeTracks};
-use crate::catalog::{Catalog, SourceKind, SourceRef, Track, Unplayable};
+use crate::catalog::{SourceKind, SourceRef, Track, Unplayable};
 use crate::library::{EndReason, PlayId, PlayLog};
 use crate::sources::youtube::testing::FakeClock;
 
@@ -135,8 +135,8 @@ fn rig(count: u128, matched: &[u128], unmatched: &[u128]) -> Rig {
     for &n in unmatched {
         library.spotify(n, false);
     }
-    let mut player = Player::new(engine.clone(), Arc::new(Catalog::empty()), Box::new(Silent))
-        .with_clock(FakeClock::at(NOW_S * 1_000));
+    let mut player =
+        Player::new(engine.clone(), Box::new(Silent)).with_clock(FakeClock::at(NOW_S * 1_000));
     player.set_tracks(Box::new(library.clone()));
     Rig {
         player,

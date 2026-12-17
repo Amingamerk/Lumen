@@ -1,10 +1,112 @@
 use super::*;
-use crate::audio::FakeEngine;
-use crate::audio::simulated::ManualClock;
-use crate::catalog::{LONG_PLAYLIST_ID, Track};
+use crate::audio::simulated::{ManualClock, song_of};
+use crate::audio::{FakeEngine, FakeTracks};
+use crate::catalog::{Catalog, Track};
 use crate::recs::StaticRecommender;
 
-type TestPlayer = Player<SimulatedEngine<ManualClock>>;
+mod stress;
+
+/// A player over the simulated engine, whose library songs resolve and open
+/// as soon as they are asked for, so that a test only deals in time.
+pub(super) struct TestPlayer {
+    player: Player<SimulatedEngine<ManualClock>>,
+}
+
+impl std::ops::Deref for TestPlayer {
+    type Target = Player<SimulatedEngine<ManualClock>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.player
+    }
+}
+
+impl std::ops::DerefMut for TestPlayer {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.player
+    }
+}
+
+impl TestPlayer {
+    pub(super) fn over(player: Player<SimulatedEngine<ManualClock>>) -> Self {
+        Self { player }
+    }
+
+    /// The current song gets its stream, and the stream opens.
+    fn settle(&mut self) {
+        let player = &mut self.player;
+        while let Some(fetch) = player.due_fetch() {
+            let length = player.direct.as_ref().map_or(0, |d| d.row.duration_ms);
+            let song = song_of(Duration::from_millis(length.into()));
+            player.finish_fetch(fetch.ticket, Ok(song));
+        }
+        let loaded = player.direct.as_ref().is_some_and(|d| d.media.is_some());
+        if player.phase == Phase::Loading && loaded {
+            player.on_engine_event(EngineEvent::Loaded);
+        }
+    }
+
+    fn settled(&mut self, changed: Option<PlayerState>) -> Option<PlayerState> {
+        changed.map(|_| {
+            self.settle();
+            self.player.state()
+        })
+    }
+
+    pub(super) fn play(
+        &mut self,
+        tracks: Vec<Uuid>,
+        start: usize,
+    ) -> Result<PlayerState, PlayerError> {
+        self.player.play_list(tracks, start)?;
+        self.settle();
+        Ok(self.player.state())
+    }
+
+    fn play_night_shift(&mut self, row: usize) -> Result<PlayerState, PlayerError> {
+        let catalog = Catalog::default();
+        self.play(catalog.playlist("night-shift").unwrap().tracks.clone(), row)
+    }
+
+    pub(super) fn toggle_play(&mut self) -> Option<PlayerState> {
+        let changed = self.player.toggle_play();
+        self.settled(changed)
+    }
+
+    pub(super) fn next_track(&mut self) -> Option<PlayerState> {
+        let changed = self.player.next_track();
+        self.settled(changed)
+    }
+
+    pub(super) fn previous_track(&mut self) -> Option<PlayerState> {
+        let changed = self.player.previous_track();
+        self.settled(changed)
+    }
+
+    pub(super) fn seek(&mut self, position_ms: i64) -> Option<PlayerState> {
+        let changed = self.player.seek(position_ms);
+        self.settled(changed)
+    }
+
+    fn seek_by(&mut self, delta_ms: i64) -> Option<PlayerState> {
+        let changed = self.player.seek_by(delta_ms);
+        self.settled(changed)
+    }
+
+    fn jump_to_entry(&mut self, key: u32) -> Result<Option<PlayerState>, PlayerError> {
+        let changed = self.player.jump_to_entry(key)?;
+        Ok(self.settled(changed))
+    }
+
+    fn tick(&mut self) -> Option<PlayerEvent> {
+        match self.player.tick()? {
+            PlayerEvent::Changed(state) => {
+                let state = self.settled(Some(*state))?;
+                Some(PlayerEvent::Changed(Box::new(state)))
+            }
+            position => Some(position),
+        }
+    }
+}
 
 /// A Recommender with nothing to offer, so the Queue can run out.
 struct Silent;
@@ -23,7 +125,9 @@ fn build(
     let clock = ManualClock::default();
     let engine = SimulatedEngine::new(clock.clone());
     let recommender = recommender(Arc::clone(&catalog));
-    (Player::new(engine, catalog, recommender), clock)
+    let mut player = Player::new(engine, recommender);
+    player.set_tracks(Box::new(FakeTracks::playable(catalog.tracks())));
+    (TestPlayer::over(player), clock)
 }
 
 fn idle() -> (TestPlayer, ManualClock) {
@@ -33,14 +137,14 @@ fn idle() -> (TestPlayer, ManualClock) {
 /// `night-shift` is tracks 24, 25, 26, 1 and 3; track 24 lasts 375 s.
 fn playing(row: usize) -> (TestPlayer, ManualClock) {
     let (mut player, clock) = idle();
-    player.play_collection("night-shift", row).unwrap();
+    player.play_night_shift(row).unwrap();
     (player, clock)
 }
 
 /// The same, with nothing to play once the Queue runs out.
 fn finite(row: usize) -> (TestPlayer, ManualClock) {
     let (mut player, clock) = build(Catalog::default(), |_| Box::new(Silent));
-    player.play_collection("night-shift", row).unwrap();
+    player.play_night_shift(row).unwrap();
     (player, clock)
 }
 
@@ -48,17 +152,8 @@ fn finite(row: usize) -> (TestPlayer, ManualClock) {
 fn small(count: u128) -> (TestPlayer, ManualClock) {
     let tracks = (1..=count)
         .map(|n| Track {
-            id: Uuid::from_u128(n),
-            title: format!("Track {n}"),
-            artists: vec!["Mira Sol".to_owned()],
-            album: None,
             duration_ms: 10_000,
-            artwork_url: None,
-            isrc: None,
-            sources: vec![SourceRef {
-                kind: SourceKind::YouTube,
-                id: format!("ref-{n}"),
-            }],
+            ..FakeTracks::track(n)
         })
         .collect();
     build(Catalog::of(tracks), |c| Box::new(StaticRecommender::new(c)))
@@ -105,7 +200,7 @@ fn changed(event: Option<PlayerEvent>) -> PlayerState {
 fn restoring_a_queue_stays_paused_without_resolving_or_loading_until_play() {
     let engine = FakeEngine::default();
     let observed = engine.clone();
-    let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
+    let mut player = Player::new(engine, Box::new(Silent));
     player.set_tracks(Box::new(crate::audio::FakeTracks::of(3)));
     let saved = crate::library::SavedQueue {
         history: vec![Uuid::from_u128(1).into()],
@@ -143,11 +238,7 @@ fn seeking_a_restored_song_of_unknown_length_is_not_clamped_to_its_start() {
         duration_ms: 0,
         ..crate::audio::FakeTracks::track(1)
     });
-    let mut player = Player::new(
-        FakeEngine::default(),
-        Arc::new(Catalog::empty()),
-        Box::new(Silent),
-    );
+    let mut player = Player::new(FakeEngine::default(), Box::new(Silent));
     player.set_tracks(Box::new(tracks));
     player
         .restore_queue(crate::library::SavedQueue {
@@ -183,11 +274,7 @@ fn reading_the_state_again_does_not_ask_for_another_recommendation() {
     use std::sync::atomic::Ordering::SeqCst;
     let asked = Asked::default();
     asked.picks.store(true, SeqCst);
-    let mut player = Player::new(
-        FakeEngine::default(),
-        Arc::new(Catalog::empty()),
-        Box::new(asked.clone()),
-    );
+    let mut player = Player::new(FakeEngine::default(), Box::new(asked.clone()));
     player.set_tracks(Box::new(crate::audio::FakeTracks::of(9)));
     let state = player
         .play_list(crate::audio::FakeTracks::ids(1), 0)
@@ -213,11 +300,7 @@ fn reading_the_state_again_does_not_ask_for_another_recommendation() {
 #[test]
 fn a_recommendation_that_arrives_later_is_seen_without_a_change_to_the_queue() {
     let asked = Asked::default();
-    let mut player = Player::new(
-        FakeEngine::default(),
-        Arc::new(Catalog::empty()),
-        Box::new(asked.clone()),
-    );
+    let mut player = Player::new(FakeEngine::default(), Box::new(asked.clone()));
     player.set_tracks(Box::new(crate::audio::FakeTracks::of(9)));
     let state = player
         .play_list(crate::audio::FakeTracks::ids(1), 0)
@@ -236,7 +319,7 @@ fn a_saved_queue_keeps_which_songs_autoplay_picked_shuffled_or_not() {
             let tracks = crate::audio::FakeTracks::of(8);
             let new = || {
                 let engine = FakeEngine::default();
-                let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
+                let mut player = Player::new(engine, Box::new(Silent));
                 player.set_tracks(Box::new(tracks.clone()));
                 player.queue.set_shuffle(shuffle);
                 player.queue.set_repeat(repeat);
@@ -285,7 +368,7 @@ fn a_saved_queue_keeps_which_songs_autoplay_picked_shuffled_or_not() {
 #[test]
 fn previous_on_a_restored_song_past_the_threshold_restarts_it() {
     let engine = FakeEngine::default();
-    let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
+    let mut player = Player::new(engine, Box::new(Silent));
     player.set_tracks(Box::new(crate::audio::FakeTracks::of(3)));
     player
         .restore_queue(crate::library::SavedQueue {
@@ -305,33 +388,31 @@ fn previous_on_a_restored_song_past_the_threshold_restarts_it() {
 #[test]
 fn playing_a_new_list_discards_the_restored_position() {
     let engine = FakeEngine::default();
-    engine.fake().plays_samples = true;
     let observed = engine.clone();
-    let mut player = Player::new(engine, Arc::new(Catalog::default()), Box::new(Silent));
+    let mut player = Player::new(engine, Box::new(Silent));
+    player.set_tracks(Box::new(FakeTracks::of(3)));
     player
         .restore_queue(crate::library::SavedQueue {
-            history: vec![Uuid::from_u128(24).into()],
-            current: Uuid::from_u128(25).into(),
-            upcoming: vec![Uuid::from_u128(26).into()],
+            history: vec![Uuid::from_u128(1).into()],
+            current: Uuid::from_u128(2).into(),
+            upcoming: vec![Uuid::from_u128(3).into()],
             position_ms: 12_345,
         })
         .unwrap();
 
-    let state = player
-        .play_tracks(vec![Uuid::from_u128(24), Uuid::from_u128(25)], 0)
-        .unwrap();
-    assert_eq!((track_of(&state), state.position_ms), (24, 0));
+    let state = player.play_list(FakeTracks::ids(2), 0).unwrap();
+    assert_eq!((track_of(&state), state.position_ms), (1, 0));
 
-    let resumed = player.toggle_play().unwrap();
+    let fetch = player.due_fetch().unwrap();
+    player.finish_fetch(fetch.ticket, Ok(stream())).unwrap();
 
-    assert_eq!(resumed.position_ms, 0);
-    assert_eq!(observed.fake().loads.last().unwrap().1, Duration::ZERO);
+    assert_eq!(observed.fake().loads, [(stream(), Duration::ZERO)]);
 }
 
 #[test]
 fn beginning_a_stream_discards_the_restored_position() {
     let engine = FakeEngine::default();
-    let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
+    let mut player = Player::new(engine, Box::new(Silent));
     player.set_tracks(Box::new(crate::audio::FakeTracks::of(1)));
     player
         .restore_queue(crate::library::SavedQueue {
@@ -354,7 +435,7 @@ fn beginning_a_stream_discards_the_restored_position() {
 fn playing_standalone_media_discards_the_restored_position() {
     let engine = FakeEngine::default();
     let observed = engine.clone();
-    let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
+    let mut player = Player::new(engine, Box::new(Silent));
     player.set_tracks(Box::new(crate::audio::FakeTracks::of(1)));
     player
         .restore_queue(crate::library::SavedQueue {
@@ -378,7 +459,7 @@ fn playing_standalone_media_discards_the_restored_position() {
 fn seeking_a_restored_queue_keeps_it_paused_and_unloaded() {
     let engine = FakeEngine::default();
     let observed = engine.clone();
-    let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
+    let mut player = Player::new(engine, Box::new(Silent));
     player.set_tracks(Box::new(crate::audio::FakeTracks::of(1)));
     player
         .restore_queue(crate::library::SavedQueue {
@@ -414,7 +495,7 @@ fn starts_idle() {
 fn playing_a_row_queues_the_collection() {
     let (mut player, _) = idle();
 
-    let state = player.play_collection("night-shift", 1).unwrap();
+    let state = player.play_night_shift(1).unwrap();
 
     assert_eq!(track_of(&state), 25);
     assert_eq!(state.status, PlaybackStatus::Playing);
@@ -430,33 +511,22 @@ fn clicking_the_playing_row_restarts_it() {
     let (mut player, clock) = playing(0);
     clock.advance(secs(10));
 
-    let state = player.play_collection("night-shift", 0).unwrap();
+    let state = player.play_night_shift(0).unwrap();
 
     assert_eq!((track_of(&state), state.position_ms), (24, 0));
 }
 
 #[test]
-fn a_bad_collection_index_or_track_changes_nothing() {
+fn a_start_outside_the_list_changes_nothing() {
     let (mut player, _) = playing(1);
     let before = player.state();
 
     assert_eq!(
-        player.play_collection("nope", 0),
-        Err(PlayerError::UnknownCollection {
-            id: "nope".to_owned()
-        })
-    );
-    assert_eq!(
-        player.play_collection("night-shift", 5),
+        player.play_night_shift(5),
         Err(PlayerError::Queue(QueueError::OutOfRange {
             index: 5,
             len: 5
         }))
-    );
-    let unknown = Uuid::from_u128(999);
-    assert_eq!(
-        player.play_tracks(vec![Uuid::from_u128(1), unknown], 0),
-        Err(PlayerError::UnknownTrack { id: unknown })
     );
 
     assert_eq!(player.state(), before);
@@ -628,7 +698,7 @@ fn a_finished_track_advances_and_keeps_playing() {
 }
 
 #[test]
-fn the_last_track_ends_paused_at_zero_and_can_replay_without_a_recommendation() {
+fn the_last_track_ends_and_can_replay_without_a_recommendation() {
     let (mut player, clock) = finite(4);
     let key = key_of(&player.state());
     clock.advance(secs(1_000));
@@ -637,7 +707,7 @@ fn the_last_track_ends_paused_at_zero_and_can_replay_without_a_recommendation() 
 
     assert_eq!(
         (ended.status, ended.position_ms),
-        (PlaybackStatus::Paused, 0)
+        (PlaybackStatus::Ended, ended.duration_ms)
     );
     assert_eq!(key_of(&ended), key);
     assert_eq!(player.next_wake(), None);
@@ -708,7 +778,7 @@ fn a_paused_player_never_asks_to_be_woken() {
     let (mut player, _) = idle();
     assert_eq!(player.next_wake(), None);
 
-    player.play_collection("night-shift", 0).unwrap();
+    player.play_night_shift(0).unwrap();
     assert_eq!(player.next_wake(), Some(secs(1)));
     player.toggle_play();
 
@@ -743,10 +813,17 @@ fn a_move_that_changes_nothing_or_names_no_entry() {
     );
 }
 
+/// A player whose Queue holds 5,000 songs, the first playing.
+fn long() -> TestPlayer {
+    let tracks = (1..=5_000).map(FakeTracks::track).collect();
+    let (mut player, _) = build(Catalog::of(tracks), |_| Box::new(Silent));
+    player.play(FakeTracks::ids(5_000), 0).unwrap();
+    player
+}
+
 #[test]
 fn a_queue_slice_is_only_the_window() {
-    let (mut player, _) = idle();
-    player.play_collection(LONG_PLAYLIST_ID, 0).unwrap();
+    let player = long();
 
     let slice = player.queue_slice(100, 30);
 
@@ -754,15 +831,14 @@ fn a_queue_slice_is_only_the_window() {
         (slice.offset, slice.total, slice.items.len()),
         (100, 4_999, 30)
     );
-    assert_eq!(slice.items[0].track.id.as_u128(), 10_101);
+    assert_eq!(slice.items[0].track.id.as_u128(), 102);
     assert_eq!(slice.queue_revision, player.state().queue_revision);
 }
 
 #[test]
 fn a_queue_slice_is_capped_and_safe_past_the_end() {
-    let (mut player, _) = idle();
-    assert_eq!(player.queue_slice(0, 10).total, 0);
-    player.play_collection(LONG_PLAYLIST_ID, 0).unwrap();
+    assert_eq!(idle().0.queue_slice(0, 10).total, 0);
+    let player = long();
 
     assert_eq!(player.queue_slice(0, usize::MAX).items.len(), 200);
     for offset in [9_999, usize::MAX] {
@@ -773,9 +849,7 @@ fn a_queue_slice_is_capped_and_safe_past_the_end() {
 
 #[test]
 fn state_stays_small_for_a_huge_queue() {
-    let (mut player, _) = idle();
-
-    let state = player.play_collection(LONG_PLAYLIST_ID, 0).unwrap();
+    let state = long().state();
 
     assert_eq!(state.upcoming, 4_999);
     assert!(serde_json::to_vec(&state).unwrap().len() < 1_024);
@@ -895,7 +969,7 @@ fn a_new_collection_drops_the_picks() {
     let (mut player, _) = playing(4);
     player.next_track();
 
-    let state = player.play_collection("night-shift", 0).unwrap();
+    let state = player.play_night_shift(0).unwrap();
 
     assert_eq!(state.upcoming, 4);
     assert!(upcoming(&player).iter().all(|(_, autoplay)| !autoplay));
@@ -904,7 +978,7 @@ fn a_new_collection_drops_the_picks() {
 #[test]
 fn a_two_track_catalog_never_stops_or_repeats_at_once() {
     let (mut player, _) = small(2);
-    player.play_tracks(vec![Uuid::from_u128(1)], 0).unwrap();
+    player.play(vec![Uuid::from_u128(1)], 0).unwrap();
 
     let heard: Vec<u128> = (0..6)
         .map(|_| track_of(&player.next_track().unwrap()))
@@ -914,9 +988,9 @@ fn a_two_track_catalog_never_stops_or_repeats_at_once() {
 }
 
 #[test]
-fn a_one_track_catalog_stops_paused_at_zero() {
+fn a_one_track_catalog_stops_at_its_end() {
     let (mut player, clock) = small(1);
-    let started = player.play_tracks(vec![Uuid::from_u128(1)], 0).unwrap();
+    let started = player.play(vec![Uuid::from_u128(1)], 0).unwrap();
     assert!(!started.can_next);
     assert_eq!(player.next_track(), None);
     clock.advance(secs(10));
@@ -925,7 +999,7 @@ fn a_one_track_catalog_stops_paused_at_zero() {
 
     assert_eq!(
         (ended.status, ended.position_ms),
-        (PlaybackStatus::Paused, 0)
+        (PlaybackStatus::Ended, 10_000)
     );
     assert_eq!((ended.upcoming, ended.can_next), (0, false));
 }
@@ -935,7 +1009,7 @@ fn an_empty_catalog_stays_idle() {
     let (mut player, _) = small(0);
 
     assert_eq!(
-        player.play_tracks(Vec::new(), 0),
+        player.play(Vec::new(), 0),
         Err(PlayerError::Queue(QueueError::OutOfRange {
             index: 0,
             len: 0
@@ -965,7 +1039,7 @@ fn a_failed_autoplay_entry_is_reported_to_the_recommender() {
     let (mut player, _) = build(Catalog::default(), |_| {
         Box::new(Remember(Arc::clone(&failed)))
     });
-    player.play_collection("night-shift", 4).unwrap();
+    player.play_night_shift(4).unwrap();
     let dead = Uuid::from_u128(999_999);
     player.queue.append_autoplay(dead);
 
@@ -995,9 +1069,9 @@ fn recommendation_does_not_look_up_the_pick() {
 
     let pick = Uuid::from_u128(999_999);
     let (mut player, _) = build(Catalog::default(), |_| Box::new(Pick(pick)));
+    player.play_night_shift(4).unwrap();
     let lookups = Arc::new(AtomicUsize::new(0));
     player.set_tracks(Box::new(CountingLookup(Arc::clone(&lookups))));
-    player.play_collection("night-shift", 4).unwrap();
 
     assert_eq!(player.recommendation(), Some(pick));
     assert_eq!(lookups.load(Ordering::Relaxed), 0);
@@ -1006,8 +1080,7 @@ fn recommendation_does_not_look_up_the_pick() {
 /// A player over an engine the test drives, with a song being resolved.
 fn resolving() -> (Player<FakeEngine>, FakeEngine, u32) {
     let engine = FakeEngine::default();
-    let catalog = Arc::new(Catalog::default());
-    let mut player = Player::new(engine.clone(), catalog, Box::new(Silent));
+    let mut player = Player::new(engine.clone(), Box::new(Silent));
     let row = TrackRow::untagged("Paper".to_owned());
     let (key, _) = player.begin_stream(SourceRef::youtube("dQw4w9WgXcQ"), row);
     (player, engine, key)
@@ -1099,7 +1172,7 @@ fn a_failed_resolve_says_why_and_can_be_asked_for_again() {
 fn playing_alone(count: u128, n: u128) -> (Player<FakeEngine>, FakeEngine) {
     let engine = FakeEngine::default();
     let observed = engine.clone();
-    let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
+    let mut player = Player::new(engine, Box::new(Silent));
     player.set_tracks(Box::new(crate::audio::FakeTracks::of(count)));
     play_alone(&mut player, n);
     observed.fake().position = secs(7);
@@ -1135,7 +1208,7 @@ fn a_direct_play_is_saved_as_the_current_song_with_its_position() {
 #[test]
 fn a_direct_play_after_a_restored_queue_replaces_it() {
     let engine = FakeEngine::default();
-    let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
+    let mut player = Player::new(engine, Box::new(Silent));
     player.set_tracks(Box::new(crate::audio::FakeTracks::of(3)));
     player.restore_queue(alone(1, 12_345)).unwrap();
 
@@ -1150,7 +1223,7 @@ fn a_restored_direct_play_waits_paused_for_play() {
     let saved = before.saved_queue().unwrap();
     let engine = FakeEngine::default();
     let observed = engine.clone();
-    let mut player = Player::new(engine, Arc::new(Catalog::empty()), Box::new(Silent));
+    let mut player = Player::new(engine, Box::new(Silent));
     player.set_tracks(Box::new(crate::audio::FakeTracks::of(1)));
 
     let state = player.restore_queue(saved).unwrap();
@@ -1173,7 +1246,7 @@ fn nothing_current_saves_no_queue() {
 #[test]
 fn a_later_play_command_overtakes_a_press_that_still_waits() {
     type Command = fn(&mut TestPlayer);
-    let later: [Command; 6] = [
+    let later: [Command; 5] = [
         |player| {
             player.next_track();
         },
@@ -1183,9 +1256,6 @@ fn a_later_play_command_overtakes_a_press_that_still_waits() {
         |player| {
             let key = player.queue_slice(0, 1).items[0].key;
             player.jump_to_entry(key).unwrap();
-        },
-        |player| {
-            player.play_collection("night-shift", 2).unwrap();
         },
         |player| {
             player.claim_radio();

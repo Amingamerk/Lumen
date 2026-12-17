@@ -3,7 +3,8 @@ use std::sync::Arc;
 use tauri::{AppHandle, Manager, Runtime, State};
 use uuid::Uuid;
 
-use super::super::library::{LibraryHandle, blocking, find_track};
+use super::super::blocking;
+use super::super::library::{LibraryHandle, find_track};
 use super::super::playback::{play_stream, resolve_in_background};
 use super::super::{EventSink, IpcError, SharedState, lock};
 use super::AppPlayer;
@@ -15,16 +16,6 @@ use crate::library::Library;
 #[tauri::command]
 pub fn get_player_state(player: State<'_, PlayerHandle>) -> PlayerState {
     player.state()
-}
-
-#[tauri::command]
-pub fn play_collection<R: Runtime>(
-    app: AppHandle<R>,
-    player: State<'_, PlayerHandle>,
-    id: String,
-    index: usize,
-) -> Result<(), IpcError> {
-    command(&player, &app, |p| p.play_collection(&id, index).map(Some))
 }
 
 /// Plays a result of the Search, from `source` if the user picked one. Without
@@ -72,7 +63,7 @@ pub async fn play_search_result<R: Runtime>(
     let (picked, row, track) = {
         let state = lock(&state);
         let (picked, row) = state.search_pick(track_id, source)?;
-        (picked, row, state.known_track(track_id))
+        (picked, row, state.result_track(track_id))
     };
     play_stream(&app, &player, press, picked, row)?;
     // Kept as the results show it, picture included, so a restart can bring it
@@ -368,8 +359,8 @@ pub fn move_queue_entry<R: Runtime>(
     command(&player, &app, |p| p.move_queue_entry(key, before))
 }
 
-/// Adds a song to the Queue: one of the results on show, a catalog song, what
-/// plays now or one the library holds. The song is kept in the library first,
+/// Adds a song to the Queue: one of the results on show, what plays now or one
+/// the library holds. The song is kept in the library first,
 /// so the Queue finds it by id, and nothing is asked of any service.
 #[tauri::command]
 pub async fn queue_track<R: Runtime>(
@@ -381,20 +372,11 @@ pub async fn queue_track<R: Runtime>(
     placement: Placement,
 ) -> Result<(), IpcError> {
     // The app's lock is released before the player's is taken.
-    let (known, is_sample) = {
-        let state = lock(&state);
-        (
-            state.acted_on(track_id),
-            state.catalog().track(track_id).is_some(),
-        )
-    };
+    let known = lock(&state).acted_on(track_id);
     let current = player.current_track();
     let known = known.or_else(|| current.clone().filter(|track| track.id == track_id));
     let handle = library.inner().clone();
     let (id, kept) = blocking(move || {
-        if is_sample {
-            return Ok((track_id, None));
-        }
         let track = find_track(&handle, known, track_id)?;
         let library = handle.library()?;
         // A stand-alone song that plays now becomes the first entry, under the
@@ -448,36 +430,26 @@ mod tests {
     use super::*;
     use crate::audio::{
         FakeEngine, FakeTracks, Media, NowPlaying, PlaybackStatus, PlayerPosition, PlayerState,
-        QueueItem, QueueSlice, SimulatedEngine, Skipped, SystemClock,
+        QueueItem, QueueSlice, Skipped,
     };
-    use crate::catalog::{Catalog, SourceKind, SourceRef, SourceTag, TrackRow};
+    use crate::catalog::{SourceKind, SourceRef, SourceTag, TrackRow};
     use crate::library::testing::memory;
     use crate::queue::Repeat;
 
-    /// A player that can play the catalog's samples.
     fn handle() -> PlayerHandle {
-        let engine = SimulatedEngine::new(SystemClock::default());
-        PlayerHandle::new(Arc::default(), Box::new(engine))
+        PlayerHandle::with_tracks(Box::new(FakeEngine::default()), Box::new(FakeTracks::of(3)))
     }
 
-    /// A player over an engine like libmpv: real audio only.
-    fn real() -> (PlayerHandle, FakeEngine) {
-        let engine = FakeEngine::default();
-        let handle = PlayerHandle::new(Arc::default(), Box::new(engine.clone()));
-        (handle, engine)
+    fn play(handle: &PlayerHandle, sink: &RecordingSink, start: usize) -> Result<(), IpcError> {
+        handle.play_list(sink, FakeTracks::ids(3), start, None)
     }
 
-    fn play(handle: &PlayerHandle, sink: &RecordingSink) -> Result<(), IpcError> {
-        command(handle, sink, |p| {
-            p.play_collection("night-shift", 0).map(Some)
-        })
-    }
     #[test]
     fn a_command_announces_the_new_state_once() {
         let handle = handle();
         let sink = RecordingSink::default();
 
-        play(&handle, &sink).unwrap();
+        play(&handle, &sink, 0).unwrap();
 
         assert_eq!(*sink.states.borrow(), [lock(&handle.player).state()]);
         assert_eq!(sink.states.borrow()[0].revision, 1);
@@ -496,26 +468,9 @@ mod tests {
         let handle = handle();
         let sink = RecordingSink::default();
 
-        let error = command(&handle, &sink, |p| p.play_collection("nope", 0).map(Some))
-            .expect_err("there is no such collection");
+        let error = play(&handle, &sink, 3).expect_err("there is no fourth song");
 
-        assert_eq!(
-            serde_json::to_value(&error).unwrap(),
-            json!("no playlist or album has the id “nope”")
-        );
-        assert!(sink.states.borrow().is_empty());
-    }
-    #[test]
-    fn a_sample_track_is_refused_in_words_and_changes_nothing() {
-        let (handle, _) = real();
-        let sink = RecordingSink::default();
-
-        let error = play(&handle, &sink).expect_err("samples have no audio");
-
-        assert_eq!(
-            serde_json::to_value(&error).unwrap(),
-            json!("sample track, cannot be played")
-        );
+        assert!(matches!(error, IpcError::Player(PlayerError::Queue(_))));
         assert!(sink.states.borrow().is_empty());
     }
     #[test]
@@ -523,7 +478,6 @@ mod tests {
         let library = Arc::new(memory().0);
         let engine = FakeEngine::default();
         let handle = PlayerHandle::with_tracks(
-            Arc::new(Catalog::empty()),
             Box::new(engine.clone()),
             Box::new(LibraryTracks::new(
                 Arc::clone(&library),
@@ -559,7 +513,6 @@ mod tests {
         let library = Arc::new(memory().0);
         let engine = FakeEngine::default();
         let handle = PlayerHandle::with_tracks(
-            Arc::new(Catalog::empty()),
             Box::new(engine.clone()),
             Box::new(LibraryTracks::new(
                 Arc::clone(&library),
@@ -595,7 +548,6 @@ mod tests {
     fn web_player(library: &Arc<Library>) -> (PlayerHandle, FakeEngine) {
         let engine = FakeEngine::default();
         let handle = PlayerHandle::with_tracks(
-            Arc::new(Catalog::empty()),
             Box::new(engine.clone()),
             Box::new(LibraryTracks::new(
                 Arc::clone(library),
@@ -732,7 +684,6 @@ mod tests {
         let library = Arc::new(memory().0);
         let engine = FakeEngine::default();
         let handle = PlayerHandle::with_tracks(
-            Arc::new(Catalog::empty()),
             Box::new(engine.clone()),
             Box::new(
                 LibraryTracks::new(Arc::clone(&library), Box::new(|| false), Box::new(|| false))

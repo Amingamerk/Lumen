@@ -10,7 +10,7 @@ use tokio::time::{self, Instant as TokioInstant, MissedTickBehavior};
 use super::super::account::AccountHandle;
 use super::super::playback::AppResolver;
 use super::super::soundcloud::SoundCloudHandle;
-use super::super::{EventSink, IpcError, SharedState, lock, radio, recovery, spotify_player};
+use super::super::{EventSink, IpcError, lock, radio, recovery, spotify_player};
 use super::AppPlayer;
 use super::handle::{LibraryTracks, PlayerHandle};
 use crate::audio::{
@@ -80,7 +80,7 @@ async fn save_queue_in_background(
     save: impl Fn(Option<QueueSnapshot>),
 ) {
     // Outside the runs: what a run panicked over is saved by the next one.
-    let last_revision = Mutex::new(player.queue_revision());
+    let last_revision = Mutex::new(player.with(|p| p.queue_revision()));
     guard::supervised("saving the queue", || {
         save_queue_changes(&player, &wake, &save, &last_revision)
     })
@@ -120,14 +120,12 @@ async fn save_queue_changes(
 /// Sets the player up over libmpv, plays `file` if the launch asked for one,
 /// and starts listening to mpv.
 pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::Result<()> {
-    let catalog = lock(app.state::<SharedState>().inner()).catalog();
     let (mpv, events) = MpvEngine::new()?;
     let shutdown = mpv.shutdown_handle();
     // Spotify songs go to Spotify's web player, everything else to libmpv.
     let (web, driving) = spotify_player::engine(app);
     let library = super::super::library::open_shared(app);
     let handle = PlayerHandle::with_recommender(
-        catalog,
         Box::new(RoutingEngine::new(mpv, web)),
         recommender(library.as_ref()),
     );
@@ -339,32 +337,22 @@ mod tests {
 
     use super::super::super::tests::RecordingSink;
     use super::*;
-    use crate::audio::{
-        FakeEngine, PlaybackStatus, PlayerEvent, PlayerPosition, PlayerState, SimulatedEngine,
-        SystemClock,
-    };
+    use crate::audio::{FakeEngine, PlaybackStatus, PlayerEvent, PlayerPosition, PlayerState};
     use crate::audio::{Heard, Media, RoutingEngine};
     use crate::catalog::{SearchView, TrackRow};
     use crate::state::NavigationState;
     use libmpv2::events::Event;
     use libmpv2::mpv_end_file_reason;
 
-    /// A player that can play the catalog's samples.
-    fn handle() -> PlayerHandle {
-        let engine = SimulatedEngine::new(SystemClock::default());
-        PlayerHandle::new(Arc::default(), Box::new(engine))
-    }
-
     /// A player over an engine like libmpv: real audio only.
     fn real() -> (PlayerHandle, FakeEngine) {
         let engine = FakeEngine::default();
-        let handle = PlayerHandle::new(Arc::default(), Box::new(engine.clone()));
+        let handle = PlayerHandle::new(Box::new(engine.clone()));
         (handle, engine)
     }
     #[tokio::test(start_paused = true)]
     async fn the_queue_is_copied_out_only_when_there_is_something_to_save() {
         let handle = PlayerHandle::with_tracks(
-            Arc::new(crate::catalog::Catalog::empty()),
             Box::new(FakeEngine::default()),
             Box::new(crate::audio::FakeTracks::of(3)),
         );
@@ -403,7 +391,6 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_save_that_panics_does_not_end_the_saving() {
         let handle = PlayerHandle::with_tracks(
-            Arc::new(crate::catalog::Catalog::empty()),
             Box::new(FakeEngine::default()),
             Box::new(crate::audio::FakeTracks::of(3)),
         );
@@ -436,7 +423,7 @@ mod tests {
     fn stopping_ends_the_event_thread_while_it_holds_the_player() {
         let (engine, events) = MpvEngine::silent().expect("libmpv-2.dll starts");
         let shutdown = engine.shutdown_handle();
-        let handle = PlayerHandle::new(Arc::default(), Box::new(engine));
+        let handle = PlayerHandle::new(Box::new(engine));
         let player = Arc::clone(&handle.player);
         let thread = listen(
             events,
@@ -467,7 +454,7 @@ mod tests {
     fn routed() -> (PlayerHandle, MpvEvents, tempfile::TempDir) {
         let (mpv, events) = MpvEngine::silent().expect("libmpv-2.dll starts");
         let engine = RoutingEngine::new(mpv, FakeEngine::default());
-        let handle = PlayerHandle::new(Arc::default(), Box::new(engine));
+        let handle = PlayerHandle::new(Box::new(engine));
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("one.wav"), b"").unwrap();
         std::fs::write(dir.path().join("two.wav"), b"").unwrap();
@@ -547,7 +534,7 @@ mod tests {
     }
     #[test]
     fn engine_events_go_out_as_changes_or_positions() {
-        let handle = handle();
+        let (handle, _) = real();
         let sink = RecordingSink::default();
         let state = lock(&handle.player).state();
         let position = PlayerPosition {

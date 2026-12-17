@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::audio::{EngineError, FakeEngine, FakeTracks};
-use crate::catalog::{Catalog, SourceKind, SourceRef, Track, Unplayable};
+use crate::catalog::{SourceKind, SourceRef, Track, Unplayable};
 use crate::library::EndReason;
 use crate::sources::youtube::testing::FakeClock;
 
@@ -39,8 +39,8 @@ struct Rig {
 fn rig_with(count: u128, recommender: Box<dyn Recommender>) -> Rig {
     let engine = FakeEngine::default();
     let tracks = FakeTracks::of(count);
-    let mut player = Player::new(engine.clone(), Arc::new(Catalog::empty()), recommender)
-        .with_clock(FakeClock::at(NOW_S * 1_000));
+    let mut player =
+        Player::new(engine.clone(), recommender).with_clock(FakeClock::at(NOW_S * 1_000));
     player.set_tracks(Box::new(tracks.clone()));
     Rig {
         player,

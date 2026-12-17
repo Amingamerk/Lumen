@@ -402,12 +402,9 @@ impl<E: Engine> Player<E> {
         }
     }
 
-    /// The Track of an entry: a catalog sample, or a Track of the library.
+    /// The Track of an entry, as the library holds it.
     pub(super) fn find(&self, id: Uuid) -> Option<Track> {
-        self.catalog
-            .track(id)
-            .cloned()
-            .or_else(|| self.tracks.track(id))
+        self.tracks.track(id)
     }
 
     /// The source the user picked for the entry `key`, which it plays from each
@@ -419,8 +416,7 @@ impl<E: Engine> Player<E> {
         (!failed).then_some(kind)
     }
 
-    /// Starts the current entry. A sample plays at once. A library Track shows
-    /// as loading and waits for its stream, which the watcher resolves; one with
+    /// Starts the current entry. Its Track shows as loading and waits for its stream, which the watcher resolves; one with
     /// no stream plays in the web player, and one that has neither is passed
     /// over.
     pub(super) fn start_entry(&mut self) {
@@ -465,11 +461,6 @@ impl<E: Engine> Player<E> {
                 return;
             };
             let picked = self.picked_for(entry.key);
-            if self.catalog.track(entry.track).is_some() {
-                self.direct = None;
-                self.load(at, true);
-                return;
-            }
             let track = self.tracks.track(entry.track);
             let source = track
                 .as_ref()

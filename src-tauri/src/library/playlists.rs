@@ -435,6 +435,7 @@ impl Library {
         }
     }
 
+    #[cfg(test)]
     pub fn playlist(&self, id: &str) -> Result<PlaylistSummary, LibraryError> {
         summary(&self.conn(), id)
     }

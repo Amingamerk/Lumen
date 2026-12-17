@@ -1,11 +1,10 @@
 use super::*;
 
 impl<E: Engine> Player<E> {
-    pub fn new(mut engine: E, catalog: Arc<Catalog>, recommender: Box<dyn Recommender>) -> Self {
+    pub fn new(mut engine: E, recommender: Box<dyn Recommender>) -> Self {
         engine.set_volume(DEFAULT_VOLUME);
         Self {
             engine,
-            catalog,
             recommender,
             queue: Queue::default(),
             tracks: Arc::new(NoTracks),
@@ -134,7 +133,7 @@ impl<E: Engine> Player<E> {
         match direct.media.as_ref()? {
             Media::Spotify { .. } => Some(SourceKind::Spotify),
             Media::Stream { .. } => Some(direct.source.as_ref()?.kind),
-            Media::File(_) | Media::Sample { .. } => None,
+            Media::File(_) => None,
         }
     }
 
@@ -241,38 +240,6 @@ impl<E: Engine> Player<E> {
             Phase::Failed(_) => Some((direct.source.clone()?, direct.row.clone())),
             _ => None,
         }
-    }
-
-    /// Queues the whole playlist or album and plays the Track at `index`.
-    pub fn play_collection(&mut self, id: &str, index: usize) -> Result<PlayerState, PlayerError> {
-        let tracks = self
-            .catalog
-            .listed(id)
-            .ok_or_else(|| PlayerError::UnknownCollection { id: id.to_owned() })?
-            .to_vec();
-        self.play_tracks(tracks, index)
-    }
-
-    /// Queues `tracks` and plays the one at `start`.
-    pub fn play_tracks(
-        &mut self,
-        tracks: Vec<Uuid>,
-        start: usize,
-    ) -> Result<PlayerState, PlayerError> {
-        if let Some(&id) = tracks.iter().find(|id| self.catalog.track(**id).is_none()) {
-            return Err(PlayerError::UnknownTrack { id });
-        }
-        if !self.engine.plays_samples() {
-            return Err(PlayerError::SampleTrack);
-        }
-        self.queue.replace(tracks, start)?;
-        self.claim_press();
-        self.drop_radio();
-        self.refills.reset();
-        self.skipped = None;
-        self.direct = None;
-        self.play_current();
-        Ok(self.commit())
     }
 
     /// After the end or a failure, playing starts the media over.
@@ -530,7 +497,7 @@ impl<E: Engine> Player<E> {
                     if !self.follow_next() {
                         self.start_entry();
                     }
-                } else if self.is_queued() {
+                } else {
                     self.end_listen(EndReason::Finished);
                     // The Queue is over: stay on the last song, ready to replay it.
                     // An edit as the song ended can leave the engine on a song
@@ -538,10 +505,6 @@ impl<E: Engine> Player<E> {
                     // play loads over it.
                     self.set_playing(false);
                     self.phase = Phase::Ended;
-                } else {
-                    self.end_listen(EndReason::Finished);
-                    // Nothing to go on with: stay here, ready to play it again.
-                    self.load(Duration::ZERO, false);
                 }
                 Some(PlayerEvent::Changed(Box::new(self.commit())))
             }

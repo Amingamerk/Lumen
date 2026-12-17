@@ -11,9 +11,9 @@ use crate::audio::EngineEvent;
 use crate::audio::QueueSlice;
 use crate::audio::{
     DEFAULT_VOLUME, Engine, Media, Placement, PlaybackStatus, Player, PlayerError, PlayerState,
-    RadioContext, RadioTicket, Refill, RefillTicket, TrackLookup, file_media,
+    RadioContext, RadioTicket, RefillTicket, TrackLookup, file_media,
 };
-use crate::catalog::{Catalog, SourceKind, SourceRef, Track, TrackRow, Unplayable};
+use crate::catalog::{SourceKind, SourceRef, Track, TrackRow, Unplayable};
 use crate::library::{Library, PlayLog, QueueSnapshot, SavedQueue};
 use crate::queue::Repeat;
 #[cfg(test)]
@@ -38,32 +38,29 @@ pub struct PlayerHandle {
 
 impl PlayerHandle {
     pub(super) fn with_recommender(
-        catalog: Arc<Catalog>,
         engine: Box<dyn Engine>,
         recommender: Box<dyn Recommender>,
     ) -> Self {
-        let player = Arc::new(Mutex::new(Player::new(engine, catalog, recommender)));
+        let player = Arc::new(Mutex::new(Player::new(engine, recommender)));
         Self {
             player,
             saving: Arc::default(),
         }
     }
 
-    /// A player that picks from the catalog.
+    /// A player with no library and nothing to recommend.
     #[cfg(test)]
-    pub(super) fn new(catalog: Arc<Catalog>, engine: Box<dyn Engine>) -> Self {
-        let recommender = crate::recs::StaticRecommender::new(Arc::clone(&catalog));
-        Self::with_recommender(catalog, engine, Box::new(recommender))
+    pub(super) fn new(engine: Box<dyn Engine>) -> Self {
+        Self::with_recommender(engine, Box::new(crate::recs::NoPicks))
     }
 
     /// A player whose Queue finds its songs in `tracks`.
     #[cfg(test)]
     pub(in crate::ipc) fn with_tracks(
-        catalog: Arc<Catalog>,
         engine: Box<dyn Engine>,
         tracks: Box<dyn TrackLookup>,
     ) -> Self {
-        let handle = Self::new(catalog, engine);
+        let handle = Self::new(engine);
         lock(&handle.player).set_tracks(tracks);
         handle
     }
@@ -79,8 +76,7 @@ impl PlayerHandle {
         let recommender = LibraryRecommender::new(library);
         recommender.refresh();
         let engine = Box::new(crate::audio::FakeEngine::default());
-        let catalog = Arc::new(Catalog::empty());
-        let handle = Self::with_recommender(catalog, engine, Box::new(recommender));
+        let handle = Self::with_recommender(engine, Box::new(recommender));
         let mut player = lock(&handle.player);
         player.set_tracks(tracks);
         player.set_clock(clock);
@@ -124,10 +120,6 @@ impl PlayerHandle {
         wanted: impl FnOnce(u64, bool) -> bool,
     ) -> Option<(u64, Option<QueueSnapshot>)> {
         lock(&self.player).queue_persistence_snapshot_if(wanted)
-    }
-
-    pub(super) fn queue_revision(&self) -> u64 {
-        lock(&self.player).queue_revision()
     }
 
     /// Restores a saved queue without resolving or loading its current song.
@@ -337,17 +329,28 @@ impl PlayerHandle {
         command(self, sink, |p| p.enqueue_behind(track, placement, kept))
     }
 
-    /// A radio has been asked for: any that still waits is replaced by it.
-    pub fn claim_radio(&self) -> RadioTicket {
-        lock(&self.player).claim_radio()
+    /// Asks or tells the player something that changes nothing the UI shows.
+    pub(in crate::ipc) fn with<T>(&self, act: impl FnOnce(&mut AppPlayer) -> T) -> T {
+        act(&mut lock(&self.player))
     }
 
-    pub fn awaits_radio(&self, ticket: RadioTicket) -> bool {
-        lock(&self.player).awaits_radio(ticket)
+    /// Runs a change that may turn out to be none, and announces it if it was
+    /// one. Whether it was.
+    fn change(
+        &self,
+        sink: &impl EventSink,
+        act: impl FnOnce(&mut AppPlayer) -> Option<PlayerState>,
+    ) -> Result<bool, IpcError> {
+        // The lock is released before the event goes out. The revision keeps order.
+        let changed = self.with(act);
+        if let Some(state) = &changed {
+            sink.player_changed(state)?;
+        }
+        Ok(changed.is_some())
     }
 
-    /// The seed of a radio plays, or goes on, and that is announced. `false`
-    /// for a radio that has been replaced.
+    /// The seed of a radio plays, or goes on. `false` for a radio that has been
+    /// replaced.
     pub fn start_radio(
         &self,
         sink: &impl EventSink,
@@ -355,53 +358,10 @@ impl PlayerHandle {
         seed: Uuid,
         shown: Uuid,
     ) -> Result<bool, IpcError> {
-        // The lock is released before the event goes out. The revision keeps order.
-        let changed = lock(&self.player).start_radio(ticket, seed, shown);
-        if let Some(state) = &changed {
-            sink.player_changed(state)?;
-        }
-        Ok(changed.is_some())
+        self.change(sink, |p| p.start_radio(ticket, seed, shown))
     }
 
-    pub fn radio_context(&self, ticket: RadioTicket) -> Option<RadioContext> {
-        lock(&self.player).radio_context(ticket)
-    }
-
-    /// The radio of `ticket` has had its say, with songs or without.
-    pub fn end_radio(&self, ticket: RadioTicket) {
-        lock(&self.player).end_radio(ticket);
-    }
-
-    pub fn due_refill(&self) -> Option<Refill> {
-        lock(&self.player).due_refill()
-    }
-
-    pub fn wants_refill(&self, ticket: RefillTicket) -> bool {
-        lock(&self.player).wants_refill(ticket)
-    }
-
-    pub fn serve_refill(&self, ticket: RefillTicket) {
-        lock(&self.player).serve_refill(ticket);
-    }
-
-    pub fn reopen_refill(&self, ticket: RefillTicket) {
-        lock(&self.player).reopen_refill(ticket);
-    }
-
-    pub fn radio_seeds(&self) -> Vec<Uuid> {
-        lock(&self.player).radio_seeds()
-    }
-
-    pub fn note_offered(&self, songs: &[Uuid]) {
-        lock(&self.player).note_offered(songs);
-    }
-
-    pub fn refill_context(&self, ticket: RefillTicket) -> Option<RadioContext> {
-        lock(&self.player).refill_context(ticket)
-    }
-
-    /// Appends the songs of a refill and announces it. `false` if they were not
-    /// taken.
+    /// Appends the songs of a refill. `false` if they were not taken.
     pub fn finish_refill(
         &self,
         sink: &impl EventSink,
@@ -409,26 +369,18 @@ impl PlayerHandle {
         context: &RadioContext,
         songs: Vec<Uuid>,
     ) -> Result<bool, IpcError> {
-        let changed = lock(&self.player).finish_refill(ticket, context, songs);
-        if let Some(state) = &changed {
-            sink.player_changed(state)?;
-        }
-        Ok(changed.is_some())
+        self.change(sink, |p| p.finish_refill(ticket, context, songs))
     }
 
-    /// Queues the songs of a radio and announces it. `false` if the radio has
-    /// been replaced or had nothing to add.
+    /// Queues the songs of a radio. `false` if the radio has been replaced or
+    /// had nothing to add.
     pub fn finish_radio(
         &self,
         sink: &impl EventSink,
         ticket: RadioTicket,
         songs: Vec<Uuid>,
     ) -> Result<bool, IpcError> {
-        let changed = lock(&self.player).finish_radio(ticket, songs);
-        if let Some(state) = &changed {
-            sink.player_changed(state)?;
-        }
-        Ok(changed.is_some())
+        self.change(sink, |p| p.finish_radio(ticket, songs))
     }
 
     #[cfg(test)]
@@ -623,28 +575,26 @@ pub(super) fn command(
 mod tests {
     use super::super::super::tests::RecordingSink;
     use super::*;
-    use crate::audio::{FakeEngine, FakeTracks, SimulatedEngine, SystemClock};
-    use crate::catalog::{Catalog, SourceKind, SourceRef};
+    use crate::audio::{FakeEngine, FakeTracks};
+    use crate::catalog::{SourceKind, SourceRef};
     use crate::library::testing::{library_at, memory, reopen};
     use crate::queue::Repeat;
 
-    /// A player that can play the catalog's samples.
     fn handle() -> PlayerHandle {
-        let engine = SimulatedEngine::new(SystemClock::default());
-        PlayerHandle::new(Arc::default(), Box::new(engine))
+        PlayerHandle::with_tracks(Box::new(FakeEngine::default()), Box::new(FakeTracks::of(3)))
     }
 
-    /// A player over an engine like libmpv: real audio only.
+    /// A player over an engine the test can look at.
     fn real() -> (PlayerHandle, FakeEngine) {
         let engine = FakeEngine::default();
-        let handle = PlayerHandle::new(Arc::default(), Box::new(engine.clone()));
+        let handle = PlayerHandle::new(Box::new(engine.clone()));
         (handle, engine)
     }
 
     fn play(handle: &PlayerHandle, sink: &RecordingSink) -> Result<(), IpcError> {
-        command(handle, sink, |p| {
-            p.play_collection("night-shift", 0).map(Some)
-        })
+        handle.play_list(sink, FakeTracks::ids(3), 0, None)?;
+        handle.open_song();
+        Ok(())
     }
 
     /// Changes the modes as the two commands do.
@@ -678,7 +628,7 @@ mod tests {
     #[test]
     fn playing_a_list_announces_the_chosen_song_once_and_a_bad_start_stays_quiet() {
         let engine = FakeEngine::default();
-        let handle = PlayerHandle::new(Arc::new(Catalog::empty()), Box::new(engine.clone()));
+        let handle = PlayerHandle::new(Box::new(engine.clone()));
         lock(&handle.player).set_tracks(Box::new(FakeTracks::of(3)));
         let sink = RecordingSink::default();
 

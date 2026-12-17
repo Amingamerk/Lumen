@@ -5,7 +5,9 @@
 //! messages hold Stream URLs.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use crate::sync::lock;
 use std::time::{Duration, Instant};
 
 use libmpv2::events::Event;
@@ -215,10 +217,6 @@ impl MpvShutdown {
 }
 
 impl Engine for MpvEngine {
-    fn plays_samples(&self) -> bool {
-        false
-    }
-
     fn load(&mut self, media: &Media, start: Duration) -> Result<(), EngineError> {
         // `loadfile` clears mpv's playlist, and so what was to follow.
         self.next = None;
@@ -413,17 +411,13 @@ impl MpvEvents {
     }
 }
 
-fn lock(timeline: &Mutex<Timeline>) -> MutexGuard<'_, Timeline> {
-    timeline.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// What mpv is told to open, and the headers to fetch it with.
 type Source<'a> = (String, &'a [(String, String)]);
 
 fn source(media: &Media) -> Result<Source<'_>, EngineError> {
     let (target, headers) = match media {
         // A Spotify song is played by Spotify's own web player.
-        Media::Sample { .. } | Media::Spotify { .. } => return Err(EngineError::Unplayable),
+        Media::Spotify { .. } => return Err(EngineError::Unplayable),
         Media::File(path) => {
             let path = local_path(path)
                 .filter(|path| path.is_file())

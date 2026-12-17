@@ -32,7 +32,7 @@ pub use player::{
 };
 pub use route::RoutingEngine;
 #[cfg(test)]
-pub use simulated::{SimulatedEngine, SystemClock};
+pub use simulated::SimulatedEngine;
 pub use state::{
     NowPlaying, PlaybackStatus, PlayerEvent, PlayerPosition, PlayerState, QueueItem, QueueSlice,
     Skipped,

@@ -18,6 +18,7 @@ mod shell;
 mod sources;
 mod startup;
 mod state;
+mod sync;
 
 use startup::Failure;
 use tauri::{Manager, RunEvent, WindowEvent};
@@ -99,9 +100,7 @@ fn build_and_run(
             });
         })
         .manage(logs.clone())
-        .manage(ipc::SharedState::new(state::AppState::without_samples(
-            args,
-        )))
+        .manage(ipc::SharedState::new(state::AppState::from_args(args)))
         .setup({
             let stages = stages.clone();
             move |app| {
@@ -151,9 +150,6 @@ fn build_and_run(
             ipc::navigate,
             ipc::get_home,
             ipc::home::get_home_recs,
-            ipc::get_library,
-            ipc::get_collection,
-            ipc::get_track_slice,
             ipc::get_search,
             ipc::search::submit_search,
             ipc::search::get_hit_page,
@@ -168,7 +164,6 @@ fn build_and_run(
             ipc::panels::set_sidebar_collapsed,
             ipc::library::get_library_artists,
             ipc::player::get_player_state,
-            ipc::player::play_collection,
             ipc::player::play_search_result,
             ipc::player::play_hit_page,
             ipc::player::toggle_play,
@@ -200,7 +195,6 @@ fn build_and_run(
             ipc::library::get_recent_slice,
             ipc::library::play_list,
             ipc::playlists::get_playlists,
-            ipc::playlists::get_playlist,
             ipc::playlists::get_playlist_slice,
             ipc::playlists::create_playlist,
             ipc::playlists::rename_playlist,

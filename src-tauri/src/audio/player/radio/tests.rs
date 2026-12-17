@@ -1,12 +1,11 @@
 //! A radio over library Tracks and a fake engine: what plays at once, what the
 //! songs that arrive later replace, and what stops them arriving at all.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use super::*;
 use crate::audio::{FakeEngine, FakeTracks, Placement};
-use crate::catalog::{Catalog, SourceKind, SourceRef, TrackRow};
+use crate::catalog::{SourceKind, SourceRef, TrackRow};
 
 /// Offers nothing, so the Queue holds only what a test puts there.
 struct Silent;
@@ -23,7 +22,7 @@ fn id(n: u128) -> Uuid {
 
 fn rig() -> (Player<FakeEngine>, FakeEngine) {
     let engine = FakeEngine::default();
-    let mut player = Player::new(engine.clone(), Arc::new(Catalog::empty()), Box::new(Silent));
+    let mut player = Player::new(engine.clone(), Box::new(Silent));
     player.set_tracks(Box::new(FakeTracks::of(20)));
     (player, engine)
 }

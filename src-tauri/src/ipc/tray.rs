@@ -4,19 +4,20 @@
 //! close as before.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Runtime, State, Window, WindowEvent};
 
 use super::IpcError;
-use super::library::{LibraryHandle, blocking};
+use super::blocking;
+use super::library::LibraryHandle;
+use super::switch::KeptSwitch;
 use crate::audio::PlayerState;
-use crate::library::Library;
 
 /// The switch is kept in the library under this setting.
-const SETTING: &str = "close_to_tray";
+const SETTING: KeptSwitch = KeptSwitch("close_to_tray");
 /// Given by `scripts/ram-run-ui.ps1`, which closes the window and waits for
 /// Lumen to exit.
 const QUIT_ON_CLOSE: &str = "--quit-on-close";
@@ -117,18 +118,6 @@ impl MenuAction {
     }
 }
 
-/// On unless the user turned it off.
-fn enabled_in(library: Option<&Library>) -> bool {
-    library
-        .and_then(|library| library.setting(SETTING).ok().flatten())
-        .is_none_or(|value| value != "off")
-}
-
-fn keep(library: &Library, enabled: bool) -> Result<(), IpcError> {
-    library.set_setting(SETTING, if enabled { "on" } else { "off" })?;
-    Ok(())
-}
-
 /// The switch, and what the close button may do in this run.
 #[derive(Clone)]
 pub struct TrayHandle {
@@ -179,7 +168,7 @@ pub fn playing_changed<R: Runtime>(app: &AppHandle<R>, state: &PlayerState) {
             .as_ref()
             .map(|now| (now.track.title.as_str(), now.track.artists.as_slice())),
     );
-    let mut last = shown.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut last = super::lock(&shown.0);
     if *last == text {
         return;
     }
@@ -205,7 +194,7 @@ pub fn playing_changed<R: Runtime>(app: &AppHandle<R>, state: &PlayerState) {
 pub fn start<R: Runtime>(app: &AppHandle<R>, quit_on_close: bool) {
     let library = super::library::open_shared(app);
     let handle = TrayHandle {
-        enabled: Arc::new(AtomicBool::new(enabled_in(library.as_deref()))),
+        enabled: Arc::new(AtomicBool::new(SETTING.enabled_in(library.as_deref()))),
         quit_on_close,
         shown: Arc::new(AtomicBool::new(false)),
     };
@@ -328,7 +317,7 @@ pub async fn set_close_to_tray(
     enabled: bool,
 ) -> Result<bool, IpcError> {
     let library = library.inner().clone();
-    blocking(move || keep(library.library()?, enabled)).await?;
+    blocking(move || Ok(SETTING.keep(library.library()?, enabled)?)).await?;
     handle.enabled.store(enabled, Ordering::SeqCst);
     Ok(enabled)
 }
@@ -355,14 +344,14 @@ mod tests {
     #[test]
     fn the_switch_is_on_until_it_is_turned_off() {
         let (library, _) = memory();
-        assert!(enabled_in(None));
-        assert!(enabled_in(Some(&library)));
+        assert!(SETTING.enabled_in(None));
+        assert!(SETTING.enabled_in(Some(&library)));
 
-        keep(&library, false).unwrap();
-        assert!(!enabled_in(Some(&library)));
+        SETTING.keep(&library, false).unwrap();
+        assert!(!SETTING.enabled_in(Some(&library)));
 
-        keep(&library, true).unwrap();
-        assert!(enabled_in(Some(&library)));
+        SETTING.keep(&library, true).unwrap();
+        assert!(SETTING.enabled_in(Some(&library)));
     }
 
     fn artists(names: &[&str]) -> Vec<String> {

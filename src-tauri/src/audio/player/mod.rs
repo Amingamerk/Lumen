@@ -10,7 +10,7 @@ use super::{
     Engine, EngineError, EngineEvent, Media, NowPlaying, PlaybackStatus, PlayerEvent,
     PlayerPosition, PlayerState, QueueItem, QueueSlice, Skipped,
 };
-use crate::catalog::{Catalog, MAX_SLICE, SourceKind, SourceRef, TrackRow};
+use crate::catalog::{MAX_SLICE, SourceKind, SourceRef, TrackRow};
 use crate::library::{EndReason, NoLog, PlayLog};
 use crate::queue::{Entry, Queue, QueueError, Repeat};
 use crate::recs::{Near, RECENT_HISTORY, Recommender};
@@ -33,7 +33,7 @@ mod switch;
 mod web;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use ahead::Ahead;
 pub use ahead::Lookup;
@@ -70,14 +70,10 @@ use super::simulated::Clock;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PlayerError {
-    #[error("no playlist or album has the id “{id}”")]
-    UnknownCollection { id: String },
     #[error("no track has the id {id}")]
     UnknownTrack { id: Uuid },
     #[error(transparent)]
     Queue(#[from] QueueError),
-    #[error("sample track, cannot be played")]
-    SampleTrack,
     #[error("“{title}” cannot be played from {service}")]
     NoSource {
         title: String,
@@ -123,7 +119,6 @@ struct Direct {
 
 pub struct Player<E: Engine> {
     engine: E,
-    catalog: Arc<Catalog>,
     recommender: Box<dyn Recommender>,
     queue: Queue,
     /// Where the Queue's library Tracks are found by id.
@@ -277,29 +272,17 @@ impl<E: Engine> Player<E> {
             })
     }
 
-    /// The real audio, or the current Queue entry's sample.
-    fn current_media(&self) -> Media {
-        if let Some(media) = self.direct.as_ref().and_then(|d| d.media.clone()) {
-            return media;
-        }
-        let duration = self
-            .queue
-            .current()
-            .and_then(|entry| self.catalog.track(entry.track))
-            .map_or(Duration::ZERO, |track| {
-                Duration::from_millis(track.duration_ms.into())
-            });
-        Media::Sample { duration }
-    }
-
-    /// Gives the engine the current media at `start`.
+    /// Gives the engine the current song's media at `start`, if it has any.
     fn load(&mut self, start: Duration, playing: bool) {
         self.restored_position = None;
-        let media = self.current_media();
-        if let Some(direct) = &mut self.direct {
-            // Where it goes on from if it never opens.
-            direct.recovery.resume_at = start;
-        }
+        let Some(direct) = &mut self.direct else {
+            return;
+        };
+        let Some(media) = direct.media.clone() else {
+            return;
+        };
+        // Where it goes on from if it never opens.
+        direct.recovery.resume_at = start;
         // Other media takes the place of what was to come, too. A Spotify song
         // takes the window that may wait for one: it is kept across the load,
         // and told what follows once the song is in.
@@ -317,14 +300,10 @@ impl<E: Engine> Player<E> {
         match loaded {
             Ok(()) => {
                 self.watch_from_now();
-                // A sample has nothing to open.
-                self.phase = match media {
-                    Media::Sample { .. } => Phase::Open,
-                    Media::File(_) | Media::Stream { .. } | Media::Spotify { .. } => Phase::Loading,
-                };
+                self.phase = Phase::Loading;
                 self.set_playing(playing);
             }
-            Err(_) if matches!(media, Media::Spotify { .. }) => {
+            Err(_) if web => {
                 self.set_playing(playing);
                 self.fall_back(start);
             }
@@ -341,14 +320,7 @@ impl<E: Engine> Player<E> {
 
     /// What the user is told: the title, never where the audio came from.
     fn failure(&self, error: EngineError) -> Phase {
-        let title = match &self.direct {
-            Some(direct) => Some(direct.row.title.as_str()),
-            None => self
-                .queue
-                .current()
-                .and_then(|entry| self.catalog.track(entry.track))
-                .map(|track| track.title.as_str()),
-        };
+        let title = self.direct.as_ref().map(|direct| direct.row.title.as_str());
         let verb = match error {
             EngineError::NotFound => "find",
             EngineError::Unplayable => "play",

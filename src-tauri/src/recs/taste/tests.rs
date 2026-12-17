@@ -623,7 +623,13 @@ fn a_made_up_sample_song_is_never_picked() {
     // song that does not exist.
     let shelf = Shelf::new();
     let samples = Catalog::default();
-    for &id in samples.listed(LONG_PLAYLIST_ID).unwrap().iter().take(20) {
+    for &id in samples
+        .playlist(LONG_PLAYLIST_ID)
+        .unwrap()
+        .tracks
+        .iter()
+        .take(20)
+    {
         shelf.add(samples.track(id).unwrap());
     }
 

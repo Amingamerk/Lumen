@@ -19,7 +19,6 @@ pub struct Fake {
     pub duration: Duration,
     /// What the next loads answer instead of succeeding.
     pub refuse: Option<EngineError>,
-    pub plays_samples: bool,
     pub stops: usize,
     /// Whether it was last told to keep the web player's window.
     pub keep: bool,
@@ -46,10 +45,6 @@ impl FakeEngine {
 }
 
 impl Engine for FakeEngine {
-    fn plays_samples(&self) -> bool {
-        self.fake().plays_samples
-    }
-
     fn load(&mut self, media: &Media, start: Duration) -> Result<(), EngineError> {
         let mut fake = self.fake();
         fake.loads.push((media.clone(), start));
@@ -150,6 +145,23 @@ impl FakeTracks {
                 id: format!("v{n}"),
             }],
         }
+    }
+
+    /// These Tracks. One that no service streams gets a YouTube video, so that
+    /// every one of them plays.
+    pub fn playable(songs: &[Track]) -> Self {
+        let tracks = Self::default();
+        for song in songs {
+            let mut song = song.clone();
+            if song.playable_source().is_none() {
+                song.sources.push(SourceRef {
+                    kind: SourceKind::YouTube,
+                    id: format!("v{}", song.id.as_u128()),
+                });
+            }
+            tracks.add(song);
+        }
+        tracks
     }
 
     pub fn add(&self, track: Track) {

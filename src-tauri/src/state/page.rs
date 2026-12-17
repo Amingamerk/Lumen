@@ -287,7 +287,7 @@ mod page_tests {
         assert_eq!(source.kind, SourceKind::YouTube);
         assert_eq!(row.title, "Second");
         assert_eq!(
-            state.known_track(Uuid::from_u128(61)).unwrap().title,
+            state.result_track(Uuid::from_u128(61)).unwrap().title,
             "First"
         );
         assert_eq!(

@@ -11,7 +11,8 @@ use tokio::task::{JoinError, JoinHandle};
 use uuid::Uuid;
 
 use super::account::AccountHandle;
-use super::library::{LibraryHandle, blocking, find_track};
+use super::blocking;
+use super::library::{LibraryHandle, find_track};
 use super::player::PlayerHandle;
 use super::soundcloud::SoundCloudHandle;
 use super::{EventSink, IpcError, SharedState, lock};
@@ -71,23 +72,15 @@ pub async fn start_radio<R: Runtime>(
     track_id: Uuid,
 ) -> Result<Option<String>, IpcError> {
     // Claimed before anything is awaited, so presses keep their order.
-    let ticket = player.claim_radio();
+    let ticket = player.with(|p| p.claim_radio());
     // Whatever comes of it, refills go on after it.
     let outcome = async {
         // The app's lock is released before the player's is taken.
-        let (found, sample) = {
-            let state = lock(&state);
-            let sample = state.catalog().track(track_id).cloned();
-            (state.acted_on(track_id), sample)
-        };
+        let found = lock(&state).acted_on(track_id);
         let known = found.or_else(|| player.current_track().filter(|track| track.id == track_id));
         let handle = library.inner().clone();
         let shared = Arc::clone(handle.library()?);
-        // A sample of a `--list` run is the catalog's.
-        let seed = match sample {
-            Some(sample) => sample,
-            None => blocking(move || seed_of(&handle, known, track_id)).await?,
-        };
+        let seed = blocking(move || seed_of(&handle, known, track_id)).await?;
         if !player.start_radio(&app, ticket, seed.id, track_id)? {
             return Ok(None);
         }
@@ -99,7 +92,7 @@ pub async fn start_radio<R: Runtime>(
         tune(services, &player, shared, ticket, &seed, &app).await
     }
     .await;
-    player.end_radio(ticket);
+    player.with(|p| p.end_radio(ticket));
     outcome
 }
 
@@ -244,7 +237,7 @@ async fn tune<Y: Source + 'static, S: Source + 'static>(
 ) -> Result<Option<String>, IpcError> {
     let wanted = || {
         let player = player.clone();
-        move || player.awaits_radio(ticket)
+        move || player.with(|p| p.awaits_radio(ticket))
     };
     let youtube = ask(
         services.youtube,
@@ -283,7 +276,7 @@ async fn tune<Y: Source + 'static, S: Source + 'static>(
         }
     }
 
-    let Some(context) = player.radio_context(ticket) else {
+    let Some(context) = player.with(|p| p.radio_context(ticket)) else {
         return Ok(None);
     };
     let about = recs::Seed {
@@ -303,7 +296,7 @@ async fn tune<Y: Source + 'static, S: Source + 'static>(
         )?)
     })
     .await?;
-    player.note_offered(&radio.related);
+    player.with(|p| p.note_offered(&radio.related));
     if radio.songs.is_empty() {
         let why = if failures.is_empty() {
             "there is no other song to play".to_owned()
@@ -312,7 +305,7 @@ async fn tune<Y: Source + 'static, S: Source + 'static>(
             format!("{}, and your library has no other song", whys.join(", "))
         };
         let notice = format!("No radio from “{}”: {why}.", seed.title);
-        return Ok(player.awaits_radio(ticket).then_some(notice));
+        return Ok(player.with(|p| p.awaits_radio(ticket)).then_some(notice));
     }
     if !player.finish_radio(sink, ticket, radio.songs)? {
         return Ok(None);

@@ -587,10 +587,8 @@ async fn a_second_song_right_after_the_first_is_allowed() {
 #[tokio::test]
 async fn nothing_is_loaded_without_the_account_or_for_a_bad_id_or_other_media() {
     let mut rig = rig();
-    let sample = Media::Sample {
-        duration: Duration::from_secs(1),
-    };
-    for media in [spotify("not-an-id"), sample] {
+    let file = Media::File("a.mp3".into());
+    for media in [spotify("not-an-id"), file] {
         let refused = rig.engine.load(&media, Duration::ZERO);
         assert_eq!(refused, Err(EngineError::Unplayable), "{media:?}");
     }

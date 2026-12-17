@@ -4,13 +4,13 @@
 use tauri::State;
 
 use super::IpcError;
-use super::library::{self, LibraryHandle};
+use super::library::LibraryHandle;
 use crate::library::PanelWidths;
 
 #[tauri::command]
 pub async fn get_panel_widths(library: State<'_, LibraryHandle>) -> Result<PanelWidths, IpcError> {
     let handle = library.inner().clone();
-    library::blocking(move || Ok(handle.library()?.panel_widths()?)).await
+    super::blocking(move || Ok(handle.library()?.panel_widths()?)).await
 }
 
 /// Answers with the widths that were kept, which may differ from those asked.
@@ -20,13 +20,13 @@ pub async fn set_panel_widths(
     widths: PanelWidths,
 ) -> Result<PanelWidths, IpcError> {
     let handle = library.inner().clone();
-    library::blocking(move || Ok(handle.library()?.set_panel_widths(widths)?)).await
+    super::blocking(move || Ok(handle.library()?.set_panel_widths(widths)?)).await
 }
 
 #[tauri::command]
 pub async fn get_sidebar_collapsed(library: State<'_, LibraryHandle>) -> Result<bool, IpcError> {
     let handle = library.inner().clone();
-    library::blocking(move || Ok(handle.library()?.sidebar_collapsed()?)).await
+    super::blocking(move || Ok(handle.library()?.sidebar_collapsed()?)).await
 }
 
 #[tauri::command]
@@ -35,7 +35,7 @@ pub async fn set_sidebar_collapsed(
     collapsed: bool,
 ) -> Result<bool, IpcError> {
     let handle = library.inner().clone();
-    library::blocking(move || {
+    super::blocking(move || {
         handle.library()?.set_sidebar_collapsed(collapsed)?;
         Ok(collapsed)
     })

@@ -157,7 +157,6 @@ mod tests {
     #[tokio::test]
     async fn a_resolve_that_panics_does_not_leave_its_song_loading() {
         let player = PlayerHandle::with_tracks(
-            Arc::default(),
             Box::new(FakeEngine::default()),
             Box::new(crate::audio::FakeTracks::of(0)),
         );

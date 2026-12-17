@@ -243,7 +243,7 @@ pub async fn get_soundcloud_slice(
     limit: usize,
 ) -> Result<TrackSlice, IpcError> {
     let handle = library.inner().clone();
-    library::blocking(move || Ok(handle.library()?.soundcloud_slice(offset, limit)?)).await
+    super::blocking(move || Ok(handle.library()?.soundcloud_slice(offset, limit)?)).await
 }
 
 /// Closes the login window and its popup, if they are open.

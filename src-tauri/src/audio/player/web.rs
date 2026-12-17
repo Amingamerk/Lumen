@@ -54,8 +54,7 @@ impl<E: Engine> Player<E> {
         }
         if let Some(next) = self.queue.coming(1).first() {
             // Until the library has been read, it may be.
-            return self.catalog.track(next.track).is_none()
-                && (self.ahead.source(next.key).is_none() || self.ahead.on_web(next.key));
+            return self.ahead.source(next.key).is_none() || self.ahead.on_web(next.key);
         }
         // Nothing else comes: on repeat the current song comes round to itself,
         // unless the web player has failed it.

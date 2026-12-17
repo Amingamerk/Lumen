@@ -7,7 +7,7 @@ use std::time::Duration;
 use super::super::tests::RecordingSink;
 use super::*;
 use crate::audio::{EngineEvent, FakeEngine, FakeTracks, PlaybackStatus, Player};
-use crate::catalog::{Catalog, Track};
+use crate::catalog::Track;
 use crate::library::{EndReason, PlayId, PlayLog};
 use crate::recs::StaticRecommender;
 use crate::resolver::testing::FakeResolver;
@@ -48,10 +48,9 @@ fn rig(tracks: u128) -> Rig {
     let attempt = youtube.account().begin_login();
     youtube.complete_login(attempt, &session, |_| {}).unwrap();
     let engine = FakeEngine::default();
-    let catalog = Arc::new(Catalog::empty());
-    let recommender = Box::new(StaticRecommender::new(Arc::clone(&catalog)));
+    let recommender = Box::new(StaticRecommender::new(Arc::default()));
     let boxed: Box<dyn crate::audio::Engine> = Box::new(engine.clone());
-    let mut player = Player::new(boxed, catalog, recommender).with_clock(clock.clone());
+    let mut player = Player::new(boxed, recommender).with_clock(clock.clone());
     player.set_tracks(Box::new(FakeTracks::of(tracks)));
     let soundcloud = connected(&gate, &clock, FakeTransport::default());
     Rig {

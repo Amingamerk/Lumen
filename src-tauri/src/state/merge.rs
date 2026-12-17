@@ -488,7 +488,9 @@ mod tests {
     }
 
     fn refs(state: &AppState, n: u128) -> Vec<SourceRef> {
-        let track = state.known_track(Uuid::from_u128(n)).expect("a known song");
+        let track = state
+            .result_track(Uuid::from_u128(n))
+            .expect("a known song");
         track.sources
     }
 
@@ -539,7 +541,7 @@ mod tests {
 
         assert_eq!(ids(&view.tracks), [1]);
         let old = Uuid::from_u128(101);
-        let track = state.known_track(old).unwrap();
+        let track = state.result_track(old).unwrap();
         assert_eq!((track.id, track.sources.len()), (Uuid::from_u128(1), 2));
         let (source, row) = state.search_pick(old, None).unwrap();
         assert_eq!((source, row.id), (reference(YT, 1), Uuid::from_u128(1)));

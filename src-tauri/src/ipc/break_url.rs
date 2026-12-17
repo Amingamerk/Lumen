@@ -34,7 +34,6 @@ impl BreakUrl {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
 
     use super::*;
 
@@ -49,10 +48,8 @@ mod tests {
     #[test]
     fn spoils_the_first_stream_only() {
         let flag = BreakUrl::from_args(["lumen.exe", "--break-url"]);
-        let sample = Media::Sample {
-            duration: Duration::from_secs(1),
-        };
-        assert!(flag.apply(sample.clone()) == sample);
+        let file = Media::File("a.mp3".into());
+        assert!(flag.apply(file.clone()) == file);
 
         let broken = flag.apply(stream("https://a.invalid/x?expire=17&sig=a"));
         let next = flag.apply(stream("https://a.invalid/x?expire=17&sig=a"));

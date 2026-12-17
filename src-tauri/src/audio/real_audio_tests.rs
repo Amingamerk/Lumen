@@ -4,14 +4,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use uuid::Uuid;
-
-use super::fake::FakeEngine;
+use super::fake::{FakeEngine, FakeTracks};
 use super::{
-    EngineError, EngineEvent, Media, PlaybackStatus, Player, PlayerError, PlayerEvent,
-    PlayerPosition, PlayerState,
+    EngineError, EngineEvent, Media, PlaybackStatus, Player, PlayerEvent, PlayerPosition,
+    PlayerState,
 };
-use crate::catalog::{Catalog, MAX_SLICE, TrackRow};
+use crate::catalog::{MAX_SLICE, TrackRow};
 use crate::recs::StaticRecommender;
 
 const MARKER: &str = "SECRET-MARKER";
@@ -25,10 +23,11 @@ fn millis(n: u64) -> Duration {
 }
 
 fn idle() -> (Player<FakeEngine>, FakeEngine) {
-    let catalog = Arc::new(Catalog::default());
     let engine = FakeEngine::default();
-    let recommender = Box::new(StaticRecommender::new(Arc::clone(&catalog)));
-    (Player::new(engine.clone(), catalog, recommender), engine)
+    let recommender = Box::new(StaticRecommender::new(Arc::default()));
+    let mut player = Player::new(engine.clone(), recommender);
+    player.set_tracks(Box::new(FakeTracks::of(5)));
+    (player, engine)
 }
 
 fn file() -> Media {
@@ -61,39 +60,6 @@ fn changed(event: Option<PlayerEvent>) -> PlayerState {
         Some(PlayerEvent::Changed(state)) => *state,
         other => panic!("expected a change, got {other:?}"),
     }
-}
-
-#[test]
-fn a_sample_track_cannot_be_played_when_idle() {
-    let (mut player, engine) = idle();
-    let before = player.state();
-
-    let refused = player.play_collection("night-shift", 0);
-
-    assert_eq!(refused, Err(PlayerError::SampleTrack));
-    assert_eq!(
-        PlayerError::SampleTrack.to_string(),
-        "sample track, cannot be played"
-    );
-    assert_eq!(player.state(), before);
-    assert!(engine.fake().loads.is_empty());
-}
-
-#[test]
-fn a_sample_track_leaves_real_playback_unchanged() {
-    let (mut player, engine) = playing();
-    let before = player.state();
-
-    for refused in [
-        player.play_collection("night-shift", 1),
-        player.play_tracks(vec![Uuid::from_u128(1)], 0),
-    ] {
-        assert_eq!(refused, Err(PlayerError::SampleTrack));
-    }
-
-    assert_eq!(player.state(), before);
-    assert_eq!(engine.fake().loads.len(), 1);
-    assert!(engine.fake().playing);
 }
 
 #[test]
@@ -133,9 +99,8 @@ fn pausing_while_loading_stays_paused_once_open() {
 
 #[test]
 fn real_audio_stands_alone_with_nothing_before_or_after_it() {
-    let (mut player, engine) = idle();
-    engine.fake().plays_samples = true;
-    player.play_collection("night-shift", 2).unwrap();
+    let (mut player, _) = idle();
+    player.play_list(FakeTracks::ids(5), 2).unwrap();
     let queued = player.state();
     assert!(queued.can_next && queued.can_previous);
 
@@ -155,13 +120,12 @@ fn real_audio_stands_alone_with_nothing_before_or_after_it() {
 }
 
 #[test]
-fn a_queued_sample_replaces_real_audio_where_the_engine_plays_samples() {
-    let (mut player, engine) = playing();
-    engine.fake().plays_samples = true;
+fn a_queued_song_replaces_real_audio() {
+    let (mut player, _) = playing();
 
-    let state = player.play_collection("night-shift", 0).unwrap();
+    let state = player.play_list(FakeTracks::ids(5), 0).unwrap();
 
-    assert_eq!(state.current.unwrap().track.id.as_u128(), 24);
+    assert_eq!(state.current.unwrap().track.id.as_u128(), 1);
     assert_eq!(state.upcoming, 4);
     assert!(state.can_next);
 }
