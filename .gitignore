@@ -6,7 +6,6 @@
 # Node
 node_modules/
 dist/
-.svelte-kit/
 .vite/
 *.log
 npm-debug.log*

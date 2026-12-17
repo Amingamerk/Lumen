@@ -101,7 +101,7 @@ function Measure-Targets([string[]]$Lines, [string]$Service) {
 # ---- Driver ----
 function Invoke-Sql([string]$Sql, [ValidateSet('exec', 'query')][string]$Mode) {
     $file = Join-Path $opts.OutDir 'statement.sql'
-    Set-Content -LiteralPath $file -Value $Sql -Encoding utf8NoBOM
+    [IO.File]::WriteAllText($file, $Sql, [Text.UTF8Encoding]::new($false))
     $db = Join-Path ([IO.Path]::GetTempPath()) 'lumen-list/library.db'
     $out = & node --no-warnings (Join-Path $PSScriptRoot 'milestone-check-db.mjs') $db $file $Mode
     if ($LASTEXITCODE -ne 0) { throw "the library $Mode failed" }

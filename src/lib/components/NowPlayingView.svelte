@@ -183,6 +183,8 @@
               </button>
               {#if radio && !item.track.unplayable}
                 <RadioButton title={item.track.title} onstart={() => radio(item.track.id)} />
+              {:else if radio}
+                <span class="w-8 flex-none" aria-hidden="true"></span>
               {/if}
             </li>
           {/each}
