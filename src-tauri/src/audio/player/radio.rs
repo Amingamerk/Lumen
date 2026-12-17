@@ -8,6 +8,10 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RadioTicket {
     number: u64,
+    /// The press of this radio, and the presses of play and pause before it.
+    /// A later one of either keeps the seed from starting.
+    press: u64,
+    toggles: u64,
     /// The key the first entry added after the press gets.
     mark: u32,
 }
@@ -27,11 +31,13 @@ pub struct RadioContext {
 impl<E: Engine> Player<E> {
     /// A radio has been asked for: any that still waits is replaced by it.
     pub fn claim_radio(&mut self) -> RadioTicket {
-        self.claim_press();
+        let press = self.claim_press();
         self.drop_radio();
         self.await_radio();
         RadioTicket {
             number: self.radio,
+            press,
+            toggles: self.toggles,
             mark: self.queue.next_key(),
         }
     }
@@ -49,14 +55,16 @@ impl<E: Engine> Player<E> {
     /// The seed plays: it goes on if it is current, as a stand-alone song does
     /// too, which becomes the Queue's first entry. Any other seed replaces the
     /// Queue. `shown` is the id its row showed, where the library keeps the
-    /// song as `seed`. `None` for a radio that has been replaced.
+    /// song as `seed`. `None` for a radio that has been replaced, or that Next,
+    /// Previous, play or pause overtook while its seed was looked up.
     pub fn start_radio(
         &mut self,
         ticket: RadioTicket,
         seed: Uuid,
         shown: Uuid,
     ) -> Option<PlayerState> {
-        if !self.awaits_radio(ticket) {
+        let overtaken = !self.is_latest_press(ticket.press) || self.toggles != ticket.toggles;
+        if !self.awaits_radio(ticket) || overtaken {
             return None;
         }
         let is_seed = |id: Uuid| id == seed || id == shown;
@@ -73,6 +81,8 @@ impl<E: Engine> Player<E> {
             // `seed` alone is never out of range.
             _ => {
                 self.start_list(vec![seed], 0, None).ok()?;
+                // The new list forgot that this radio's songs are awaited.
+                self.await_radio();
                 seeds(self);
                 return Some(self.commit());
             }

@@ -13,6 +13,7 @@
   import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
   import SidebarSimpleIcon from 'phosphor-svelte/lib/SidebarSimpleIcon';
   import { tick, untrack } from 'svelte';
+  import { releasePointerFocus } from '../focus';
   import type { LibraryArtist, PlaylistSummary, Route, SourceKind } from '../ipc';
   import {
     artistItems,
@@ -285,7 +286,7 @@
         type="text"
         name="new-playlist"
         aria-label="Name of the new playlist"
-        placeholder="Name, then Enter"
+        placeholder="Name, then Enter…"
         autocomplete="off"
         spellcheck="false"
         onkeydown={(event) => event.key === 'Escape' && cancelNaming()}
@@ -335,14 +336,22 @@
           type="text"
           name="library-search"
           aria-label="Name in your library"
-          placeholder="Name"
+          placeholder="Name…"
           autocomplete="off"
           spellcheck="false"
           oninput={toTop}
           onkeydown={(event) => event.key === 'Escape' && void toggleFiltering()}
         />
       {/if}
-      <button type="button" class="library-sort" aria-haspopup="menu" onclick={showSorts}>
+      <button
+        type="button"
+        class="library-sort"
+        aria-haspopup="menu"
+        onclick={(event) => {
+          releasePointerFocus(event);
+          showSorts(event);
+        }}
+      >
         <span class="sr-only">Sort:</span>
         {SORT_NAMES[shownSort]}
         <ArrowsDownUpIcon size={14} aria-hidden="true" />

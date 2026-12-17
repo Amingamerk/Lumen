@@ -1,5 +1,5 @@
-//! Lumen's domain shapes and the views the UI draws from them. The data is a
-//! static fixture until the SQLite library replaces it (Milestone 3).
+//! Lumen's domain shapes and the views the UI draws from them, plus the made-up
+//! Tracks a `--list` run fills its library with and the tests play.
 
 use std::collections::HashMap;
 
@@ -16,7 +16,7 @@ pub use fixtures::LONG_PLAYLIST_ID;
 pub use found::{Hit, HitKind, HitRow, QUICK_SONGS, Results, SearchKind, Top, TopView};
 pub use page::{HitPageView, PageStatus};
 pub use search::{SearchStatus, SearchView, SourceFilter};
-pub use slice::{CollectionDetail, MAX_SLICE, TrackSlice};
+pub use slice::{MAX_SLICE, TrackSlice};
 
 /// The service a Track or Collection comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -129,36 +129,6 @@ pub struct Playlist {
     pub tracks: Vec<Uuid>,
 }
 
-/// A release by its artists.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Album {
-    pub id: String,
-    pub title: String,
-    pub artists: Vec<String>,
-    pub source: SourceKind,
-    pub tracks: Vec<Uuid>,
-}
-
-/// Which kind of Collection a card or page shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum CollectionKind {
-    Playlist,
-    Album,
-}
-
-/// A playlist or album as a card or a page header shows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct CollectionSummary {
-    pub id: String,
-    pub kind: CollectionKind,
-    pub title: String,
-    /// A playlist's description, or an album's artists.
-    pub subtitle: String,
-    pub source: SourceKind,
-    pub badge: &'static str,
-}
-
 /// One source of a Track as the UI labels it. The service's own id stays in Rust.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SourceTag {
@@ -193,39 +163,6 @@ pub struct TrackRow {
     /// milliseconds, if that list knows.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub added_at: Option<u64>,
-}
-
-/// Everything saved: playlists and albums.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Library {
-    pub playlists: Vec<CollectionSummary>,
-    pub albums: Vec<CollectionSummary>,
-}
-
-impl From<&Playlist> for CollectionSummary {
-    fn from(playlist: &Playlist) -> Self {
-        Self {
-            id: playlist.id.clone(),
-            kind: CollectionKind::Playlist,
-            title: playlist.name.clone(),
-            subtitle: playlist.description.clone(),
-            source: playlist.source,
-            badge: playlist.source.badge(),
-        }
-    }
-}
-
-impl From<&Album> for CollectionSummary {
-    fn from(album: &Album) -> Self {
-        Self {
-            id: album.id.clone(),
-            kind: CollectionKind::Album,
-            title: album.title.clone(),
-            subtitle: album.artists.join(", "),
-            source: album.source,
-            badge: album.source.badge(),
-        }
-    }
 }
 
 impl TrackRow {
@@ -307,7 +244,8 @@ pub struct ReviewSlice {
     pub tracks: Vec<ReviewRow>,
 }
 
-/// Every Track, playlist and album Lumen knows about.
+/// Made-up Tracks and playlists: what a `--list` run seeds its library with,
+/// and what tests play.
 #[derive(Debug)]
 pub struct Catalog {
     tracks: Vec<Track>,
@@ -315,10 +253,9 @@ pub struct Catalog {
     /// pick. The generated Tracks after them are only listed in their playlist.
     #[cfg(test)]
     recommendable: usize,
-    /// Where each Track sits in `tracks`, so a slice does not scan for its rows.
+    /// Where each Track sits in `tracks`.
     positions: HashMap<Uuid, usize>,
     playlists: Vec<Playlist>,
-    albums: Vec<Album>,
 }
 
 /// The static fixtures.
@@ -329,7 +266,7 @@ impl Default for Catalog {
 }
 
 impl Catalog {
-    fn new(tracks: Vec<Track>, playlists: Vec<Playlist>, albums: Vec<Album>) -> Self {
+    fn new(tracks: Vec<Track>, playlists: Vec<Playlist>) -> Self {
         let positions = tracks
             .iter()
             .enumerate()
@@ -341,16 +278,11 @@ impl Catalog {
             tracks,
             positions,
             playlists,
-            albums,
         }
     }
 
-    /// A catalog with nothing in it.
-    pub fn empty() -> Self {
-        Self::new(Vec::new(), Vec::new(), Vec::new())
-    }
-
-    /// Adds a playlist with Tracks of its own that Search leaves out.
+    /// Adds a playlist with Tracks of its own that the stand-in Recommender
+    /// leaves out.
     fn with_unsearched(mut self, playlist: Playlist, tracks: Vec<Track>) -> Self {
         for track in tracks {
             self.positions.insert(track.id, self.tracks.len());
@@ -363,7 +295,7 @@ impl Catalog {
     /// A catalog holding only these Tracks.
     #[cfg(test)]
     pub fn of(tracks: Vec<Track>) -> Self {
-        Self::new(tracks, Vec::new(), Vec::new())
+        Self::new(tracks, Vec::new())
     }
 
     /// The Tracks the stand-in Recommender may pick from.
@@ -372,42 +304,18 @@ impl Catalog {
         &self.tracks[..self.recommendable]
     }
 
+    #[cfg(test)]
+    pub fn tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+
     pub fn track(&self, id: Uuid) -> Option<&Track> {
         self.positions.get(&id).map(|&at| &self.tracks[at])
     }
 
-    /// The Tracks of a playlist or album, in its order.
-    pub fn listed(&self, id: &str) -> Option<&[Uuid]> {
-        let playlist = self.playlists.iter().find(|p| p.id == id);
-        playlist.map(|p| p.tracks.as_slice()).or_else(|| {
-            self.albums
-                .iter()
-                .find(|a| a.id == id)
-                .map(|a| a.tracks.as_slice())
-        })
-    }
-
-    #[cfg(test)]
-    pub fn playlists(&self) -> &[Playlist] {
-        &self.playlists
-    }
-
-    /// The playlist or album with this id.
-    pub fn collection(&self, id: &str) -> Option<CollectionSummary> {
-        let playlist = self.playlists.iter().find(|p| p.id == id);
-        playlist.map(CollectionSummary::from).or_else(|| {
-            self.albums
-                .iter()
-                .find(|a| a.id == id)
-                .map(CollectionSummary::from)
-        })
-    }
-
-    pub fn library(&self) -> Library {
-        Library {
-            playlists: self.playlists.iter().map(CollectionSummary::from).collect(),
-            albums: self.albums.iter().map(CollectionSummary::from).collect(),
-        }
+    /// The playlist with this id.
+    pub fn playlist(&self, id: &str) -> Option<&Playlist> {
+        self.playlists.iter().find(|p| p.id == id)
     }
 }
 
@@ -449,7 +357,6 @@ mod tests {
                 "no playlist from {source:?}"
             );
         }
-        assert!(!catalog.albums.is_empty());
     }
 
     #[test]
@@ -481,13 +388,6 @@ mod tests {
 
         assert_eq!(long.tracks.len(), 5_000);
         assert!(catalog.playlists.len() > 6);
-        assert!(
-            catalog
-                .library()
-                .playlists
-                .iter()
-                .any(|c| c.id == LONG_PLAYLIST_ID)
-        );
     }
 
     #[test]
@@ -565,86 +465,17 @@ mod tests {
     }
 
     #[test]
-    fn collection_ids_are_unique_across_playlists_and_albums() {
+    fn playlists_have_ids_of_their_own_and_only_refer_to_known_tracks() {
         let catalog = Catalog::default();
-        let ids: Vec<&str> = catalog
-            .playlists
-            .iter()
-            .map(|p| p.id.as_str())
-            .chain(catalog.albums.iter().map(|a| a.id.as_str()))
-            .collect();
-
-        let unique: HashSet<&str> = ids.iter().copied().collect();
+        let ids: HashSet<&str> = catalog.playlists.iter().map(|p| p.id.as_str()).collect();
+        let known: HashSet<Uuid> = catalog.tracks.iter().map(|t| t.id).collect();
 
         assert!(!ids.is_empty());
-        assert_eq!(unique.len(), ids.len());
-    }
-
-    #[test]
-    fn collections_only_refer_to_known_tracks() {
-        let catalog = Catalog::default();
-        let known: HashSet<Uuid> = catalog.tracks.iter().map(|t| t.id).collect();
-        let lists = catalog
-            .playlists
-            .iter()
-            .map(|p| (&p.id, &p.tracks))
-            .chain(catalog.albums.iter().map(|a| (&a.id, &a.tracks)));
-
-        for (id, tracks) in lists {
-            assert!(!tracks.is_empty(), "{id} is empty");
-            assert!(tracks.iter().all(|t| known.contains(t)), "{id}");
+        assert_eq!(ids.len(), catalog.playlists.len());
+        for playlist in &catalog.playlists {
+            assert!(!playlist.tracks.is_empty(), "{} is empty", playlist.id);
+            assert!(playlist.tracks.iter().all(|t| known.contains(t)));
         }
-    }
-
-    #[test]
-    fn finds_a_playlist_by_id() {
-        let summary = Catalog::default().collection("night-shift").unwrap();
-
-        assert_eq!(summary.kind, CollectionKind::Playlist);
-        assert_eq!(summary.title, "Night shift");
-        assert_eq!(summary.source, SourceKind::YouTube);
-        assert_eq!(summary.badge, "YT");
-        assert!(!summary.subtitle.is_empty());
-    }
-
-    #[test]
-    fn finds_an_album_by_id_and_names_its_artists() {
-        let catalog = Catalog::default();
-        let album = &catalog.albums[0];
-
-        let summary = catalog.collection(&album.id).unwrap();
-
-        assert_eq!(summary.kind, CollectionKind::Album);
-        assert_eq!(summary.title, album.title);
-        assert_eq!(summary.subtitle, album.artists.join(", "));
-        assert_eq!(summary.badge, album.source.badge());
-    }
-
-    #[test]
-    fn knows_nothing_about_an_unknown_id() {
-        assert_eq!(Catalog::default().collection("nope"), None);
-    }
-
-    #[test]
-    fn library_lists_every_playlist_and_album_in_order() {
-        let catalog = Catalog::default();
-
-        let library = catalog.library();
-
-        assert!(!library.playlists.is_empty());
-        assert!(!library.albums.is_empty());
-        assert!(
-            library.playlists.iter().map(|c| (&c.id, c.kind)).eq(catalog
-                .playlists
-                .iter()
-                .map(|p| (&p.id, CollectionKind::Playlist)))
-        );
-        assert!(
-            library.albums.iter().map(|c| (&c.id, c.kind)).eq(catalog
-                .albums
-                .iter()
-                .map(|a| (&a.id, CollectionKind::Album)))
-        );
     }
 
     #[test]
@@ -700,30 +531,6 @@ mod tests {
             .collect();
 
         assert_eq!(badges, ["SP", "YT"]);
-    }
-
-    #[test]
-    fn collection_summaries_serialize_for_the_ui() {
-        let summary = CollectionSummary {
-            id: "a1".to_owned(),
-            kind: CollectionKind::Album,
-            title: "Low Tide".to_owned(),
-            subtitle: "Mira Sol".to_owned(),
-            source: SourceKind::SoundCloud,
-            badge: "SC",
-        };
-
-        assert_eq!(
-            serde_json::to_value(&summary).unwrap(),
-            json!({
-                "id": "a1",
-                "kind": "album",
-                "title": "Low Tide",
-                "subtitle": "Mira Sol",
-                "source": "soundcloud",
-                "badge": "SC"
-            })
-        );
     }
 
     #[test]

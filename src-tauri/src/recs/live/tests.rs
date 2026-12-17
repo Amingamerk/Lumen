@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::*;
 use crate::audio::{EngineEvent, FakeEngine, Media, Player, TrackLookup};
-use crate::catalog::{Catalog, Track};
+use crate::catalog::Track;
 use crate::library::testing::{memory, song};
 use crate::queue::Repeat;
 
@@ -156,7 +156,7 @@ impl TrackLookup for Kept {
 fn player(library: &Arc<Library>) -> (Player<FakeEngine>, FakeEngine) {
     let engine = FakeEngine::default();
     let recommender = Box::new(ready(library));
-    let mut player = Player::new(engine.clone(), Arc::new(Catalog::empty()), recommender);
+    let mut player = Player::new(engine.clone(), recommender);
     player.set_tracks(Box::new(Kept(Arc::clone(library))));
     (player, engine)
 }

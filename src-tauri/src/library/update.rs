@@ -52,8 +52,18 @@ pub enum Listed {
     Unchanged,
 }
 
-fn local_id(kind: SourceKind, service_id: &str) -> String {
-    format!("{}-{service_id}", tracks::kind_name(kind))
+/// An imported playlist as its service knows it. The one place that says what
+/// id its local copy goes by.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PlaylistKey<'a> {
+    pub kind: SourceKind,
+    pub remote_id: &'a str,
+}
+
+impl PlaylistKey<'_> {
+    pub fn local_id(self) -> String {
+        format!("{}-{}", tracks::kind_name(self.kind), self.remote_id)
+    }
 }
 
 /// The table of the liked songs imported from `kind`.
@@ -164,13 +174,55 @@ impl Library {
         Ok(usize::try_from(count).unwrap_or(0))
     }
 
+    /// The latest import of `kind` that any of its liked songs here is listed
+    /// under, if there are any.
+    pub fn latest_likes_run(&self, kind: SourceKind) -> Result<Option<u32>, LibraryError> {
+        let table = likes_table(kind);
+        Ok(self
+            .conn()
+            .query_row(&format!("SELECT MAX(run) FROM {table}"), [], |row| {
+                row.get(0)
+            })?)
+    }
+
+    /// Whether any playlist imported from `kind` is here.
+    pub fn has_imported_playlists(&self, kind: SourceKind) -> Result<bool, LibraryError> {
+        let col = match kind {
+            SourceKind::YouTube => "youtube_id",
+            SourceKind::SoundCloud => "soundcloud_id",
+            SourceKind::Spotify => "spotify_id",
+        };
+        Ok(self
+            .conn()
+            .query_row(
+                &format!("SELECT 1 FROM playlists WHERE {col} IS NOT NULL LIMIT 1"),
+                [],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// The import whose liked songs an update goes on from: `run`, unless it
+    /// listed none, as one given up before it read any.
+    pub fn likes_run(&self, kind: SourceKind, run: u32) -> Result<u32, LibraryError> {
+        if self.import_like_count(kind, run)? > 0 {
+            return Ok(run);
+        }
+        Ok(self.latest_likes_run(kind)?.unwrap_or(run))
+    }
+
     /// Whether a playlist imported from `kind` is here.
     pub fn has_imported_playlist(
         &self,
         kind: SourceKind,
         service_id: &str,
     ) -> Result<bool, LibraryError> {
-        self.has_playlist(&local_id(kind, service_id))
+        let key = PlaylistKey {
+            kind,
+            remote_id: service_id,
+        };
+        self.has_playlist(&key.local_id())
     }
 
     /// Compares a listed playlist with the local copy, and writes a new name and
@@ -184,7 +236,11 @@ impl Library {
         kind: SourceKind,
         listed: ListedPlaylist<'_>,
     ) -> Result<Listed, LibraryError> {
-        let id = local_id(kind, listed.service_id);
+        let id = PlaylistKey {
+            kind,
+            remote_id: listed.service_id,
+        }
+        .local_id();
         let conn = self.conn();
         let local: Option<(String, Option<String>, Option<String>)> = conn
             .query_row(
@@ -242,6 +298,14 @@ impl Library {
     /// What the local playlist holds, if it is there.
     pub fn playlist_content(&self, id: &str) -> Result<Option<PlaylistContent>, LibraryError> {
         content(&self.conn(), id)
+    }
+}
+
+#[cfg(test)]
+impl Library {
+    /// Runs `sql`, for a test that needs a library no import leaves behind.
+    pub(crate) fn execute_for_test(&self, sql: &str) {
+        self.conn().execute_batch(sql).unwrap();
     }
 }
 

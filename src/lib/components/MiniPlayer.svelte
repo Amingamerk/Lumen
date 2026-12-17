@@ -54,7 +54,7 @@
   <div class="mini-art">
     {#if current}
       {@const track = current.track}
-      <CoverArt title={track.album ?? track.title} trackId={track.hasArt ? track.id : null} />
+      <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} />
     {:else}
       <div class="mini-slot" aria-hidden="true">
         <MusicNoteIcon size={24} />
@@ -120,15 +120,14 @@
   </div>
 
   <div class="mini-seek">
-    <!-- A new track drops a half-made drag. -->
-    {#key current?.key}
-      <SeekBar
-        positionMs={player.positionMs}
-        durationMs={player.state?.durationMs ?? 0}
-        disabled={!seekable}
-        onseek={(positionMs) => player.seek(positionMs)}
-      />
-    {/key}
+    <!-- A new track drops a half-made drag without remounting the slider. -->
+    <SeekBar
+      positionMs={player.positionMs}
+      durationMs={player.state?.durationMs ?? 0}
+      disabled={!seekable}
+      resetKey={current?.key}
+      onseek={(positionMs) => player.seek(positionMs)}
+    />
   </div>
 </section>
 

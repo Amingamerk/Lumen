@@ -7,8 +7,8 @@
 //! the saved window geometry stays the normal one (`window_state` ignores the
 //! window's moves and sizes while the mini player is on).
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
 
 use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Runtime, State,
@@ -62,7 +62,7 @@ impl MiniPlayer {
 
     /// Keeps the normal window to go back to.
     fn remember(&self, normal: Normal) {
-        *self.normal.lock().unwrap_or_else(PoisonError::into_inner) = Some(normal);
+        *super::lock(&self.normal) = Some(normal);
     }
 
     /// The normal window to go back to, while the mini player is on.
@@ -70,17 +70,14 @@ impl MiniPlayer {
         if !self.is_on() {
             return None;
         }
-        *self.normal.lock().unwrap_or_else(PoisonError::into_inner)
+        *super::lock(&self.normal)
     }
 
     /// Turns the mini player off and forgets the normal window. Answers
     /// `false` when it was not on.
     fn end(&self) -> bool {
         let was_on = self.on.swap(false, Ordering::SeqCst);
-        self.normal
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        super::lock(&self.normal).take();
         was_on
     }
 }

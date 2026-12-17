@@ -63,15 +63,16 @@ lumen/
 │  │  ├─ main.rs         binary entrypoint
 │  │  ├─ lib.rs          app setup, commands, plugin/protocol wiring
 │  │  ├─ shell.rs        safe Windows shell executable paths
-│  │  ├─ guard.rs        keeps a long-running loop alive across a panic in one of its steps
+│  │  ├─ guard.rs        keeps long-running loops and ticketed tasks safe across panics
+│  │  ├─ sync.rs         poison-tolerant mutex helper
 │  │  ├─ ipc/            Tauri commands and event emitters
-│  │  ├─ state/          navigation, search and catalog state
-│  │  ├─ secrets.rs      Credential Manager storage (keyring-core), split into chunks
+│  │  ├─ state/          navigation, pages, search and catalog state
+│  │  ├─ secrets.rs      atomic two-slot Credential Manager storage (keyring-core)
 │  │  ├─ startup.rs      message box text for a start failure (libmpv missing, player, folders, window)
-│  │  ├─ catalog/        domain shapes, static fixtures, views, search, track slices
+│  │  ├─ catalog/        domain shapes, static fixtures (tests and `--list` seeding), views
 │  │  ├─ audio/          libmpv wrapper, engine routing, playback state, player recovery/source switching
 │  │  ├─ queue/          queue, shuffle, repeat, pre-resolve
-│  │  ├─ sources/        Source trait, shared headers; youtube (session, gate, web client, search, radio), spotify (import, playback account, web player, search), soundcloud (session, client id, web client, import, radio)
+│  │  ├─ sources/        Source trait, shared headers; youtube (session, gate, web client, search, radio), spotify (shared token flow, import, playback account, web player, search), soundcloud (session, client id, web client, import, radio)
 │  │  ├─ resolver/       Resolver trait, yt-dlp + Deno runs, SoundCloud resolver, cookie jar, stream cache, update/ (daily yt-dlp update)
 │  │  ├─ library/        SQLite (rusqlite), migrations, likes, playlists, streams, matches, radio, home, spotify gate
 │  │  ├─ matching/       Spotify -> YouTube Music / SoundCloud scoring and background matching queue
@@ -82,10 +83,12 @@ lumen/
 │  │  └─ logging/        rotating log file (tracing), scrubber for secrets
 │  └─ binaries/          libmpv, yt-dlp and Deno sidecars (not committed; fetched via scripts/fetch-pinned-binaries.ps1)
 ├─ src/                  Svelte 5 app
-│  ├─ lib/components/    AppShell, TopBar, MainFrame, Sidebar, PlayerBar, TrackList, TrackTable, PlaylistCard, TrackCard, QueuePanel, ReviewMatches, dialogs
-│  ├─ lib/components/ui/ shared primitives: Button, IconButton, Chip, Card, Shelf, SongShelf, track row blocks, ContextMenu, Tooltip
-│  ├─ lib/stores/        state mirrored from Rust events
-│  ├─ routes/            Home, Search, Library, Playlist, HitPage
+│  ├─ styles/            modular stylesheets (`tokens`, `base`, `primitives`, `layout`, `media`, `tracks`, `motion`) imported by `app.css`
+│  ├─ lib/components/    AppShell, TopBar, MainFrame, Sidebar, PlayerBar, NowPlayingView, MiniPlayer, TrackList, TrackTable, PlaylistCard, TrackCard, QueuePanel, ReviewMatches, SearchResults, ServiceImport, ItemGrid, VirtualRows, LibraryUpdates, dialogs
+│  ├─ lib/components/ui/ shared primitives: Button, IconButton, Chip, Card, Dialog, PageHero, Shelf, SongShelf, track row blocks, ContextMenu, Tooltip
+│  ├─ lib/ipc/           domain-split Tauri IPC interfaces and bindings (`navigation`, `catalog`, `player`, `library`, `accounts`, `imports`, `system`)
+│  ├─ lib/stores/        state mirrored from Rust events (`base`, `registry`, and domain stores)
+│  ├─ routes/            Home, Search, Library, Playlist, HitPage, Settings
 │  └─ preview/           UI preview in a normal browser on sample data (`pnpm preview:ui`, dev only)
 ├─ spikes/               Milestone 0 and #79 spike records
 ├─ scripts/              binary fetcher, RAM measurement (ram-run, measure-ram), milestone checks

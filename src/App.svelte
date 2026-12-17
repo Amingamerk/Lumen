@@ -22,56 +22,43 @@
   import Search from './routes/Search.svelte';
   import type { AppProps } from './lib/appActions';
   import { createAppActions } from './lib/appActions';
-  import { AppStore } from './lib/stores/app.svelte';
-  import { AboutStore } from './lib/stores/about.svelte';
-  import { BackupsStore } from './lib/stores/backups.svelte';
-  import { CatalogStore } from './lib/stores/catalog.svelte';
-  import { LibraryStore, type LibraryPart } from './lib/stores/library.svelte';
-  import { PlayerStore } from './lib/stores/player.svelte';
-  import { PlaylistsStore } from './lib/stores/playlists.svelte';
-  import { QueueStore } from './lib/stores/queue.svelte';
-  import { AccountStore } from './lib/stores/account.svelte';
-  import { YoutubeStore } from './lib/stores/youtube.svelte';
-  import { SoundcloudStore } from './lib/stores/soundcloud.svelte';
-  import { SpotifyStore } from './lib/stores/spotify.svelte';
-  import { SpotifyPlaybackStore } from './lib/stores/spotifyPlayback.svelte';
-  import { SoundcloudImportStore } from './lib/stores/soundcloudImport.svelte';
-  import { YoutubeImportStore } from './lib/stores/youtubeImport.svelte';
+  import type { LibraryPart } from './lib/stores/library.svelte';
+  import {
+    connectAppStores,
+    createAppStores,
+    failableStores,
+  } from './lib/stores/registry.svelte';
   import { UpdateReport } from './lib/libraryUpdate';
-  import { LogsStore } from './lib/stores/logs.svelte';
-  import { UpdatesStore } from './lib/stores/updates.svelte';
-  import { TrayStore } from './lib/stores/tray.svelte';
-  import { ReleaseStore } from './lib/stores/release.svelte';
-  import { PanelsStore } from './lib/stores/panels.svelte';
-  import { MiniPlayerStore } from './lib/stores/miniPlayer.svelte';
   import { providePlayback, provideSwitchedOff } from './lib/playback';
   import { provideNowPlaying } from './lib/nowPlaying';
   import { provideRadio } from './lib/radio';
   import { tauriBridge } from './lib/ipc';
 
-  let {
-    about = new AboutStore(tauriBridge),
-    store = new AppStore(tauriBridge),
-    catalog = new CatalogStore(tauriBridge),
-    library = new LibraryStore(tauriBridge),
-    player = new PlayerStore(tauriBridge),
-    playlists = new PlaylistsStore(tauriBridge),
-    queue = new QueueStore(tauriBridge),
-    account = new AccountStore(tauriBridge),
-    youtube = new YoutubeStore(tauriBridge),
-    soundcloud = new SoundcloudStore(tauriBridge),
-    spotify = new SpotifyStore(tauriBridge),
-    spotifyAccount = new SpotifyPlaybackStore(tauriBridge),
-    soundcloudImport = new SoundcloudImportStore(tauriBridge),
-    youtubeImport = new YoutubeImportStore(tauriBridge),
-    updates = new UpdatesStore(tauriBridge),
-    tray = new TrayStore(tauriBridge),
-    backups = new BackupsStore(tauriBridge),
-    logs = new LogsStore(tauriBridge),
-    release = new ReleaseStore(tauriBridge),
-    panels = new PanelsStore(tauriBridge),
-    mini = new MiniPlayerStore(tauriBridge),
-  }: AppProps = $props();
+  let props: AppProps = $props();
+  const stores = untrack(() => createAppStores(tauriBridge, props));
+  const {
+    about,
+    store,
+    catalog,
+    library,
+    player,
+    playlists,
+    queue,
+    account,
+    youtube,
+    soundcloud,
+    spotify,
+    spotifyAccount,
+    soundcloudImport,
+    youtubeImport,
+    updates,
+    tray,
+    backups,
+    logs,
+    release,
+    panels,
+    mini,
+  } = stores;
 
   // With it, songs still waiting for a match can be played.
   providePlayback(() => spotifyAccount.playable);
@@ -86,29 +73,15 @@
 
   const route = $derived(store.navigation?.route);
   let nowPlayingOpen = $state(false);
+  $effect(() => {
+    if (!player.state?.current) nowPlayingOpen = false;
+  });
   const pageKey = $derived(
     route?.view === 'playlist' || route?.view === 'hit' ? `${route.view}/${route.id}` : route?.view,
   );
   const queueOpen = $derived(store.navigation?.queueOpen ?? false);
   /** The stores whose failures the banner shows. */
-  const failable = $derived([
-    store,
-    catalog,
-    library,
-    player,
-    playlists,
-    queue,
-    account,
-    youtube,
-    soundcloud,
-    spotifyAccount,
-    updates,
-    logs,
-    about,
-    release,
-    panels,
-    mini,
-  ]);
+  const failable = failableStores(stores);
 
   /** Sessions that are over, each with its own login. Never the Spotify import. */
   const expired = $derived([
@@ -264,32 +237,7 @@
   // What an update changed is told in one notice, wherever the user is.
   const updateReport = new UpdateReport((message) => player.say(message));
 
-  onMount(() => {
-    youtubeImport.onstatus = (status) => updateReport.see('youtube', status);
-    soundcloudImport.onstatus = (status) => updateReport.see('soundcloud', status);
-    spotify.onstatus = (status) => updateReport.see('spotify', status);
-    const connections = [
-      store.connect(),
-      catalog.connect(),
-      library.connect(),
-      playlists.connect(),
-      player.connect(),
-      account.connect(),
-      youtube.connect(),
-      soundcloud.connect(),
-      spotify.connect(),
-      spotifyAccount.connect(),
-      soundcloudImport.connect(),
-      youtubeImport.connect(),
-      release.connect(),
-      panels.connect(),
-      mini.connect(),
-      backups.connect({ say: (message) => player.say(message), warn: (message) => player.warn(message) }),
-    ];
-    return () => {
-      for (const connection of connections) void connection.then((disconnect) => disconnect());
-    };
-  });
+  onMount(() => connectAppStores(stores, updateReport));
 </script>
 
 <svelte:window {onkeydown} {onmouseup} />
@@ -352,6 +300,7 @@
       <Home
         {catalog}
         {library}
+        {playlists}
         account={account.status}
         soundcloud={soundcloud.status}
         spotify={spotify.status}
@@ -359,6 +308,7 @@
         playing={player.state?.current?.track.id ?? null}
         onsettings={openSettings}
         onopen={openPlaylist}
+        onqueue={queueTrack}
         onshowall={showLibrary}
       />
     {:else if route?.view === 'search'}
@@ -388,6 +338,7 @@
           {soundcloudImport}
           {youtubeImport}
           account={account.status}
+          soundcloud={soundcloud.status}
           artists={library.artists}
           onwantartists={() => void library.loadArtists()}
           onartist={(name) => {
@@ -420,7 +371,8 @@
         {id}
         shuffle={player.state?.shuffle ?? false}
         onshuffle={() => void player.toggleShuffle()}
-        onplay={(trackId) => void player.playSearchResult(trackId)}
+        onplay={(position, trackId, source, album) =>
+          void player.playHitPage(id, position, trackId, source, album)}
         onqueue={queueTrack}
         onback={() => void store.navigate({ view: 'search' })}
         onsettings={openSettings}

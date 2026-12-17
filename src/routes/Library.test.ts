@@ -1,6 +1,14 @@
-import { render, screen, waitFor } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
-import { fakeBridge } from '../lib/testing';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  fakeBridge,
+  matching,
+  soundcloudImport,
+  soundcloudStatus,
+  spotifyImport,
+  youtubeImport,
+} from '../lib/testing';
+import { readAppCss } from '../lib/testing/css';
 import LibraryPage from '../lib/testing/LibraryPage.svelte';
 import { LibraryStore } from '../lib/stores/library.svelte';
 import { PlaylistsStore } from '../lib/stores/playlists.svelte';
@@ -8,6 +16,8 @@ import { SoundcloudImportStore } from '../lib/stores/soundcloudImport.svelte';
 import { SpotifyStore } from '../lib/stores/spotify.svelte';
 import { YoutubeImportStore } from '../lib/stores/youtubeImport.svelte';
 import type { LibraryArtist } from '../lib/ipc';
+
+const css = readAppCss();
 
 function artist(name: string, trackCount: number): LibraryArtist {
   return { name, trackCount, coverTrack: null, sources: ['youtube'] };
@@ -48,5 +58,254 @@ describe('Library', () => {
     const text = grid.textContent ?? '';
     expect(text.indexOf('Abba')).toBeGreaterThanOrEqual(0);
     expect(text.indexOf('Abba')).toBeLessThan(text.indexOf('Zed'));
+  });
+});
+
+type Kind = 'All' | 'Playlists' | 'Artists' | 'Liked songs';
+type Source = null | 'youtube' | 'soundcloud' | 'spotify';
+
+const NAMES = { youtube: 'YouTube Music', soundcloud: 'SoundCloud', spotify: 'Spotify' } as const;
+const TILES = {
+  youtube: 'YouTube Music likes',
+  soundcloud: 'SoundCloud likes',
+  spotify: 'Spotify liked songs',
+} as const;
+const SOURCES = ['youtube', 'soundcloud', 'spotify'] as const;
+
+interface Full {
+  lumenLikes?: number;
+  imported?: number;
+  updatable?: boolean;
+  account?: 'connected' | 'disconnected';
+}
+
+/** The Library with a playlist, an artist and liked songs from every service. */
+function openFull({ lumenLikes = 2, imported = 3, updatable = true, account = 'connected' }: Full = {}) {
+  const bridge = fakeBridge();
+  const library = new LibraryStore(bridge);
+  library.summary = {
+    revision: 1,
+    likedCount: lumenLikes,
+    playedCount: 0,
+    problem: null,
+  } as unknown as typeof library.summary;
+  const artists = SOURCES.map((source) => ({
+    name: `${NAMES[source]} artist`,
+    trackCount: 1,
+    coverTrack: null,
+    sources: [source],
+  }));
+  bridge.getLibraryArtists = async () => artists;
+  library.artists = artists;
+  const playlists = new PlaylistsStore(bridge);
+  playlists.playlists = SOURCES.map((source) => ({
+    id: `${source}-1`,
+    name: `${NAMES[source]} mix`,
+    trackCount: 1,
+    coverTrack: null,
+    importedFrom: source,
+  })) as unknown as typeof playlists.playlists;
+  const spotify = new SpotifyStore(bridge);
+  spotify.status = spotifyImport({ state: 'done', imported, updatable });
+  spotify.matching = matching({ state: 'done', matched: 2, total: 3 });
+  const soundcloudImports = new SoundcloudImportStore(bridge);
+  soundcloudImports.status = soundcloudImport({ state: 'done', imported, updatable });
+  const youtubeImports = new YoutubeImportStore(bridge);
+  youtubeImports.status = youtubeImport({ state: 'done', imported, updatable });
+  const onsettings = vi.fn();
+  render(LibraryPage, {
+    playlists,
+    library,
+    spotify,
+    soundcloudImport: soundcloudImports,
+    youtubeImport: youtubeImports,
+    account,
+    soundcloud: soundcloudStatus({ account }),
+    onsettings,
+  });
+  return { bridge, library, onsettings };
+}
+
+async function choose(kind: Kind, source: Source) {
+  await fireEvent.click(screen.getByRole('radio', { name: kind }));
+  if (source) await fireEvent.click(chip(source));
+}
+
+const chip = (source: NonNullable<Source>) =>
+  screen.getByRole('button', { name: new RegExp(`^${NAMES[source].replace(' ', '\\s+')}$`) });
+
+const region = (name: string | RegExp) => screen.queryByRole('region', { name });
+
+describe('the Library filters', () => {
+  const kinds: Kind[] = ['All', 'Playlists', 'Artists', 'Liked songs'];
+  const sources: Source[] = [null, ...SOURCES];
+  const cases = kinds.flatMap((kind) => sources.map((source) => [kind, source] as const));
+
+  it.each(cases)('%s with source %s', async (kind, source) => {
+    openFull();
+    await choose(kind, source);
+    const text = (document.body.textContent ?? '').replace(/\s+/g, ' ');
+    const shown = source ? [source] : [...SOURCES];
+    const all = kind === 'All';
+
+    // Playlists and artists, only under their chips and only from the source.
+    expect(region('Playlists') !== null).toBe(all || kind === 'Playlists');
+    expect(region('Artists') !== null).toBe(all || kind === 'Artists');
+    for (const one of SOURCES) {
+      const included = shown.includes(one);
+      expect(text.includes(`${NAMES[one]} mix`)).toBe(included && (all || kind === 'Playlists'));
+      expect(text.includes(`${NAMES[one]} artist`)).toBe(included && (all || kind === 'Artists'));
+      expect(text.includes(TILES[one])).toBe(all ? included : kind === 'Liked songs' && !source);
+    }
+
+    // The songs themselves, only under "Liked songs".
+    for (const one of SOURCES) {
+      expect(region(new RegExp(`^Imported from ${NAMES[one]}`)) !== null).toBe(
+        kind === 'Liked songs' && source === one,
+      );
+    }
+    expect(region(/^Liked songs\s+2 songs$/) !== null).toBe(kind === 'Liked songs' && !source);
+    expect(text).not.toContain('No liked songs yet');
+
+    // One service header with a source, none without.
+    expect(screen.queryAllByRole('button', { name: 'Update' })).toHaveLength(source ? 1 : 0);
+    expect(text).not.toMatch(/\d+ of \d+ matched/);
+  });
+
+  it('shows the imported tiles when only the services have liked songs', async () => {
+    openFull({ lumenLikes: 0 });
+    await choose('Liked songs', null);
+
+    expect(screen.getByRole('region', { name: 'Imported liked songs' })).toBeTruthy();
+    expect(screen.queryByText('No liked songs yet')).toBeNull();
+  });
+
+  it('says there are no liked songs when there are none anywhere', async () => {
+    openFull({ lumenLikes: 0, imported: 0 });
+    await choose('Liked songs', null);
+
+    expect(screen.getByText('No liked songs yet')).toBeTruthy();
+  });
+
+  it.each(SOURCES)('opens the %s liked songs from their tile', async (source) => {
+    openFull();
+
+    await fireEvent.click(await screen.findByRole('button', { name: `${TILES[source]}, 3 songs` }));
+
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Liked songs' }).checked).toBe(true);
+    expect(chip(source).getAttribute('aria-pressed')).toBe('true');
+    expect(region(new RegExp(`^Imported from ${NAMES[source]}`))).toBeTruthy();
+  });
+
+  it("opens Lumen's own liked songs from their tile, with no source", async () => {
+    openFull();
+
+    await fireEvent.click(await screen.findByRole('button', { name: 'Liked songs, 2 songs' }));
+
+    expect(region(/^Liked songs\s+2 songs$/)).toBeTruthy();
+    for (const source of SOURCES) {
+      expect(chip(source).getAttribute('aria-pressed')).not.toBe('true');
+    }
+  });
+
+  it('does not count Lumen\'s own liked songs as YouTube Music\'s', async () => {
+    openFull({ imported: 0 });
+    await choose('All', 'youtube');
+
+    expect(region('Liked songs')).toBeNull();
+  });
+
+  it.each(SOURCES)('lands on the %s liked songs from the sidebar', async (source) => {
+    const { library } = openFull();
+
+    library.go(source);
+
+    await waitFor(() => expect(region(new RegExp(`^Imported from ${NAMES[source]}`))).toBeTruthy());
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Liked songs' }).checked).toBe(true);
+  });
+
+  it.each([
+    ['Playlists', 'No playlists from SoundCloud yet'],
+    ['Artists', 'No artists from SoundCloud yet'],
+  ] as const)('says so when %s holds nothing from the source', async (kind, words) => {
+    const bridge = fakeBridge();
+    const library = new LibraryStore(bridge);
+    bridge.getLibraryArtists = async () => [];
+    library.artists = [];
+    const playlists = new PlaylistsStore(bridge);
+    playlists.playlists = [];
+    render(LibraryPage, {
+      playlists,
+      library,
+      spotify: new SpotifyStore(bridge),
+      soundcloudImport: new SoundcloudImportStore(bridge),
+      youtubeImport: new YoutubeImportStore(bridge),
+    });
+    await choose(kind, 'soundcloud');
+
+    expect(await screen.findByText(words)).toBeTruthy();
+  });
+
+  it.each(['youtube', 'soundcloud'] as const)(
+    'offers Settings for a disconnected %s that has imported songs',
+    async (source) => {
+      const { onsettings } = openFull({ account: 'disconnected' });
+      await choose('Playlists', source);
+
+      expect(screen.getByText(new RegExp(`${NAMES[source]} is not connected`))).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Update' })).toBeNull();
+      await fireEvent.click(screen.getByRole('button', { name: 'Open Settings' }));
+      expect(onsettings).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('leaves disconnected services out of Update all', async () => {
+    const { bridge } = openFull({ account: 'disconnected' });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Update all' }));
+
+    expect(bridge.commands).toEqual([['updateFromSpotify']]);
+  });
+
+  it.each([
+    ['youtube', ['Import again']],
+    ['soundcloud', ['Import again']],
+    ['spotify', ['Import again', 'Review doubtful matches']],
+  ] as const)('gives %s the same actions, with %j in the menu', async (source, items) => {
+    openFull();
+    await choose('All', source);
+
+    expect(screen.getByRole('button', { name: 'Update' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Review matches' })).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: 'More import actions' }));
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual([...items]);
+  });
+});
+
+describe('the liked cover', () => {
+  const rule = (selector: string) => {
+    const start = css.indexOf(`\n  ${selector} {`);
+    expect(start).toBeGreaterThanOrEqual(0);
+    return css.slice(start, css.indexOf('}', start));
+  };
+
+  it('is a square on a card, with a heart in proportion', () => {
+    const cover = rule('.card-cover .liked-cover');
+    expect(cover).toContain('aspect-ratio: 1');
+    expect(cover).toContain('container-type: inline-size');
+    expect(cover).not.toContain('backdrop-filter');
+    expect(cover).not.toContain('animation');
+    expect(rule('.card-cover .liked-cover > svg')).toContain('clamp(44px, 34cqi, 64px)');
+  });
+
+  it('is drawn in the cards and keeps the small heart in the list rows', async () => {
+    openFull();
+    const tile = await screen.findByRole('button', { name: 'SoundCloud likes, 3 songs' });
+    expect(tile.parentElement?.querySelector('.card-cover .liked-cover[data-source="soundcloud"]')).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Show the library as a list' }));
+
+    const heart = document.querySelector('.library-cover .liked-cover svg');
+    expect(heart?.getAttribute('width')).toBe('18');
   });
 });

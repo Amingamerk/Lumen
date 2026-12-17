@@ -189,12 +189,12 @@ mod tests {
         let Route::Hit { id } = back.route else {
             panic!("not a hit page");
         };
-        assert!(matches!(state.page_for(id, false), Ok(PageAsk::Ask(_))));
+        assert!(matches!(state.page_for(id, false), Ok(PageAsk::Ask(..))));
     }
 
     #[test]
     fn a_deleted_playlist_is_not_stepped_to() {
-        let mut state = AppState::without_samples(["lumen.exe"]);
+        let mut state = AppState::default();
         state.navigate(Route::Library).unwrap();
         state.navigate_known(playlist_route("mine"));
         state.navigate(Route::Settings).unwrap();
@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn deleting_a_playlist_that_changes_nothing_on_show_is_not_announced() {
-        let mut state = AppState::without_samples(["lumen.exe"]);
+        let mut state = AppState::default();
         state.navigate_known(playlist_route("mine"));
         state.navigate(Route::Library).unwrap();
         state.step(Step::Back);

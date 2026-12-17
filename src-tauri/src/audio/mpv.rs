@@ -4,7 +4,10 @@
 //! mpv's log is never requested, and nothing mpv says leaves this module: its
 //! messages hold Stream URLs.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use crate::sync::lock;
 use std::time::{Duration, Instant};
 
 use libmpv2::events::Event;
@@ -55,6 +58,9 @@ pub struct MpvStartError(#[from] libmpv2::Error);
 pub struct MpvEngine {
     mpv: Arc<Mpv>,
     timeline: Arc<Mutex<Timeline>>,
+    /// Counts the media: a load, a stop and a gapless handover each begin
+    /// another. Changed and stamped under the timeline lock only.
+    epoch: Arc<AtomicU64>,
     /// Restored for media that brings no `User-Agent` of its own.
     user_agent: String,
     /// What mpv was last told to play, and to go on to. Either can be a Stream
@@ -86,13 +92,16 @@ impl MpvEngine {
         let user_agent = mpv.get_property::<String>("user-agent")?;
         let mpv = Arc::new(mpv);
         let timeline = Arc::default();
+        let epoch: Arc<AtomicU64> = Arc::default();
         let events = MpvEvents {
             mpv: Arc::clone(&mpv),
             timeline: Arc::clone(&timeline),
+            epoch: Arc::clone(&epoch),
         };
         let engine = Self {
             mpv,
             timeline,
+            epoch,
             user_agent,
             current: None,
             next: None,
@@ -112,7 +121,7 @@ impl MpvEngine {
         self.apply_headers(headers)?;
         self.mpv.set_property("pause", true)?;
         self.set_start(start)?;
-        *self.timeline() = Timeline::opening_at(start);
+        self.begin(Timeline::opening_at(start));
         self.mpv.command("loadfile", &[target])
     }
 
@@ -175,7 +184,15 @@ impl MpvEngine {
     fn forget(&mut self) {
         self.current = None;
         self.next = None;
-        *self.timeline() = Timeline::default();
+        self.begin(Timeline::default());
+    }
+
+    /// Starts over for other media, or for none: whatever was heard of the
+    /// media before is stale from here on.
+    fn begin(&self, fresh: Timeline) {
+        let mut timeline = self.timeline();
+        *timeline = fresh;
+        self.epoch.fetch_add(1, Ordering::SeqCst);
     }
 
     fn timeline(&self) -> MutexGuard<'_, Timeline> {
@@ -200,10 +217,6 @@ impl MpvShutdown {
 }
 
 impl Engine for MpvEngine {
-    fn plays_samples(&self) -> bool {
-        false
-    }
-
     fn load(&mut self, media: &Media, start: Duration) -> Result<(), EngineError> {
         // `loadfile` clears mpv's playlist, and so what was to follow.
         self.next = None;
@@ -242,7 +255,7 @@ impl Engine for MpvEngine {
         };
         self.current = Some(next);
         // What mpv says is about the media before until the next one starts.
-        *self.timeline() = Timeline::opening_at(Duration::ZERO);
+        self.begin(Timeline::opening_at(Duration::ZERO));
         true
     }
 
@@ -299,11 +312,28 @@ impl MpvEngine {
 pub struct MpvEvents {
     mpv: Arc<Mpv>,
     timeline: Arc<Mutex<Timeline>>,
+    epoch: Arc<AtomicU64>,
+}
+
+/// One event for the player, stamped with the media it is about.
+pub struct Heard {
+    pub event: EngineEvent,
+    stamped: u64,
+    epoch: Arc<AtomicU64>,
+}
+
+impl Heard {
+    /// Whether mpv still holds the media the event is about.
+    ///
+    /// Ask under the player's lock: it is what loads and stops.
+    pub fn is_current(&self) -> bool {
+        self.epoch.load(Ordering::SeqCst) == self.stamped
+    }
 }
 
 /// The outcome of one look at mpv's event queue.
 pub enum Step {
-    Event(EngineEvent),
+    Event(Heard),
     /// Nothing the player needs to hear.
     Quiet,
     Shutdown,
@@ -311,7 +341,7 @@ pub enum Step {
 
 impl MpvEvents {
     /// Sleeps until there is something for the player. `None` once mpv is gone.
-    pub fn wait(&mut self) -> Option<EngineEvent> {
+    pub fn wait(&mut self) -> Option<Heard> {
         loop {
             // A negative timeout waits without one, so a paused player never
             // wakes.
@@ -339,7 +369,7 @@ impl MpvEvents {
         if matches!(event, Ok(Event::PlaybackRestart)) {
             self.read_timeline();
         }
-        let report = translate(&mut lock(&self.timeline), event, Instant::now());
+        let report = self.hear(event);
         match report {
             Some(report) => {
                 if redirect {
@@ -349,6 +379,18 @@ impl MpvEvents {
             }
             None => Step::Quiet,
         }
+    }
+
+    /// What the player should hear of `event`, if anything.
+    pub(crate) fn hear(&self, event: libmpv2::Result<Event<'_>>) -> Option<Heard> {
+        let mut timeline = lock(&self.timeline);
+        let event = translate(&mut timeline, event, Instant::now())?;
+        Some(Heard {
+            event,
+            // Under the lock, which whatever begins other media takes too.
+            stamped: self.epoch.load(Ordering::SeqCst),
+            epoch: Arc::clone(&self.epoch),
+        })
     }
 
     /// Reads where the media is as it opens. The observed values can have
@@ -369,17 +411,13 @@ impl MpvEvents {
     }
 }
 
-fn lock(timeline: &Mutex<Timeline>) -> MutexGuard<'_, Timeline> {
-    timeline.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// What mpv is told to open, and the headers to fetch it with.
 type Source<'a> = (String, &'a [(String, String)]);
 
 fn source(media: &Media) -> Result<Source<'_>, EngineError> {
     let (target, headers) = match media {
         // A Spotify song is played by Spotify's own web player.
-        Media::Sample { .. } | Media::Spotify { .. } => return Err(EngineError::Unplayable),
+        Media::Spotify { .. } => return Err(EngineError::Unplayable),
         Media::File(path) => {
             let path = local_path(path)
                 .filter(|path| path.is_file())

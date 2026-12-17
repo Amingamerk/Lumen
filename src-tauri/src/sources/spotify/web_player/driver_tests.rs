@@ -133,6 +133,7 @@ impl Page for FakePage {
     }
 
     async fn close(&mut self) {
+        self.falls_over("close");
         let mut window = self.0.lock().unwrap();
         window.calls.push("close".to_owned());
         window.open = false;
@@ -586,10 +587,8 @@ async fn a_second_song_right_after_the_first_is_allowed() {
 #[tokio::test]
 async fn nothing_is_loaded_without_the_account_or_for_a_bad_id_or_other_media() {
     let mut rig = rig();
-    let sample = Media::Sample {
-        duration: Duration::from_secs(1),
-    };
-    for media in [spotify("not-an-id"), sample] {
+    let file = Media::File("a.mp3".into());
+    for media in [spotify("not-an-id"), file] {
         let refused = rig.engine.load(&media, Duration::ZERO);
         assert_eq!(refused, Err(EngineError::Unplayable), "{media:?}");
     }
@@ -1339,6 +1338,31 @@ async fn a_panic_while_a_load_mutes_the_last_song_fails_the_new_one() {
         "the new load is the one that failed"
     );
     assert!(!rig.open());
+}
+
+#[tokio::test]
+async fn a_panic_between_the_guarded_steps_does_not_kill_the_driver() {
+    let Rig {
+        engine,
+        driver,
+        page,
+        ..
+    } = rig();
+    let commands = engine.commands();
+    let (_seen, responses) = mpsc::unbounded_channel();
+    let running = tokio::spawn(driver.run(responses));
+    commands.send(load_of(0, ID)).unwrap();
+    until(|| page.0.lock().unwrap().calls.contains(&format!("open {ID}"))).await;
+
+    // The close as the loop ends is in none of the steps.
+    page.0.lock().unwrap().falls_over_in = Some("close");
+    drop(commands);
+    drop(engine);
+
+    tokio::time::timeout(Duration::from_secs(10), running)
+        .await
+        .expect("the driver ends")
+        .expect("it ends by itself, not by the panic");
 }
 
 #[tokio::test]

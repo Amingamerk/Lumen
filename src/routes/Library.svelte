@@ -15,15 +15,13 @@
   import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircleIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
   import { untrack } from 'svelte';
+  import LibraryCollectionSection from '../lib/components/LibraryCollectionSection.svelte';
   import LibraryUpdates from '../lib/components/LibraryUpdates.svelte';
   import ReviewMatches from '../lib/components/ReviewMatches.svelte';
-  import SoundcloudImport from '../lib/components/SoundcloudImport.svelte';
+  import ServiceImport from '../lib/components/ServiceImport.svelte';
   import SpotifyImport from '../lib/components/SpotifyImport.svelte';
-  import YoutubeImport from '../lib/components/YoutubeImport.svelte';
   import TrackTable from '../lib/components/TrackTable.svelte';
   import CoverArt from '../lib/components/CoverArt.svelte';
-  import ItemGrid from '../lib/components/ItemGrid.svelte';
-  import VirtualRows from '../lib/components/VirtualRows.svelte';
   import SourceBadge from '../lib/components/SourceBadge.svelte';
   import Card from '../lib/components/ui/Card.svelte';
   import Chip from '../lib/components/ui/Chip.svelte';
@@ -33,8 +31,15 @@
   import { MenuState } from '../lib/components/ui/menu.svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';
   import { escapeCloses, useDismissals } from '../lib/dismissed.svelte';
+  import { releasePointerFocus } from '../lib/focus';
   import { countLabel } from '../lib/format';
-  import type { AccountStatus, LibraryArtist, QueuePlacement, SourceKind } from '../lib/ipc';
+  import type {
+    AccountStatus,
+    LibraryArtist,
+    QueuePlacement,
+    SoundcloudStatus,
+    SourceKind,
+  } from '../lib/ipc';
   import { SOURCE_BADGES, SOURCE_NAMES } from '../lib/sources';
   import {
     artistItems,
@@ -42,6 +47,7 @@
     itemLine,
     likedItems,
     playlistItems,
+    SORT_NAMES,
     sortItems,
     type ArtistItem,
     type LibraryItem,
@@ -64,6 +70,8 @@
     youtubeImport: YoutubeImportStore;
     /** The YouTube Music sign-in. */
     account: AccountStatus | null;
+    /** The SoundCloud sign-in and its gate. */
+    soundcloud: SoundcloudStatus | null;
     /** The artists of the songs kept; `null` until asked for. */
     artists: LibraryArtist[] | null;
     /** Asks for the artists, while they are on show. */
@@ -83,6 +91,7 @@
     soundcloudImport,
     youtubeImport,
     account,
+    soundcloud,
     artists,
     onwantartists,
     onartist,
@@ -104,9 +113,9 @@
     liked: { kind: 'liked', source: null, special: null },
     recent: { kind: 'all', source: null, special: 'recent' },
     review: { kind: 'all', source: null, special: 'review' },
-    spotify: { kind: 'all', source: 'spotify', special: null },
-    soundcloud: { kind: 'all', source: 'soundcloud', special: null },
-    youtube: { kind: 'all', source: 'youtube', special: null },
+    spotify: { kind: 'liked', source: 'spotify', special: null },
+    soundcloud: { kind: 'liked', source: 'soundcloud', special: null },
+    youtube: { kind: 'liked', source: 'youtube', special: null },
   };
 
   let kind = $state<Kind>('all');
@@ -114,19 +123,15 @@
   let special = $state<Special>(null);
 
   /** The tab Rust's other pages land us on is the page, before the first paint. */
-  $effect.pre(() => applyPart(library.part));
-  /** It can land while the page is up, from the sidebar's entries too. */
-  $effect(() => applyPart(library.part));
-
-  /** Shows the tab `part` Rust landed on, and takes it, so it is not repeated. */
-  function applyPart(part: LibraryPart) {
+  $effect.pre(() => {
+    const part = library.part;
     if (part === 'collections') return;
     const moved = PART_STARTS[part];
     kind = moved.kind;
     source = moved.source;
     special = moved.special;
-    void library.go('collections');
-  }
+    untrack(() => library.go('collections'));
+  });
 
   // What the chips choose: one kind, maybe one source, an order, a layout.
   const KINDS: { value: Kind; label: string }[] = [
@@ -135,17 +140,7 @@
     { value: 'artists', label: 'Artists' },
     { value: 'liked', label: 'Liked songs' },
   ];
-  const SORTS = [
-    { label: 'Recent', value: 'newest' },
-    { label: 'Alphabetical', value: 'name' },
-    { label: 'Most songs', value: 'songs' },
-  ] as const;
-  const SORT_LABEL: Record<LibrarySort, string> = {
-    added: 'Date added',
-    newest: 'Recent',
-    name: 'Alphabetical',
-    songs: 'Most songs',
-  };
+  const SORTS: readonly LibrarySort[] = ['newest', 'name', 'songs'];
   let sort = $state<LibrarySort>('newest');
   let view = $state<ViewMode>('grid');
   const sortMenu = new MenuState();
@@ -168,8 +163,8 @@
     sortMenu.show(
       event,
       'Sort your library',
-      SORTS.map(({ label, value }) => ({
-        label,
+      SORTS.map((value) => ({
+        label: SORT_NAMES[value],
         Icon: value === sort ? CheckIcon : ArrowsDownUpIcon,
         onselect: () => (sort = value),
       })),
@@ -185,16 +180,19 @@
   });
 
   // Each section's tiles, as Rust lists them and the chips leave of them.
-  const keptBySource = (item: LibraryItem, picked: SourceKind): boolean => {
-    if (item.sources.includes(picked)) return true;
-    // The list Lumen keeps has no one source; it is YouTube Music's own.
-    return picked === 'youtube' && item.kind === 'liked' && item.part === 'liked';
-  };
   const bySource = <T extends LibraryItem>(items: T[], picked: SourceKind | null): T[] =>
-    picked === null ? items : items.filter((item) => keptBySource(item, picked));
+    picked === null ? items : items.filter((item) => item.sources.includes(picked));
 
-  /** The liked lists pinned in front of everything else. */
-  const shownLiked = $derived(kind === 'all' ? bySource(likedItems(likedCounts), source) : []);
+  /**
+   * The liked lists pinned in front of everything else. Under "Liked songs"
+   * with no source they are the imported ones: Lumen's own is the table below.
+   */
+  const shownLiked = $derived.by(() => {
+    if (kind === 'all') return bySource(likedItems(likedCounts), source);
+    if (kind === 'liked' && source === null)
+      return likedItems(likedCounts).filter((item) => item.from !== null);
+    return [];
+  });
   const shownPlaylists = $derived(
     kind === 'all' || kind === 'playlists'
       ? bySource(sortItems(playlistItems(playlists.playlists ?? []), sort), source)
@@ -215,9 +213,6 @@
     untrack(() => onwantartists());
   });
 
-  // An import to second-guess has its doubtful matches a link away.
-  const reviewable = $derived(source === 'spotify' && (spotify.status?.imported ?? 0) > 0);
-
   // A new window whenever a like or a play changes what the list holds.
   const nextLiked = successiveWindows();
   const liked = $derived.by(() => {
@@ -234,15 +229,19 @@
   const emptyMessage = $derived.by<string | null>(() => {
     if (kind === 'artists' && artists === null) return null;
     if (shownArtists.length || shownLiked.length || shownPlaylists.length) return null;
-    if (kind === 'liked' || source) return null;
-    if (kind === 'all') return 'Your library is empty';
-    return kind === 'playlists' ? 'No playlists yet' : 'No artists yet';
+    // A source's liked songs have their own header and empty state.
+    if (kind === 'liked') return null;
+    const from = source ? ` from ${SOURCE_NAMES[source]}` : '';
+    if (kind === 'playlists') return `No playlists${from} yet`;
+    if (kind === 'artists') return `No artists${from} yet`;
+    return source ? `Nothing${from} yet` : 'Your library is empty';
   });
 
   // A liked tile opens its list: the one Lumen keeps, or an import's.
-  function openLiked(part: LibraryPart) {
-    if (part === 'liked') pickKind('liked');
-    else if (part === 'spotify' || part === 'soundcloud' || part === 'youtube') pickSource(part);
+  function openLiked(item: LikedItem) {
+    kind = 'liked';
+    source = item.from;
+    special = null;
   }
 
   const dismissals = useDismissals();
@@ -256,7 +255,7 @@
 </script>
 
 {#snippet likedTile(item: LikedItem)}
-  <Card title={item.name} label={itemLabel(item)} onplay={() => openLiked(item.part)}>
+  <Card title={item.name} label={itemLabel(item)} onplay={() => openLiked(item)}>
     {#snippet cover()}
       <span class="liked-cover" data-source={item.from ?? undefined}>
         <HeartIcon size={18} weight="fill" aria-hidden="true" />
@@ -274,7 +273,7 @@
 {#snippet playlistTile(item: PlaylistItem)}
   <Card
     title={item.name}
-    label={`${item.name}, playlist${item.from ? ` from ${SOURCE_NAMES[item.from]}` : ''}, ${countLabel(item.count, 'track', 'tracks')}`}
+    label={`${item.name}, playlist${item.from ? ` from ${SOURCE_NAMES[item.from]}` : ''}, ${countLabel(item.count, 'song', 'songs')}`}
     href="#playlist/{item.id}"
     onopen={() => onopen(item.id)}
   >
@@ -282,7 +281,7 @@
       <CoverArt title={item.name} trackId={item.cover} size={300} />
     {/snippet}
     {#snippet subtitle()}
-      <span class="min-w-0 truncate">{countLabel(item.count, 'track', 'tracks')}</span>
+      <span class="min-w-0 truncate">{countLabel(item.count, 'song', 'songs')}</span>
       {#if item.from}
         <SourceBadge source={item.from} badge={SOURCE_BADGES[item.from]} />
       {/if}
@@ -293,7 +292,7 @@
 {#snippet artistTile(item: ArtistItem)}
   <Card
     title={item.name}
-    label={`Search YouTube Music for ${item.name}, artist`}
+    label={`Search for ${item.name}, artist`}
     round
     onplay={() => onartist(item.name)}
   >
@@ -340,7 +339,7 @@
       {
         source: 'soundcloud',
         status: soundcloudImport.status,
-        ready: true,
+        ready: soundcloud?.account === 'connected',
         update: () => void soundcloudImport.update(),
         cancel: () => void soundcloudImport.cancel(),
       },
@@ -371,14 +370,16 @@
 
   <div class="library-toolbar">
     <div class="library-chip-row">
-      <fieldset class="library-chips" aria-label="Show your library">
+      <fieldset class="library-chips">
+        <legend class="sr-only">Show your library</legend>
         {#each KINDS as { value, label } (value)}
           <Chip name="library-part" {value} selected={kind === value} onselect={() => pickKind(value)}>
             {label}
           </Chip>
         {/each}
       </fieldset>
-      <fieldset class="library-chips library-source-set" aria-label="Filter by source">
+      <fieldset class="library-chips library-source-set">
+        <legend class="sr-only">Filter by source</legend>
         {#each (Object.keys(SOURCE_NAMES) as SourceKind[]) as sourceKind (sourceKind)}
           <Chip
             selected={source === sourceKind}
@@ -390,9 +391,17 @@
       </fieldset>
     </div>
     <div class="library-tools-page">
-      <button type="button" class="library-sort" aria-haspopup="menu" onclick={showSorts}>
+      <button
+        type="button"
+        class="library-sort"
+        aria-haspopup="menu"
+        onclick={(event) => {
+          releasePointerFocus(event);
+          showSorts(event);
+        }}
+      >
         <span class="sr-only">Sort:</span>
-        {SORT_LABEL[sort]}
+        {SORT_NAMES[sort]}
         <ArrowsDownUpIcon size={14} aria-hidden="true" />
       </button>
       <Tooltip label={view === 'grid' ? 'Show as a list' : 'Show as a grid'}>
@@ -438,174 +447,138 @@
     </EmptyState>
   {:else if special === 'review'}
     <ReviewMatches {spotify} />
-  {:else if kind === 'liked'}
-    {#if summary?.likedCount}
-      <section class="mt-6" aria-labelledby="library-liked">
-        <h2 id="library-liked" class="shelf-title mb-2">
-          Liked songs <span class="text-ink-faint text-[15px] font-normal">
-            {countLabel(summary.likedCount, 'song', 'songs')}
-          </span>
-        </h2>
-        <TrackTable
-          tracks={liked}
-          labelledby="library-liked"
-          onplay={(position, source) => {
-            const row = liked.row(position);
-            if (row) void library.play({ kind: 'liked' }, position, row.id, source);
-          }}
-          liked={(id) => library.isLiked(id)}
-          onlike={(id) => void library.toggle(id)}
-          {onqueue}
-          onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
-        />
-      </section>
-    {:else}
-      <EmptyState Icon={HeartIcon} title="No liked songs yet">
-        Press the heart on a song, in the results or the player bar, to keep it here.
-      </EmptyState>
-    {/if}
   {:else}
     {#if source === 'youtube'}
-      <YoutubeImport
+      <ServiceImport
+        service="youtube"
         imports={youtubeImport}
         {library}
         {playlists}
         {account}
+        showSongs={kind === 'liked'}
         {onqueue}
         {onsettings}
       />
     {:else if source === 'soundcloud'}
-      <SoundcloudImport imports={soundcloudImport} {library} {playlists} {onqueue} {onsettings} />
+      <ServiceImport
+        service="soundcloud"
+        imports={soundcloudImport}
+        {library}
+        {playlists}
+        account={soundcloud?.account ?? null}
+        showSongs={kind === 'liked'}
+        {onqueue}
+        {onsettings}
+      />
     {:else if source === 'spotify'}
       <SpotifyImport
         {spotify}
+        {library}
+        {playlists}
+        {onqueue}
+        showSongs={kind === 'liked'}
+        onreview={openReview}
         onplay={(position, id, source) =>
           void library.play({ kind: 'spotify' }, position, id, source)}
       />
-      {#if reviewable}
-        <p class="library-review-link mt-3">
-          Doubtful matches from the import:
-          <button type="button" class="chip" onclick={openReview}>Review matches</button>
-        </p>
-      {/if}
     {/if}
 
-    <div class="library-sections">
-      {#if kind === 'all' && shownLiked.length}
-        <section class="library-section" aria-labelledby="library-liked-songs">
-          <h2 id="library-liked-songs" class="shelf-title mb-2">Liked songs</h2>
-          {#if view === 'grid'}
-            <ItemGrid
-              items={shownLiked}
-              labelledby="library-liked-songs"
-              key={(item) => item.key}
-              rowClass="library-card-item"
+    <div class="library-sections" class:mt-6={source !== null}>
+      {#if shownLiked.length}
+        <LibraryCollectionSection
+          id="library-liked-songs"
+          title={kind === 'liked' ? 'Imported liked songs' : 'Liked songs'}
+          items={shownLiked}
+          {view}
+          card={likedTile}
+        >
+          {#snippet listRow(item: LikedItem)}
+            <button
+              type="button"
+              class="nav-link library-item"
+              aria-label={itemLabel(item)}
+              onclick={() => openLiked(item)}
             >
-              {#snippet row(item: LikedItem)}
-                {@render likedTile(item)}
-              {/snippet}
-            </ItemGrid>
-          {:else}
-            <VirtualRows
-              items={shownLiked}
-              rowHeight={64}
-              labelledby="library-liked-songs"
-              key={(item) => item.key}
-              rowClass="library-row"
-            >
-              {#snippet row(item: LikedItem)}
-                <button
-                  type="button"
-                  class="nav-link library-item"
-                  aria-label={itemLabel(item)}
-                  onclick={() => openLiked(item.part)}
-                >
-                  {@render rowFace(item)}
-                </button>
-              {/snippet}
-            </VirtualRows>
-          {/if}
-        </section>
+              {@render rowFace(item)}
+            </button>
+          {/snippet}
+        </LibraryCollectionSection>
       {/if}
 
       {#if (kind === 'all' || kind === 'playlists') && shownPlaylists.length}
-        <section class="library-section" aria-labelledby="library-playlists">
-          <h2 id="library-playlists" class="shelf-title mb-2">Playlists</h2>
-          {#if view === 'grid'}
-            <ItemGrid
-              items={shownPlaylists}
-              labelledby="library-playlists"
-              key={(item) => item.key}
-              rowClass="library-card-item"
+        <LibraryCollectionSection
+          id="library-playlists"
+          title="Playlists"
+          items={shownPlaylists}
+          {view}
+          card={playlistTile}
+        >
+          {#snippet listRow(item: PlaylistItem)}
+            <a
+              class="nav-link library-item"
+              href="#playlist/{item.id}"
+              draggable="false"
+              aria-label={itemLabel(item)}
+              onclick={(event) => {
+                event.preventDefault();
+                onopen(item.id);
+              }}
             >
-              {#snippet row(item: PlaylistItem)}
-                {@render playlistTile(item)}
-              {/snippet}
-            </ItemGrid>
-          {:else}
-            <VirtualRows
-              items={shownPlaylists}
-              rowHeight={64}
-              labelledby="library-playlists"
-              key={(item) => item.key}
-              rowClass="library-row"
-            >
-              {#snippet row(item: PlaylistItem)}
-                <a
-                  class="nav-link library-item"
-                  href="#playlist/{item.id}"
-                  draggable="false"
-                  aria-label={itemLabel(item)}
-                  onclick={(event) => {
-                    event.preventDefault();
-                    onopen(item.id);
-                  }}
-                >
-                  {@render rowFace(item)}
-                </a>
-              {/snippet}
-            </VirtualRows>
-          {/if}
-        </section>
+              {@render rowFace(item)}
+            </a>
+          {/snippet}
+        </LibraryCollectionSection>
       {/if}
 
       {#if (kind === 'all' || kind === 'artists') && shownArtists.length}
-        <section class="library-section" aria-labelledby="library-artists">
-          <h2 id="library-artists" class="shelf-title mb-2">Artists</h2>
-          {#if view === 'grid'}
-            <ItemGrid
-              items={shownArtists}
-              labelledby="library-artists"
-              key={(item) => item.key}
-              rowClass="library-card-item"
+        <LibraryCollectionSection
+          id="library-artists"
+          title="Artists"
+          items={shownArtists}
+          {view}
+          card={artistTile}
+        >
+          {#snippet listRow(item: ArtistItem)}
+            <button
+              type="button"
+              class="nav-link library-item"
+              aria-label={`Search for ${item.name}, artist`}
+              onclick={() => onartist(item.name)}
             >
-              {#snippet row(item: ArtistItem)}
-                {@render artistTile(item)}
-              {/snippet}
-            </ItemGrid>
-          {:else}
-            <VirtualRows
-              items={shownArtists}
-              rowHeight={64}
-              labelledby="library-artists"
-              key={(item) => item.key}
-              rowClass="library-row"
-            >
-              {#snippet row(item: ArtistItem)}
-                <button
-                  type="button"
-                  class="nav-link library-item"
-                  aria-label={`Search YouTube Music for ${item.name}, artist`}
-                  onclick={() => onartist(item.name)}
-                >
-                  {@render rowFace(item)}
-                </button>
-              {/snippet}
-            </VirtualRows>
-          {/if}
+              {@render rowFace(item)}
+            </button>
+          {/snippet}
+        </LibraryCollectionSection>
+      {/if}
+
+      {#if kind === 'liked' && source === null && summary?.likedCount}
+        <section aria-labelledby="library-liked">
+          <h2 id="library-liked" class="shelf-title mb-2">
+            Liked songs <span class="text-ink-faint text-[15px] font-normal">
+              {countLabel(summary.likedCount, 'song', 'songs')}
+            </span>
+          </h2>
+          <TrackTable
+            tracks={liked}
+            labelledby="library-liked"
+            onplay={(position, source) => {
+              const row = liked.row(position);
+              if (row) void library.play({ kind: 'liked' }, position, row.id, source);
+            }}
+            liked={(id) => library.isLiked(id)}
+            onlike={(id) => void library.toggle(id)}
+            {onqueue}
+            onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
+          />
         </section>
       {/if}
     </div>
+
+    {#if kind === 'liked' && source === null && !summary?.likedCount && !shownLiked.length}
+      <EmptyState Icon={HeartIcon} title="No liked songs yet">
+        Press the heart on a song, in the results or the player bar, to keep it here.
+      </EmptyState>
+    {/if}
 
     {#if emptyMessage}
       <EmptyState Icon={BooksIcon} title={emptyMessage}>
@@ -654,16 +627,5 @@
   .library-sections {
     display: grid;
     gap: 24px;
-  }
-
-  .library-section {
-    /* The grids bleed 8px either side; the headings do not. */
-    margin-inline: -8px;
-    padding-inline: 8px;
-  }
-
-  .library-review-link {
-    color: var(--color-ink-soft);
-    font-size: 14px;
   }
 </style>

@@ -4,7 +4,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
-use super::update::{Listable, ListedPlaylist, put_on_top};
+use super::update::{Listable, ListedPlaylist, PlaylistKey, put_on_top};
 use super::{Library, LibraryError, matches, playlists, sql_int, tracks};
 use crate::catalog::{MAX_SLICE, SourceKind, Track, TrackSlice};
 
@@ -64,8 +64,9 @@ impl Library {
 
     /// The unfinished import, or else a new one from the start of the list.
     pub fn begin_spotify_import(&self) -> Result<SpotifyImport, LibraryError> {
-        let conn = self.conn();
-        let last = read_import(&conn)?;
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let last = read_import(&tx)?;
         if let Some(unfinished) = last.filter(|import| !import.finished) {
             return Ok(unfinished);
         }
@@ -79,9 +80,10 @@ impl Library {
             found: 0,
             finished: false,
         };
-        clear_queue(&conn)?;
-        matches::retry_passed_over(&conn)?;
-        write_import(&conn, import)?;
+        clear_queue(&tx)?;
+        matches::retry_passed_over(&tx)?;
+        write_import(&tx, import)?;
+        tx.commit()?;
         Ok(import)
     }
 
@@ -172,6 +174,10 @@ impl Library {
             )?;
         }
         let after = SpotifyImport {
+            // An update has read the likes and the list, whatever an import
+            // given up before it had.
+            liked_done: true,
+            list_done: true,
             found: playlists.len(),
             ..last
         };
@@ -227,7 +233,12 @@ impl Library {
             )?;
         }
         let local = if complete {
-            let local = playlists::replace_imported(&tx, &queued.playlist)?;
+            let local = playlists::replace_playlist(
+                &tx,
+                SourceKind::Spotify,
+                queued.playlist.listed(),
+                "FROM spotify_staging WHERE spotify_id = ?2",
+            )?;
             tx.execute("DELETE FROM spotify_queue WHERE spotify_id = ?1", [id])?;
             Some(local)
         } else {
@@ -265,8 +276,16 @@ impl Library {
         let tx = conn.transaction()?;
         tx.execute(
             "INSERT OR REPLACE INTO left_out_playlists (playlist_id, marker, left_at)
-             SELECT 'spotify-' || spotify_id, marker, ?2 FROM spotify_queue WHERE spotify_id = ?1",
-            params![spotify_id, sql_int(self.now_ms())],
+             SELECT ?3, marker, ?2 FROM spotify_queue WHERE spotify_id = ?1",
+            params![
+                spotify_id,
+                sql_int(self.now_ms()),
+                PlaylistKey {
+                    kind: SourceKind::Spotify,
+                    remote_id: spotify_id,
+                }
+                .local_id()
+            ],
         )?;
         tx.execute(
             "DELETE FROM spotify_queue WHERE spotify_id = ?1",
@@ -484,6 +503,41 @@ mod tests {
         // Song 2 was not in this import: it stays, after the ones that were.
         assert_eq!(titles(&library), ["Song 5", "Song 1", "Song 2"]);
         assert_eq!(library.spotify_count().unwrap(), 3);
+    }
+
+    #[test]
+    fn an_import_that_cannot_begin_changes_nothing() {
+        let (library, _) = memory();
+        let first = library.begin_spotify_import().unwrap();
+        let finished = after(first, 1, true);
+        library
+            .store_spotify_page(&[(0, imported(1))], finished)
+            .unwrap();
+        library
+            .conn()
+            .execute_batch(
+                "INSERT INTO spotify_queue (spotify_id, ordinal, name) VALUES ('left', 0, 'Left');
+                 INSERT INTO spotify_unmatched (source_id, passed_over) VALUES ('passed', 1);
+                 CREATE TEMP TRIGGER refuse_insert BEFORE INSERT ON main.spotify_import
+                    BEGIN SELECT RAISE(ABORT, 'refused'); END;
+                 CREATE TEMP TRIGGER refuse_update BEFORE UPDATE ON main.spotify_import
+                    BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+
+        assert!(library.begin_spotify_import().is_err());
+
+        let kept: (i64, i64) = library
+            .conn()
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM spotify_queue),
+                        (SELECT COUNT(*) FROM spotify_unmatched WHERE passed_over)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(kept, (1, 1));
+        assert_eq!(library.spotify_import().unwrap(), Some(finished));
     }
 
     #[test]

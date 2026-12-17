@@ -10,7 +10,7 @@ use tokio::task::yield_now;
 use super::*;
 use crate::catalog::{SourceKind, SourceRef, Track};
 use crate::library::testing::{memory, song};
-use crate::sources::soundcloud::session::fake::{TOKEN, session};
+use crate::sources::soundcloud::session::fake::{REFRESH, TOKEN, jwt, session};
 use crate::sources::soundcloud::testing::{
     CLIENT_ID, Service, connected, ok, status, web_player, without_client_id,
 };
@@ -468,4 +468,98 @@ async fn a_kept_answer_is_read_without_a_request() {
     assert_eq!(f.service.kept_related(&own), Some(songs));
     assert_eq!(f.service.kept_related(&seed(SourceKind::YouTube)), None);
     assert_eq!(f.transport.sent(), 1);
+}
+
+#[tokio::test]
+async fn kept_radios_survive_a_new_token_also_for_a_login_stored_without_a_name() {
+    let f = fixture();
+    let now_s = f.clock.wall_ms() / 1_000;
+    let until = |exp: u64| jwt(&serde_json::json!({ "exp": exp }));
+    f.service
+        .update(f.service.generation(), |stored| {
+            stored.oauth_token = until(now_s + 1_000);
+            stored.refresh_token = Some(REFRESH.to_owned());
+            stored.login_id = None;
+        })
+        .unwrap();
+    let login = f.service.shown_login();
+    f.answer(ok(RELATED.to_owned()));
+    let first = f.radio().await.unwrap();
+
+    f.clock.advance(Duration::from_secs(800));
+    let tokens = serde_json::json!({
+        "access_token": until(now_s + 90_000),
+        "refresh_token": "FAKErefreshFAKE0002"
+    });
+    f.answer(ok(tokens.to_string()));
+    f.answer(ok(RELATED.to_owned()));
+    f.service.radio("456", || true).await.unwrap();
+    assert_eq!(f.transport.methods(), ["GET", "POST", "GET"]);
+
+    assert_eq!(f.service.shown_login(), login);
+    assert_eq!(f.radio().await.unwrap(), first);
+    assert_eq!(f.transport.sent(), 3);
+}
+
+/// The library's connection, taken by another thread until it is let go of or,
+/// failing that, five seconds have passed.
+fn busy_library(library: &Arc<Library>) -> (impl FnOnce(), std::thread::JoinHandle<bool>) {
+    let (held, is_held) = std::sync::mpsc::channel();
+    let (let_go, asked) = std::sync::mpsc::channel();
+    let library = Arc::clone(library);
+    let holder = std::thread::spawn(move || {
+        let _busy = library.hold();
+        held.send(()).unwrap();
+        asked.recv_timeout(Duration::from_secs(5)).is_ok()
+    });
+    is_held.recv().unwrap();
+    (
+        move || {
+            let _ = let_go.send(());
+        },
+        holder,
+    )
+}
+
+#[tokio::test]
+async fn a_busy_library_does_not_hold_up_the_async_worker_on_a_kept_radio() {
+    let f = fixture();
+    f.answer(ok(RELATED.to_owned()));
+    let first = f.radio().await.unwrap();
+    let (let_go, holder) = busy_library(&f.library);
+
+    // Polled after the radio, so it runs only if the radio gives way.
+    let (again, ()) = tokio::join!(f.radio(), async { let_go() });
+
+    assert!(
+        holder.join().unwrap(),
+        "the radio waited on the runtime's thread"
+    );
+    assert_eq!(again.unwrap(), first);
+}
+
+#[tokio::test]
+async fn a_busy_library_does_not_hold_up_the_async_worker_when_a_radio_is_kept() {
+    let f = fixture();
+    let held = f.transport.hold();
+    let service = Arc::clone(&f.service);
+    let radio = tokio::spawn(async move { service.radio(SEED, || true).await });
+    while f.transport.sent() < 1 {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let (let_go, holder) = busy_library(&f.library);
+    held.send(Ok(ok(RELATED.to_owned()))).unwrap();
+
+    let other = async {
+        // Long enough for the radio to reach the write.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let_go();
+    };
+    let (radio, ()) = tokio::join!(radio, other);
+
+    assert!(
+        holder.join().unwrap(),
+        "the radio was kept on the runtime's thread"
+    );
+    assert!(!radio.unwrap().unwrap().is_empty());
 }

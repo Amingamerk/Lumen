@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use super::{Album, Catalog, Playlist, SourceKind, SourceRef, Track};
+use super::{Catalog, Playlist, SourceKind, SourceRef, Track};
 
 use SourceKind::{SoundCloud, Spotify, YouTube};
 
@@ -81,26 +81,6 @@ const TRACKS: &[TrackSeed] = &[
     ("Pier at Slack Water", &["Cold Harbour Radio"], None, 350, ON_SOUNDCLOUD),
 ];
 
-/// Id, title, artists and source. An album holds the Tracks that name it.
-type AlbumSeed = (
-    &'static str,
-    &'static str,
-    &'static [&'static str],
-    SourceKind,
-);
-
-#[rustfmt::skip]
-const ALBUMS: &[AlbumSeed] = &[
-    ("low-tide", "Low Tide", &["Mira Sol"], YouTube),
-    ("crossings", "Crossings", &["The Quiet Pier"], SoundCloud),
-    ("greenhouse-hours", "Greenhouse Hours", &["Juno Park"], Spotify),
-    ("paper-weather", "Paper Weather", &["Paper Lanterns"], YouTube),
-    ("north-platform", "North Platform", &["Søren Vale"], Spotify),
-    ("static-bloom", "Static Bloom", &["Kestrel Row"], SoundCloud),
-    ("kitchen-radio", "Kitchen Radio", &["Ines Marlow", "Tomo Hadi"], YouTube),
-    ("small-hours", "Small Hours", &["Low Orbit Choir"], YouTube),
-];
-
 /// Id, name, description, source and Track numbers.
 type PlaylistSeed = (
     &'static str,
@@ -122,20 +102,6 @@ const PLAYLISTS: &[PlaylistSeed] = &[
 
 pub(super) fn catalog() -> Catalog {
     let tracks: Vec<Track> = (1..).zip(TRACKS).map(track).collect();
-    let albums = ALBUMS
-        .iter()
-        .map(|&(id, title, artists, source)| Album {
-            id: id.to_owned(),
-            title: title.to_owned(),
-            artists: owned(artists),
-            source,
-            tracks: tracks
-                .iter()
-                .filter(|t| t.album.as_deref() == Some(title))
-                .map(|t| t.id)
-                .collect(),
-        })
-        .collect();
     let playlists = PLAYLISTS
         .iter()
         .map(|&(id, name, description, source, numbers)| Playlist {
@@ -148,7 +114,7 @@ pub(super) fn catalog() -> Catalog {
         .collect();
 
     let (long_playlist, long_tracks) = long_playlist();
-    Catalog::new(tracks, playlists, albums).with_unsearched(long_playlist, long_tracks)
+    Catalog::new(tracks, playlists).with_unsearched(long_playlist, long_tracks)
 }
 
 const LONG_PLAYLIST_LENGTH: u128 = 5_000;

@@ -28,9 +28,20 @@
       menu.popover = 'manual';
       menu.showPopover();
     }
+  });
+
+  $effect(() => {
+    // Recompute position and focus whenever coordinates or items change while mounted.
+    const nextX = x;
+    const nextY = y;
+    void items;
+    if (!menu) return;
+    if (document.activeElement && !menu.contains(document.activeElement)) {
+      opener = document.activeElement;
+    }
     const { width, height } = menu.getBoundingClientRect();
-    left = Math.max(EDGE, Math.min(x, window.innerWidth - width - EDGE));
-    top = Math.max(EDGE, Math.min(y, window.innerHeight - height - EDGE));
+    left = Math.max(EDGE, Math.min(nextX, window.innerWidth - width - EDGE));
+    top = Math.max(EDGE, Math.min(nextY, window.innerHeight - height - EDGE));
     (buttons()[0] ?? menu).focus();
   });
 

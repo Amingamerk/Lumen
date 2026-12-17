@@ -92,9 +92,8 @@ fn rig() -> Rig {
     let engine = FakeEngine::default();
     let clock = FakeClock::at(NOW_MS);
     let journal = Journal::default();
-    let catalog = Arc::<Catalog>::default();
-    let recommender = Box::new(StaticRecommender::new(Arc::clone(&catalog)));
-    let player = Player::new(engine.clone(), catalog, recommender)
+    let recommender = Box::new(StaticRecommender::new(Arc::default()));
+    let player = Player::new(engine.clone(), recommender)
         .with_clock(clock.clone())
         .with_log(Box::new(journal.clone()));
     Rig {
@@ -343,51 +342,26 @@ fn nothing_is_logged_after_shutdown() {
 mod queued {
     use super::*;
     use crate::audio::SimulatedEngine;
+    use crate::audio::player::tests::TestPlayer;
     use crate::audio::simulated::ManualClock;
 
-    /// Two sample songs in the Queue, the first playing.
-    fn queued() -> (
-        Player<SimulatedEngine<ManualClock>>,
-        FakeClock,
-        Journal,
-        ManualClock,
-    ) {
-        let tracks = (1..=2)
-            .map(|n| Track {
-                id: Uuid::from_u128(n),
-                title: format!("Track {n}"),
-                artists: vec!["Mira Sol".to_owned()],
-                album: None,
-                duration_ms: 10_000,
-                artwork_url: None,
-                isrc: None,
-                sources: vec![SourceRef {
-                    kind: SourceKind::YouTube,
-                    id: format!("ref-{n}"),
-                }],
-            })
-            .collect();
-        let catalog = Arc::new(Catalog::of(tracks));
-        let engine_clock = ManualClock::default();
+    /// Two songs in the Queue, the first playing.
+    fn queued() -> (TestPlayer, FakeClock, Journal) {
         let clock = FakeClock::at(NOW_MS);
         let journal = Journal::default();
-        let recommender = Box::new(StaticRecommender::new(Arc::clone(&catalog)));
-        let mut player = Player::new(
-            SimulatedEngine::new(engine_clock.clone()),
-            catalog,
-            recommender,
-        )
-        .with_clock(clock.clone())
-        .with_log(Box::new(journal.clone()));
-        player
-            .play_tracks(vec![Uuid::from_u128(1), Uuid::from_u128(2)], 0)
-            .unwrap();
-        (player, clock, journal, engine_clock)
+        let recommender = Box::new(StaticRecommender::new(Arc::default()));
+        let mut player = Player::new(SimulatedEngine::new(ManualClock::default()), recommender)
+            .with_clock(clock.clone())
+            .with_log(Box::new(journal.clone()));
+        player.set_tracks(Box::new(FakeTracks::of(2)));
+        let mut player = TestPlayer::over(player);
+        player.play(FakeTracks::ids(2), 0).unwrap();
+        (player, clock, journal)
     }
 
     #[test]
     fn next_ends_the_play_as_skipped_and_starts_the_following_one() {
-        let (mut player, clock, journal, _) = queued();
+        let (mut player, clock, journal) = queued();
         clock.advance(secs(4));
 
         player.next_track().unwrap();
@@ -407,7 +381,7 @@ mod queued {
 
     #[test]
     fn restarting_a_song_with_previous_adds_no_row() {
-        let (mut player, clock, journal, _) = queued();
+        let (mut player, clock, journal) = queued();
         clock.advance(secs(4));
 
         player.previous_track().unwrap();
@@ -420,7 +394,7 @@ mod queued {
 #[test]
 fn next_on_a_repeating_queue_of_one_ends_the_play_as_skipped_and_starts_another() {
     let mut rig = rig();
-    // A library song: no sample has its id.
+
     let only = FakeTracks::track(900_001);
     let id = only.id;
     let tracks = FakeTracks::default();
@@ -455,7 +429,7 @@ fn next_previous_finishing_and_choosing_leave_their_marks_in_the_library() {
     let writer = Arc::new(HistoryWriter::start(Arc::clone(&library), |_| {}).unwrap());
     let mut rig = rig();
     rig.player.set_log(Box::new(Arc::clone(&writer)));
-    // Library songs: no sample has their ids.
+
     let tracks = FakeTracks::default();
     let ids: Vec<Uuid> = (900_001..=900_003)
         .map(|n| {

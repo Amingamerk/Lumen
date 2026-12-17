@@ -1,7 +1,6 @@
 //! Disconnects every connected service while collecting independent failures.
 
-use std::future::Future;
-use std::pin::Pin;
+use std::fmt::Display;
 
 use serde::Serialize;
 use tauri::{AppHandle, Runtime, State};
@@ -14,146 +13,71 @@ pub struct DisconnectFailure {
     pub message: String,
 }
 
-type DisconnectFuture<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
-type DisconnectAction<'a> = Box<dyn FnOnce() -> DisconnectFuture<'a> + Send + 'a>;
+/// The services that would not disconnect. One that fails stops no other.
+#[derive(Default)]
+struct Failures(Vec<DisconnectFailure>);
+
+impl Failures {
+    fn record<E: Display>(&mut self, service: &str, result: Result<(), E>) {
+        if let Err(error) = result {
+            self.0.push(DisconnectFailure {
+                service: service.to_owned(),
+                message: error.to_string(),
+            });
+        }
+    }
+}
 
 #[tauri::command]
 pub async fn disconnect_all_services<R: Runtime>(
     app: AppHandle<R>,
-    youtube_handle: State<'_, account::AccountHandle>,
-    soundcloud_handle: State<'_, soundcloud::SoundCloudHandle>,
-    spotify_import_handle: State<'_, spotify::SpotifyHandle>,
-    spotify_playback_handle: State<'_, spotify_playback::SpotifyPlaybackHandle>,
+    youtube: State<'_, account::AccountHandle>,
+    soundcloud: State<'_, soundcloud::SoundCloudHandle>,
+    spotify_import: State<'_, spotify::SpotifyHandle>,
+    spotify_playback: State<'_, spotify_playback::SpotifyPlaybackHandle>,
 ) -> Result<Vec<DisconnectFailure>, IpcError> {
-    let actions: [(&str, DisconnectAction<'_>); 4] = [
-        (
-            "YouTube Music",
-            Box::new(|| {
-                Box::pin(async {
-                    account::disconnect_account(&app, youtube_handle.inner())
-                        .await
-                        .map_err(|error| error.to_string())
-                }) as DisconnectFuture<'_>
-            }),
-        ),
-        (
-            "SoundCloud",
-            Box::new(|| {
-                Box::pin(async {
-                    soundcloud::disconnect_account(&app, soundcloud_handle.inner())
-                        .await
-                        .map_err(|error| error.to_string())
-                }) as DisconnectFuture<'_>
-            }),
-        ),
-        (
-            "Spotify import",
-            Box::new(|| {
-                Box::pin(async {
-                    spotify::disconnect_import(&app, spotify_import_handle.inner())
-                        .await
-                        .map_err(|error| error.to_string())
-                }) as DisconnectFuture<'_>
-            }),
-        ),
-        (
-            "Spotify playback",
-            Box::new(|| {
-                Box::pin(async {
-                    spotify_playback::disconnect_account(&app, spotify_playback_handle.inner())
-                        .await
-                        .map_err(|error| error.to_string())
-                }) as DisconnectFuture<'_>
-            }),
-        ),
-    ];
-
+    let mut failures = Failures::default();
+    failures.record(
+        "YouTube Music",
+        account::disconnect_account(&app, youtube.inner()).await,
+    );
+    failures.record(
+        "SoundCloud",
+        soundcloud::disconnect_account(&app, soundcloud.inner()).await,
+    );
+    failures.record(
+        "Spotify import",
+        spotify::disconnect_import(&app, spotify_import.inner()).await,
+    );
+    failures.record(
+        "Spotify playback",
+        spotify_playback::disconnect_account(&app, spotify_playback.inner()).await,
+    );
     // Tauri needs a Result from an async command that borrows state.
-    Ok(run_disconnects(actions).await)
-}
-
-async fn run_disconnects<'a>(
-    actions: [(&'static str, DisconnectAction<'a>); 4],
-) -> Vec<DisconnectFailure> {
-    let mut failures = Vec::new();
-    for (service, disconnect) in actions {
-        if let Err(message) = disconnect().await {
-            failures.push(DisconnectFailure {
-                service: service.to_owned(),
-                message,
-            });
-        }
-    }
-    failures
+    Ok(failures.0)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use super::*;
 
-    use super::{DisconnectAction, DisconnectFailure, DisconnectFuture, run_disconnects};
+    #[test]
+    fn every_failure_is_reported_in_order_and_a_success_is_not() {
+        let mut failures = Failures::default();
+        failures.record("YouTube Music", Err("credential store unavailable"));
+        failures.record("SoundCloud", Ok::<(), &str>(()));
+        failures.record("Spotify playback", Err("profile is in use"));
 
-    #[tokio::test]
-    async fn calls_every_disconnect_once_and_reports_all_failures() {
-        let youtube_calls = AtomicUsize::new(0);
-        let soundcloud_calls = AtomicUsize::new(0);
-        let spotify_import_calls = AtomicUsize::new(0);
-        let spotify_playback_calls = AtomicUsize::new(0);
-
-        let actions: [(&str, DisconnectAction<'_>); 4] = [
-            (
-                "YouTube Music",
-                Box::new(|| {
-                    youtube_calls.fetch_add(1, Ordering::Relaxed);
-                    Box::pin(async { Err("credential store unavailable".to_owned()) })
-                        as DisconnectFuture<'_>
-                }),
-            ),
-            (
-                "SoundCloud",
-                Box::new(|| {
-                    soundcloud_calls.fetch_add(1, Ordering::Relaxed);
-                    Box::pin(async { Ok(()) }) as DisconnectFuture<'_>
-                }),
-            ),
-            (
-                "Spotify import",
-                Box::new(|| {
-                    spotify_import_calls.fetch_add(1, Ordering::Relaxed);
-                    Box::pin(async { Err("library unavailable".to_owned()) })
-                        as DisconnectFuture<'_>
-                }),
-            ),
-            (
-                "Spotify playback",
-                Box::new(|| {
-                    spotify_playback_calls.fetch_add(1, Ordering::Relaxed);
-                    Box::pin(async { Err("profile is in use".to_owned()) }) as DisconnectFuture<'_>
-                }),
-            ),
-        ];
-
-        let failures = run_disconnects(actions).await;
-
-        assert_eq!(youtube_calls.load(Ordering::Relaxed), 1);
-        assert_eq!(soundcloud_calls.load(Ordering::Relaxed), 1);
-        assert_eq!(spotify_import_calls.load(Ordering::Relaxed), 1);
-        assert_eq!(spotify_playback_calls.load(Ordering::Relaxed), 1);
+        let said: Vec<(&str, &str)> = failures
+            .0
+            .iter()
+            .map(|f| (f.service.as_str(), f.message.as_str()))
+            .collect();
         assert_eq!(
-            failures,
+            said,
             [
-                DisconnectFailure {
-                    service: "YouTube Music".to_owned(),
-                    message: "credential store unavailable".to_owned(),
-                },
-                DisconnectFailure {
-                    service: "Spotify import".to_owned(),
-                    message: "library unavailable".to_owned(),
-                },
-                DisconnectFailure {
-                    service: "Spotify playback".to_owned(),
-                    message: "profile is in use".to_owned(),
-                },
+                ("YouTube Music", "credential store unavailable"),
+                ("Spotify playback", "profile is in use"),
             ]
         );
     }

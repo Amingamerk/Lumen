@@ -1,14 +1,15 @@
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use tokio::sync::watch;
 
 use super::super::session::Profile;
 use super::scrape::{self, Found};
+use super::turn::{Turn, Turns};
 use super::web;
 use super::{
-    Announce, Failure, Inner, LoginAttempt, MAX_BROKEN_BUNDLES, MAX_REDIRECTS, Page, Public, Run,
-    Status,
+    Announce, Failure, Inner, LoginAttempt, MAX_BROKEN_BUNDLES, MAX_REDIRECTS, Method, Page,
+    Public, Run, Status,
 };
 use crate::library::Library;
 use crate::secrets::{ChunkedSecret, SecretError, SecretStore};
@@ -23,7 +24,9 @@ pub struct SoundCloud<S, T, C> {
     pub(super) clock: C,
     pub(super) gate: Gate<C>,
     /// Held for a whole check, so there is one request sequence.
-    pub(super) turn: tokio::sync::Mutex<()>,
+    pub(super) turn: Turns,
+    /// The service itself, for work that must outlive whoever asked for it.
+    pub(super) me: Weak<Self>,
     pub(super) inner: Mutex<Inner>,
     pub(super) announce: Announce,
     /// Rises with every change, for whoever waits on one.
@@ -42,8 +45,9 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         clock: C,
         gate_state: PathBuf,
         announce: impl Fn(Status) + Send + Sync + 'static,
-    ) -> Self {
-        Self {
+    ) -> Arc<Self> {
+        Arc::new_cyclic(|me| Self {
+            me: me.clone(),
             secrets: ChunkedSecret::new(secrets),
             transport,
             gate: Gate::new(clock.clone(), gate_state),
@@ -54,7 +58,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             changes: watch::Sender::new(0),
             radios: OnceLock::new(),
             radio_writes: Mutex::default(),
-        }
+        })
     }
 
     /// Told of every change, as when a cool-down ends.
@@ -92,7 +96,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             return Ok(false);
         }
         // The id is public and belongs to the web player, not to a login.
-        let client_id = self.stored().and_then(|old| old.client_id);
+        let client_id = self.stored().ok().flatten().and_then(|old| old.client_id);
         self.save(&Session {
             client_id,
             ..session.clone()
@@ -136,11 +140,17 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
     /// Asks SoundCloud who is signed in, which also proves that the session
     /// works. Sends nothing without a usable session.
     pub async fn check(&self) {
-        let _turn = self.turn.lock().await;
+        let mut turn = self.turn.take().await;
         let generation = {
             let mut inner = self.lock();
-            if self.usable(&inner).is_none() {
-                return;
+            match self.usable(&inner) {
+                Ok(Some(_)) => {}
+                Ok(None) => return,
+                Err(_) => {
+                    inner.problem = Failure::Unreadable.problem();
+                    self.changed(&mut inner);
+                    return;
+                }
             }
             inner.checking = true;
             inner.problem = None;
@@ -153,7 +163,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             song: false,
             several: false,
         };
-        let outcome = self.verify(run).await;
+        let outcome = self.verify(&mut turn, run).await;
         let mut inner = self.lock();
         // A login or a disconnect has said how things stand since.
         if inner.generation != generation {
@@ -184,10 +194,11 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         let mut inner = self.lock();
         let signed_in = match inner.signed_in {
             Some(known) => known,
-            None => {
-                let known = self.usable(&inner).is_some();
-                *inner.signed_in.insert(known)
-            }
+            None => match self.usable(&inner) {
+                Ok(session) => *inner.signed_in.insert(session.is_some()),
+                // Not remembered: the next read may work.
+                Err(_) => false,
+            },
         };
         signed_in && self.gate.view() == GateView::Ready
     }
@@ -208,7 +219,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
 
     /// The session, if a search may be sent now.
     pub(super) fn ready(&self, inner: &mut Inner) -> Result<(), ServiceError> {
-        let refused = match self.stored() {
+        let refused = match self.stored().map_err(|_| ServiceError::Unreadable)? {
             None => ServiceError::Disconnected,
             Some(session) if session.expired || inner.rejected => ServiceError::Expired,
             Some(_) => {
@@ -229,16 +240,17 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         if inner.generation != generation {
             return Err(Failure::Superseded);
         }
-        self.usable(&inner).ok_or(Failure::Superseded)
+        let usable = self.usable(&inner).map_err(|_| Failure::Unreadable)?;
+        usable.ok_or(Failure::Superseded)
     }
 
-    pub(super) async fn verify(&self, run: Run<'_>) -> Result<(), Failure> {
+    pub(super) async fn verify(&self, turn: &mut Turn, run: Run<'_>) -> Result<(), Failure> {
         let mut session = self.session_of(run.generation)?;
         if session.client_id.is_none() {
             self.renew_client_id(run, &mut session).await?;
         }
         let profile = self
-            .signed(run, &mut session, &web::me, &web::parse_me)
+            .signed(turn, run, &mut session, &web::me, &web::parse_me)
             .await?;
         self.keep_profile(run.generation, profile)
     }
@@ -311,7 +323,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         for _ in 0..=MAX_REDIRECTS {
             let request = web::page(session, &url);
             let judge = |reply| kind.judge(&url, reply);
-            match self.send(run, request, judge).await? {
+            match self.send(run, Method::Get, request, judge).await? {
                 Page::Body(body) => return Ok(Some(body)),
                 Page::Broken => return Ok(None),
                 Page::Redirect(target) => url = target,
@@ -330,7 +342,8 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         if inner.generation != generation {
             return Err(Failure::Superseded);
         }
-        let mut session = self.usable(&inner).ok_or(Failure::Superseded)?;
+        let usable = self.usable(&inner).map_err(|_| Failure::Unreadable)?;
+        let mut session = usable.ok_or(Failure::Superseded)?;
         change(&mut session);
         self.save(&session).map_err(|_| Failure::Unsaved)
     }
@@ -350,19 +363,27 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
     pub(super) fn changed(&self, inner: &mut Inner) {
         inner.revision += 1;
         let status = self.snapshot(inner);
-        inner.signed_in = Some(status.account == AccountStatus::Connected);
+        if self.stored().is_ok() {
+            inner.signed_in = Some(status.account == AccountStatus::Connected);
+        }
         (self.announce)(status);
         self.changes.send_replace(inner.revision);
     }
 
     pub(super) fn snapshot(&self, inner: &Inner) -> Status {
-        let session = self.stored();
-        let account = match &session {
-            Some(session) if session.expired || inner.rejected => AccountStatus::Expired,
-            Some(_) => AccountStatus::Connected,
-            None => AccountStatus::Disconnected,
+        let stored = self.stored();
+        let account = match &stored {
+            Ok(Some(session)) if session.expired || inner.rejected => AccountStatus::Expired,
+            Ok(Some(_)) => AccountStatus::Connected,
+            Ok(None) => AccountStatus::Disconnected,
+            // Credential Manager did not answer: what was known last stands.
+            Err(_) if inner.rejected => AccountStatus::Expired,
+            Err(_) if inner.signed_in == Some(true) => AccountStatus::Connected,
+            Err(_) => AccountStatus::Disconnected,
         };
-        let name = session
+        let name = stored
+            .ok()
+            .flatten()
             .filter(|_| account == AccountStatus::Connected)
             .and_then(|session| session.profile)
             .map(|profile| profile.name);
@@ -376,16 +397,19 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         }
     }
 
-    /// The stored session, if there is a readable one.
-    pub(super) fn stored(&self) -> Option<Session> {
-        let bytes = self.secrets.load().ok()??;
-        serde_json::from_slice(&bytes).ok()
+    /// The stored session, if there is one. Only `Ok(None)` means signed out:
+    /// an error says nothing about whether there is one.
+    pub(super) fn stored(&self) -> Result<Option<Session>, SecretError> {
+        let Some(bytes) = self.secrets.load()? else {
+            return Ok(None);
+        };
+        Ok(serde_json::from_slice(&bytes).ok())
     }
 
     /// The stored session, if it may be sent.
-    pub(super) fn usable(&self, inner: &Inner) -> Option<Session> {
-        self.stored()
-            .filter(|session| !session.expired && !inner.rejected)
+    pub(super) fn usable(&self, inner: &Inner) -> Result<Option<Session>, SecretError> {
+        let stored = self.stored()?;
+        Ok(stored.filter(|session| !session.expired && !inner.rejected))
     }
 
     pub(super) fn save(&self, session: &Session) -> Result<(), SecretError> {

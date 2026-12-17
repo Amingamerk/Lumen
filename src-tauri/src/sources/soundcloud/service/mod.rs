@@ -23,12 +23,14 @@ mod requests;
 mod searching;
 mod status;
 mod streaming;
+mod turn;
 
 pub use account::SoundCloud;
 use faults::Failure;
 pub use faults::StreamFault;
 pub use library::{Got, Want};
 pub use status::{LoginAttempt, Status};
+use turn::Turn;
 
 /// Waited before each request, on top of the gate's spacing: up to this much, at
 /// random.
@@ -61,6 +63,13 @@ pub(super) struct Run<'a> {
 
 pub(super) fn songs(body: &str) -> Option<Results> {
     search::parse(body, web::SEARCH_PAGE)
+}
+
+/// How a request is sent.
+#[derive(Clone, Copy)]
+pub(super) enum Method {
+    Get,
+    Post,
 }
 
 /// What a public request gave.

@@ -8,11 +8,12 @@ use tauri::{AppHandle, Runtime, State};
 use uuid::Uuid;
 
 use super::account::AccountHandle;
-use super::library::{LibraryHandle, blocking};
+use super::blocking;
+use super::library::LibraryHandle;
 use super::player::PlayerHandle;
 use super::{IpcError, lock, matching, playback};
 use crate::catalog::{Candidate, ReviewSlice, SearchKind, SourceKind, SourceRef, Track, TrackRow};
-use crate::library::Library;
+use crate::library::{Library, LibraryError};
 use crate::matching::{WEIGHTS, review_limits};
 use crate::sources::youtube::Parsed;
 
@@ -130,7 +131,14 @@ pub async fn accept_match<R: Runtime>(
     video: String,
 ) -> Result<(), IpcError> {
     let handle = library.inner().clone();
-    blocking(move || Ok(handle.library()?.accept_match(track_id, &video)?)).await?;
+    blocking(move || {
+        let library = handle.library()?;
+        let shown = library
+            .match_ref(track_id, &video)?
+            .ok_or(LibraryError::NotImported)?;
+        Ok(library.accept_match(track_id, &shown)?)
+    })
+    .await?;
     changed(&app, &player)
 }
 

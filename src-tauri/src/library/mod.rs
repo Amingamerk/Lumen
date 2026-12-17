@@ -15,8 +15,11 @@ mod artists;
 mod backup;
 mod history;
 mod home;
+#[cfg(test)]
+mod index_tests;
 mod likes;
 mod listening;
+mod match_queue;
 mod matches;
 mod panels;
 mod playlists;
@@ -41,12 +44,13 @@ pub use history::{EndReason, HistoryChange, NoLog, PlayId, PlayLog};
 pub use home::{HOME_CARDS, HOME_SONGS, HomeView};
 pub use likes::LikeChange;
 pub use listening::{LibrarySong, Listening, Play};
+pub use match_queue::{MatchQueue, WaitingCursor};
 pub use matches::{Match, MatchScores, SpotifyMeta, Waiting};
 pub use panels::PanelWidths;
 pub use playlists::PlaylistSummary;
 pub use queue_writer::{QueueSnapshot, SavedQueueWriter};
 pub use review::ReviewLimits;
-pub use saved_queue::SavedQueue;
+pub use saved_queue::{SavedEntry, SavedQueue};
 pub use soundcloud::{
     QueuedSoundcloudPlaylist, SoundcloudImport, SoundcloudPlaylist, SoundcloudSong,
 };
@@ -123,6 +127,9 @@ pub struct Library {
     clock: Box<dyn WallClock>,
     /// The search view whose offers of Matches are the ones held.
     offered_at: AtomicU64,
+    /// How often matching's questions about the whole library were asked.
+    #[cfg(test)]
+    scans: std::sync::atomic::AtomicUsize,
 }
 
 impl Library {
@@ -182,11 +189,14 @@ impl Library {
                     .map(|error| error.to_string())
             });
         schema::migrate(&mut conn)?;
+        match_queue::watch(&conn)?;
         let library = Self {
             path: path.to_owned(),
             conn: Mutex::new(conn),
             clock: Box::new(clock),
             offered_at: AtomicU64::new(0),
+            #[cfg(test)]
+            scans: Default::default(),
         };
         library.close_interrupted()?;
         Ok(Opened {
@@ -213,6 +223,19 @@ impl Library {
         tracks::ensure(&self.conn(), track)
     }
 
+    /// As [`Self::keep`] for each of `tracks`, in one transaction. The ids are
+    /// in the order of `tracks`.
+    pub fn keep_all(&self, tracks: &[Track]) -> Result<Vec<Uuid>, LibraryError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let kept = tracks
+            .iter()
+            .map(|track| tracks::ensure(&tx, track))
+            .collect::<Result<Vec<_>, _>>()?;
+        tx.commit()?;
+        Ok(kept)
+    }
+
     /// Where the picture asked for under `id`, a Track's or an imported
     /// playlist's cover, comes from. The webview never sees it; the art cache
     /// fetches it.
@@ -222,6 +245,18 @@ impl Library {
             Some(url) => Ok(Some(url)),
             None => playlists::cover_url(&conn, id),
         }
+    }
+
+    /// Counts a query that reads the whole library for matching.
+    fn scanned(&self) {
+        #[cfg(test)]
+        self.scans
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub fn scans(&self) -> usize {
+        self.scans.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn conn(&self) -> MutexGuard<'_, Connection> {
@@ -371,6 +406,24 @@ mod tests {
         );
         assert_eq!(library.artwork_url(Uuid::from_u128(2)).unwrap(), None);
         assert_eq!(library.artwork_url(Uuid::from_u128(3)).unwrap(), None);
+    }
+
+    #[test]
+    fn keeping_songs_together_gives_their_ids_in_the_order_they_came() {
+        let (library, _) = testing::memory();
+        let held = testing::song(1);
+        library.keep(&held).unwrap();
+        let mut again = testing::song(2);
+        again.sources = held.sources.clone();
+        let songs = [testing::song(5), again, testing::song(3), testing::song(5)];
+
+        let kept = library.keep_all(&songs).unwrap();
+
+        assert_eq!(kept, [5, 1, 3, 5].map(Uuid::from_u128));
+        for id in kept {
+            assert!(library.track(id).unwrap().is_some());
+        }
+        assert_eq!(library.track(Uuid::from_u128(2)).unwrap(), None);
     }
 
     #[test]

@@ -1,0 +1,641 @@
+@layer components {
+  /* Buttons, icon buttons, chips, inputs, badges, notices, dialogs, toasts, popovers */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border-radius: 999px;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .btn-md {
+    height: 36px;
+    padding-inline: 20px;
+  }
+
+  .btn-sm {
+    height: 28px;
+    padding-inline: 12px;
+    font-size: var(--text-meta);
+  }
+
+  .btn-primary {
+    background: var(--color-lume);
+    color: var(--color-night);
+  }
+
+  .btn-primary:hover {
+    background: var(--color-lume-hi);
+  }
+
+  .btn-secondary {
+    background: var(--color-raise);
+    color: var(--color-ink);
+  }
+
+  .btn-secondary:hover {
+    background: var(--color-lit);
+  }
+
+  .btn-ghost {
+    color: var(--color-ink-soft);
+  }
+
+  .btn-ghost:hover {
+    background: var(--color-raise);
+    color: var(--color-ink);
+  }
+
+  .btn:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+
+  .icon-btn {
+    display: grid;
+    flex: none;
+    place-items: center;
+    border-radius: 999px;
+    color: var(--color-ink-soft);
+    cursor: pointer;
+  }
+
+  .icon-btn-sm {
+    width: 28px;
+    height: 28px;
+  }
+
+  .icon-btn-md {
+    width: 32px;
+    height: 32px;
+  }
+
+  .icon-btn-lg {
+    width: 48px;
+    height: 48px;
+  }
+
+  /* The play button of a playlist's head is the largest on the page. */
+  .icon-btn.hero-play {
+    width: 56px;
+    height: 56px;
+  }
+
+  .icon-btn:hover {
+    color: var(--color-ink);
+  }
+
+  .icon-btn-raised {
+    background: var(--color-raise);
+    color: var(--color-ink);
+  }
+
+  .icon-btn-raised:hover {
+    background: var(--color-lit);
+  }
+
+  .icon-btn-accent {
+    background: var(--color-lume);
+    color: var(--color-night);
+  }
+
+  .icon-btn-accent:hover {
+    background: var(--color-lume-hi);
+    color: var(--color-night);
+  }
+
+  .icon-btn[aria-pressed='true'] {
+    color: var(--color-lume-hi);
+  }
+
+  .icon-btn[aria-current='page'] {
+    background: var(--color-lit);
+    color: var(--color-lume);
+  }
+
+  .icon-btn:disabled,
+  .icon-btn[aria-disabled='true'] {
+    cursor: default;
+    opacity: 0.45;
+  }
+
+  .icon-btn-raised[aria-disabled='true'] {
+    color: var(--color-ink-faint);
+    opacity: 0.72;
+  }
+
+  .icon-btn-raised[aria-disabled='true']:hover {
+    background: var(--color-raise);
+  }
+
+  .step {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 999px;
+    background: var(--color-raise);
+    box-shadow: inset 0 0 0 1px var(--color-edge);
+    color: var(--color-ink);
+  }
+
+  .step:hover {
+    background: var(--color-lit);
+  }
+
+  .show-all {
+    height: 32px;
+    padding-inline: 16px;
+    border-radius: var(--radius-chip);
+    box-shadow: inset 0 0 0 1px var(--color-lit);
+    color: var(--color-ink);
+    font-size: var(--text-meta);
+    font-weight: 650;
+    white-space: nowrap;
+  }
+
+  .show-all:hover {
+    background: var(--color-raise);
+  }
+
+  /* Beside "Could not play" in the player bar. */
+  .retry {
+    height: 24px;
+    padding-inline: 10px;
+    border-radius: 999px;
+    background: var(--color-raise);
+    box-shadow: inset 0 0 0 1px var(--color-edge);
+    color: var(--color-ink);
+    font-size: var(--text-table);
+    white-space: nowrap;
+  }
+
+  .retry:hover {
+    background: var(--color-lit);
+  }
+
+  /* The sources of the song that plays; the one it plays from is filled. */
+  .source-pill {
+    height: 24px;
+    padding-inline: 8px;
+    border-radius: var(--radius-row);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--source) 35%, transparent);
+    color: var(--color-ink-soft);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    cursor: pointer;
+  }
+
+  .source-pill:hover {
+    color: var(--source);
+  }
+
+  .source-pill[aria-pressed='true'] {
+    background: color-mix(in oklab, var(--source) 18%, transparent);
+    color: var(--source);
+  }
+
+  .badge {
+    flex: none;
+    padding: 1px 6px;
+    border-radius: var(--radius-row);
+    background: color-mix(in oklab, var(--source) 13%, transparent);
+    color: var(--source);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+
+  /* A service that has the song and will not play it. */
+  .badge[data-barred] {
+    background: transparent;
+    color: var(--color-ink-faint);
+    text-decoration: line-through;
+  }
+
+  /* Search & text fields */
+  .search-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    height: 40px;
+    padding-inline: 16px;
+    border-radius: var(--radius-card);
+    background: var(--color-raise);
+    box-shadow: inset 0 0 0 1px var(--color-edge);
+    color: var(--color-ink-faint);
+  }
+
+  .search-field:focus-within {
+    color: var(--color-lume-hi);
+  }
+
+  /* The ring goes around the whole field, icon included. */
+  .search-field:has(input:focus-visible) {
+    outline: 2px solid var(--color-lume-hi);
+    outline-offset: 2px;
+  }
+
+  .search-field > input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    background: transparent;
+    color: var(--color-ink);
+    font-size: var(--text-body);
+    outline: none;
+  }
+
+  .search-field > input::placeholder {
+    color: var(--color-ink-faint);
+  }
+
+  .chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    height: 34px;
+    padding-inline: 16px;
+    border-radius: 999px;
+    background: var(--color-raise);
+    color: var(--color-ink-soft);
+    font-weight: 600;
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+  }
+
+  .chip:hover {
+    background: var(--color-lit);
+    color: var(--color-ink);
+  }
+
+  .chip:has(input:checked),
+  .chip[aria-pressed='true'] {
+    background: var(--color-lume-hi);
+    color: var(--color-night);
+  }
+
+  .chip:has(input:focus-visible) {
+    outline: 2px solid var(--color-lume-hi);
+    outline-offset: 2px;
+  }
+
+  .chip:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+
+  /* A filter is a filled rounded rectangle; an action stays a pill. */
+  .filter-chip {
+    border-radius: var(--radius-card);
+    padding-inline: 14px;
+  }
+
+  .chip-danger {
+    background: color-mix(in oklab, var(--color-ember) 14%, var(--color-raise));
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-ember) 45%, transparent);
+    color: var(--color-ember);
+  }
+
+  .chip-danger:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--color-ember) 24%, var(--color-raise));
+    color: var(--color-ink);
+  }
+
+  /* Settings toggle switch shared across Settings and account controls. */
+  .setting-label {
+    display: block;
+    cursor: pointer;
+  }
+
+  .setting-switch {
+    position: relative;
+    flex: none;
+    width: 40px;
+    height: 22px;
+    margin-top: 2px;
+    border: 1px solid var(--color-edge);
+    border-radius: var(--radius-chip);
+    appearance: none;
+    background: var(--color-lit);
+    cursor: pointer;
+  }
+
+  .setting-switch::before {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: var(--radius-chip);
+    background: var(--color-ink);
+  }
+
+  .setting-switch:checked {
+    border-color: var(--color-lume);
+    background: var(--color-lume);
+  }
+
+  .setting-switch:checked::before {
+    translate: 18px 0;
+  }
+
+  .setting-switch:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+
+  /* Service bars, account sections and gate notices */
+  .service-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    margin-top: 16px;
+  }
+
+  .service-status {
+    min-width: 0;
+    color: var(--color-ink-soft);
+    font-size: var(--text-body);
+  }
+
+  .service-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* One service connection, as the settings page lists them. */
+  .account {
+    flex-shrink: 0;
+    margin-top: 8px;
+    padding: 10px 12px 2px;
+    border-top: 1px solid var(--color-edge);
+  }
+
+  .account-status {
+    color: var(--color-ink-faint);
+    font-size: var(--text-meta);
+  }
+
+  .account-status[data-status='connected'] {
+    color: var(--color-ink);
+  }
+
+  .account-status[data-status='expired'] {
+    color: var(--color-ember);
+  }
+
+  .account .chip {
+    height: 30px;
+    padding-inline: 12px;
+    font-size: var(--text-meta);
+  }
+
+  .account-note,
+  .gate-notice {
+    margin-top: 8px;
+    color: var(--color-ink-soft);
+    font-size: var(--text-meta);
+    line-height: 1.45;
+    user-select: text;
+  }
+
+  /* A block the user has to wait out or end stands apart. */
+  .gate-notice[data-blocked] {
+    padding: 10px 12px;
+    border-radius: var(--radius-card);
+    background: var(--color-raise);
+    box-shadow: inset 3px 0 0 var(--color-ember);
+  }
+
+  /* Lighter than the notice it sits on. */
+  .gate-notice .chip {
+    margin-top: 8px;
+    background: var(--color-lit);
+    color: var(--color-ink);
+  }
+
+  .account .gate-notice .chip:hover {
+    background: var(--color-lume-hi);
+    color: var(--color-night);
+  }
+
+  /* Empty state emblem, alerts, dialogs, toasts */
+  .lamp {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 76px;
+    height: 76px;
+    border-radius: 999px;
+    background: radial-gradient(
+      closest-side,
+      color-mix(in srgb, var(--color-lume) 24%, transparent),
+      color-mix(in srgb, var(--color-lume) 8%, transparent)
+    );
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-lume-hi) 16%, transparent);
+    color: var(--color-lume-hi);
+  }
+
+  .alert {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    margin-bottom: 12px;
+    padding: 10px 16px;
+    border-radius: var(--radius-card);
+    background: var(--color-lit);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-ember) 50%, transparent);
+    overflow-wrap: anywhere;
+  }
+
+  .alert-message {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .alert > svg,
+  .alert-message > svg {
+    flex: none;
+    color: var(--color-ember);
+  }
+
+  .alert[data-info] {
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-lume-hi) 35%, transparent);
+  }
+
+  .alert[data-info] > svg,
+  .alert[data-info] .alert-message > svg {
+    color: var(--color-lume-hi);
+  }
+
+  /* Modal dialog surface (PlaylistPicker, ReplaceDialog, ConnectNoticeDialog). */
+  .picker-backdrop {
+    position: fixed;
+    z-index: var(--z-modal);
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    background: color-mix(in srgb, var(--color-night) 70%, transparent);
+  }
+
+  .picker {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    width: min(28rem, 100%);
+    max-height: min(32rem, 100%);
+    padding: 20px;
+    border-radius: var(--radius-card);
+    background: var(--color-card);
+    box-shadow:
+      inset 0 0 0 1px var(--color-edge),
+      0 24px 48px color-mix(in srgb, var(--color-night) 70%, transparent);
+  }
+
+  .picker-list {
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .picker-name {
+    flex: 1;
+    min-width: 0;
+    height: 34px;
+    padding-inline: 12px;
+    border-radius: var(--radius-card);
+    background: var(--color-raise);
+    box-shadow: inset 0 0 0 1px var(--color-edge);
+    color: var(--color-ink);
+  }
+
+  /* Over everything, just above the player. */
+  .toast {
+    position: fixed;
+    z-index: var(--z-toast);
+    bottom: calc(var(--player-height) + 12px);
+    left: 50%;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: max-content;
+    max-width: min(36rem, calc(100vw - 32px));
+    translate: -50% 0;
+    padding: 10px 10px 10px 16px;
+    border-radius: var(--radius-card);
+    background: var(--color-lit);
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--color-ember) 50%, transparent),
+      0 12px 32px color-mix(in srgb, var(--color-night) 70%, transparent);
+    overflow-wrap: anywhere;
+  }
+
+  .toast[data-info] {
+    box-shadow:
+      inset 0 0 0 1px color-mix(in oklab, var(--color-lume-hi) 35%, transparent),
+      0 12px 32px color-mix(in srgb, var(--color-night) 70%, transparent);
+  }
+
+  .toast-message {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .toast-message > svg {
+    flex: none;
+    color: var(--color-ember);
+  }
+
+  .toast[data-info] .toast-message > svg {
+    color: var(--color-lume-hi);
+  }
+
+  /* Tooltips & context menus (Popover API) */
+  .tooltip-anchor {
+    display: inline-flex;
+  }
+
+  /* Both are popovers, so the browser's own popover box is taken off. */
+  .tooltip,
+  .context-menu {
+    position: fixed;
+    inset: auto;
+    z-index: var(--z-popover);
+    margin: 0;
+    border: 0;
+    color: var(--color-ink);
+    box-shadow:
+      inset 0 0 0 1px var(--color-edge),
+      0 12px 32px color-mix(in srgb, var(--color-night) 70%, transparent);
+  }
+
+  .tooltip {
+    padding: 6px 10px;
+    border-radius: var(--radius-row);
+    background: var(--color-lit);
+    font-size: var(--text-table);
+    font-weight: 600;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+
+  .context-menu {
+    min-width: 200px;
+    max-width: 280px;
+    padding: 4px;
+    border-radius: var(--radius-card);
+    background: var(--color-raise);
+    user-select: none;
+  }
+
+  .context-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    height: 36px;
+    padding-inline: 10px;
+    border-radius: var(--radius-row);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .context-item:hover,
+  .context-item:focus-visible {
+    background: var(--color-lit);
+  }
+
+  .context-item:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .context-item:disabled {
+    background: transparent;
+    cursor: default;
+    opacity: 0.45;
+  }
+
+  .context-separator {
+    height: 1px;
+    margin: 4px 8px;
+    background: var(--color-edge);
+  }
+}

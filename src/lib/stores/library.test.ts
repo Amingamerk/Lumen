@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { fakeBridge, tracks } from '../testing';
-import { LibraryStore } from './library.svelte';
+import { deferred, fakeBridge, tracks } from '../testing';
+import { LibraryStore, MAX_KNOWN_LIKES } from './library.svelte';
 
 function setUp() {
   const bridge = fakeBridge();
@@ -134,5 +134,42 @@ describe('LibraryStore', () => {
     stop();
 
     expect(bridge.libraryListeners).toBe(0);
+  });
+
+  it('deduplicates concurrent watch calls and ignores stale getLikedIds after a like event', async () => {
+    const { bridge, library } = setUp();
+    await library.connect();
+    const pending = deferred<string[]>();
+    bridge.getLikedIds = async (ids) => {
+      bridge.likedAsked.push(ids);
+      return pending.promise;
+    };
+
+    const first = library.watch(['t1', 't2']);
+    const second = library.watch(['t1', 't2', 't3']);
+    // Only 't3' is asked in the second call; 't1' and 't2' are already in flight.
+    expect(bridge.likedAsked).toEqual([['t1', 't2'], ['t3']]);
+
+    // User unlikes t1 before the stale getLikedIds resolves with ['t1'].
+    bridge.emitLikes({ revision: 1, trackId: 't1', liked: false, likedCount: 0 });
+    pending.resolve(['t1', 't2']);
+    await Promise.all([first, second]);
+
+    expect(library.isLiked('t1')).toBe(false);
+    expect(library.isLiked('t2')).toBe(true);
+  });
+
+  it('bounds the known-likes cache instead of growing unboundedly', async () => {
+    const { bridge, library } = setUp();
+    await library.connect();
+
+    const batch = Array.from({ length: MAX_KNOWN_LIKES + 50 }, (_, index) => `id-${index}`);
+    await library.watch(batch);
+    expect(bridge.likedAsked).toHaveLength(1);
+
+    // The oldest entry was evicted, so watching it again queries Rust.
+    await library.watch(['id-0']);
+    expect(bridge.likedAsked).toHaveLength(2);
+    expect(bridge.likedAsked[1]).toEqual(['id-0']);
   });
 });

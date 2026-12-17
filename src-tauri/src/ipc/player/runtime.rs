@@ -10,11 +10,14 @@ use tokio::time::{self, Instant as TokioInstant, MissedTickBehavior};
 use super::super::account::AccountHandle;
 use super::super::playback::AppResolver;
 use super::super::soundcloud::SoundCloudHandle;
-use super::super::{EventSink, IpcError, SharedState, lock, radio, recovery, spotify_player};
+use super::super::{EventSink, IpcError, lock, radio, recovery, spotify_player};
 use super::AppPlayer;
 use super::handle::{LibraryTracks, PlayerHandle};
-use crate::audio::{EngineEvent, MpvEngine, MpvEvents, MpvShutdown, PlayerEvent, RoutingEngine};
-use crate::library::Library;
+use crate::audio::{
+    EngineEvent, Heard, MpvEngine, MpvEvents, MpvShutdown, PlayerEvent, RoutingEngine,
+};
+use crate::guard;
+use crate::library::{Library, QueueSnapshot};
 use crate::recs::{LibraryRecommender, NoPicks, Recommender};
 
 /// How long [`AudioThread::stop`] waits for mpv to shut down.
@@ -70,22 +73,26 @@ fn recommender(library: Option<&Arc<Library>>) -> Box<dyn Recommender> {
     }
 }
 
-fn queue_revision_changed(previous: &mut Option<u64>, revision: u64) -> bool {
-    if *previous == Some(revision) {
-        return false;
-    }
-    *previous = Some(revision);
-    true
-}
-
 /// Saves queue edits promptly and the current position only at a calm interval.
-async fn save_queue_in_background<R: Runtime>(
-    app: AppHandle<R>,
+async fn save_queue_in_background(
     player: PlayerHandle,
     wake: Arc<Notify>,
+    save: impl Fn(Option<QueueSnapshot>),
 ) {
-    let (revision, _, _) = player.saved_queue_snapshot();
-    let mut last_revision = Some(revision);
+    // Outside the runs: what a run panicked over is saved by the next one.
+    let last_revision = Mutex::new(player.with(|p| p.queue_revision()));
+    guard::supervised("saving the queue", || {
+        save_queue_changes(&player, &wake, &save, &last_revision)
+    })
+    .await;
+}
+
+async fn save_queue_changes(
+    player: &PlayerHandle,
+    wake: &Notify,
+    save: &impl Fn(Option<QueueSnapshot>),
+    last_revision: &Mutex<u64>,
+) {
     let mut interval = time::interval_at(
         TokioInstant::now() + QUEUE_SAVE_INTERVAL,
         QUEUE_SAVE_INTERVAL,
@@ -94,15 +101,16 @@ async fn save_queue_in_background<R: Runtime>(
     loop {
         tokio::select! {
             _ = wake.notified() => {
-                let (revision, _, saved) = player.saved_queue_snapshot();
-                if queue_revision_changed(&mut last_revision, revision) {
-                    super::super::library::save_queue(&app, saved);
+                let last = *lock(last_revision);
+                let changed = player.saved_queue_snapshot_if(|revision, _| revision != last);
+                if let Some((revision, saved)) = changed {
+                    save(saved);
+                    *lock(last_revision) = revision;
                 }
             }
             _ = interval.tick() => {
-                let (_, playing, saved) = player.saved_queue_snapshot();
-                if playing {
-                    super::super::library::save_queue(&app, saved);
+                if let Some((_, saved)) = player.saved_queue_snapshot_if(|_, playing| playing) {
+                    save(saved);
                 }
             }
         }
@@ -112,14 +120,12 @@ async fn save_queue_in_background<R: Runtime>(
 /// Sets the player up over libmpv, plays `file` if the launch asked for one,
 /// and starts listening to mpv.
 pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::Result<()> {
-    let catalog = lock(app.state::<SharedState>().inner()).catalog();
     let (mpv, events) = MpvEngine::new()?;
     let shutdown = mpv.shutdown_handle();
     // Spotify songs go to Spotify's web player, everything else to libmpv.
     let (web, driving) = spotify_player::engine(app);
     let library = super::super::library::open_shared(app);
     let handle = PlayerHandle::with_recommender(
-        catalog,
         Box::new(RoutingEngine::new(mpv, web)),
         recommender(library.as_ref()),
     );
@@ -177,12 +183,15 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
         Arc::clone(app.state::<Arc<AppResolver>>().inner()),
         wake,
     ));
-    tauri::async_runtime::spawn(save_queue_in_background(app.clone(), handle, queue_wake));
+    let saver = app.clone();
+    tauri::async_runtime::spawn(save_queue_in_background(handle, queue_wake, move |saved| {
+        super::super::library::save_queue(&saver, saved);
+    }));
     let by_event = (Arc::clone(&player), app.clone());
     let by_panic = (Arc::clone(&player), app.clone());
     let thread = listen(
         events,
-        move |event| guarded(&by_event.0, || true, event, &by_event.1),
+        move |event| deliver(&by_event.0, event, &by_event.1),
         move |_| {
             // A panic inside the guard itself: the hook has logged it, and the
             // player was already failed over, so the notice has been said.
@@ -225,7 +234,7 @@ pub(in crate::ipc) const PANIC_NOTICE: &str = "Playback stopped after an error";
 /// it, `caught` is told, and the listener carries on.
 fn listen(
     mut events: MpvEvents,
-    mut heard: impl FnMut(EngineEvent) + Send + 'static,
+    mut heard: impl FnMut(Heard) + Send + 'static,
     mut caught: impl FnMut(Box<dyn std::any::Any + Send>) + Send + 'static,
 ) -> std::io::Result<JoinHandle<()>> {
     thread::Builder::new()
@@ -241,6 +250,13 @@ fn listen(
                 }
             }
         })
+}
+
+/// Hands an event of mpv's to the player, unless mpv has let go of the media
+/// it is about.
+fn deliver(player: &Mutex<AppPlayer>, heard: Heard, sink: &impl EventSink) {
+    let event = heard.event;
+    guarded(player, move || heard.is_current(), event, sink);
 }
 
 /// Hands one event to the player, unless `current` says that it is of a song
@@ -321,39 +337,93 @@ mod tests {
 
     use super::super::super::tests::RecordingSink;
     use super::*;
-    use crate::audio::{
-        FakeEngine, PlaybackStatus, PlayerEvent, PlayerPosition, PlayerState, SimulatedEngine,
-        SystemClock,
-    };
-    use crate::catalog::SearchView;
+    use crate::audio::{FakeEngine, PlaybackStatus, PlayerEvent, PlayerPosition, PlayerState};
+    use crate::audio::{Heard, Media, RoutingEngine};
+    use crate::catalog::{SearchView, TrackRow};
     use crate::state::NavigationState;
-
-    /// A player that can play the catalog's samples.
-    fn handle() -> PlayerHandle {
-        let engine = SimulatedEngine::new(SystemClock::default());
-        PlayerHandle::new(Arc::default(), Box::new(engine))
-    }
+    use libmpv2::events::Event;
+    use libmpv2::mpv_end_file_reason;
 
     /// A player over an engine like libmpv: real audio only.
     fn real() -> (PlayerHandle, FakeEngine) {
         let engine = FakeEngine::default();
-        let handle = PlayerHandle::new(Arc::default(), Box::new(engine.clone()));
+        let handle = PlayerHandle::new(Box::new(engine.clone()));
         (handle, engine)
     }
-    #[test]
-    fn queue_persistence_ignores_non_queue_player_changes() {
-        let mut last_revision = Some(4);
+    #[tokio::test(start_paused = true)]
+    async fn the_queue_is_copied_out_only_when_there_is_something_to_save() {
+        let handle = PlayerHandle::with_tracks(
+            Box::new(FakeEngine::default()),
+            Box::new(crate::audio::FakeTracks::of(3)),
+        );
+        lock(&handle.player)
+            .play_list(crate::audio::FakeTracks::ids(3), 0)
+            .unwrap();
+        let wake = Arc::new(Notify::new());
+        let saves = Cell::new(0);
+        let saving = save_queue_in_background(handle.clone(), Arc::clone(&wake), |_| {
+            saves.set(saves.get() + 1);
+        });
+        let taken = || crate::audio::SNAPSHOTS.with(Cell::get);
+        let script = async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            let before = taken();
+            // Changes that are not the Queue's, and ticks while nothing plays.
+            for _ in 0..5 {
+                wake.notify_one();
+                tokio::time::sleep(QUEUE_SAVE_INTERVAL).await;
+            }
+            assert_eq!((taken() - before, saves.get()), (0, 0));
 
-        assert!(!queue_revision_changed(&mut last_revision, 4));
-        assert!(queue_revision_changed(&mut last_revision, 5));
-        assert!(!queue_revision_changed(&mut last_revision, 5));
+            lock(&handle.player)
+                .enqueue(uuid::Uuid::from_u128(2), crate::audio::Placement::Last)
+                .unwrap();
+            wake.notify_one();
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            assert_eq!((taken() - before, saves.get()), (1, 1));
+        };
+        tokio::select! {
+            () = saving => panic!("the saving ended"),
+            () = script => {}
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_save_that_panics_does_not_end_the_saving() {
+        let handle = PlayerHandle::with_tracks(
+            Box::new(FakeEngine::default()),
+            Box::new(crate::audio::FakeTracks::of(3)),
+        );
+        let wake = Arc::new(Notify::new());
+        let calls = Cell::new(0);
+        let saving = save_queue_in_background(handle.clone(), Arc::clone(&wake), |saved| {
+            calls.set(calls.get() + 1);
+            assert!(calls.get() > 1, "the first save falls over");
+            assert!(saved.is_some());
+        });
+        let script = async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            lock(&handle.player)
+                .play_list(crate::audio::FakeTracks::ids(3), 0)
+                .unwrap();
+            wake.notify_one();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            assert_eq!(calls.get(), 1);
+            wake.notify_one();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            assert_eq!(calls.get(), 2, "the queue is saved after the panic");
+        };
+        tokio::select! {
+            () = saving => panic!("the saving ended"),
+            () = script => {}
+        }
     }
 
     #[test]
     fn stopping_ends_the_event_thread_while_it_holds_the_player() {
         let (engine, events) = MpvEngine::silent().expect("libmpv-2.dll starts");
         let shutdown = engine.shutdown_handle();
-        let handle = PlayerHandle::new(Arc::default(), Box::new(engine));
+        let handle = PlayerHandle::new(Box::new(engine));
         let player = Arc::clone(&handle.player);
         let thread = listen(
             events,
@@ -379,6 +449,68 @@ mod tests {
         assert!(sink.states.borrow().is_empty());
         assert_eq!(handle.state().status, PlaybackStatus::Loading);
     }
+    /// An mpv engine beside a stand-in web player, and a way to have mpv say
+    /// that the file it holds has come to its end.
+    fn routed() -> (PlayerHandle, MpvEvents, tempfile::TempDir) {
+        let (mpv, events) = MpvEngine::silent().expect("libmpv-2.dll starts");
+        let engine = RoutingEngine::new(mpv, FakeEngine::default());
+        let handle = PlayerHandle::new(Box::new(engine));
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("one.wav"), b"").unwrap();
+        std::fs::write(dir.path().join("two.wav"), b"").unwrap();
+        handle.play_file(dir.path().join("one.wav"));
+        (handle, events, dir)
+    }
+
+    fn end_of_file(events: &MpvEvents) -> Heard {
+        assert!(events.hear(Ok(Event::StartFile)).is_none());
+        events
+            .hear(Ok(Event::EndFile(mpv_end_file_reason::Eof)))
+            .expect("an end is reported")
+    }
+
+    #[test]
+    fn an_mpv_end_heard_before_a_switch_to_the_web_player_is_dropped() {
+        let (handle, events, _dir) = routed();
+        let sink = RecordingSink::default();
+        let heard = end_of_file(&events);
+        assert!(heard.is_current());
+
+        let spotify = Media::Spotify {
+            track_id: "4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+            title: "Song".to_owned(),
+        };
+        let before =
+            lock(&handle.player).play_media(spotify, TrackRow::untagged("Song".to_owned()));
+        deliver(&handle.player, heard, &sink);
+
+        assert!(sink.states.borrow().is_empty());
+        assert_eq!(handle.state(), before);
+    }
+
+    #[test]
+    fn an_mpv_end_heard_before_another_file_is_loaded_is_dropped() {
+        let (handle, events, dir) = routed();
+        let sink = RecordingSink::default();
+        let heard = end_of_file(&events);
+
+        handle.play_file(dir.path().join("two.wav"));
+        deliver(&handle.player, heard, &sink);
+
+        assert!(sink.states.borrow().is_empty());
+        assert_eq!(handle.state().status, PlaybackStatus::Loading);
+    }
+
+    #[test]
+    fn an_mpv_end_of_the_file_still_loaded_is_delivered() {
+        let (handle, events, _dir) = routed();
+        let sink = RecordingSink::default();
+
+        deliver(&handle.player, end_of_file(&events), &sink);
+
+        assert_eq!(handle.state().status, PlaybackStatus::Ended);
+    }
+
     #[test]
     fn a_launch_file_is_loaded_and_the_engine_is_relayed() {
         let (handle, engine) = real();
@@ -402,7 +534,7 @@ mod tests {
     }
     #[test]
     fn engine_events_go_out_as_changes_or_positions() {
-        let handle = handle();
+        let (handle, _) = real();
         let sink = RecordingSink::default();
         let state = lock(&handle.player).state();
         let position = PlayerPosition {

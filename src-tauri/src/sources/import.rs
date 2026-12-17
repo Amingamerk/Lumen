@@ -19,6 +19,10 @@ pub(crate) const OTHER_ACCOUNT: &str =
 /// update to read no further. More than one, as a song liked anew moves up.
 pub(crate) const KNOWN_TAIL: usize = 3;
 
+/// Pages of liked songs within which the last import's have to turn up, where
+/// nothing surer tells the account, or the account is taken to be another.
+pub(crate) const ACCOUNT_PAGES: usize = 5;
+
 /// The liked songs an update reads, newest first, until it reaches those the
 /// last import listed.
 pub(crate) struct NewLikes<T> {
@@ -240,8 +244,9 @@ pub struct ImportStatus {
     pub playlists: Option<PlaylistProgress>,
     /// The run shown is an update, not an import.
     pub update: bool,
-    /// An import has read all the likes and nothing of it is left unfinished,
-    /// so an update can bring the library in step.
+    /// Nothing runs, no import is left unfinished, and there is something of
+    /// an import to go on from (imported liked songs or playlists, or likes
+    /// read to their end), so an update can bring the library in step.
     pub updatable: bool,
     /// What the update changed, once it is done.
     pub changes: Option<UpdateChanges>,

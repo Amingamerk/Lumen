@@ -23,14 +23,16 @@ pub use engine::{Engine, EngineError, EngineEvent, Media};
 #[cfg(test)]
 pub use fake::{FakeEngine, FakeTracks};
 pub use local::{file_media, play_file_arg};
-pub use mpv::{MpvEngine, MpvEvents, MpvShutdown};
+pub use mpv::{Heard, MpvEngine, MpvEvents, MpvShutdown};
+#[cfg(test)]
+pub(crate) use player::SNAPSHOTS;
 pub use player::{
     DEFAULT_VOLUME, Fetch, Lookup, MatchRequest, NoStream, Placement, Player, PlayerError,
     RadioContext, RadioTicket, Refill, RefillTicket, TrackLookup,
 };
 pub use route::RoutingEngine;
 #[cfg(test)]
-pub use simulated::{SimulatedEngine, SystemClock};
+pub use simulated::SimulatedEngine;
 pub use state::{
     NowPlaying, PlaybackStatus, PlayerEvent, PlayerPosition, PlayerState, QueueItem, QueueSlice,
     Skipped,

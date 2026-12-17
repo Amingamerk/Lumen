@@ -1,7 +1,7 @@
 //! The notice of a newer release. Rust alone asks GitHub and opens its page;
 //! the webview is told the version.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 use std::time::{Duration, UNIX_EPOCH};
 
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
@@ -20,14 +20,11 @@ pub struct ReleaseHandle(Mutex<Option<Update>>);
 
 impl ReleaseHandle {
     fn found(&self) -> Option<Update> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        super::lock(&self.0).clone()
     }
 
     fn keep(&self, update: Update) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(update);
+        *super::lock(&self.0) = Some(update);
     }
 }
 

@@ -1,17 +1,26 @@
 <!-- Where the Spotify import stands, and the buttons that start, resume or cancel it. -->
 <script lang="ts">
   import { releasePointerFocus } from '../focus';
-  import { formatNumber } from '../format';
+  import { formatClock, formatNumber } from '../format';
   import { updateStep } from '../libraryUpdate';
   import type { SpotifyStore } from '../stores/spotify.svelte';
+  import ListChecksIcon from 'phosphor-svelte/lib/ListChecksIcon';
+  import SignOutIcon from 'phosphor-svelte/lib/SignOutIcon';
+  import type { MenuItem } from './ui/menu.svelte';
   import ConnectNoticeDialog from './ConnectNoticeDialog.svelte';
   import UpdateActions from './UpdateActions.svelte';
 
   interface Props {
     spotify: SpotifyStore;
+    /** Whether to say how far matching has come. */
+    showMatching?: boolean;
+    /** Opens the doubtful matches, offered once songs have been imported. */
+    onreview?: () => void;
+    /** Status and actions on one line, as the Library's service header. */
+    compact?: boolean;
   }
 
-  let { spotify }: Props = $props();
+  let { spotify, showMatching = true, onreview, compact = false }: Props = $props();
 
   const status = $derived(spotify.status);
   const matching = $derived(spotify.matching);
@@ -20,6 +29,15 @@
     (status?.state === 'idle' || status?.state === 'done') && !status.signInKept,
   );
   let asking = $state(false);
+
+  const extra = $derived<MenuItem[]>([
+    ...(onreview && (status?.imported ?? 0) > 0
+      ? [{ label: 'Review doubtful matches', Icon: ListChecksIcon, onselect: onreview }]
+      : []),
+    ...(status?.signInKept
+      ? [{ label: 'Forget Spotify sign-in', Icon: SignOutIcon, onselect: () => void spotify.cancel() }]
+      : []),
+  ]);
 
   /** What the button that goes on says, if there is one in this state. */
   const START = {
@@ -37,9 +55,6 @@
     if (fresh) asking = true;
     else void spotify.start();
   }
-
-  const clock = (ms: number) =>
-    new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 </script>
 
 {#if spotify.error}
@@ -50,7 +65,8 @@
 
 {#if status}
   {@const start = START[status.state]}
-  <div class="mt-6" role="status">
+  <div class={compact ? 'service-bar' : ''}>
+  <div class={compact ? 'service-status' : 'mt-6'} role="status">
     {#if status.state === 'importing' && status.update}
       <p>{updateStep(status)}</p>
     {:else if status.state === 'importing'}
@@ -69,7 +85,7 @@
     {:else if status.state === 'coolingDown'}
       <p>
         Spotify asked Lumen to slow down. The {status.update ? 'update' : 'import'} goes on after
-        {clock(status.untilMs)}.
+        {formatClock(status.untilMs)}.
       </p>
     {:else if status.state === 'paused'}
       <p>
@@ -89,9 +105,9 @@
     {/if}
   </div>
 
-  <div class="mt-3 flex flex-wrap gap-2">
+  <div class={compact ? 'service-actions' : 'mt-3 flex flex-wrap items-center gap-2'}>
     {#if status.updatable}
-      <UpdateActions onupdate={() => void spotify.update()} onimport={startImport} />
+      <UpdateActions onupdate={() => void spotify.update()} onimport={startImport} {extra} />
     {:else if start}
       <button
         type="button"
@@ -104,23 +120,23 @@
         {start}
       </button>
     {/if}
-    {#if status.signInKept}
-      <!-- No import is left to cancel, only the sign-in to forget. -->
-      <button type="button" class="chip" onclick={() => void spotify.cancel()}>
-        Forget Spotify sign-in
-      </button>
-    {:else if status.state !== 'idle' && status.state !== 'done'}
+    <!-- With a kept sign-in no import is left to cancel: the menu forgets it. -->
+    {#if !status.signInKept && status.state !== 'idle' && status.state !== 'done'}
       <button type="button" class="chip" onclick={() => void spotify.cancel()}>
         Cancel {status.update ? 'update' : 'import'}
       </button>
     {/if}
+    {#if !status.updatable && extra.length > 0}
+      <UpdateActions {extra} />
+    {/if}
+  </div>
   </div>
 
-  {#if matching && matching.total > 0}
+  {#if showMatching && matching && matching.total > 0}
     <div class="mt-6" role="status">
       <p>{formatNumber(matching.matched)} of {formatNumber(matching.total)} matched</p>
       {#if matching.state === 'coolingDown'}
-        <p>Matching goes on after {clock(matching.untilMs)}.</p>
+        <p>Matching goes on after {formatClock(matching.untilMs)}.</p>
       {:else if matching.state === 'waiting'}
         <p>Matching waits: {matching.message}.</p>
       {/if}

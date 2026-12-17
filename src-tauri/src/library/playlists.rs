@@ -5,10 +5,8 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::update::cover_id;
-use super::{
-    Library, LibraryError, SoundcloudPlaylist, SpotifyPlaylist, YoutubePlaylist, matches, tracks,
-};
+use super::update::{ListedPlaylist, PlaylistKey, cover_id};
+use super::{Library, LibraryError, matches, tracks};
 use crate::catalog::{MAX_SLICE, SourceKind, Track, TrackSlice};
 
 /// A playlist as the sidebar and its page show it.
@@ -117,113 +115,57 @@ pub(super) fn cover_url(conn: &Connection, cover: Uuid) -> Result<Option<String>
     Ok(url.flatten())
 }
 
-/// Makes the local copy of an imported playlist, or writes it again in place,
-/// with the songs staged for it in their order. Gives its id.
-pub(super) fn replace_imported(
+/// Makes the local copy of the playlist `listed` by `kind`, or writes it again
+/// in place, with the songs staged for it in their order. `staging` is the
+/// `FROM` and `WHERE` that pick those songs, with the service's id as `?2`.
+/// Gives the local id.
+pub(super) fn replace_playlist(
     tx: &Transaction<'_>,
-    from: &SpotifyPlaylist,
+    kind: SourceKind,
+    listed: ListedPlaylist<'_>,
+    staging: &'static str,
 ) -> Result<String, LibraryError> {
-    let id = format!("spotify-{}", from.spotify_id);
-    let cover_id = cover_id(from.cover_url.as_deref());
+    let column = match kind {
+        SourceKind::Spotify => "spotify_id",
+        SourceKind::SoundCloud => "soundcloud_id",
+        SourceKind::YouTube => "youtube_id",
+    };
+    let id = PlaylistKey {
+        kind,
+        remote_id: listed.service_id,
+    }
+    .local_id();
     tx.execute(
-        "INSERT INTO playlists (id, name, spotify_id, cover_id, cover_url, marker)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT(id) DO UPDATE SET
-            name = excluded.name, cover_id = excluded.cover_id, cover_url = excluded.cover_url,
-            marker = excluded.marker",
+        &format!(
+            "INSERT INTO playlists (id, name, {column}, cover_id, cover_url, marker)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name, cover_id = excluded.cover_id,
+                cover_url = excluded.cover_url, marker = excluded.marker"
+        ),
         params![
             id,
-            from.name,
-            from.spotify_id,
-            cover_id,
-            from.cover_url,
-            from.marker
+            listed.name,
+            listed.service_id,
+            cover_id(listed.cover_url),
+            listed.cover_url,
+            listed.marker
         ],
     )?;
-    read_again(tx, &id)?;
+    // A playlist that has been read is no longer one that was left out.
+    tx.execute(
+        "DELETE FROM left_out_playlists WHERE playlist_id = ?1",
+        [&id],
+    )?;
     tx.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [&id])?;
     // Left out items leave gaps in the staged places; entries have none.
     tx.execute(
-        "INSERT INTO playlist_entries (playlist_id, position, track_id)
-         SELECT ?1, ROW_NUMBER() OVER (ORDER BY position) - 1, track_id
-         FROM spotify_staging WHERE spotify_id = ?2",
-        params![id, from.spotify_id],
-    )?;
-    Ok(id)
-}
-
-/// A playlist that has been read is no longer one that was left out.
-fn read_again(tx: &Transaction<'_>, id: &str) -> Result<(), LibraryError> {
-    tx.execute(
-        "DELETE FROM left_out_playlists WHERE playlist_id = ?1",
-        [id],
-    )?;
-    Ok(())
-}
-
-/// Like [`replace_imported`], for a playlist from SoundCloud.
-pub(super) fn replace_from_soundcloud(
-    tx: &Transaction<'_>,
-    from: &SoundcloudPlaylist,
-) -> Result<String, LibraryError> {
-    let id = format!("soundcloud-{}", from.soundcloud_id);
-    let cover_id = cover_id(from.cover_url.as_deref());
-    tx.execute(
-        "INSERT INTO playlists (id, name, soundcloud_id, cover_id, cover_url, marker)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT(id) DO UPDATE SET
-            name = excluded.name, cover_id = excluded.cover_id, cover_url = excluded.cover_url,
-            marker = excluded.marker",
-        params![
-            id,
-            from.name,
-            from.soundcloud_id,
-            cover_id,
-            from.cover_url,
-            from.marker
-        ],
-    )?;
-    read_again(tx, &id)?;
-    tx.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [&id])?;
-    tx.execute(
-        "INSERT INTO playlist_entries (playlist_id, position, track_id)
-         SELECT ?1, ROW_NUMBER() OVER (ORDER BY position) - 1, track_id
-         FROM soundcloud_staging WHERE soundcloud_id = ?2 AND track_id IS NOT NULL",
-        params![id, from.soundcloud_id],
-    )?;
-    Ok(id)
-}
-
-/// Like [`replace_imported`], for a playlist from YouTube Music.
-pub(super) fn replace_from_youtube(
-    tx: &Transaction<'_>,
-    from: &YoutubePlaylist,
-) -> Result<String, LibraryError> {
-    let id = format!("youtube-{}", from.youtube_id);
-    let cover_id = cover_id(from.cover_url.as_deref());
-    tx.execute(
-        "INSERT INTO playlists (id, name, youtube_id, cover_id, cover_url, marker)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT(id) DO UPDATE SET
-            name = excluded.name, cover_id = excluded.cover_id, cover_url = excluded.cover_url,
-            marker = excluded.marker",
-        params![
-            id,
-            from.name,
-            from.youtube_id,
-            cover_id,
-            from.cover_url,
-            from.marker
-        ],
-    )?;
-    read_again(tx, &id)?;
-    tx.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [&id])?;
-    // Songs left out leave no gaps: the staged places are counted anew.
-    tx.execute(
-        "INSERT INTO playlist_entries (playlist_id, position, track_id)
-         SELECT ?1, ROW_NUMBER() OVER (ORDER BY position) - 1, track_id
-         FROM youtube_staging WHERE youtube_id = ?2",
-        params![id, from.youtube_id],
+        &format!(
+            "INSERT INTO playlist_entries (playlist_id, position, track_id)
+             SELECT ?1, ROW_NUMBER() OVER (ORDER BY position) - 1, track_id
+             {staging}"
+        ),
+        params![id, listed.service_id],
     )?;
     Ok(id)
 }
@@ -435,6 +377,7 @@ impl Library {
         }
     }
 
+    #[cfg(test)]
     pub fn playlist(&self, id: &str) -> Result<PlaylistSummary, LibraryError> {
         summary(&self.conn(), id)
     }

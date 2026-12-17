@@ -4,17 +4,19 @@
 
 use std::collections::HashSet;
 
-use super::{Failure, Got, ImportState, Spotify, Tokens, Want, last_page, unreadable};
+use super::import::{Got, Want, last_page};
+use super::transport::Failure;
+use super::{ImportState, Spotify, unreadable, unreadable_session};
 use crate::catalog::{SourceKind, Track};
 use crate::library::{LibraryError, SpotifyImport, SpotifyPlaylist};
 use crate::secrets::SecretStore;
-use crate::sources::import::{KNOWN_TAIL, NO_IMPORT, NewLikes, OTHER_ACCOUNT, sort_listed};
+use crate::sources::import::{
+    ACCOUNT_PAGES, KNOWN_TAIL, NO_IMPORT, NewLikes, OTHER_ACCOUNT, sort_listed,
+};
 use crate::sources::spotify::Session;
+use crate::sources::spotify::web::token_flow::Tokens;
 use crate::sources::youtube::{GateClock, GateError, Transport};
 
-/// Pages of liked songs within which the last import's have to turn up, or the
-/// account is taken to be another.
-const ACCOUNT_PAGES: usize = 5;
 /// Playlists of the last import that have to be listed where its liked songs
 /// cannot tell. One may well be followed by another account too.
 const ACCOUNT_PLAYLISTS: usize = 2;
@@ -66,12 +68,38 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             self.import(generation, tokens).await;
             return Ok(());
         }
-        let last = last
-            .filter(|last| last.finished && last.liked_done)
-            .ok_or(End::Failed(NO_IMPORT))?;
-        let Some(session) = self.session() else {
-            self.show(generation, ImportState::Expired);
-            return Err(End::Said);
+        let kind = SourceKind::Spotify;
+        let has_data = last.is_some_and(|last| last.liked_done)
+            || self.library.spotify_count()? > 0
+            || self.library.has_imported_playlists(kind)?;
+        if !has_data || last.is_some_and(|last| !last.finished) {
+            return Err(End::Failed(NO_IMPORT));
+        }
+        let recorded = last.is_some();
+        let last = match last {
+            Some(last) => last,
+            None => SpotifyImport {
+                run: self.library.latest_likes_run(kind)?.unwrap_or(1),
+                next_offset: 0,
+                total: None,
+                liked_done: true,
+                list_offset: 0,
+                list_done: true,
+                found: 0,
+                finished: true,
+            },
+        };
+        let likes_run = self.library.likes_run(kind, last.run)?;
+        let session = match self.session() {
+            Ok(Some(session)) => session,
+            Ok(None) => {
+                self.show(generation, ImportState::Expired);
+                return Err(End::Said);
+            }
+            Err(error) => {
+                self.show(generation, unreadable_session(&error));
+                return Err(End::Said);
+            }
         };
         let mut run = Run {
             generation,
@@ -79,12 +107,12 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             session,
         };
 
-        let had = self
-            .library
-            .import_like_count(SourceKind::Spotify, last.run)?;
-        let (likes, total) = self.new_likes(&mut run, last, had).await?;
+        let had = self.library.import_like_count(kind, likes_run)?;
+        let (likes, total) = self.new_likes(&mut run, last, likes_run, had).await?;
         let listed = self.listed(&mut run).await?;
-        if !self.same_account(&likes, &listed, had)? {
+        // With no record of the import, its songs have to tell the account.
+        let unknown = !recorded && had > 0 && !likes.met_known;
+        if unknown || !self.same_account(&likes, &listed, had)? {
             return Err(End::Failed(OTHER_ACCOUNT));
         }
 
@@ -95,7 +123,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                 return Err(End::Said);
             }
             if !top.is_empty() {
-                self.library.add_spotify_likes(&top, last.run)?;
+                self.library.add_spotify_likes(&top, likes_run)?;
             }
             inner.update.added(new);
             let sorted = sort_listed(&self.library, SourceKind::Spotify, listed)?;
@@ -170,6 +198,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         &self,
         run: &mut Run<'_>,
         last: SpotifyImport,
+        likes_run: u32,
         had: usize,
     ) -> Result<(NewLikes<Track>, Option<usize>), End> {
         let mut likes = NewLikes::start();
@@ -189,7 +218,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                 let id = source.id.clone();
                 let known = self
                     .library
-                    .liked_by_import(SourceKind::Spotify, &id, last.run)?;
+                    .liked_by_import(SourceKind::Spotify, &id, likes_run)?;
                 songs.push((id, song, known));
             }
             let done = likes.page(songs, ends);

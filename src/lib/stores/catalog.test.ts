@@ -46,47 +46,72 @@ describe('CatalogStore', () => {
     const { bridge, catalog } = setUp();
     await catalog.connect();
     await catalog.loadHome();
+    const leave = catalog.watchHome();
 
     await catalog.setHomeSource('spotify');
     await bridge.likeTrack('t1');
 
     await vi.waitFor(() => expect(bridge.homeSources).toEqual([null, 'spotify', 'spotify']));
     expect(catalog.homeSource).toBe('spotify');
+    leave();
   });
 
   describe('Home after a library event', () => {
-    it('shows a new like after one event', async () => {
+    it('shows a new like after one event while Home is active', async () => {
       const { bridge, catalog } = setUp();
       await catalog.connect();
       await catalog.loadHome();
+      const leave = catalog.watchHome();
 
       await bridge.likeTrack('t1');
 
       await vi.waitFor(() => expect(catalog.home?.liked.map((row) => row.id)).toEqual(['t1']));
       expect(bridge.calls.filter((call) => call === 'getHome')).toHaveLength(2);
+      leave();
     });
 
-    it('shows a new play after one event', async () => {
+    it('shows a new play after one event while Home is active', async () => {
       const { bridge, catalog } = setUp();
       await catalog.connect();
       await catalog.loadHome();
+      const leave = catalog.watchHome();
 
       bridge.played = [tracks()[1]];
       bridge.emitHistory({ revision: 1, playedCount: 1 });
 
       await vi.waitFor(() => expect(catalog.home?.recent.map((row) => row.id)).toEqual(['t2']));
+      leave();
     });
 
-    it('shows a new playlist after one event', async () => {
+    it('shows a new playlist after one event while Home is active', async () => {
       const { bridge, catalog } = setUp();
       await catalog.connect();
       await catalog.loadHome();
+      const leave = catalog.watchHome();
 
       await bridge.createPlaylist('Mix');
 
       await vi.waitFor(() =>
         expect(catalog.home?.playlists.map((list) => list.name)).toEqual(['Night shift', 'Mix']),
       );
+      leave();
+    });
+
+    it('does not fetch Home in the background while unmounted, and refreshes on next visit', async () => {
+      const { bridge, catalog } = setUp();
+      await catalog.connect();
+      await catalog.loadHome();
+      const leave = catalog.watchHome();
+      leave();
+
+      await bridge.likeTrack('t1');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(bridge.calls.filter((call) => call === 'getHome')).toHaveLength(1);
+
+      const leaveAgain = catalog.watchHome();
+      await vi.waitFor(() => expect(catalog.home?.liked.map((row) => row.id)).toEqual(['t1']));
+      expect(bridge.calls.filter((call) => call === 'getHome')).toHaveLength(2);
+      leaveAgain();
     });
 
     it('does not ask for Home before Home was opened', async () => {

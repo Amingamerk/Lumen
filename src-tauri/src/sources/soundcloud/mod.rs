@@ -16,7 +16,7 @@ pub use import::{Import, ImportStatus};
 #[cfg(test)]
 pub use import::{ImportState, PlaylistProgress};
 pub use service::{LoginAttempt, SoundCloud, Status, StreamFault};
-pub use session::{PageIdentity, Session, token_cookie};
+pub use session::{PageIdentity, Session, refresh_token_cookie, token_cookie};
 pub use stream::Stream;
 
 /// The Credential Manager name the session is stored under.
@@ -87,7 +87,7 @@ pub(crate) mod testing {
             dir.path().join("soundcloud-gate.json"),
             |_| {},
         );
-        (Arc::new(service), store)
+        (service, store)
     }
 
     /// The two replies a look-up of the web player's id takes.

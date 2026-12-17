@@ -26,6 +26,9 @@ pub enum StreamFault {
     NoClientId,
     #[error("Lumen could not save the SoundCloud sign-in")]
     Unsaved,
+    /// Credential Manager did not answer. The session may well be there.
+    #[error("Lumen could not read the SoundCloud sign-in")]
+    Unreadable,
     #[error("the audio was on an unexpected server")]
     UnexpectedHost,
     /// An empty reply to a request for several songs by id: all of them may be
@@ -51,7 +54,7 @@ impl StreamFault {
     pub fn worth_retrying(self) -> bool {
         matches!(
             self,
-            Self::Offline | Self::Unexpected | Self::UnexpectedHost
+            Self::Offline | Self::Unexpected | Self::UnexpectedHost | Self::Unreadable
         )
     }
 
@@ -81,6 +84,8 @@ pub(super) enum Failure {
     NoClientId,
     #[error("Lumen could not save the SoundCloud sign-in")]
     Unsaved,
+    #[error("Lumen could not read the SoundCloud sign-in")]
+    Unreadable,
     /// The web player's pages, read for its id, did not answer as expected.
     #[error("SoundCloud did not answer as expected")]
     PlayerUnexpected,
@@ -109,7 +114,8 @@ impl Failure {
             | Self::Unexpected
             | Self::PlayerUnexpected
             | Self::NoClientId
-            | Self::Unsaved => Some(self.to_string()),
+            | Self::Unsaved
+            | Self::Unreadable => Some(self.to_string()),
             Self::RateLimited
             | Self::BotCheck
             | Self::Refused
@@ -134,6 +140,7 @@ impl From<Failure> for StreamFault {
             Failure::Unexpected | Failure::PlayerUnexpected => Self::Unexpected,
             Failure::NoClientId => Self::NoClientId,
             Failure::Unsaved => Self::Unsaved,
+            Failure::Unreadable => Self::Unreadable,
             Failure::Superseded | Failure::Gate(GateError::Superseded) => Self::Superseded,
             Failure::Gate(GateError::Paused) => Self::Paused,
             Failure::UnexpectedHost => Self::UnexpectedHost,
@@ -155,6 +162,7 @@ impl From<Failure> for ServiceError {
             Failure::Unexpected => Self::Unexpected,
             Failure::PlayerUnexpected | Failure::NoClientId => Self::NoClientId,
             Failure::Unsaved => Self::Unsaved,
+            Failure::Unreadable => Self::Unreadable,
             Failure::Superseded => Self::Gate(GateError::Superseded),
             Failure::Gate(refused) => Self::Gate(refused),
             // Only the requests for songs can say these.

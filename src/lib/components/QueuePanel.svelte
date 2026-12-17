@@ -7,7 +7,7 @@
 <script lang="ts">
   import DotsSixVerticalIcon from 'phosphor-svelte/lib/DotsSixVerticalIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
-  import { tick } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
   import { releasePointerFocus } from '../focus';
   import { formatNumber, UNPLAYABLE } from '../format';
@@ -159,7 +159,7 @@
     void player.moveQueueEntry(held.key, anchor?.key ?? null);
   }
 
-  $effect(() => abort);
+  onDestroy(abort);
 
   let announcement = $state.raw('');
   /** The entry moved by key, which takes the focus back once its new row lands. */
@@ -290,7 +290,7 @@
               </button>
               <button
                 type="button"
-                class="queue-handle"
+                class="queue-remove"
                 aria-label="Remove {item.track.title} from the queue"
                 title="Remove from queue"
                 onclick={(event) => {

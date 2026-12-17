@@ -203,21 +203,23 @@ impl<E: Engine> Player<E> {
                     direct.recovery.expired = false;
                     direct.recovery.failed_at = now;
                     direct.recovery.counts = no.counts;
-                    if self.playing {
-                        self.plan_attempt(Some(&no.reason));
-                    } else {
-                        // Paused, it waits to be resumed, as a stream that was
-                        // let go of does: resuming asks again.
-                        self.phase = Phase::Broken;
+                }
+                let spent = direct.recovery.attempts >= WAITS.len();
+                if no.retry && !self.playing {
+                    // Paused, it waits to be resumed, as a stream that was
+                    // let go of does: resuming asks again.
+                    self.phase = Phase::Broken;
+                } else if no.skip && (!no.retry || spent) {
+                    // A song that gave up may be passed over, unless the
+                    // account or the machine is why.
+                    if no.retry {
+                        self.note_gave_up();
                     }
+                    self.give_up_on_entry(&no.reason);
+                } else if no.retry {
+                    self.plan_attempt(Some(&no.reason));
                 } else {
                     self.stop_recovering(Some(&no.reason));
-                }
-                // A queued song that gave up is passed over, unless the account
-                // or the machine is why.
-                let queued = self.direct.as_ref().is_some_and(|d| d.queued);
-                if no.skip && queued && matches!(self.phase, Phase::Failed(_)) {
-                    self.skip_entry(&no.reason);
                 }
             }
         }
@@ -480,11 +482,18 @@ impl<E: Engine> Player<E> {
                 self.plan(due, true);
             }
             None => {
-                if direct.recovery.counts {
-                    self.gave_up = direct.source.as_ref().map(|source| source.kind);
-                }
+                self.note_gave_up();
                 self.stop_recovering(reason);
             }
+        }
+    }
+
+    /// Both attempts are used up: that counts against the service when the
+    /// failure does.
+    fn note_gave_up(&mut self) {
+        let counted = self.direct.as_ref().filter(|direct| direct.recovery.counts);
+        if let Some(direct) = counted {
+            self.gave_up = direct.source.as_ref().map(|source| source.kind);
         }
     }
 

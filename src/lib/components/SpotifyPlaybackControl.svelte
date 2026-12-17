@@ -35,7 +35,7 @@
 
 <section class="account" aria-labelledby={titleId}>
   <div class="flex items-baseline justify-between gap-3">
-    <h2 id={titleId} class="text-ink-soft font-semibold">Spotify playback</h2>
+    <h3 id={titleId} class="text-ink-soft font-semibold">Spotify playback</h3>
     <p
       class="account-status"
       role="status"
@@ -55,17 +55,19 @@
   {/if}
   <div class="mt-2.5 flex items-start justify-between gap-3">
     <div>
-      <p id="{titleId}-switch">Play Spotify songs through Spotify's web player</p>
+      <label for="{titleId}-switch" class="setting-label">
+        Play Spotify songs through Spotify's web player
+      </label>
       <p id="{titleId}-detail" class="account-note">
         It uses the separate playback account, which Spotify may ban. Off, songs play from their
         YouTube Music or SoundCloud match only.
       </p>
     </div>
     <input
+      id="{titleId}-switch"
       type="checkbox"
       role="switch"
       class="setting-switch"
-      aria-labelledby="{titleId}-switch"
       aria-describedby="{titleId}-detail"
       checked={webPlayback ?? true}
       disabled={webPlayback === null}

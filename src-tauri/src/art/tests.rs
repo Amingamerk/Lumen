@@ -41,9 +41,15 @@ type Answer = Result<Vec<u8>, FetchError>;
 struct FakeHost {
     answers: Arc<Mutex<HashMap<String, Answer>>>,
     asked: Arc<Mutex<Vec<String>>>,
+    /// While set, no answer comes until it is taken away.
+    held: Arc<Mutex<bool>>,
 }
 
 impl FakeHost {
+    fn hold(&self, held: bool) {
+        *self.held.lock().unwrap() = held;
+    }
+
     fn serving(self, address: &str, answer: Result<Vec<u8>, FetchError>) -> Self {
         self.answers
             .lock()
@@ -63,6 +69,9 @@ impl Fetch for FakeHost {
         // A real fetch takes a while; let the other callers arrive.
         for _ in 0..5 {
             tokio::task::yield_now().await;
+        }
+        while *self.held.lock().unwrap() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
         self.answers
             .lock()
@@ -431,4 +440,121 @@ async fn a_dropped_picture_takes_its_color_along() {
     cache.get(OTHER, Size::Large).await.unwrap();
 
     assert_eq!(colors(dir.path()), 0);
+}
+
+#[tokio::test]
+async fn a_picture_whose_callers_all_leave_is_not_left_in_flight() {
+    let host = FakeHost::default().serving(COVER, Ok(picture(9, 544, 544)));
+    let (_dir, cache) = open(&host);
+    let cache = Arc::new(cache);
+    host.hold(true);
+    let callers: Vec<_> = (0..4)
+        .map(|_| {
+            let cache = Arc::clone(&cache);
+            tokio::spawn(async move { cache.get(COVER, Size::Small).await })
+        })
+        .collect();
+    while host.asked().is_empty() {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert_eq!(lock(&cache.inflight).len(), 1);
+
+    for caller in &callers {
+        caller.abort();
+    }
+    for caller in callers {
+        assert!(caller.await.unwrap_err().is_cancelled());
+    }
+
+    assert_eq!(lock(&cache.inflight).len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn thirty_two_callers_of_one_cover_share_its_fetch_and_its_color() {
+    const CALLERS: usize = 32;
+    let host = FakeHost::default().serving(COVER, Ok(plain([200, 30, 30])));
+    let (dir, cache) = open(&host);
+    let cache = Arc::new(cache);
+    let get = |size| {
+        let cache = Arc::clone(&cache);
+        tokio::spawn(async move { cache.get(COVER, size).await.map(|_| ()) })
+    };
+
+    // The first caller is under way before the others come, and stays.
+    host.hold(true);
+    let mut pictures = vec![get(Size::Small)];
+    while host.asked().is_empty() {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    pictures.extend((1..CALLERS).map(|n| get(Size::ALL[n % 2])));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    for caller in pictures.iter().skip(1).step_by(2) {
+        caller.abort();
+    }
+    host.hold(false);
+    for (n, caller) in pictures.into_iter().enumerate() {
+        match caller.await {
+            Ok(outcome) => assert_eq!(outcome, Ok(()), "caller {n}"),
+            Err(gone) => assert!(gone.is_cancelled() && n % 2 == 1, "caller {n}"),
+        }
+    }
+    assert_eq!(host.asked().len(), 1);
+    assert_eq!(lock(&cache.inflight).len(), 0);
+
+    let start = Arc::new(tokio::sync::Barrier::new(CALLERS + 1));
+    let colors: Vec<_> = (0..CALLERS)
+        .map(|_| {
+            let (cache, start) = (Arc::clone(&cache), Arc::clone(&start));
+            tokio::spawn(async move {
+                start.wait().await;
+                cache.color(COVER).await
+            })
+        })
+        .collect();
+    start.wait().await;
+    for caller in colors.iter().skip(1).step_by(2) {
+        caller.abort();
+    }
+    for (n, caller) in colors.into_iter().enumerate() {
+        match caller.await {
+            Ok(outcome) => assert!(matches!(outcome, Ok(Some(_))), "caller {n}: {outcome:?}"),
+            Err(gone) => assert!(gone.is_cancelled() && n % 2 == 1, "caller {n}"),
+        }
+    }
+    assert!(cache.color(COVER).await.unwrap().is_some());
+    assert!(cache.colors_made() <= 1, "{}", cache.colors_made());
+    assert_eq!(lock(&cache.colors).len(), 0);
+    let unfinished = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter(|entry| {
+            let path = entry.as_ref().unwrap().path();
+            path.extension().is_some_and(|x| x == "tmp")
+        })
+        .count();
+    assert_eq!(unfinished, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn thirty_two_callers_for_a_color_not_yet_taken_take_it_once() {
+    let host = FakeHost::default().serving(COVER, Ok(plain([30, 200, 30])));
+    let (_dir, cache) = open(&host);
+    let cache = Arc::new(cache);
+    cache.get(COVER, Size::Small).await.unwrap();
+
+    let start = Arc::new(tokio::sync::Barrier::new(32));
+    let callers: Vec<_> = (0..32)
+        .map(|_| {
+            let (cache, start) = (Arc::clone(&cache), Arc::clone(&start));
+            tokio::spawn(async move {
+                start.wait().await;
+                cache.color(COVER).await
+            })
+        })
+        .collect();
+    for caller in callers {
+        let outcome = caller.await.unwrap();
+        assert!(matches!(outcome, Ok(Some(_))), "{outcome:?}");
+    }
+
+    assert_eq!(cache.colors_made(), 1);
 }

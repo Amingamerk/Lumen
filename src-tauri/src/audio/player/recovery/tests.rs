@@ -41,9 +41,8 @@ struct Rig {
 fn resolving() -> (Rig, u32) {
     let engine = FakeEngine::default();
     let clock = FakeClock::at(NOW_S * 1_000);
-    let catalog = Arc::<crate::catalog::Catalog>::default();
-    let recommender = Box::new(StaticRecommender::new(Arc::clone(&catalog)));
-    let mut player = Player::new(engine.clone(), catalog, recommender).with_clock(clock.clone());
+    let recommender = Box::new(StaticRecommender::new(Arc::default()));
+    let mut player = Player::new(engine.clone(), recommender).with_clock(clock.clone());
     let (key, _) = player.begin_stream(
         SourceRef::youtube(VIDEO),
         TrackRow::untagged("Paper".to_owned()),

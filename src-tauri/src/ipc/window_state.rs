@@ -1,7 +1,9 @@
 //! Remember and restore the main window's placement without writing on the UI thread.
 
+use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Mutex, PoisonError};
+
+use super::lock;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -259,10 +261,10 @@ impl WindowStateWriter {
 
     fn flush(&self, snapshot: Option<WindowSnapshot>) {
         let mut tracker = lock(&self.tracker);
-        if let Some(snapshot) = snapshot {
-            let _ = tracker.observe(snapshot);
-        }
-        if let Some(geometry) = tracker.current() {
+        // What was seen says whether the window is maximized; the tracker
+        // alone holds only the normal rectangle.
+        let observed = snapshot.and_then(|snapshot| tracker.observe(snapshot));
+        if let Some(geometry) = observed.or_else(|| tracker.current()) {
             let (reply, result) = mpsc::channel();
             if self.commands.send(Command::Flush(geometry, reply)).is_ok()
                 && result.recv_timeout(CLOSE_SAVE_TIMEOUT).is_err()
@@ -271,10 +273,6 @@ impl WindowStateWriter {
             }
         }
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Restores the hidden main window, starts its settings writer, then shows it.
@@ -375,7 +373,7 @@ fn center_on<R: Runtime>(window: &WebviewWindow<R>, monitor: Rect) {
 }
 
 fn unmaximized_geometry<R: Runtime>(window: &WebviewWindow<R>) -> Option<Geometry> {
-    snapshot_webview(window).map(|snapshot| Geometry {
+    snapshot(&window.as_ref().window()).map(|snapshot| Geometry {
         x: snapshot.rect.x,
         y: snapshot.rect.y,
         width: snapshot.rect.width,
@@ -454,41 +452,16 @@ fn save(library: &Library, geometry: Geometry) {
 fn snapshot<R: Runtime>(window: &Window<R>) -> Option<WindowSnapshot> {
     let position = window.outer_position().ok()?;
     let size = window.inner_size().ok()?;
-    Some(make_snapshot(
-        position,
-        size,
-        window.is_maximized().unwrap_or(false),
-        window.is_minimized().unwrap_or(false),
-    ))
-}
-
-fn snapshot_webview<R: Runtime>(window: &WebviewWindow<R>) -> Option<WindowSnapshot> {
-    let position = window.outer_position().ok()?;
-    let size = window.inner_size().ok()?;
-    Some(make_snapshot(
-        position,
-        size,
-        window.is_maximized().unwrap_or(false),
-        window.is_minimized().unwrap_or(false),
-    ))
-}
-
-fn make_snapshot(
-    position: PhysicalPosition<i32>,
-    size: PhysicalSize<u32>,
-    maximized: bool,
-    minimized: bool,
-) -> WindowSnapshot {
-    WindowSnapshot {
+    Some(WindowSnapshot {
         rect: Rect {
             x: position.x,
             y: position.y,
             width: size.width,
             height: size.height,
         },
-        maximized,
-        minimized,
-    }
+        maximized: window.is_maximized().unwrap_or(false),
+        minimized: window.is_minimized().unwrap_or(false),
+    })
 }
 
 /// The geometry worth saving: none while the window is the mini player, so the
@@ -504,7 +477,7 @@ pub fn flush_main<R: Runtime>(app: &AppHandle<R>) {
         // The mini player's place is never saved: the last normal one is.
         let snapshot = app
             .get_webview_window(MAIN_WINDOW)
-            .and_then(|window| snapshot_webview(&window));
+            .and_then(|window| snapshot(&window.as_ref().window()));
         writer.flush(normal_only(super::mini::is_on(app), snapshot));
     }
 }
@@ -606,6 +579,31 @@ mod tests {
             .unwrap();
 
         assert_eq!(saved, geometry(100, 150, 1000, 700, true));
+    }
+
+    #[test]
+    fn a_window_quit_while_maximized_opens_maximized_again() {
+        let (library, _) = crate::library::testing::memory();
+        let library = std::sync::Arc::new(library);
+        let restored = geometry(100, 150, 1000, 700, false);
+        let writer = super::WindowStateWriter {
+            commands: super::start_writer(std::sync::Arc::clone(&library)).unwrap(),
+            tracker: std::sync::Mutex::new(GeometryTracker::seeded(restored)),
+        };
+        let maximized = WindowSnapshot {
+            rect: PRIMARY,
+            maximized: true,
+            minimized: false,
+        };
+
+        writer.record(maximized);
+        writer.flush(Some(maximized));
+
+        let reloaded = parse(&library.setting(super::SETTING).unwrap().unwrap());
+        assert_eq!(
+            restore_plan(Launch::Normal, reloaded, &[PRIMARY], Some(PRIMARY)),
+            RestorePlan::Saved(geometry(100, 150, 1000, 700, true))
+        );
     }
 
     #[test]

@@ -6,7 +6,8 @@
   import type { SoundcloudImportStore } from '../stores/soundcloudImport.svelte';
   import type { SpotifyStore } from '../stores/spotify.svelte';
   import type { YoutubeImportStore } from '../stores/youtubeImport.svelte';
-  import type { AccountStatus } from '../ipc';
+  import type { AccountStatus, SoundcloudStatus } from '../ipc';
+  import { soundcloudStatus } from './fixtures';
 
   interface Own {
     playlists: PlaylistsStore;
@@ -15,6 +16,9 @@
     soundcloudImport: SoundcloudImportStore;
     youtubeImport: YoutubeImportStore;
     account?: AccountStatus | null;
+    soundcloud?: SoundcloudStatus | null;
+    onqueue?: (trackId: string) => void;
+    onsettings?: () => void;
   }
 
   let {
@@ -24,6 +28,9 @@
     soundcloudImport,
     youtubeImport,
     account = 'connected',
+    soundcloud = soundcloudStatus({ account: 'connected' }),
+    onqueue = () => {},
+    onsettings = () => {},
   }: Own = $props();
 </script>
 
@@ -34,10 +41,11 @@
   {soundcloudImport}
   {youtubeImport}
   {account}
+  {soundcloud}
   artists={library.artists}
   onwantartists={() => void library.loadArtists()}
   onartist={() => {}}
   onopen={() => {}}
-  onqueue={() => {}}
-  onsettings={() => {}}
+  {onqueue}
+  {onsettings}
 />

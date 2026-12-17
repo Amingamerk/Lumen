@@ -27,7 +27,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         if let Some(found) = self.cached_results(query)? {
             return Ok(found);
         }
-        let _turn = self.turn.lock().await;
+        let mut turn = self.turn.take().await;
         if !wanted() {
             return Err(GateError::Superseded.into());
         }
@@ -41,7 +41,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             song: false,
             several: false,
         };
-        let outcome = self.find(run, query).await;
+        let outcome = self.find(&mut turn, run, query).await;
         let mut inner = self.lock();
         // An answer that was paid for is kept, wanted or not.
         if let Ok(found) = &outcome {
@@ -56,13 +56,15 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         Ok(outcome?)
     }
 
-    async fn find(&self, run: Run<'_>, query: &str) -> Result<Parsed, Failure> {
+    async fn find(&self, turn: &mut Turn, run: Run<'_>, query: &str) -> Result<Parsed, Failure> {
         let mut session = self.session_of(run.generation)?;
         if session.client_id.is_none() {
             self.renew_client_id(run, &mut session).await?;
         }
         let request = |session: &Session, id: &str| web::search(session, id, query);
-        let found = self.signed(run, &mut session, &request, &songs).await?;
+        let found = self
+            .signed(turn, run, &mut session, &request, &songs)
+            .await?;
         Ok(if found.is_empty() {
             Parsed::NoResults
         } else {

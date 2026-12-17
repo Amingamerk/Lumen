@@ -108,11 +108,6 @@ impl<E: Engine> Player<E> {
     }
 
     fn pass_over_unfound(&mut self, back: bool) {
-        // A paused song is not passed over: the next one would start playing.
-        if !self.playing {
-            self.stop_recovering(Some(UNFOUND));
-            return;
-        }
         let skipped = self.direct.as_ref().map(|direct| {
             Box::new(Skipped {
                 key: direct.key,
@@ -120,12 +115,12 @@ impl<E: Engine> Player<E> {
             })
         });
         // Reached by going back, it is passed over the same way.
-        if back && self.skips < MAX_SKIPS && self.queue.retreat() {
+        if back && self.playing && self.skips < MAX_SKIPS && self.queue.retreat() {
             self.skips += 1;
             self.skipped = skipped;
             self.start_entry_going_back();
         } else {
-            self.skip_entry(UNFOUND);
+            self.give_up_on_entry(UNFOUND);
         }
     }
 }

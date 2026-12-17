@@ -10,15 +10,16 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::IpcError;
-use super::library::{LibraryHandle, blocking};
+use super::blocking;
+use super::library::LibraryHandle;
 use super::playback::AppResolver;
-use crate::library::Library;
+use super::switch::KeptSwitch;
 use crate::resolver::Sidecars;
 use crate::resolver::update::{GitHub, Outcome, Updater, bundled_version};
 use crate::sources::youtube::SystemClock;
 
 /// The switch is kept in the library under this setting.
-const SETTING: &str = "ytdlp_auto_update";
+const SETTING: KeptSwitch = KeptSwitch("ytdlp_auto_update");
 /// The updated copy and its record, in the app's local data folder.
 pub(super) const FOLDER: &str = "yt-dlp-update";
 /// The check waits this long after start, so it never slows the start down.
@@ -31,24 +32,12 @@ pub struct UpdateHandle {
     checking: Arc<AtomicBool>,
 }
 
-/// On unless the user turned it off.
-fn enabled_in(library: Option<&Library>) -> bool {
-    library
-        .and_then(|library| library.setting(SETTING).ok().flatten())
-        .is_none_or(|value| value != "off")
-}
-
-fn keep(library: &Library, enabled: bool) -> Result<(), IpcError> {
-    library.set_setting(SETTING, if enabled { "on" } else { "off" })?;
-    Ok(())
-}
-
 /// Takes up an earlier update at once, then checks for a newer one a little
 /// later. Never fails the start.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
     let library = super::library::open_shared(app);
     let handle = UpdateHandle {
-        enabled: Arc::new(AtomicBool::new(enabled_in(library.as_deref()))),
+        enabled: Arc::new(AtomicBool::new(SETTING.enabled_in(library.as_deref()))),
         checking: Arc::new(AtomicBool::new(false)),
     };
     app.manage(handle.clone());
@@ -154,7 +143,7 @@ pub async fn set_ytdlp_auto_update<R: Runtime>(
     enabled: bool,
 ) -> Result<bool, IpcError> {
     let library = library.inner().clone();
-    blocking(move || keep(library.library()?, enabled)).await?;
+    blocking(move || Ok(SETTING.keep(library.library()?, enabled)?)).await?;
     let handle = handle.inner().clone();
     handle.enabled.store(enabled, Ordering::SeqCst);
     if enabled {
@@ -204,13 +193,13 @@ mod tests {
     #[test]
     fn the_update_is_on_until_it_is_turned_off() {
         let (library, _) = memory();
-        assert!(enabled_in(None));
-        assert!(enabled_in(Some(&library)));
+        assert!(SETTING.enabled_in(None));
+        assert!(SETTING.enabled_in(Some(&library)));
 
-        keep(&library, false).unwrap();
-        assert!(!enabled_in(Some(&library)));
+        SETTING.keep(&library, false).unwrap();
+        assert!(!SETTING.enabled_in(Some(&library)));
 
-        keep(&library, true).unwrap();
-        assert!(enabled_in(Some(&library)));
+        SETTING.keep(&library, true).unwrap();
+        assert!(SETTING.enabled_in(Some(&library)));
     }
 }

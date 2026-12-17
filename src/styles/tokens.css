@@ -1,0 +1,53 @@
+/*
+ * Lumen: the logo's light in a dark room.
+ * One surface, no gaps or edges: the sidebar, the right panel and the player bar
+ * are night, the main view is one step up, deck. Raise is hover, lit is pressed or
+ * selected, lume is the one accent. Iris, lume and ember are stops of the logo
+ * gradient (violet, pink, orange); the gradient is for the logo and Home's glow.
+ * Radius: only on content. Cards, covers, fields and filter chips 6px, rows 4px,
+ * buttons round. The regions of the window have square corners.
+ * Spacing is Tailwind's 4px grid.
+ */
+@theme static {
+  --color-night: #0e0d12;
+  --color-deck: #15141b;
+  --color-card: #15141b;
+  --color-raise: #221f2b;
+  --color-lit: #2d2939;
+  --color-edge: rgb(226 220 255 / 0.08);
+
+  --color-ink: #f4f2f9;
+  --color-ink-soft: #c7c2d6;
+  --color-ink-faint: #a19bb3;
+
+  --color-iris: #894dfa;
+  --color-lume: #fa5292;
+  --color-lume-hi: #ffa6c8;
+  --color-ember: #f8984f;
+
+  /* Source tints carry meaning (where a playlist lives). They are not accents. */
+  --color-youtube: #ffa099;
+  --color-soundcloud: #9fcdf5;
+  --color-spotify: #d6bcf7;
+
+  --font-sans: 'Figtree Variable', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  --font-display:
+    'Bricolage Grotesque Variable', 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
+
+  --radius-card: 6px;
+  --radius-row: 4px;
+  --radius-chip: 999px;
+
+  /* Type: page title, section title, card title, body, meta, table header. */
+  --text-page: clamp(2rem, 6vw, 4.5rem);
+  --text-section: 28px;
+  --text-card: 15px;
+  --text-body: 14px;
+  --text-meta: 13px;
+  --text-table: 12px;
+
+  /* Motion, for hover and for panels. Used only where motion is welcome. */
+  --ease-glide: cubic-bezier(0.2, 0.75, 0.2, 1);
+  --duration-hover: 150ms;
+  --duration-panel: 200ms;
+}

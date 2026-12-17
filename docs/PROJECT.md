@@ -124,7 +124,7 @@ Measure at the end of every milestone (3-launch `scripts/ram-run.ps1`; never per
 | HTTP | `reqwest` |
 | YouTube / YouTube Music stream resolving | **`yt-dlp` sidecar (primary)**, run as `yt-dlp -J`, bundled together with **Deno** (JS runtime yt-dlp needs since 2025.11.12). Pinned version, auto-updated. |
 | YouTube Music account, search, library | In-app login; ytmusicapi-style browser auth (the logged-in web cookies + web client headers). The same cookies are passed to yt-dlp. `rustypipe` optional for search and metadata only (see decisions below) |
-| SoundCloud | In-app login; the web login's OAuth token plus the scraped public `client_id` (same method yt-dlp uses) against the web client's internal API |
+| SoundCloud | In-app login; the web login's OAuth token (renewed with its rotating refresh token) plus the scraped public `client_id` (same method yt-dlp uses) against the web client's internal API |
 | Spotify | In-app login; web player token derived from the login cookie (`sp_dc`), metadata import (playlists, liked songs) via Pathfinder + `spclient`, plus optional web-player playback & live search on a separate free playback account ([ADR 0004](adr/0004-spotify-playback-web-player.md)). Most fragile part: Spotify changed token generation in 2025 (TOTP), expect breakage. No developer app. |
 | Audio playback | **libmpv** via the `libmpv2` crate (streaming, buffering, gapless, codecs), plus hidden WebView2 Spotify web player per ADR 0004 |
 | Database | SQLite via **`rusqlite`** (lighter and faster to build than `sqlx`) |
@@ -154,8 +154,9 @@ Lumen has no developer apps and no API keys. Each service is connected by loggin
 3. Rust uses the web clients' internal APIs with that session:
    - **YouTube Music:** ytmusicapi-style browser auth (cookies + web client headers). The same cookies are
      handed to yt-dlp for resolving.
-   - **SoundCloud:** the OAuth token from the web login, plus the scraped `client_id`. Likes are read from
-     `/users/{id}/track_likes`.
+   - **SoundCloud:** the OAuth token from the web login, plus the scraped `client_id`. The token lasts about a
+     day and is renewed at `secure.soundcloud.com/oauth/token` with the login's `oauth_refresh_token`, which works
+     once and is replaced in the same reply. Likes are read from `/users/{id}/track_likes`.
    - **Spotify:** the web player access token obtained from the `sp_dc` cookie (TOTP), plus a `client-token`.
      Library pages come from Pathfinder `fetchLibraryTracks`. Playback (Milestone 9) uses a separate account
      signed in to the hidden web player window; the two sessions are never mixed ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
@@ -207,8 +208,9 @@ ordinary user's client and stay quiet.
   of its requests does. The answers are kept in the library for 24 hours for that login, so the same seed sends
   nothing, also after a restart; a new login and a disconnect drop that service's. A `429` or `Retry-After` starts
   the cool-down without a retry, a bot check (also a captcha) pauses, and while signed out, cooling down or paused
-  nothing is sent. `401`/`403` expires the YouTube Music session; SoundCloud first follows its one re-scrape and one
-  retry. A newer radio or a new list ends a request that still waits. Its songs are resolved only as any queued songs
+  nothing is sent. `401`/`403` expires the YouTube Music session; SoundCloud first tries one token refresh and then
+  its one re-scrape, each with one retry. A refused refresh (`400`/`401`/`403`) expires the SoundCloud session at once;
+  a refresh that fails on `429`, a bot check, `5xx` or the network leaves it. A newer radio or a new list ends a request that still waits. Its songs are resolved only as any queued songs
   are.
 - **Refills are paced.** The one thing that asks for a radio by itself is the **refill** (section 4). It asks the
   same one request per service, through the same gates, only for a song with no kept answer, one refill at a time and
@@ -536,7 +538,7 @@ The 2026-12 redesign is specified in [design/redesign.md](design/redesign.md); w
 
 ## 6. Project structure
 
-The layout is summarized in [CLAUDE.md](../CLAUDE.md) under "Repo layout". Rust code lives in `src-tauri/src/` (`main.rs` entrypoint, `lib.rs` Tauri setup and command/protocol registration, `shell.rs` for safe Windows shell executable paths, `guard.rs` for keeping a long-running loop alive across a panic in one of its steps, `state/` for navigation/search/catalog state, `secrets.rs` for chunked Credential Manager storage via `keyring-core`, `startup.rs` for the message box shown when Lumen cannot start, `release/` for the daily check for a newer Lumen release, with its commands in `ipc/release.rs`), split into `ipc/`, `catalog/`, `audio/`, `queue/`, `sources/`, `resolver/`, `library/`, `matching/`, `recs/`, `art/` and `media/` and `logging/` (the log file). The Svelte 5 app lives in `src/` (`routes/`: `Home`, `Search`, `Library`, `Playlist`, `HitPage`; `lib/stores/` mirroring Rust events; `lib/components/` including `Sidebar`, `PlayerBar`, `TrackList`, `TrackTable`, `PlaylistCard`, `TrackCard`, `Shelf`, `QueuePanel`, `ReviewMatches`; `preview/`: the dev-only UI preview on sample data, `pnpm preview:ui`). Spikes live in `spikes/`, developer scripts in `scripts/`, and docs in `docs/` (the redesign spec in `docs/design/`). `catalog/` holds the domain
+The layout is summarized in [CLAUDE.md](../CLAUDE.md) under "Repo layout". Rust code lives in `src-tauri/src/` (`main.rs` entrypoint, `lib.rs` Tauri setup and command/protocol registration, `shell.rs` for safe Windows shell executable paths, `guard.rs` for keeping long-running loops and ticketed tasks safe across panics, `sync.rs` for poison-tolerant mutex locking, `state/` for navigation/pages/search/catalog state, `secrets.rs` for atomic two-slot Credential Manager storage via `keyring-core`, `startup.rs` for the message box shown when Lumen cannot start, `release/` for the daily check for a newer Lumen release, with its commands in `ipc/release.rs`), split into `ipc/`, `catalog/`, `audio/`, `queue/`, `sources/`, `resolver/`, `library/`, `matching/`, `recs/`, `art/`, `media/` and `logging/` (the log file). The Svelte 5 app lives in `src/` (`routes/`: `Home`, `Search`, `Library`, `Playlist`, `HitPage`, `Settings`; `styles/`: modular stylesheets imported by `app.css`; `lib/ipc/`: domain-split Tauri IPC interfaces and bindings; `lib/stores/`: state mirroring Rust events; `lib/components/`: `Sidebar`, `PlayerBar`, `NowPlayingView`, `MiniPlayer`, `TrackList`, `TrackTable`, `PlaylistCard`, `TrackCard`, `QueuePanel`, `ReviewMatches`, `SearchResults`, `ServiceImport`, `ItemGrid`, `VirtualRows`, `LibraryUpdates`, dialogs; `preview/`: the dev-only UI preview on sample data, `pnpm preview:ui`). Spikes live in `spikes/`, developer scripts in `scripts/`, and docs in `docs/` (the redesign spec in `docs/design/`). `catalog/` holds the domain
 shapes, the views built from them, search and Track slices; its static fixtures (sample playlists and albums,
 and a generated 5,000-Track playlist) are used by tests and, through `--list`, to fill a throwaway library. The
 app itself starts with an empty catalog. `library/` keeps Tracks, likes, history (`listening.rs`), Home data (`home.rs`), local playlists
@@ -546,10 +548,10 @@ folder, never the user's own. It marks the sample songs as having no match, so t
 service about them; `--list --keep-list` reopens that library as the last run left it.
 
 In `src/`, `lib/components/ui/` holds the shared primitives every screen is built from (`Button`, `IconButton`,
-`Chip`, `Card`, `Shelf`, `SongShelf`, the track row blocks `TrackIndex`, `TrackTitle`, `PlayingBars` and `RowActions`,
+`Chip`, `Card`, `Dialog`, `PageHero`, `Shelf`, `SongShelf`, the track row blocks `TrackIndex`, `TrackTitle`, `PlayingBars` and `RowActions`,
 `ContextMenu` with `menu.svelte.ts`, and `Tooltip`). `AppShell`, `MainFrame` and `TopBar` are the shell; a page
 with a tinted header tells the top bar its colour through `lib/pageTint.svelte.ts`. The tokens and the styles of
-all of these are in `app.css`. `state/history.rs` keeps the back and forward history, and `library/panels.rs`
+all of these live in `src/styles/` (imported by `app.css`). `state/history.rs` keeps the back and forward history, and `library/panels.rs`
 the panel widths.
 
 `art/` serves artwork. The webview asks for `lumen://art/<64 or 300>/<track id>` (on Windows WebView2 reaches
@@ -685,8 +687,8 @@ recovery, the fall back from the web player to a song's match (`player/web.rs`) 
    account, watched by the safety gate, plus live Spotify search (#207) and per-song source switcher (#205). Runs after 7 and before 6 ([ADR 0004](adr/0004-spotify-playback-web-player.md)).
 6. **Recommendations** *(Done; signed off by `scripts/milestone-check.ps1 -Milestone 6` (#290), on `main` via #292)* - radio from any track, paced autoplay refills, Home screen rows, skip/like signals. The script runs six real-app checks on a `--list` library: Start radio, the kept answer after a restart, autoplay past a short list, the three Home rows, an empty library, and skips in the history. Budget: one YouTube Music search and at most one radio request, muted.
 8. **Polish** *(In progress)* -
-   - Done on `dev`: dark theme/palette polish, dialog focus trap + shortcut pausing (#214), persistent volume (#213), queue jump (#216), scroll preservation (#210), page load retries (#211), closable error banner (#212), disconnect confirm + queue toast (#217), search hit pages for YTM albums/artists/playlists (#215), history-jump autoplay fix (#226), daily yt-dlp auto-update with a Settings switch (#270).
-   - Remaining: follow-ups (#221, #230, #196, #194, #186, #136, #122, #123), artwork-color gradients, settings page, mini-player, Discord status.
+   - Done on `dev`: dark theme/palette polish, dialog focus trap + shortcut pausing (#214), persistent volume (#213), queue jump (#216), scroll preservation (#210), page load retries (#211), closable error banner (#212), disconnect confirm + queue toast (#217), search hit pages for YTM albums/artists/playlists (#215), history-jump autoplay fix (#226), daily yt-dlp auto-update with a Settings switch (#270), artwork-color gradients, Settings page, mini-player (#433), and Windows SMTC identity (#123).
+   - Remaining: follow-ups (#221, #230, #196, #194, #186, #136, #122), Discord status.
 
 Each milestone ends with: it builds, it works in the real app, and RAM is within budget (3-launch `scripts/ram-run.ps1`).
 

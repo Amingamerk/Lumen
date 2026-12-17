@@ -1,0 +1,398 @@
+@layer components {
+  /* Track list */
+  .tracks {
+    container-type: inline-size;
+  }
+
+  .track {
+    position: relative;
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr) 72px auto;
+    align-items: center;
+    column-gap: 16px;
+    padding-block: 7px;
+  }
+
+  /* A row's play button covers it; the light shows through. */
+  .row-play {
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-row);
+    cursor: pointer;
+  }
+
+  .row-play:hover {
+    background: rgb(226 220 255 / 0.05);
+  }
+
+  .row-play:focus-visible {
+    outline-offset: -2px;
+  }
+
+  /* The heart sits over the row's play button, so it can be pressed on its own. */
+  .track-end {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .like,
+  .row-action {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 999px;
+    color: var(--color-ink-faint);
+    cursor: pointer;
+  }
+
+  .like:hover,
+  .like[aria-pressed='true'],
+  .row-action:hover {
+    color: var(--color-lume-hi);
+  }
+
+  /* A source badge that can be pressed sits over the row's play button too. */
+  .source-choice {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    min-height: 28px;
+    border-radius: var(--radius-row);
+    cursor: pointer;
+  }
+
+  .source-choice:hover .badge {
+    background: color-mix(in oklab, var(--source) 30%, transparent);
+  }
+
+  /* Too small for a corner: the initials sit in the middle. */
+  .track .art {
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border-radius: var(--radius-card);
+  }
+
+  .track-sources {
+    display: flex;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+
+  /* Three badges close up to fit the column. */
+  .track-sources:has(.badge:nth-child(3)) {
+    gap: 3px;
+  }
+
+  .track-sources:has(.badge:nth-child(3)) .badge {
+    padding-inline: 3px;
+    letter-spacing: 0;
+  }
+
+  /* Under 504px the full row would leave a title less than 160px: no badges, and
+     smaller buttons. */
+  @container (max-width: 503px) {
+    .track {
+      grid-template-columns: 40px minmax(0, 1fr) auto;
+    }
+
+    .track-sources {
+      display: none;
+    }
+
+    .track .track-end {
+      gap: 2px;
+    }
+
+    .track .row-action,
+    .track .like {
+      width: 28px;
+      height: 28px;
+    }
+  }
+
+  /* A playlist's Tracks. TrackTable sets each row's height and place. */
+  .track-table {
+    container-type: inline-size;
+  }
+
+  /* `--end`, the width of the last column, comes from the buttons a table has. */
+  .track-line {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1.6fr) minmax(0, 1fr) 64px var(--end);
+    align-items: center;
+    column-gap: 16px;
+    padding-right: 8px;
+  }
+
+  .track-table[data-dated] .track-line {
+    grid-template-columns: 40px minmax(0, 1.6fr) minmax(0, 1fr) 104px 64px var(--end);
+  }
+
+  /*
+   * The column names stay put below the top bar while the rows pass under them.
+   * Until then the backdrop shows through; stuck, they sit on a bar across the
+   * whole main view.
+   */
+  .track-head {
+    position: sticky;
+    top: var(--topbar-height);
+    z-index: var(--z-sticky);
+    margin-inline: calc(-1 * var(--page-pad));
+    padding-inline: var(--page-pad);
+    color: var(--color-ink-faint);
+    font-size: var(--text-table);
+    font-weight: 600;
+    user-select: none;
+  }
+
+  .track-head[data-stuck='true'] {
+    background: var(--color-deck);
+  }
+
+  .track-head > .track-line {
+    height: 40px;
+    box-shadow: 0 1px 0 var(--color-edge);
+  }
+
+  .track-body {
+    position: relative;
+    margin-top: 6px;
+    /* Rows are placed by hand, so the browser must not nudge the scroll to follow them. */
+    overflow-anchor: none;
+  }
+
+  .track-row {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    border-radius: var(--radius-row);
+  }
+
+  .track-row:is(:hover, :focus-within) {
+    background: var(--color-raise);
+  }
+
+  /* The whole row lights up, so its play button adds nothing of its own. */
+  .track-row .row-play:hover {
+    background: transparent;
+  }
+
+  .track-main {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .track-cover {
+    flex: none;
+    width: 40px;
+  }
+
+  /* Too small for a corner: the initials sit in the middle. */
+  .track-cover .art {
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .track-row:is([data-unmatched], [data-unplayable]) .track-cover {
+    opacity: 0.5;
+  }
+
+  .track-date {
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .track-source {
+    display: flex;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+
+  .track-row .row-action,
+  .track-row .like {
+    width: 28px;
+    height: 28px;
+  }
+
+  .track-time {
+    flex: none;
+    width: 44px;
+    color: var(--color-ink-faint);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+
+  /* A song that cannot be played yet reads as switched off. */
+  .track [data-unmatched],
+  .track [data-unplayable] {
+    color: var(--color-ink-faint);
+  }
+
+  .track-row[data-unmatched],
+  .track-row[data-unplayable],
+  .queue-row[data-unplayable] {
+    color: var(--color-ink-faint);
+  }
+
+  .track-number {
+    color: var(--color-ink-faint);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+
+  .track-title,
+  .track-meta {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .track-title {
+    font-size: var(--text-card);
+    font-weight: 600;
+  }
+
+  .track-title[data-playing] {
+    color: var(--color-lume-hi);
+  }
+
+  .track-meta {
+    color: var(--color-ink-faint);
+    font-size: var(--text-meta);
+  }
+
+  /* Stands in for a title that is still on its way. */
+  .track-blank {
+    display: block;
+    width: 38%;
+    height: 10px;
+    border-radius: 999px;
+    background: var(--color-raise);
+  }
+
+  /* A narrower table gives up the date, then the album, then the sources. */
+  @container (max-width: 759px) {
+    .track-table .track-date {
+      display: none;
+    }
+
+    .track-table[data-dated] .track-line {
+      grid-template-columns: 40px minmax(0, 1.6fr) minmax(0, 1fr) 64px var(--end);
+    }
+  }
+
+  @container (max-width: 599px) {
+    .track-table .track-album {
+      display: none;
+    }
+
+    .track-table .track-line {
+      grid-template-columns: 40px minmax(0, 1fr) 64px var(--end);
+    }
+  }
+
+  @container (max-width: 499px) {
+    .track-table :is(.track-source, .track-cover) {
+      display: none;
+    }
+
+    .track-table .track-line {
+      grid-template-columns: 40px minmax(0, 1fr) var(--end);
+      column-gap: 8px;
+    }
+  }
+
+  /* A slim list: the number, the title and the buttons, at any width. */
+  .track-table[data-compact] .track-line {
+    grid-template-columns: 40px minmax(0, 1fr) var(--end);
+    column-gap: 16px;
+  }
+
+  .track-table[data-compact] .track-cover {
+    display: block;
+  }
+
+  /* A song to review: what it is and what was found for it, then what to do. */
+  /* The actions go under the song, so they fit the narrowest window. */
+  .review-row {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  /* The `#` cell of a row marked `data-track-row`. */
+  .track-index {
+    display: flex;
+    justify-content: flex-end;
+    color: var(--color-ink-faint);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .track-index-play {
+    display: none;
+    color: var(--color-ink);
+  }
+
+  [data-track-row]:is(:hover, :focus-within) .track-index[data-playable] > * {
+    display: none;
+  }
+
+  [data-track-row]:is(:hover, :focus-within) .track-index[data-playable] > .track-index-play {
+    display: inline-flex;
+  }
+
+  .bars {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 14px;
+    color: var(--color-lume);
+  }
+
+  .bars > span {
+    width: 3px;
+    height: 100%;
+    background: currentColor;
+    transform: scaleY(0.5);
+    transform-origin: bottom;
+  }
+
+  .bars > span:nth-child(2) {
+    transform: scaleY(0.9);
+  }
+
+  .bars > span:nth-child(3) {
+    transform: scaleY(0.7);
+  }
+
+  .row-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .row-actions > * {
+    opacity: 0;
+  }
+
+  [data-track-row]:is(:hover, :focus-within) .row-actions > *,
+  .row-actions > [aria-pressed='true'] {
+    opacity: 1;
+  }
+}

@@ -67,7 +67,7 @@ describe('playlist page', () => {
 
     const text = inMain('header').textContent?.replace(/\s+/g, ' ');
     expect(text).toContain('Playlist');
-    expect(text).toContain('5,000 tracks');
+    expect(text).toContain('5,000 songs');
     expect(text).toContain('279 hr 10 min');
   });
 
@@ -75,7 +75,7 @@ describe('playlist page', () => {
     await openPlaylist(2, fakeBridge(), 0);
 
     expect(inMain('.hero-label').textContent?.trim()).toBe('Playlist');
-    expect(meta()).toBe('2 tracks');
+    expect(meta()).toBe('2 songs');
   });
 
   it('marks the total as partial when some song lengths are unknown', async () => {
@@ -88,7 +88,7 @@ describe('playlist page', () => {
     await fireEvent.click(await screen.findByRole('link', { name: /^night shift, playlist$/i }));
     await main().findByRole('heading', { level: 1, name: 'Night shift' });
 
-    expect(meta()).toBe('3 tracks · at least 7 min');
+    expect(meta()).toBe('3 songs · at least 7 min');
   });
 
   it('lights the backdrop with the colour of the cover', async () => {
@@ -197,7 +197,7 @@ describe('playlist page', () => {
   it('says so when a playlist is empty and asks for no rows', async () => {
     const { bridge } = await openPlaylist(0);
 
-    expect(meta()).toBe('0 tracks');
+    expect(meta()).toBe('0 songs');
     expect(main().getByRole('heading', { name: 'No songs here yet' })).toBeTruthy();
     expect(main().queryByRole('table')).toBeNull();
     expect(bridge.slices).toEqual([]);

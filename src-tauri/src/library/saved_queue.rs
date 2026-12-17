@@ -12,44 +12,59 @@ const ROLE_HISTORY: &str = "history";
 const ROLE_CURRENT: &str = "current";
 const ROLE_UPCOMING: &str = "upcoming";
 
+/// One saved place in the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SavedEntry {
+    pub track: Uuid,
+    /// Whether the Recommender picked it, rather than the user.
+    pub autoplay: bool,
+}
+
+/// A song the user put in the queue.
+impl From<Uuid> for SavedEntry {
+    fn from(track: Uuid) -> Self {
+        Self {
+            track,
+            autoplay: false,
+        }
+    }
+}
+
 /// The queue as the last write left it: the songs around the current one, in
 /// play order, and how far into the current one playback had got.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub struct SavedQueue {
     /// The songs played before the current one, oldest first.
-    pub history: Vec<Uuid>,
+    pub history: Vec<SavedEntry>,
     /// The song the queue was on.
-    pub current: Uuid,
+    pub current: SavedEntry,
     /// The songs after the current one, in play order.
-    pub upcoming: Vec<Uuid>,
+    pub upcoming: Vec<SavedEntry>,
     /// How far into the current song playback had got.
     pub position_ms: u64,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl SavedQueue {
     /// The place of the current song in the whole queue.
     pub fn current_index(&self) -> usize {
         self.history.len()
     }
 
-    /// Every song in play order, the current one included.
-    pub fn tracks(&self) -> Vec<Uuid> {
-        self.rows().map(|(track, _)| *track).collect()
+    /// Every entry in play order, the current one included.
+    pub fn entries(&self) -> Vec<SavedEntry> {
+        self.rows().map(|(entry, _)| *entry).collect()
     }
 
     /// The songs in play order, each with the role the table keeps for it.
-    fn rows(&self) -> impl Iterator<Item = (&Uuid, &'static str)> {
+    fn rows(&self) -> impl Iterator<Item = (&SavedEntry, &'static str)> {
         self.history
             .iter()
-            .map(|track| (track, ROLE_HISTORY))
+            .map(|entry| (entry, ROLE_HISTORY))
             .chain(std::iter::once((&self.current, ROLE_CURRENT)))
-            .chain(self.upcoming.iter().map(|track| (track, ROLE_UPCOMING)))
+            .chain(self.upcoming.iter().map(|entry| (entry, ROLE_UPCOMING)))
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl Library {
     /// Writes `queue` down in one transaction, replacing the queue saved
     /// before, so a crash leaves either the old queue or the new one.
@@ -59,10 +74,12 @@ impl Library {
         tx.execute("DELETE FROM saved_queue", [])?;
         {
             let mut insert = tx.prepare_cached(
-                "INSERT INTO saved_queue (position, track_id, role) VALUES (?1, ?2, ?3)",
+                "INSERT INTO saved_queue (position, track_id, role, autoplay)
+                 VALUES (?1, ?2, ?3, ?4)",
             )?;
-            for (position, (track, role)) in queue.rows().enumerate() {
-                insert.execute(params![sql_int(position), track.to_string(), role])?;
+            for (position, (entry, role)) in queue.rows().enumerate() {
+                let track = entry.track.to_string();
+                insert.execute(params![sql_int(position), track, role, entry.autoplay])?;
             }
         }
         tx.execute(
@@ -100,25 +117,26 @@ impl Library {
         let Some(position_ms) = position_ms else {
             return Ok(None);
         };
-        let rows: Vec<(String, String)> = conn
+        let rows: Vec<(String, String, bool)> = conn
             .prepare_cached(
-                "SELECT e.track_id, e.role FROM saved_queue e
+                "SELECT e.track_id, e.role, e.autoplay FROM saved_queue e
                  JOIN tracks t ON t.id = e.track_id
                  ORDER BY e.position",
             )?
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
             .collect::<Result<_, _>>()?;
         let mut history = Vec::new();
         let mut upcoming = Vec::new();
         let mut current = None;
-        for (track, role) in rows {
+        for (track, role, autoplay) in rows {
             let Ok(track) = Uuid::parse_str(&track) else {
                 return Ok(None);
             };
+            let entry = SavedEntry { track, autoplay };
             match role.as_str() {
-                ROLE_HISTORY if current.is_none() => history.push(track),
-                ROLE_CURRENT if current.is_none() => current = Some(track),
-                ROLE_UPCOMING if current.is_some() => upcoming.push(track),
+                ROLE_HISTORY if current.is_none() => history.push(entry),
+                ROLE_CURRENT if current.is_none() => current = Some(entry),
+                ROLE_UPCOMING if current.is_some() => upcoming.push(entry),
                 _ => return Ok(None),
             }
         }
@@ -146,9 +164,12 @@ mod tests {
 
     fn saved(history: &[u128], current: u128, upcoming: &[u128], position_ms: u64) -> SavedQueue {
         SavedQueue {
-            history: history.iter().copied().map(Uuid::from_u128).collect(),
-            current: Uuid::from_u128(current),
-            upcoming: upcoming.iter().copied().map(Uuid::from_u128).collect(),
+            history: history.iter().map(|n| Uuid::from_u128(*n).into()).collect(),
+            current: Uuid::from_u128(current).into(),
+            upcoming: upcoming
+                .iter()
+                .map(|n| Uuid::from_u128(*n).into())
+                .collect(),
             position_ms,
         }
     }
@@ -185,9 +206,28 @@ mod tests {
         assert_eq!(restored, queue);
         assert_eq!(restored.current_index(), 2);
         assert_eq!(
-            restored.tracks(),
-            [song(1).id, song(2).id, song(3).id, song(4).id]
+            restored.entries(),
+            [song(1).id, song(2).id, song(3).id, song(4).id].map(SavedEntry::from)
         );
+    }
+
+    #[test]
+    fn which_songs_autoplay_picked_survives_a_new_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lumen.db");
+        let (library, _) = library_at(&path);
+        for n in 1..=5 {
+            library.keep(&song(n)).unwrap();
+        }
+        let mut queue = saved(&[1, 2], 3, &[4, 5], 1_000);
+        queue.history[1].autoplay = true;
+        queue.current.autoplay = true;
+        queue.upcoming[1].autoplay = true;
+
+        library.save_queue(&queue).unwrap();
+        drop(library);
+
+        assert_eq!(reopen(&path).saved_queue().unwrap(), Some(queue));
     }
 
     #[test]

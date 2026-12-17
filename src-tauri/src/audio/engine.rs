@@ -7,8 +7,6 @@ use std::time::Duration;
 /// What an engine is asked to play. Resolving happens before this.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Media {
-    /// A catalog Track with no audio behind it.
-    Sample { duration: Duration },
     /// A file on this computer.
     File(PathBuf),
     /// A Stream URL and the headers it must be fetched with.
@@ -28,7 +26,6 @@ pub enum Media {
 impl fmt::Debug for Media {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Sample { duration } => f.debug_tuple("Sample").field(duration).finish(),
             Self::File(path) => f.debug_tuple("File").field(path).finish(),
             Self::Stream { .. } => f.write_str("Stream(..)"),
             Self::Spotify { track_id, .. } => f.debug_tuple("Spotify").field(track_id).finish(),
@@ -48,8 +45,6 @@ pub enum EngineError {
 
 /// What actually makes sound: libmpv in the app, stand-ins in tests.
 pub trait Engine: Send {
-    /// Whether catalog sample Tracks can be loaded.
-    fn plays_samples(&self) -> bool;
     /// Takes new media in place of the old, paused at `start`. On an error
     /// nothing is left loaded.
     fn load(&mut self, media: &Media, start: Duration) -> Result<(), EngineError>;
@@ -83,10 +78,6 @@ pub trait Engine: Send {
 }
 
 impl<E: Engine + ?Sized> Engine for Box<E> {
-    fn plays_samples(&self) -> bool {
-        (**self).plays_samples()
-    }
-
     fn load(&mut self, media: &Media, start: Duration) -> Result<(), EngineError> {
         (**self).load(media, start)
     }

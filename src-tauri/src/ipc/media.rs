@@ -176,13 +176,11 @@ pub fn press(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
     use std::time::Duration;
 
     use super::super::tests::RecordingSink;
     use super::*;
-    use crate::audio::{FakeEngine, FakeTracks, PlaybackStatus, SimulatedEngine, SystemClock};
-    use crate::catalog::Catalog;
+    use crate::audio::{FakeEngine, FakeTracks, PlaybackStatus};
     use crate::media::{Backend, Metadata, Overlay, Playback};
 
     #[derive(Default)]
@@ -211,6 +209,7 @@ mod tests {
     /// The player over three library songs, and an overlay that follows it.
     struct Rig {
         player: PlayerHandle,
+        engine: FakeEngine,
         sink: RecordingSink,
         overlay: Overlay<FakeBackend>,
         /// How many announced states the overlay has taken up.
@@ -220,36 +219,27 @@ mod tests {
 
     impl Rig {
         fn new() -> Self {
-            let player = PlayerHandle::with_tracks(
-                Arc::new(Catalog::empty()),
-                Box::new(FakeEngine::default()),
-                Box::new(FakeTracks::of(3)),
-            );
-            Self::over(player, FakeTracks::ids(3))
-        }
-
-        /// The player over an album of samples, which sound as soon as they
-        /// are played.
-        fn samples() -> Self {
-            let catalog = Arc::new(Catalog::default());
-            let queue = catalog.listed("night-shift").unwrap().to_vec();
-            let engine = SimulatedEngine::new(SystemClock::default());
-            let player = PlayerHandle::with_tracks(
-                catalog,
-                Box::new(engine),
-                Box::new(FakeTracks::default()),
-            );
-            Self::over(player, queue)
-        }
-
-        fn over(player: PlayerHandle, queue: Vec<Uuid>) -> Self {
+            let engine = FakeEngine::default();
+            let player =
+                PlayerHandle::with_tracks(Box::new(engine.clone()), Box::new(FakeTracks::of(3)));
             Self {
                 player,
+                engine,
                 sink: RecordingSink::default(),
                 overlay: Overlay::new(FakeBackend::default(), None),
                 heard: 0,
-                queue,
+                queue: FakeTracks::ids(3),
             }
+        }
+
+        /// As [`Self::new`], with the first song's audio started.
+        fn sounding() -> Self {
+            let mut rig = Self::new();
+            rig.play();
+            rig.player.open_song();
+            rig.engine.fake().duration = Duration::from_secs(200);
+            rig.overlay.changed(&rig.player.state());
+            rig
         }
 
         fn follow(&mut self) {
@@ -289,11 +279,9 @@ mod tests {
 
     #[test]
     fn playing_shows_title_artists_and_the_playing_state() {
-        let mut rig = Rig::samples();
+        let rig = Rig::sounding();
 
-        rig.play();
-
-        let first = Catalog::default().track(rig.queue[0]).unwrap().clone();
+        let first = FakeTracks::track(1);
 
         assert_eq!(
             rig.overlay.backend().shown,
@@ -320,8 +308,7 @@ mod tests {
 
     #[test]
     fn a_pause_key_press_pauses_and_a_second_one_changes_nothing() {
-        let mut rig = Rig::samples();
-        rig.play();
+        let mut rig = Rig::sounding();
 
         rig.press(Key::Pause);
         rig.press(Key::Pause);
@@ -334,8 +321,7 @@ mod tests {
 
     #[test]
     fn a_seek_in_the_overlay_moves_the_song() {
-        let mut rig = Rig::samples();
-        rig.play();
+        let mut rig = Rig::sounding();
 
         rig.press(Key::Seek(Duration::from_secs(60)));
 
@@ -348,8 +334,7 @@ mod tests {
 
     #[test]
     fn a_seek_while_paused_moves_the_bar_and_stays_paused() {
-        let mut rig = Rig::samples();
-        rig.play();
+        let mut rig = Rig::sounding();
         rig.press(Key::Pause);
 
         rig.press(Key::Seek(Duration::from_secs(60)));

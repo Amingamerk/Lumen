@@ -52,9 +52,9 @@ pub(super) struct Refills {
     /// The seed entries whose songs were to be had.
     served: HashSet<u32>,
     /// The picks a service's songs gave, which the next ones leave waiting.
-    picks: HashSet<u32>,
+    pub(super) picks: HashSet<u32>,
     /// The seed entry those followed.
-    picks_for: Option<u32>,
+    pub(super) picks_for: Option<u32>,
     /// The entries that have been current or that the user moved, which no
     /// refill drops.
     kept: HashSet<u32>,
@@ -63,6 +63,23 @@ pub(super) struct Refills {
 }
 
 impl Refills {
+    /// Another Queue has taken the place of the one these were about.
+    pub(super) fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Lets go of what is remembered about entries other than those `queued`.
+    pub(super) fn retain(&mut self, queued: &HashSet<u32>) {
+        for keys in [
+            &mut self.heard,
+            &mut self.served,
+            &mut self.picks,
+            &mut self.kept,
+        ] {
+            keys.retain(|key| queued.contains(key));
+        }
+    }
+
     /// The user has reached or placed the entry `key`: it stays.
     pub(super) fn keep(&mut self, key: u32) {
         self.kept.insert(key);

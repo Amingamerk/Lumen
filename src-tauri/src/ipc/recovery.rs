@@ -59,7 +59,7 @@ pub async fn watch<R: Runtime>(
         let resolver = Arc::clone(&resolver);
         // On its own, so it can be cancelled while it runs.
         tauri::async_runtime::spawn(async move {
-            fetch(&player, resolver.as_ref(), &app, request).await;
+            fetch_to_the_end(&player, resolver.as_ref(), &app, request).await;
         });
     };
     let search = |request: MatchRequest| {
@@ -67,9 +67,8 @@ pub async fn watch<R: Runtime>(
         // On its own: it may wait its turn at the gate behind matching.
         tauri::async_runtime::spawn(async move {
             let wanted = || lock(&player).awaits_match(request.ticket);
-            matching::match_now(&app, request.track, wanted).await;
-            let finished = lock(&player).finish_match(request.ticket);
-            announce(finished, &app);
+            let searching = matching::match_now(&app, request.track, wanted);
+            search_to_the_end(&player, &app, request.ticket, searching).await;
         });
     };
     let services = Services {
@@ -354,6 +353,46 @@ async fn fetch(
         .map_err(no_stream);
     let finished = lock(player).finish_fetch(request.ticket, outcome);
     announce(finished, sink);
+}
+
+/// Why a song stops when the task that was to get it ready panicked.
+pub(in crate::ipc) const TASK_PANICKED: &str = "Lumen ran into an error";
+
+/// [`fetch`], as a task of its own: should it panic, the song is told, so that
+/// it does not stay loading for good.
+async fn fetch_to_the_end(
+    player: &Mutex<AppPlayer>,
+    resolver: &impl Resolver,
+    sink: &impl EventSink,
+    request: Fetch,
+) {
+    let ticket = request.ticket;
+    let give_up = || {
+        let abandoned = {
+            let mut player = lock(player);
+            let ours = player.awaits_fetch(ticket);
+            ours.then(|| player.abandon_fetch(TASK_PANICKED)).flatten()
+        };
+        announce(abandoned, sink);
+    };
+    guard::finishing(give_up, fetch(player, resolver, sink, request)).await;
+}
+
+/// Runs the search `ticket` and hands the player its end, also when the search
+/// panicked: the song is then answered by what the library holds.
+async fn search_to_the_end(
+    player: &Mutex<AppPlayer>,
+    sink: &impl EventSink,
+    ticket: u32,
+    search: impl Future,
+) {
+    let finish = || {
+        let finished = lock(player).finish_match(ticket);
+        announce(finished, sink);
+    };
+    if guard::finishing(finish, search).await.is_some() {
+        finish();
+    }
 }
 
 /// What the player makes of a resolve that gave no stream.

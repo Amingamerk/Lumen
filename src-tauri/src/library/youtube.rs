@@ -4,7 +4,7 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use uuid::Uuid;
 
-use super::update::{Listable, ListedPlaylist, put_on_top};
+use super::update::{Listable, ListedPlaylist, PlaylistKey, put_on_top};
 use super::{Library, LibraryError, playlists, sql_int, tracks};
 use crate::catalog::{MAX_SLICE, SourceKind, Track, TrackSlice};
 
@@ -212,6 +212,10 @@ impl Library {
             pages: 0,
             failures: 0,
             failed_page: None,
+            // An update has read the likes and the list, whatever an import
+            // given up before it had.
+            liked_done: true,
+            list_done: true,
             found: playlists.len(),
             ..last.clone()
         };
@@ -277,8 +281,16 @@ impl Library {
         let tx = conn.transaction()?;
         tx.execute(
             "INSERT OR REPLACE INTO left_out_playlists (playlist_id, marker, left_at)
-             SELECT 'youtube-' || youtube_id, marker, ?2 FROM youtube_queue WHERE youtube_id = ?1",
-            params![youtube_id, sql_int(self.now_ms())],
+             SELECT ?3, marker, ?2 FROM youtube_queue WHERE youtube_id = ?1",
+            params![
+                youtube_id,
+                sql_int(self.now_ms()),
+                PlaylistKey {
+                    kind: SourceKind::YouTube,
+                    remote_id: youtube_id,
+                }
+                .local_id()
+            ],
         )?;
         tx.execute(
             "DELETE FROM youtube_queue WHERE youtube_id = ?1",
@@ -382,7 +394,12 @@ fn start_over(
     let import = YoutubeImport {
         run: last.map_or(1, |import| import.run.saturating_add(1)),
         login: login.to_owned(),
-        owner: owner.map(str::to_owned),
+        // With the same sign-in it is still the same account, should this
+        // import be given up before a reply names it.
+        owner: owner.map(str::to_owned).or_else(|| {
+            last.filter(|import| import.login == login)
+                .and_then(|import| import.owner.clone())
+        }),
         next_page: None,
         pages: 0,
         failures: 0,
@@ -444,7 +461,12 @@ fn complete(tx: &Transaction<'_>, youtube_id: &str) -> Result<Option<String>, Li
     let Some(playlist) = ready else {
         return Ok(None);
     };
-    let local = playlists::replace_from_youtube(tx, &playlist)?;
+    let local = playlists::replace_playlist(
+        tx,
+        SourceKind::YouTube,
+        playlist.listed(),
+        "FROM youtube_staging WHERE youtube_id = ?2",
+    )?;
     tx.execute(
         "DELETE FROM youtube_queue WHERE youtube_id = ?1",
         [youtube_id],

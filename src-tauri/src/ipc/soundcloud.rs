@@ -16,9 +16,9 @@ use crate::catalog::TrackSlice;
 use crate::secrets::WindowsStore;
 use crate::sources::soundcloud::{
     CREDENTIAL_SERVICE, Import, ImportStatus, LIST_CREDENTIAL_SERVICE, LoginAttempt, PageIdentity,
-    Session, SoundCloud, Status, token_cookie,
+    Session, SoundCloud, Status, refresh_token_cookie, token_cookie,
 };
-use crate::sources::youtube::{HttpTransport, SystemClock};
+use crate::sources::youtube::{Cookie, HttpTransport, SystemClock};
 use crate::state::Service;
 
 /// Sent on every change of the account or its gate. Mirrored in `src/lib/ipc.ts`.
@@ -39,6 +39,9 @@ const POPUP_WINDOW: &str = "soundcloud-login-popup";
 const POPUP_TITLE: &str = "Sign in to SoundCloud";
 /// Cookies are read for this address.
 const COOKIE_URL: &str = "https://soundcloud.com/";
+/// The host that hands out tokens. Its own cookies are not read for the address
+/// above.
+const SECURE_COOKIE_URL: &str = "https://secure.soundcloud.com/";
 /// Evaluated in the login page. The origin comes back with the values, so they
 /// are known to belong to it.
 const IDENTITY_SCRIPT: &str = "[location.origin, navigator.userAgent, navigator.languages]";
@@ -99,7 +102,7 @@ impl SoundCloudHandle {
 pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
     let gate_file = app.path().app_local_data_dir()?.join(GATE_FILE);
     let sink = app.clone();
-    let service = Arc::new(Client::new(
+    let service = Client::new(
         WindowsStore::new(credential_service(list)),
         HttpTransport::default(),
         SystemClock::default(),
@@ -108,7 +111,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
             // A failure means the window is gone: nobody is left to tell.
             let _ = sink.emit_to(MAIN_WINDOW, SOUNDCLOUD_CHANGED, status);
         },
-    ));
+    );
     let waiting = Arc::clone(&service);
     tauri::async_runtime::spawn(async move { waiting.follow_cooldowns().await });
     // Nothing is read until the user asks, also for an unfinished import.
@@ -240,7 +243,7 @@ pub async fn get_soundcloud_slice(
     limit: usize,
 ) -> Result<TrackSlice, IpcError> {
     let handle = library.inner().clone();
-    library::blocking(move || Ok(handle.library()?.soundcloud_slice(offset, limit)?)).await
+    super::blocking(move || Ok(handle.library()?.soundcloud_slice(offset, limit)?)).await
 }
 
 /// Closes the login window and its popup, if they are open.
@@ -402,10 +405,26 @@ async fn watch_login<R: Runtime>(app: AppHandle<R>, service: Arc<Client>, attemp
 
 /// The session in the login window, once sign-in is complete.
 async fn look<R: Runtime>(window: WebviewWindow<R>) -> Option<Session> {
-    let cookies = login_window::cookies(window.clone(), COOKIE_URL).await?;
-    token_cookie(&cookies)?;
+    let cookies = gather_cookies(|url| login_window::cookies(window.clone(), url)).await?;
     let identity = login_window::evaluate(&window, IDENTITY_SCRIPT).await?;
     Session::capture(page_identity_from(&identity)?, &cookies)
+}
+
+/// The login's cookies, once the token is among them. The refresh token may be
+/// the secure host's alone; a login without one is still a login.
+async fn gather_cookies<F, Fut>(read: F) -> Option<Vec<Cookie>>
+where
+    F: Fn(&'static str) -> Fut,
+    Fut: Future<Output = Option<Vec<Cookie>>>,
+{
+    let mut cookies = read(COOKIE_URL).await?;
+    token_cookie(&cookies)?;
+    if refresh_token_cookie(&cookies).is_none()
+        && let Some(secure) = read(SECURE_COOKIE_URL).await
+    {
+        cookies.extend(secure);
+    }
+    Some(cookies)
 }
 
 /// Decodes the JSON that evaluating [`IDENTITY_SCRIPT`] hands back.
@@ -535,6 +554,87 @@ mod tests {
         close_login_windows(&windows).unwrap();
 
         assert_eq!(*lock(&windows.0), [POPUP_WINDOW, LOGIN_WINDOW]);
+    }
+
+    /// Gathers from a jar that holds these cookies per address, and says which
+    /// addresses were read.
+    async fn gathered(
+        jars: &[(&str, &[(&str, &str)])],
+    ) -> (Option<Vec<(String, String)>>, Vec<String>) {
+        let read = Mutex::new(Vec::new());
+        let found = gather_cookies(|url| {
+            lock(&read).push(url.to_owned());
+            let jar = jars.iter().find(|(address, _)| *address == url);
+            let cookies = jar.map(|(_, cookies)| {
+                let cookie = |&(name, value): &(&str, &str)| Cookie {
+                    name: name.to_owned(),
+                    value: value.to_owned(),
+                    domain: ".soundcloud.com".to_owned(),
+                    path: "/".to_owned(),
+                    secure: true,
+                    http_only: false,
+                    expires: None,
+                };
+                cookies.iter().map(cookie).collect::<Vec<_>>()
+            });
+            async move { cookies }
+        })
+        .await;
+        let found = found.map(|cookies| {
+            let pair = |cookie: Cookie| (cookie.name, cookie.value);
+            cookies.into_iter().map(pair).collect()
+        });
+        (found, read.into_inner().unwrap())
+    }
+
+    fn pairs(cookies: &[(&str, &str)]) -> Option<Vec<(String, String)>> {
+        let owned = |&(name, value): &(&str, &str)| (name.to_owned(), value.to_owned());
+        Some(cookies.iter().map(owned).collect())
+    }
+
+    const BOTH: &[(&str, &str)] = &[
+        ("oauth_token", "FAKEtoken"),
+        ("oauth_refresh_token", "FAKErefresh"),
+    ];
+
+    #[tokio::test]
+    async fn nothing_is_gathered_before_the_token_cookie_is_there() {
+        let jars = [(COOKIE_URL, &[("sc_anonymous_id", "1")][..])];
+        assert_eq!(gathered(&jars).await, (None, vec![COOKIE_URL.to_owned()]));
+        assert_eq!(gathered(&[]).await, (None, vec![COOKIE_URL.to_owned()]));
+    }
+
+    #[tokio::test]
+    async fn a_refresh_cookie_on_the_first_address_needs_no_second_read() {
+        let jars = [(COOKIE_URL, BOTH)];
+        assert_eq!(
+            gathered(&jars).await,
+            (pairs(BOTH), vec![COOKIE_URL.to_owned()])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_refresh_cookie_is_looked_for_on_the_secure_host() {
+        let jars = [(COOKIE_URL, &BOTH[..1]), (SECURE_COOKIE_URL, &BOTH[1..])];
+        assert_eq!(
+            gathered(&jars).await,
+            (
+                pairs(BOTH),
+                vec![COOKIE_URL.to_owned(), SECURE_COOKIE_URL.to_owned()]
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn a_secure_host_that_cannot_be_read_still_gives_the_token() {
+        let jars = [(COOKIE_URL, &BOTH[..1])];
+        assert_eq!(
+            gathered(&jars).await,
+            (
+                pairs(&BOTH[..1]),
+                vec![COOKIE_URL.to_owned(), SECURE_COOKIE_URL.to_owned()]
+            )
+        );
     }
 
     #[test]

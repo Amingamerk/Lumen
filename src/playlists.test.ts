@@ -148,7 +148,7 @@ describe('a playlist page', () => {
     );
 
     expect(bridge.commands).toEqual([['removeFromPlaylist', 'night-shift', 0, 'n1']]);
-    await waitFor(() => expect(screen.getByRole('main').textContent).toContain('1 track'));
+    await waitFor(() => expect(screen.getByRole('main').textContent).toContain('1 song'));
     await waitFor(() => expect(main().queryByText('Track 1')).toBeNull());
     expect(main().getByText('Track 2')).toBeTruthy();
   });

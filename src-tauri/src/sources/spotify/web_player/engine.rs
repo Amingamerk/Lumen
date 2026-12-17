@@ -144,10 +144,6 @@ impl WebEngine {
 }
 
 impl Engine for WebEngine {
-    fn plays_samples(&self) -> bool {
-        false
-    }
-
     /// The gate decides here and never waits: a song that may not start now is
     /// refused.
     fn load(&mut self, media: &Media, start: Duration) -> Result<(), EngineError> {

@@ -5,12 +5,13 @@ use reqwest::Url;
 
 use serde::Deserialize;
 
-use super::session::Profile;
+use super::session::{self, Profile};
 use super::{Session, scrape};
 use crate::sources::youtube::{Request, Response};
 
 pub const HOME_URL: &str = "https://soundcloud.com/";
 const ORIGIN: &str = "https://soundcloud.com";
+const TOKEN_URL: &str = "https://secure.soundcloud.com/oauth/token";
 const ME_URL: &str = "https://api-v2.soundcloud.com/me";
 const SEARCH_URL: &str = "https://api-v2.soundcloud.com/search/tracks";
 const TRACKS_URL: &str = "https://api-v2.soundcloud.com/tracks";
@@ -135,6 +136,61 @@ fn api(session: &Session, url: &str) -> Request {
     request
 }
 
+/// Trades `refresh_token`, which works once, for new tokens. The refresh token
+/// is the only proof it carries: no `authorization` header and no cookie.
+pub fn refresh(session: &Session, client_id: &str, refresh_token: &str) -> Request {
+    let form = Url::parse_with_params(
+        HOME_URL,
+        [
+            ("client_id", client_id),
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+        ],
+    )
+    .expect("a constant address is valid");
+    Request {
+        url: TOKEN_URL.to_owned(),
+        headers: vec![
+            ("user-agent", session.user_agent.clone()),
+            ("accept", "application/json; charset=utf-8".to_owned()),
+            ("accept-language", session.accept_language.clone()),
+            (
+                "content-type",
+                "application/x-www-form-urlencoded".to_owned(),
+            ),
+            ("origin", ORIGIN.to_owned()),
+            ("referer", HOME_URL.to_owned()),
+        ],
+        body: form.query().expect("parameters were added").to_owned(),
+    }
+}
+
+/// What a refresh gave.
+#[derive(Deserialize)]
+pub struct RefreshedTokens {
+    pub access_token: String,
+    /// The one for next time. Absent if the old one still stands.
+    pub refresh_token: Option<String>,
+}
+
+/// No token appears in `Debug` output.
+impl std::fmt::Debug for RefreshedTokens {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RefreshedTokens").finish_non_exhaustive()
+    }
+}
+
+pub fn parse_refresh(body: &str) -> Option<RefreshedTokens> {
+    // The serde error is dropped on purpose: it can quote the body.
+    let tokens: RefreshedTokens = serde_json::from_str(body).ok()?;
+    let usable = session::is_valid_token(&tokens.access_token)
+        && tokens
+            .refresh_token
+            .as_deref()
+            .is_none_or(session::is_valid_token);
+    usable.then_some(tokens)
+}
+
 /// Only what is shown or asked for later. The rest of the profile, such as the
 /// email address, is never read.
 #[derive(Deserialize)]
@@ -220,6 +276,71 @@ mod tests {
                 Some("da-DK,da;q=0.9,en-US;q=0.8")
             );
         }
+    }
+
+    #[test]
+    fn a_refresh_is_a_form_that_carries_neither_the_token_nor_a_cookie() {
+        let session = session(TOKEN);
+
+        let request = refresh(&session, "FAKEid", "FAKE+refresh/=&x");
+
+        assert_eq!(request.url, "https://secure.soundcloud.com/oauth/token");
+        assert_eq!(
+            request.body,
+            "client_id=FAKEid&grant_type=refresh_token&refresh_token=FAKE%2Brefresh%2F%3D%26x"
+        );
+        assert_eq!(
+            request.headers,
+            [
+                ("user-agent", "Mozilla/5.0 FakeAgent".to_owned()),
+                ("accept", "application/json; charset=utf-8".to_owned()),
+                ("accept-language", "da-DK,da;q=0.9,en-US;q=0.8".to_owned()),
+                (
+                    "content-type",
+                    "application/x-www-form-urlencoded".to_owned()
+                ),
+                ("origin", "https://soundcloud.com".to_owned()),
+                ("referer", "https://soundcloud.com/".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_refresh_reply_gives_the_new_tokens() {
+        let body = r#"{"access_token":"FAKE.new.access","refresh_token":"FAKEnext","scope":"x"}"#;
+
+        let tokens = parse_refresh(body).unwrap();
+
+        assert_eq!(tokens.access_token, "FAKE.new.access");
+        assert_eq!(tokens.refresh_token.as_deref(), Some("FAKEnext"));
+
+        let kept = parse_refresh(r#"{"access_token":"FAKE.new.access"}"#).unwrap();
+        assert_eq!(kept.refresh_token, None);
+    }
+
+    #[test]
+    fn a_refresh_reply_without_usable_tokens_gives_nothing() {
+        for body in [
+            "",
+            "{}",
+            "<html>captcha</html>",
+            r#"{"refresh_token":"FAKEnext"}"#,
+            r#"{"access_token":""}"#,
+            r#"{"access_token":"two words"}"#,
+            r#"{"access_token":"FAKE","refresh_token":"bad\r\nvalue"}"#,
+            r#"{"access_token":"FAKE","refresh_token":""}"#,
+        ] {
+            assert!(parse_refresh(body).is_none(), "{body}");
+        }
+    }
+
+    #[test]
+    fn refreshed_tokens_print_no_token() {
+        let body = r#"{"access_token":"FAKEaccess","refresh_token":"FAKEnext"}"#;
+
+        let printed = format!("{:?}", parse_refresh(body).unwrap());
+
+        assert!(!printed.contains("FAKE"), "{printed}");
     }
 
     #[test]

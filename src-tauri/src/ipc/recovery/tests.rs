@@ -102,10 +102,9 @@ async fn playing() -> Rig {
         "cache".into(),
     );
     let engine = FakeEngine::default();
-    let catalog = Arc::<crate::catalog::Catalog>::default();
-    let recommender = Box::new(StaticRecommender::new(Arc::clone(&catalog)));
+    let recommender = Box::new(StaticRecommender::new(Arc::default()));
     let boxed: Box<dyn crate::audio::Engine> = Box::new(engine.clone());
-    let player = Player::new(boxed, catalog, recommender).with_clock(clock.clone());
+    let player = Player::new(boxed, recommender).with_clock(clock.clone());
     let soundcloud = connected(&gate, &clock, FakeTransport::default());
     let rig = Rig {
         soundcloud,

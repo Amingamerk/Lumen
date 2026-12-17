@@ -33,10 +33,6 @@ impl<L: Engine, W: Engine> RoutingEngine<L, W> {
 }
 
 impl<L: Engine, W: Engine> Engine for RoutingEngine<L, W> {
-    fn plays_samples(&self) -> bool {
-        self.local.plays_samples()
-    }
-
     fn load(&mut self, media: &Media, start: Duration) -> Result<(), EngineError> {
         if matches!(media, Media::Spotify { .. }) {
             self.local.stop();
@@ -141,12 +137,6 @@ mod tests {
         }
     }
 
-    fn sample() -> Media {
-        Media::Sample {
-            duration: Duration::from_secs(1),
-        }
-    }
-
     #[test]
     fn a_spotify_song_goes_to_the_web_player_and_stops_the_other() {
         let mut rig = rig();
@@ -161,7 +151,7 @@ mod tests {
 
     #[test]
     fn every_other_media_goes_to_libmpv_and_stops_the_web_player() {
-        for media in [stream(), sample(), Media::File("a.mp3".into())] {
+        for media in [stream(), Media::File("a.mp3".into())] {
             let mut rig = rig();
             rig.engine.load(&spotify(), Duration::ZERO).unwrap();
 
@@ -276,13 +266,5 @@ mod tests {
 
         assert!(rig.web.fake().keep);
         assert!(!rig.local.fake().keep);
-    }
-
-    #[test]
-    fn it_plays_samples_if_libmpv_side_does() {
-        let rig = rig();
-        rig.local.fake().plays_samples = true;
-
-        assert!(rig.engine.plays_samples());
     }
 }

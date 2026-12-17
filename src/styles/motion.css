@@ -1,0 +1,103 @@
+/* One entrance when the window opens: the lamp comes on, then the room appears. */
+@media (prefers-reduced-motion: no-preference) {
+  .art-picture {
+    transition: opacity 160ms var(--ease-glide);
+  }
+
+  .nav-link,
+  .new-playlist,
+  .library-sort,
+  .card,
+  .chip,
+  .step,
+  .btn,
+  .icon-btn,
+  .context-item,
+  .top-result-card {
+    transition:
+      background-color var(--duration-hover) var(--ease-glide),
+      color var(--duration-hover) var(--ease-glide);
+  }
+
+  .setting-switch {
+    transition:
+      background-color var(--duration-hover) var(--ease-glide),
+      border-color var(--duration-hover) var(--ease-glide);
+  }
+
+  .setting-switch::before {
+    transition: translate var(--duration-hover) var(--ease-glide);
+  }
+
+  .card-play {
+    transition:
+      opacity var(--duration-panel) var(--ease-glide),
+      scale var(--duration-panel) var(--ease-glide),
+      translate var(--duration-panel) var(--ease-glide),
+      background-color var(--duration-hover) var(--ease-glide);
+  }
+
+  .resizer::after,
+  .row-actions > * {
+    transition:
+      background-color var(--duration-hover) var(--ease-glide),
+      opacity var(--duration-hover) var(--ease-glide);
+  }
+
+  .bars:not([data-paused]) > span {
+    animation: bar 900ms ease-in-out infinite alternate;
+  }
+
+  .bars:not([data-paused]) > span:nth-child(2) {
+    animation-delay: -600ms;
+  }
+
+  .bars:not([data-paused]) > span:nth-child(3) {
+    animation-delay: -300ms;
+  }
+
+  .shelf-row {
+    scroll-behavior: smooth;
+  }
+
+  .slider::-webkit-slider-thumb {
+    transition: opacity var(--duration-hover) var(--ease-glide);
+  }
+
+  .beam {
+    animation: ignite 900ms var(--ease-glide) backwards;
+  }
+
+  .rise {
+    animation: rise 460ms var(--ease-glide) backwards;
+    animation-delay: calc(140ms + var(--order, 0) * 35ms);
+  }
+
+  .player {
+    animation: rise 520ms var(--ease-glide) 240ms backwards;
+  }
+}
+
+@keyframes ignite {
+  from {
+    opacity: 0;
+    scale: 0.6;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes bar {
+  from {
+    transform: scaleY(0.25);
+  }
+
+  to {
+    transform: scaleY(1);
+  }
+}

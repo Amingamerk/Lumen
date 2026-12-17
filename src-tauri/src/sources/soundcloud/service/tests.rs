@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde_json::json;
 use tokio::task::yield_now;
 
 use super::*;
@@ -10,7 +11,7 @@ use crate::secrets::fake::MemoryStore;
 use crate::sources::Source;
 use crate::sources::soundcloud::search::fake as found;
 use crate::sources::soundcloud::session::Profile;
-use crate::sources::soundcloud::session::fake::{TOKEN, session};
+use crate::sources::soundcloud::session::fake::{REFRESH, TOKEN, jwt, session};
 use crate::sources::youtube::AccountStatus;
 use crate::sources::youtube::testing::{FakeClock, FakeTransport, TempDir};
 
@@ -39,7 +40,7 @@ impl Fixture {
         let transport = FakeTransport::default();
         let store = MemoryStore::default();
         let seen = Arc::default();
-        let service = Arc::new(Self::build(&dir, &clock, &transport, &store, &seen));
+        let service = Self::build(&dir, &clock, &transport, &store, &seen);
         Self {
             dir,
             clock,
@@ -56,7 +57,7 @@ impl Fixture {
         transport: &FakeTransport,
         store: &MemoryStore,
         seen: &Arc<Mutex<Vec<Status>>>,
-    ) -> Service {
+    ) -> Arc<Service> {
         let seen = Arc::clone(seen);
         SoundCloud::new(
             store.clone(),
@@ -68,7 +69,7 @@ impl Fixture {
     }
 
     /// The app started again on the same disk and Credential Manager.
-    fn restart(&self) -> Service {
+    fn restart(&self) -> Arc<Service> {
         Self::build(
             &self.dir,
             &self.clock,
@@ -819,4 +820,504 @@ async fn only_song_searches_are_asked_of_soundcloud() {
         .search("paper lanterns", SearchKind::All, 50, || true)
         .await;
     assert_eq!(found.unwrap().songs.len(), 1);
+}
+
+const TOKEN_URL: &str = "https://secure.soundcloud.com/oauth/token";
+const NEXT_REFRESH: &str = "FAKErefreshFAKE0002";
+/// The web client a token says it was issued to.
+const ISSUED_TO: &str = "FAKEissuedTo0003";
+const NOW_S: u64 = NOW / 1_000;
+/// Inside the five minutes in which a token is replaced before it is sent.
+const RUNNING_OUT: u64 = NOW_S + 100;
+const FRESH: u64 = NOW_S + 86_400;
+
+fn jwt_until(exp: u64) -> String {
+    jwt(&json!({"exp": exp, "client_id": ISSUED_TO}))
+}
+
+fn tokens(access: &str, refresh: &str) -> String {
+    json!({"access_token": access, "refresh_token": refresh}).to_string()
+}
+
+impl Fixture {
+    /// Signed in with `token` and a refresh token, the web player's id known.
+    /// Nothing sent yet.
+    fn refreshable(token: &str) -> Self {
+        let f = Self::new();
+        let attempt = f.service.begin_login();
+        let captured = Session {
+            refresh_token: Some(REFRESH.to_owned()),
+            ..session(token)
+        };
+        assert_eq!(f.service.complete_login(attempt, &captured), Ok(true));
+        let generation = f.service.generation();
+        f.service
+            .update(generation, |stored| stored.client_id = Some(ID.to_owned()))
+            .unwrap();
+        f
+    }
+
+    /// The `authorization` header of each request.
+    fn authorizations(&self) -> Vec<Option<String>> {
+        let headers = self.transport.headers();
+        let of = |headers: Vec<(&str, String)>| {
+            let found = headers
+                .into_iter()
+                .find(|(name, _)| *name == "authorization");
+            found.map(|(_, value)| value)
+        };
+        headers.into_iter().map(of).collect()
+    }
+
+    /// The stored access and refresh token.
+    fn stored_tokens(&self) -> (String, Option<String>) {
+        let stored = self.stored().unwrap();
+        (stored.oauth_token, stored.refresh_token)
+    }
+}
+
+#[tokio::test]
+async fn a_token_that_runs_out_is_refreshed_before_it_is_sent() {
+    let new = jwt_until(FRESH);
+    let f = Fixture::refreshable(&jwt_until(RUNNING_OUT));
+    f.reply(200, &tokens(&new, NEXT_REFRESH));
+    f.reply(200, ME_BODY);
+
+    f.service.check().await;
+
+    assert_eq!(
+        f.transport.urls(),
+        [TOKEN_URL.to_owned(), format!("{ME}{ID}")]
+    );
+    assert_eq!(f.transport.methods(), ["POST", "GET"]);
+    assert_eq!(f.authorizations(), [None, Some(format!("OAuth {new}"))]);
+    assert_eq!(
+        f.transport.bodies()[0],
+        format!("client_id={ISSUED_TO}&grant_type=refresh_token&refresh_token={REFRESH}")
+    );
+    assert_eq!(f.stored_tokens(), (new, Some(NEXT_REFRESH.to_owned())));
+    let status = f.service.status();
+    assert_eq!(status.account, AccountStatus::Connected);
+    assert_eq!(status.problem, None);
+}
+
+#[tokio::test]
+async fn a_token_that_has_run_out_is_refreshed_too() {
+    let f = Fixture::refreshable(&jwt_until(NOW_S - 86_400));
+    f.reply(200, &tokens(&jwt_until(FRESH), NEXT_REFRESH));
+    f.reply(200, ME_BODY);
+
+    f.service.check().await;
+
+    assert_eq!(f.transport.methods(), ["POST", "GET"]);
+}
+
+#[tokio::test]
+async fn a_token_that_is_good_for_a_while_is_sent_as_it_is() {
+    for token in [jwt_until(FRESH), TOKEN.to_owned()] {
+        let f = Fixture::refreshable(&token);
+        f.reply(200, ME_BODY);
+
+        f.service.check().await;
+
+        assert_eq!(f.transport.urls(), [format!("{ME}{ID}")]);
+        assert_eq!(f.stored_tokens(), (token, Some(REFRESH.to_owned())));
+    }
+}
+
+#[tokio::test]
+async fn a_token_that_names_no_client_is_refreshed_as_the_web_player() {
+    let f = Fixture::refreshable(&jwt(&json!({ "exp": RUNNING_OUT })));
+    f.reply(200, &tokens(&jwt_until(FRESH), NEXT_REFRESH));
+    f.reply(200, ME_BODY);
+
+    f.service.check().await;
+
+    assert_eq!(
+        f.transport.bodies()[0],
+        format!("client_id={ID}&grant_type=refresh_token&refresh_token={REFRESH}")
+    );
+}
+
+#[tokio::test]
+async fn a_reply_without_a_refresh_token_keeps_the_old_one() {
+    let new = jwt_until(FRESH);
+    let f = Fixture::refreshable(&jwt_until(RUNNING_OUT));
+    f.reply(200, &json!({ "access_token": new }).to_string());
+    f.reply(200, ME_BODY);
+
+    f.service.check().await;
+
+    assert_eq!(f.stored_tokens(), (new, Some(REFRESH.to_owned())));
+}
+
+#[tokio::test]
+async fn new_tokens_that_cannot_be_saved_are_not_used() {
+    let old = jwt_until(RUNNING_OUT);
+    let f = Fixture::refreshable(&old);
+    f.reply(200, &tokens(&jwt_until(FRESH), NEXT_REFRESH));
+    *f.store.changes_left.lock().unwrap() = Some(0);
+
+    f.service.check().await;
+
+    assert_eq!(f.transport.urls(), [TOKEN_URL]);
+    let status = f.service.status();
+    assert_eq!(status.account, AccountStatus::Connected);
+    assert_eq!(
+        status.problem.as_deref(),
+        Some("Lumen could not save the SoundCloud sign-in")
+    );
+}
+
+#[tokio::test]
+async fn a_refused_refresh_expires_the_session_and_drops_both_tokens() {
+    for status in [400, 401, 403] {
+        let f = Fixture::refreshable(&jwt_until(RUNNING_OUT));
+        f.reply(status, r#"{"error":"invalid_grant"}"#);
+
+        f.service.check().await;
+
+        assert_eq!(f.transport.urls(), [TOKEN_URL], "{status}");
+        let shown = f.service.status();
+        assert_eq!(shown.account, AccountStatus::Expired, "{status}");
+        assert_eq!((shown.problem, shown.gate), (None, GateView::Ready));
+        assert_eq!(f.stored_tokens(), (String::new(), None), "{status}");
+
+        f.service.check().await;
+        f.restart().check().await;
+        assert_eq!(f.transport.sent(), 1, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn a_refresh_that_fails_for_now_keeps_the_session() {
+    let reply = |status, body: &str| {
+        Ok(Response {
+            status,
+            body: body.to_owned(),
+            ..Response::default()
+        })
+    };
+    let captcha = r#"{"url":"https://geo.captcha-delivery.com/captcha/"}"#;
+    for answer in [
+        reply(429, ""),
+        reply(400, captcha),
+        reply(401, captcha),
+        reply(403, captcha),
+        reply(200, "<html>captcha</html>"),
+        reply(200, "<html></html>"),
+        reply(500, ""),
+        reply(503, ""),
+        Err(TransportError::Connect),
+        Err(TransportError::Timeout),
+    ] {
+        let old = jwt_until(RUNNING_OUT);
+        let f = Fixture::refreshable(&old);
+        let case = format!("{answer:?}");
+        f.transport.answer(answer);
+
+        f.service.check().await;
+
+        assert_eq!(f.transport.urls(), [TOKEN_URL], "{case}");
+        assert_eq!(
+            f.service.status().account,
+            AccountStatus::Connected,
+            "{case}"
+        );
+        assert_eq!(f.stored_tokens(), (old, Some(REFRESH.to_owned())), "{case}");
+        assert!(!f.stored().unwrap().expired, "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_refresh_is_judged_by_the_gate() {
+    type Expected = fn(GateView) -> bool;
+    let cases: [(u16, &str, Expected); 3] = [
+        (429, "", |gate| matches!(gate, GateView::CoolingDown { .. })),
+        (400, "captcha", |gate| gate == paused(PauseReason::BotCheck)),
+        (200, "datadome", |gate| {
+            gate == paused(PauseReason::BotCheck)
+        }),
+    ];
+    for (status, body, expected) in cases {
+        let f = Fixture::refreshable(&jwt_until(RUNNING_OUT));
+        f.reply(status, body);
+
+        f.service.check().await;
+
+        let gate = f.service.status().gate;
+        assert!(expected(gate), "{status} {body}: {gate:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_refresh_that_works_does_not_wipe_the_failures_before_it() {
+    let f = Fixture::refreshable(&jwt_until(RUNNING_OUT));
+    for _ in 0..3 {
+        f.reply(200, &tokens(&jwt_until(RUNNING_OUT), NEXT_REFRESH));
+        f.reply(500, "");
+        f.service.check().await;
+    }
+
+    assert_eq!(f.transport.sent(), 6);
+    assert_eq!(
+        f.service.status().gate,
+        paused(PauseReason::RepeatedFailures)
+    );
+}
+
+#[tokio::test]
+async fn a_refused_request_is_asked_again_with_a_new_token() {
+    for refusal in [401, 403] {
+        let old = jwt_until(FRESH);
+        let new = jwt_until(FRESH + 1);
+        let f = Fixture::refreshable(&old);
+        f.reply(refusal, "");
+        f.reply(200, &tokens(&new, NEXT_REFRESH));
+        f.reply(200, ME_BODY);
+
+        f.service.check().await;
+
+        let me = format!("{ME}{ID}");
+        assert_eq!(f.transport.urls(), [me.clone(), TOKEN_URL.to_owned(), me]);
+        assert_eq!(
+            f.authorizations(),
+            [
+                Some(format!("OAuth {old}")),
+                None,
+                Some(format!("OAuth {new}"))
+            ]
+        );
+        assert!(f.clock.slept().contains(&Duration::from_secs(2)));
+        assert_eq!(f.service.status().account, AccountStatus::Connected);
+    }
+}
+
+#[tokio::test]
+async fn a_new_token_that_is_refused_too_gets_a_new_id_before_the_session_goes() {
+    for (last, account) in [
+        (200, AccountStatus::Connected),
+        (401, AccountStatus::Expired),
+    ] {
+        let f = Fixture::refreshable(&jwt_until(FRESH));
+        f.reply(401, "");
+        f.reply(200, &tokens(&jwt_until(FRESH + 1), NEXT_REFRESH));
+        f.reply(401, "");
+        f.scrape(NEW_ID);
+        f.reply(last, ME_BODY);
+
+        f.service.check().await;
+
+        let me = format!("{ME}{ID}");
+        assert_eq!(
+            f.transport.urls(),
+            [
+                me.clone(),
+                TOKEN_URL.to_owned(),
+                me,
+                HOME.to_owned(),
+                bundle(0),
+                format!("{ME}{NEW_ID}")
+            ]
+        );
+        assert_eq!(f.service.status().account, account);
+    }
+}
+
+#[tokio::test]
+async fn a_token_refreshed_beforehand_is_not_refreshed_again_on_a_refusal() {
+    let f = Fixture::refreshable(&jwt_until(RUNNING_OUT));
+    // The new one runs out soon too, so only the call's memory stops a second.
+    f.reply(200, &tokens(&jwt_until(RUNNING_OUT), NEXT_REFRESH));
+    f.reply(401, "");
+    f.scrape(NEW_ID);
+    f.reply(200, ME_BODY);
+
+    f.service.check().await;
+
+    assert_eq!(
+        f.transport.urls(),
+        [
+            TOKEN_URL.to_owned(),
+            format!("{ME}{ID}"),
+            HOME.to_owned(),
+            bundle(0),
+            format!("{ME}{NEW_ID}")
+        ]
+    );
+    assert_eq!(f.service.status().account, AccountStatus::Connected);
+}
+
+#[tokio::test]
+async fn a_refused_request_whose_refresh_is_refused_expires_without_a_scrape() {
+    let f = Fixture::refreshable(&jwt_until(FRESH));
+    f.reply(401, "");
+    f.reply(400, "");
+
+    f.service.check().await;
+
+    assert_eq!(
+        f.transport.urls(),
+        [format!("{ME}{ID}"), TOKEN_URL.to_owned()]
+    );
+    assert_eq!(f.service.status().account, AccountStatus::Expired);
+    assert_eq!(f.stored_tokens(), (String::new(), None));
+}
+
+#[tokio::test]
+async fn two_requests_at_once_spend_the_refresh_token_once() {
+    let new = jwt_until(FRESH);
+    let f = Fixture::refreshable(&jwt_until(RUNNING_OUT));
+    let held = f.transport.hold();
+    f.reply(200, &one_song());
+    f.reply(200, &one_song());
+    let answer = async {
+        for _ in 0..50 {
+            yield_now().await;
+        }
+        // The second search waits for the first one's turn to end.
+        assert_eq!(f.transport.urls(), [TOKEN_URL]);
+        held.send(Ok(Response {
+            status: 200,
+            body: tokens(&new, NEXT_REFRESH),
+            ..Response::default()
+        }))
+        .unwrap();
+    };
+
+    let (one, two, ()) = tokio::join!(search(&f, "one"), search(&f, "two"), answer);
+
+    one.unwrap();
+    two.unwrap();
+    assert_eq!(f.transport.methods(), ["POST", "GET", "GET"]);
+    let signed = Some(format!("OAuth {new}"));
+    assert_eq!(f.authorizations(), [None, signed.clone(), signed]);
+}
+
+#[tokio::test]
+async fn new_tokens_are_kept_even_if_nobody_wants_the_answer_any_more() {
+    let new = jwt_until(FRESH);
+    let f = Fixture::refreshable(&jwt_until(RUNNING_OUT));
+    let held = f.transport.hold();
+    let wanted = Arc::new(Mutex::new(true));
+    let asked = Arc::clone(&wanted);
+    let search = f
+        .service
+        .search_results("paper", move || *asked.lock().unwrap());
+    let answer = async {
+        while f.transport.sent() < 1 {
+            yield_now().await;
+        }
+        *wanted.lock().unwrap() = false;
+        held.send(Ok(Response {
+            status: 200,
+            body: tokens(&new, NEXT_REFRESH),
+            ..Response::default()
+        }))
+        .unwrap();
+    };
+
+    let (outcome, ()) = tokio::join!(search, answer);
+
+    assert_eq!(outcome, Err(GateError::Superseded.into()));
+    assert_eq!(f.transport.sent(), 1);
+    assert_eq!(f.stored_tokens(), (new, Some(NEXT_REFRESH.to_owned())));
+}
+
+#[tokio::test]
+async fn new_tokens_of_a_login_that_was_replaced_are_not_stored() {
+    let f = Fixture::refreshable(&jwt_until(RUNNING_OUT));
+    let held = f.transport.hold();
+    let service = Arc::clone(&f.service);
+    let check = tokio::spawn(async move { service.check().await });
+    while f.transport.sent() < 1 {
+        yield_now().await;
+    }
+
+    f.log_in();
+    held.send(Ok(Response {
+        status: 200,
+        body: tokens(&jwt_until(FRESH), NEXT_REFRESH),
+        ..Response::default()
+    }))
+    .unwrap();
+    check.await.unwrap();
+
+    assert_eq!(f.stored_tokens(), (TOKEN.to_owned(), None));
+    assert_eq!(f.service.status().account, AccountStatus::Connected);
+}
+
+#[tokio::test]
+async fn a_caller_dropped_after_the_refresh_was_sent_does_not_lose_the_new_tokens() {
+    let new = jwt_until(FRESH);
+    let f = Fixture::refreshable(&jwt_until(RUNNING_OUT));
+    let held = f.transport.hold();
+    let service = Arc::clone(&f.service);
+    let search = tokio::spawn(async move { service.search_results("paper", || true).await });
+    while f.transport.sent() < 1 {
+        yield_now().await;
+    }
+    assert_eq!(f.transport.urls(), [TOKEN_URL]);
+
+    // The listener skips: the future is dropped before the reply.
+    search.abort();
+    assert!(search.await.unwrap_err().is_cancelled());
+    let answered = held.send(Ok(Response {
+        status: 200,
+        body: tokens(&new, NEXT_REFRESH),
+        ..Response::default()
+    }));
+
+    assert!(answered.is_ok(), "nobody waited for the refresh reply");
+    for _ in 0..200 {
+        if f.stored_tokens().0 == new {
+            break;
+        }
+        yield_now().await;
+    }
+    assert_eq!(f.stored_tokens(), (new, Some(NEXT_REFRESH.to_owned())));
+    assert!(!f.stored().unwrap().expired);
+    assert_eq!(f.service.status().account, AccountStatus::Connected);
+    assert_eq!(f.transport.sent(), 1);
+}
+
+#[tokio::test]
+async fn a_session_that_cannot_be_read_is_not_taken_for_signed_out() {
+    let f = searchable().await;
+    let sent = f.transport.sent();
+    let keys = f.store.keys();
+    *f.store.fail_get.lock().unwrap() = true;
+
+    assert_eq!(f.service.status().account, AccountStatus::Connected);
+    let fault = f.service.ready_login().unwrap_err();
+    assert_eq!(
+        fault.to_string(),
+        "Lumen could not read the SoundCloud sign-in"
+    );
+    let outcome = search(&f, "paper").await.unwrap_err();
+    assert_eq!(
+        outcome.to_string(),
+        "Lumen could not read the SoundCloud sign-in"
+    );
+    f.service.check().await;
+    assert_eq!(
+        f.service.status().problem.as_deref(),
+        Some("Lumen could not read the SoundCloud sign-in")
+    );
+    assert_eq!(f.transport.sent(), sent);
+
+    *f.store.fail_get.lock().unwrap() = false;
+    assert_eq!(f.store.keys(), keys);
+    assert!(f.service.ready_login().is_ok());
+    assert!(f.service.open());
+}
+
+#[tokio::test]
+async fn an_expiry_of_a_session_that_cannot_be_read_pauses() {
+    let f = searchable().await;
+    *f.store.fail_get.lock().unwrap() = true;
+
+    f.service.expire(f.service.generation());
+
+    assert_eq!(f.service.status().gate, paused(PauseReason::ExpiryUnsaved));
 }

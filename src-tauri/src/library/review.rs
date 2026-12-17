@@ -95,14 +95,15 @@ impl Library {
 
     /// Takes the match with `video`, the one shown for the song, as the right
     /// one.
-    pub fn accept_match(&self, track: Uuid, video: &str) -> Result<(), LibraryError> {
+    pub fn accept_match(&self, track: Uuid, shown: &SourceRef) -> Result<(), LibraryError> {
+        let video = &shown.id;
         let accepted = self.conn().execute(
             "UPDATE matches SET manual = 1
-             WHERE from_kind = 'spotify' AND to_id = ?2
+             WHERE from_kind = 'spotify' AND to_kind = ?3 AND to_id = ?2
              AND from_id IN (
                 SELECT source_id FROM track_sources WHERE track_id = ?1 AND kind = 'spotify'
              )",
-            params![track.to_string(), video],
+            params![track.to_string(), video, tracks::kind_name(shown.kind)],
         )?;
         match accepted {
             0 => Err(LibraryError::NotImported),
