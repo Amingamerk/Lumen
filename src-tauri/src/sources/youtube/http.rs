@@ -13,6 +13,9 @@ use reqwest::header::{HeaderName, LOCATION, RETRY_AFTER};
 use super::transport::{Request, Response, Transport, TransportError};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
+/// The largest reply that is read. The biggest the services send, a web
+/// player's script or a long library page, is a few megabytes.
+const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 
 /// Resolves a host name.
 type Lookup = fn(&str) -> io::Result<Vec<SocketAddr>>;
@@ -44,6 +47,8 @@ impl Resolve for Resolver {
 
 pub struct HttpTransport {
     timeout: Duration,
+    /// The largest reply that is read.
+    max_body: usize,
     lookup: Lookup,
     /// Built on the first request, so starting the app costs nothing.
     client: OnceLock<reqwest::Client>,
@@ -59,6 +64,7 @@ impl HttpTransport {
     fn with(timeout: Duration, lookup: Lookup) -> Self {
         Self {
             timeout,
+            max_body: MAX_BODY_BYTES,
             lookup,
             client: OnceLock::new(),
         }
@@ -134,18 +140,18 @@ impl HttpTransport {
         } else {
             builder
         };
-        let reply = builder.send().await.map_err(classify)?;
+        let mut reply = builder.send().await.map_err(classify)?;
         let header = |name: HeaderName| {
             let value = reply.headers().get(name)?.to_str().ok()?;
             Some(value.to_owned())
         };
         let status = reply.status().as_u16();
         let (retry_after, location) = (header(RETRY_AFTER), header(LOCATION));
-        let body = match reply.text().await {
+        let body = match self.read_body(&mut reply).await {
             Ok(body) => body,
             // A refusal still counts when its text is lost.
             Err(_) if status != 200 => String::new(),
-            Err(error) => return Err(classify(error)),
+            Err(error) => return Err(error),
         };
         Ok(Response {
             status,
@@ -153,6 +159,24 @@ impl HttpTransport {
             location,
             body,
         })
+    }
+
+    /// The reply's text, read up to the cap.
+    async fn read_body(&self, reply: &mut reqwest::Response) -> Result<String, TransportError> {
+        let announced = reply.content_length();
+        if announced.is_some_and(|length| length > self.max_body as u64) {
+            return Err(TransportError::Other);
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = reply.chunk().await.map_err(classify)? {
+            if body.len() + chunk.len() > self.max_body {
+                return Err(TransportError::Other);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        // Every service Lumen asks answers in UTF-8.
+        Ok(String::from_utf8(body)
+            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
     }
 }
 
@@ -330,6 +354,70 @@ mod tests {
         assert_eq!(response.status, 302);
         assert_eq!(response.location, Some(target));
         assert!(elsewhere.accept().is_err(), "the redirect was followed");
+    }
+
+    fn capped(cap: usize) -> HttpTransport {
+        HttpTransport {
+            max_body: cap,
+            ..HttpTransport::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_announces_more_than_the_cap_is_not_read() {
+        let (address, _received) = replying(
+            "HTTP/1.1 200 OK\r\nContent-Length: 17\r\nConnection: close\r\n\r\nseventeen bytes!!",
+        );
+
+        let error = capped(16)
+            .post(request(format!("http://{address}/")))
+            .await
+            .unwrap_err();
+
+        assert_eq!(error, TransportError::Other);
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_grows_past_the_cap_without_saying_so_is_cut_off() {
+        let (address, _received) = replying(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n\
+             9\r\nnine byte\r\n9\r\nnine more\r\n0\r\n\r\n",
+        );
+
+        let error = capped(16)
+            .post(request(format!("http://{address}/")))
+            .await
+            .unwrap_err();
+
+        assert_eq!(error, TransportError::Other);
+    }
+
+    #[tokio::test]
+    async fn a_reply_of_exactly_the_cap_is_read() {
+        let (address, _received) = replying(
+            "HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\nsixteen bytes!!!",
+        );
+
+        let reply = capped(16)
+            .post(request(format!("http://{address}/")))
+            .await
+            .unwrap();
+
+        assert_eq!(reply.body, "sixteen bytes!!!");
+    }
+
+    #[tokio::test]
+    async fn a_refusal_larger_than_the_cap_still_reports_its_status() {
+        let (address, _received) = replying(
+            "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 17\r\nConnection: close\r\n\r\nseventeen bytes!!",
+        );
+
+        let response = capped(16)
+            .post(request(format!("http://{address}/")))
+            .await
+            .unwrap();
+
+        assert_eq!((response.status, response.body.as_str()), (429, ""));
     }
 
     #[tokio::test]

@@ -1,7 +1,8 @@
 //! Copies of the library file, made with SQLite's online backup so a copy is a
 //! whole database even while Lumen writes to it. One is made before a schema
 //! step changes the file, one a day, and one whenever the user asks. The newest
-//! [`KEEP`] stay. Restoring is by hand: close Lumen and copy one over `library.db`.
+//! [`KEEP`] stay, and the newest [`KEEP_BEFORE_MIGRATION`] of those made before a
+//! schema step. Restoring is by hand: close Lumen and copy one over `library.db`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,10 +17,15 @@ use super::Library;
 
 /// How many copies stay; older ones are removed after a new one is made.
 pub const KEEP: usize = 7;
+/// How many copies from before a schema step stay. They are counted apart, so
+/// a week of daily copies does not take the last copy of the old schema away.
+pub const KEEP_BEFORE_MIGRATION: usize = 3;
 
 const PREFIX: &str = "library-";
 const EXTENSION: &str = ".db";
 const PART: &str = ".part";
+/// Follows the stamp in the name of a copy made before a schema step.
+const BEFORE_MIGRATION: &str = "-before-v";
 /// `YYYYMMDDTHHMMSSZ`.
 const STAMP_LEN: usize = 16;
 const DAY_LEN: usize = 8;
@@ -62,6 +68,14 @@ fn stamp(now_ms: u64) -> String {
         at.minute(),
         at.second()
     )
+}
+
+/// Whether a copy of ours was made before a schema step.
+fn is_before_migration(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix(PREFIX)?.get(STAMP_LEN..))
+        .is_some_and(|tail| tail.starts_with(BEFORE_MIGRATION))
 }
 
 /// The stamp in a copy's file name, if the name is one of ours. Any other
@@ -119,9 +133,10 @@ impl Backups {
         now_ms: u64,
     ) -> Result<PathBuf, BackupError> {
         let name = format!(
-            "{PREFIX}{}-before-v{from_version}{EXTENSION}",
+            "{PREFIX}{}{BEFORE_MIGRATION}{from_version}{EXTENSION}",
             stamp(now_ms)
         );
+        let _one_at_a_time = self.making.lock().unwrap_or_else(PoisonError::into_inner);
         self.make(source, &name)
     }
 
@@ -170,12 +185,18 @@ impl Backups {
         Ok(done)
     }
 
-    /// Removes the oldest copies beyond [`KEEP`], and leftovers of a copy that
-    /// was cut short. Whatever cannot be removed stays for the next time.
+    /// Removes the oldest copies beyond [`KEEP`] and, counted apart, beyond
+    /// [`KEEP_BEFORE_MIGRATION`], and leftovers of a copy that was cut short.
+    /// Whatever cannot be removed stays for the next time.
     fn prune(&self) {
-        let copies = self.list();
-        for old in copies.iter().take(copies.len().saturating_sub(KEEP)) {
-            let _ = fs::remove_file(old);
+        let (before, others): (Vec<_>, Vec<_>) = self
+            .list()
+            .into_iter()
+            .partition(|path| is_before_migration(path));
+        for (copies, keep) in [(before, KEEP_BEFORE_MIGRATION), (others, KEEP)] {
+            for old in copies.iter().take(copies.len().saturating_sub(keep)) {
+                let _ = fs::remove_file(old);
+            }
         }
         let Ok(entries) = fs::read_dir(&self.dir) else {
             return;
@@ -365,6 +386,105 @@ mod tests {
     }
 
     #[test]
+    fn daily_copies_do_not_push_out_the_copy_from_before_a_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = library_with_rows(dir.path(), 1);
+        let backups = Backups::new(dir.path().join("backups"));
+        let before = backups.before_migration(&source, 6, NOW).unwrap();
+
+        for day in 1..=10 {
+            backups.back_up_daily(&source, NOW + day * DAY).unwrap();
+        }
+
+        assert!(before.exists());
+        assert_eq!(backups.list().len(), KEEP + 1);
+    }
+
+    #[test]
+    fn copies_from_before_migrations_do_not_push_out_daily_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = library_with_rows(dir.path(), 1);
+        let backups = Backups::new(dir.path().join("backups"));
+        let daily: Vec<PathBuf> = (0..KEEP as u64)
+            .map(|day| backups.back_up(&source, NOW + day * DAY).unwrap())
+            .collect();
+
+        for version in 1..=5 {
+            backups
+                .before_migration(&source, version, NOW + (10 + version as u64) * DAY)
+                .unwrap();
+        }
+
+        assert!(
+            daily.iter().all(|copy| copy.exists()),
+            "{:?}",
+            names(&backups)
+        );
+        let before: Vec<String> = names(&backups)
+            .into_iter()
+            .filter_map(|name| {
+                let (_, version) = name.split_once("-before-")?;
+                Some(version.to_owned())
+            })
+            .collect();
+        assert_eq!(before, ["v3.db", "v4.db", "v5.db"]);
+    }
+
+    #[test]
+    fn a_copy_before_a_migration_waits_for_the_copy_being_made() {
+        let dir = tempfile::tempdir().unwrap();
+        library_with_rows(dir.path(), 1);
+        let backups = Backups::new(dir.path().join("backups"));
+        let making = backups.making.lock().unwrap();
+
+        let (done, finished) = std::sync::mpsc::channel();
+        let worker = {
+            let backups = backups.clone();
+            let path = dir.path().join("library.db");
+            std::thread::spawn(move || {
+                let source = Connection::open(path).unwrap();
+                done.send(backups.before_migration(&source, 6, NOW).is_ok())
+                    .unwrap();
+            })
+        };
+
+        assert!(finished.recv_timeout(Duration::from_millis(500)).is_err());
+        drop(making);
+        assert!(finished.recv_timeout(Duration::from_secs(10)).unwrap());
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn a_corrupt_library_is_not_copied_and_takes_no_good_copy_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let source = library_with_rows(dir.path(), 5_000);
+        let backups = Backups::new(dir.path().join("backups"));
+        for day in 0..KEEP as u64 {
+            backups.back_up(&source, NOW + day * DAY).unwrap();
+        }
+        let good = names(&backups);
+        source
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+            .unwrap();
+        drop(source);
+        // Everything after the first page, which holds the header and the schema.
+        let mut bytes = fs::read(&path).unwrap();
+        assert!(bytes.len() > 3 * 4096);
+        bytes[4096..].fill(0xA5);
+        fs::write(&path, bytes).unwrap();
+
+        let source = Connection::open(&path).unwrap();
+        let now = NOW + 30 * DAY;
+        assert!(backups.back_up(&source, now).is_err());
+        assert!(backups.back_up_daily(&source, now).is_err());
+        assert!(backups.before_migration(&source, 6, now).is_err());
+
+        assert_eq!(names(&backups), good);
+        assert_eq!(fs::read_dir(backups.dir()).unwrap().count(), KEEP);
+    }
+
+    #[test]
     fn a_file_with_a_non_ascii_name_is_left_alone_and_does_not_break_backups() {
         let dir = tempfile::tempdir().unwrap();
         let source = library_with_rows(dir.path(), 1);
@@ -521,6 +641,30 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!((version, rows), (6, 1));
+        }
+
+        #[test]
+        fn the_copy_of_the_old_schema_outlives_weeks_of_daily_copies() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("library.db");
+            old_library(&path, 6);
+            let backups = Backups::new(dir.path().join("backups"));
+            let clock = FakeClock::at(NOW);
+            let opened = Library::open_backed_up(&path, clock.clone(), &backups).unwrap();
+
+            for _ in 0..21 {
+                clock.advance(Duration::from_millis(DAY));
+                opened.library.back_up_daily(&backups).unwrap().unwrap();
+            }
+
+            let kept = names(&backups);
+            assert_eq!(kept.len(), KEEP + 1);
+            assert_eq!(kept[0], "library-20231114T221320Z-before-v6.db");
+            let version: i64 = Connection::open(&backups.list()[0])
+                .unwrap()
+                .query_row("PRAGMA user_version", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(version, 6);
         }
 
         #[test]

@@ -25,6 +25,9 @@ const MAX_PLAYLIST_TRIES: usize = 3;
 /// Empty replies for several songs that a song asked alone proves wrong, after
 /// which a run stops.
 const MAX_WRONG_REPLIES: usize = 3;
+/// Said when a queued playlist names no playlist SoundCloud could have.
+const UNREADABLE_PLAYLIST_ID: &str =
+    "Lumen could not read the id of a SoundCloud playlist, so it was left out";
 /// Songs in a row that turn out removed when asked alone, after which a run
 /// stops; the next run goes on. Keeps a server that answers everything with
 /// nothing from drawing one request a second for a whole library.
@@ -196,6 +199,18 @@ where
             }
             let songs = if alone > 0 { 1 } else { SONGS_PER_REQUEST };
             let next = self.want(&import, songs).map_err(|e| unsaved(&e))?;
+            if let Some((_, Some(queued))) = &next
+                && !queued.opened
+                && queued.playlist.soundcloud_id.parse::<u64>().is_err()
+            {
+                // Taken off the queue, so the next run goes on without it.
+                let id = &queued.playlist.soundcloud_id;
+                self.keep(generation, |library| {
+                    library.drop_soundcloud_playlist(id, &import)
+                })?;
+                tracing::warn!("a queued SoundCloud playlist has an id that is no number");
+                return Err(UNREADABLE_PLAYLIST_ID.to_owned());
+            }
             let Some((want, playlist)) = next else {
                 return self.keep(generation, Library::end_soundcloud_import);
             };
@@ -258,7 +273,11 @@ where
             Want::Songs(self.library.missing_soundcloud_songs(id, songs)?)
         } else {
             // The list gave it as a number.
-            Want::Playlist(id.parse().unwrap_or_default())
+            // One that is no number is refused before it is asked for.
+            let Ok(id) = id.parse() else {
+                return Ok(Some((Want::Songs(Vec::new()), Some(queued))));
+            };
+            Want::Playlist(id)
         };
         Ok(Some((want, Some(queued))))
     }

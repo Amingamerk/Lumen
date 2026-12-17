@@ -326,19 +326,8 @@ impl Library {
                 "INSERT OR IGNORE INTO soundcloud_asked (song_id) VALUES (?1)",
                 [id],
             )?;
-            tx.execute(
-                "UPDATE soundcloud_staging SET track_id = (
-                    SELECT track_id FROM track_sources
-                    WHERE kind = 'soundcloud' AND source_id = ?2
-                 )
-                 WHERE soundcloud_id = ?1 AND song_id = ?2 AND track_id IS NULL",
-                params![soundcloud_id, id],
-            )?;
-            tx.execute(
-                "DELETE FROM soundcloud_staging
-                 WHERE soundcloud_id = ?1 AND song_id = ?2 AND track_id IS NULL",
-                params![soundcloud_id, id],
-            )?;
+            tx.execute(FILL_ASKED_SONG, params![soundcloud_id, id])?;
+            tx.execute(DROP_ASKED_SONG, params![soundcloud_id, id])?;
         }
         tx.execute(
             "UPDATE soundcloud_queue SET failures = 0 WHERE soundcloud_id = ?1",
@@ -530,6 +519,18 @@ fn keep(tx: &Transaction<'_>, song: &SoundcloudSong) -> Result<Uuid, LibraryErro
     Ok(id)
 }
 
+// The look-ups of staged songs by id. Each runs once per song of a playlist, so
+// each has to be served by `soundcloud_staging_by_song`.
+pub(super) const FILL_SONG: &str = "UPDATE soundcloud_staging SET track_id = ?3
+     WHERE soundcloud_id = ?1 AND song_id = ?2";
+pub(super) const FILL_ASKED_SONG: &str = "UPDATE soundcloud_staging SET track_id = (
+        SELECT track_id FROM track_sources
+        WHERE kind = 'soundcloud' AND source_id = ?2
+     )
+     WHERE soundcloud_id = ?1 AND song_id = ?2 AND track_id IS NULL";
+pub(super) const DROP_ASKED_SONG: &str = "DELETE FROM soundcloud_staging
+     WHERE soundcloud_id = ?1 AND song_id = ?2 AND track_id IS NULL";
+
 /// Gives the staged songs found in `songs` their Tracks.
 fn fill(
     tx: &Transaction<'_>,
@@ -540,8 +541,7 @@ fn fill(
         let track = keep(tx, song)?;
         for reference in &song.track.sources {
             tx.execute(
-                "UPDATE soundcloud_staging SET track_id = ?3
-                 WHERE soundcloud_id = ?1 AND song_id = ?2",
+                FILL_SONG,
                 params![soundcloud_id, reference.id, track.to_string()],
             )?;
         }

@@ -340,7 +340,7 @@ async fn a_sign_in_refused_on_a_playlist_page_expires_the_session() {
     let f = fixture();
     f.import_two().await;
     f.again_two();
-    f.reply(401, "");
+    f.refused_twice();
 
     f.spotify.run().await;
 
@@ -491,7 +491,7 @@ async fn a_failing_token_flow_does_not_count_against_a_playlist() {
     let f = fixture();
     f.import_two().await;
     f.again_two();
-    f.reply(401, "");
+    f.refused_twice();
     f.spotify.run().await;
     f.log_in();
     for _ in 0..3 {
@@ -522,4 +522,20 @@ async fn a_good_page_forgets_the_failed_tries_before_it() {
 
     assert_eq!(f.state(), ImportState::Done);
     assert_eq!(f.all_songs(), [["Song 1", "Song 2"]]);
+}
+
+#[tokio::test]
+async fn a_playlist_page_refused_once_is_asked_again_with_new_tokens() {
+    let f = fixture();
+    f.import_two().await;
+    f.again_two();
+    f.reply(401, "");
+    f.new_tokens();
+    f.ok(contents(1, &[1]));
+    f.ok(contents(1, &[3]));
+
+    f.spotify.run().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.all_songs(), [["Song 1"], ["Song 3"]]);
 }

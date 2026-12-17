@@ -423,7 +423,7 @@ async fn a_new_login_goes_on_where_an_expired_import_stood() {
     f.log_in();
     f.token_flow();
     f.page(2, &[1]);
-    f.reply(401, "");
+    f.refused_twice();
     f.spotify.run().await;
 
     f.log_in();
@@ -432,7 +432,7 @@ async fn a_new_login_goes_on_where_an_expired_import_stood() {
     f.no_playlists();
     f.spotify.run().await;
 
-    assert_eq!(f.offsets(), [0, 1, 1, 0]);
+    assert_eq!(f.offsets(), [0, 1, 1, 1, 0]);
     assert_eq!(f.state(), ImportState::Done);
 }
 
@@ -748,3 +748,130 @@ fn the_status_has_the_shape_the_ui_expects() {
 mod lookup;
 mod playlists;
 mod update;
+
+impl Fixture {
+    /// The replies that replace the access token and the client token.
+    fn new_tokens(&self) {
+        self.ok(SERVER_TIME);
+        self.ok(token(false));
+        self.ok(CLIENT_TOKEN);
+    }
+
+    /// A 401, the new tokens it asks for, and a 401 with those too.
+    fn refused_twice(&self) {
+        self.reply(401, "");
+        self.new_tokens();
+        self.reply(401, "");
+    }
+}
+
+#[tokio::test]
+async fn a_page_refused_once_is_asked_again_with_new_tokens() {
+    let f = fixture();
+    f.log_in();
+    f.token_flow();
+    f.reply(401, "");
+    f.new_tokens();
+    f.page(1, &[1]);
+    f.no_playlists();
+
+    f.spotify.run().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.titles(), ["Song 1"]);
+    assert_eq!(f.offsets(), [0, 0, 0]);
+    assert_eq!(f.http.sent(), 10);
+    assert!(f.stored_secret().contains(COOKIE));
+}
+
+#[tokio::test]
+async fn a_page_refused_with_new_tokens_too_expires_the_session() {
+    let f = fixture();
+    f.log_in();
+    f.token_flow();
+    f.refused_twice();
+
+    f.spotify.run().await;
+
+    assert_eq!(f.state(), ImportState::Expired);
+    assert!(!f.stored_secret().contains(COOKIE));
+    assert_eq!(f.http.sent(), 9);
+}
+
+#[tokio::test]
+async fn a_forbidden_page_is_not_retried() {
+    let f = fixture();
+    f.log_in();
+    f.token_flow();
+    f.reply(403, "");
+
+    f.spotify.run().await;
+
+    assert_eq!(f.state(), ImportState::Expired);
+    assert_eq!(f.http.sent(), 5);
+}
+
+impl Fixture {
+    /// Whether Credential Manager answers reads.
+    fn credentials_readable(&self, readable: bool) {
+        *self.secrets.fail_get.lock().unwrap() = !readable;
+    }
+}
+
+#[test]
+fn a_session_that_cannot_be_read_is_not_released() {
+    let f = fixture();
+    f.log_in();
+    f.library.end_spotify_import().unwrap();
+    f.credentials_readable(false);
+
+    f.spotify.release_unused();
+
+    f.credentials_readable(true);
+    assert!(f.stored_secret().contains(COOKIE));
+    // Once it can be read, it goes: nothing is left to use it for.
+    f.spotify.release_unused();
+    assert!(f.secrets.keys().is_empty());
+}
+
+#[test]
+fn a_session_that_cannot_be_read_survives_a_start_with_no_work_left() {
+    let f = fixture();
+    f.log_in();
+    f.library.end_spotify_import().unwrap();
+    f.credentials_readable(false);
+
+    assert!(!f.restarted().restore());
+
+    f.credentials_readable(true);
+    assert!(f.stored_secret().contains(COOKIE));
+}
+
+#[tokio::test]
+async fn an_import_that_cannot_read_the_session_stops_instead_of_expiring() {
+    let f = fixture();
+    f.log_in();
+    f.credentials_readable(false);
+
+    f.spotify.run().await;
+
+    let message = "Lumen could not read the Spotify sign-in".to_owned();
+    assert_eq!(f.state(), ImportState::Stopped { message });
+    assert!(!f.spotify.needs_login());
+    assert_eq!(f.http.sent(), 0);
+    f.credentials_readable(true);
+    assert!(f.stored_secret().contains(COOKIE));
+}
+
+#[test]
+fn a_start_that_cannot_read_the_session_of_an_import_says_so() {
+    let f = fixture();
+    f.log_in();
+    f.credentials_readable(false);
+    let again = f.restarted();
+
+    assert!(!again.restore());
+
+    let message = "Lumen could not read the Spotify sign-in".to_owned();
+    assert_eq!(again.status().state, ImportState::Stopped { message });
+}

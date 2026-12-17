@@ -571,3 +571,35 @@ async fn many_removed_songs_in_a_row_stop_the_run_until_the_next_one() {
     f.stopped("did not answer as expected");
     assert_eq!(f.asked().len(), 1 + MAX_GONE_IN_A_ROW);
 }
+
+#[tokio::test]
+async fn a_queued_playlist_whose_id_is_no_number_is_an_error_and_is_never_asked_for() {
+    let f = Fixture::new();
+    f.me();
+    let import = f.library.begin_soundcloud_import(42).unwrap();
+    let listed = SoundcloudImport {
+        liked_done: true,
+        list_done: true,
+        ..import
+    };
+    let broken = crate::library::SoundcloudPlaylist {
+        soundcloud_id: "not-a-number".to_owned(),
+        name: "Broken".to_owned(),
+        cover_url: None,
+        marker: None,
+    };
+    f.library
+        .store_soundcloud_list(&[(0, broken)], &listed)
+        .unwrap();
+
+    f.import.run().await;
+
+    f.stopped("Lumen could not read the id of a SoundCloud playlist, so it was left out");
+    let urls = f.transport.urls();
+    assert!(
+        !urls.iter().any(|url| url.contains("/playlists/")),
+        "{urls:?}"
+    );
+    // It does not hold up the next run.
+    assert_eq!(f.library.next_soundcloud_playlist().unwrap(), None);
+}

@@ -345,6 +345,14 @@ const STEPS: &[&str] = &[
     "
     ALTER TABLE saved_queue ADD COLUMN autoplay INTEGER NOT NULL DEFAULT 0;
     ",
+    // 23: Indexes for the look-ups by song and by Track. Without the first,
+    // filling a SoundCloud playlist scans what is staged of it once per song.
+    "
+    CREATE INDEX IF NOT EXISTS soundcloud_staging_by_song
+        ON soundcloud_staging (soundcloud_id, song_id);
+    CREATE INDEX IF NOT EXISTS playlist_entries_by_track ON playlist_entries (track_id);
+    CREATE INDEX IF NOT EXISTS spotify_staging_by_track ON spotify_staging (track_id);
+    ",
 ];
 
 /// The version a fresh database ends at.

@@ -3,7 +3,7 @@
 
 use super::super::pages::{self, AskedSongs, Contents, LikesPage, ListPage};
 use super::super::{Session, web};
-use super::{Failure, Run, SoundCloud, StreamFault};
+use super::{Failure, Run, SoundCloud, StreamFault, Turn};
 use crate::secrets::SecretStore;
 use crate::sources::youtube::{GateClock, Transport};
 
@@ -39,7 +39,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         wanted: impl Fn() -> bool + Send + Sync,
     ) -> Result<(u64, u64), StreamFault> {
         let generation = self.ready_login()?;
-        let _turn = self.turn.lock().await;
+        let mut turn = self.turn.take().await;
         let run = Run {
             generation,
             wanted: &wanted,
@@ -48,7 +48,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         };
         let mut profile = self.session_of(generation)?.profile;
         if profile.is_none() {
-            let outcome = self.verify(run).await;
+            let outcome = self.verify(&mut turn, run).await;
             self.changed(&mut self.lock());
             outcome?;
             profile = self.session_of(generation)?.profile;
@@ -69,7 +69,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         if self.ready_login()? != generation {
             return Err(StreamFault::Superseded);
         }
-        let _turn = self.turn.lock().await;
+        let mut turn = self.turn.take().await;
         if !wanted() {
             return Err(StreamFault::Superseded);
         }
@@ -79,13 +79,13 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             song: matches!(want, Want::Playlist(_)),
             several: matches!(want, Want::Songs(songs) if songs.len() > 1),
         };
-        let outcome = self.reply_to(run, want).await;
+        let outcome = self.reply_to(&mut turn, run, want).await;
         // The requests may have changed the gate or ended the session.
         self.changed(&mut self.lock());
         Ok(outcome?)
     }
 
-    async fn reply_to(&self, run: Run<'_>, want: &Want) -> Result<Got, Failure> {
+    async fn reply_to(&self, turn: &mut Turn, run: Run<'_>, want: &Want) -> Result<Got, Failure> {
         let mut session = self.session_of(run.generation)?;
         if session.client_id.is_none() {
             self.renew_client_id(run, &mut session).await?;
@@ -97,7 +97,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
                     web::list_page(session, id, &path, next.as_deref())
                 };
                 let parse = |body: &str| pages::likes(body, *user).map(Got::Likes);
-                self.signed(run, &mut session, &request, &parse).await
+                self.signed(turn, run, &mut session, &request, &parse).await
             }
             Want::Playlists { user, next } => {
                 let path = web::playlists_path(*user);
@@ -105,17 +105,17 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
                     web::list_page(session, id, &path, next.as_deref())
                 };
                 let parse = |body: &str| pages::playlists(body, *user).map(Got::Playlists);
-                self.signed(run, &mut session, &request, &parse).await
+                self.signed(turn, run, &mut session, &request, &parse).await
             }
             Want::Playlist(playlist) => {
                 let request = |session: &Session, id: &str| web::playlist(session, id, *playlist);
                 let parse = |body: &str| pages::contents(body, *playlist).map(Got::Playlist);
-                self.signed(run, &mut session, &request, &parse).await
+                self.signed(turn, run, &mut session, &request, &parse).await
             }
             Want::Songs(songs) => {
                 let request = |session: &Session, id: &str| web::tracks(session, id, songs);
                 let parse = |body: &str| pages::songs(body, songs).map(Got::Songs);
-                self.signed(run, &mut session, &request, &parse).await
+                self.signed(turn, run, &mut session, &request, &parse).await
             }
         }
     }

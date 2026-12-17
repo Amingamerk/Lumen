@@ -28,6 +28,9 @@ use crate::sources::youtube::{
 const PAGE_PAUSE: Duration = Duration::from_secs(1);
 /// An access token is replaced this long before it expires.
 const EXPIRY_MARGIN_MS: u64 = 60_000;
+/// Said when Credential Manager does not answer. That is not the same as being
+/// signed out: the session is left where it is.
+const UNREADABLE_SESSION: &str = "Lumen could not read the Spotify sign-in";
 /// A playlist whose page has failed this often is passed over.
 const MAX_PLAYLIST_TRIES: usize = 3;
 /// The longest a client token is kept before a new one is asked for.
@@ -119,6 +122,10 @@ enum Failure {
     RateLimited,
     #[error("Spotify refused the sign-in")]
     Refused,
+    /// A 401 for the access token: it may only have been ended early. Asked
+    /// again with new tokens before it says anything about the sign-in.
+    #[error("Spotify refused the sign-in")]
+    StaleToken,
     #[error("Lumen could not reach Spotify")]
     Offline,
     #[error("Spotify did not answer as expected")]
@@ -146,7 +153,7 @@ enum Failure {
 impl Failure {
     fn verdict(self) -> Verdict {
         match self {
-            Self::Refused => Verdict::Rejected,
+            Self::Refused | Self::StaleToken => Verdict::Rejected,
             Self::Challenge => Verdict::BotCheck,
             _ => Verdict::Failure,
         }
@@ -239,6 +246,14 @@ struct Tokens {
     client: Option<(ClientToken, Duration)>,
 }
 
+impl Tokens {
+    /// Drops what a request is signed with, so the next one asks for new ones.
+    fn invalidate(&mut self) {
+        self.access = None;
+        self.client = None;
+    }
+}
+
 /// One opening of the login window.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LoginAttempt(u64);
@@ -326,7 +341,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     /// a run then tells why.
     pub fn needs_login(&self) -> bool {
         match self.pending() {
-            Ok(Some(_)) => self.session().is_none(),
+            Ok(Some(_)) => matches!(self.session(), Ok(None)),
             Ok(None) => true,
             Err(_) => false,
         }
@@ -360,7 +375,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
 
     /// Whether an update needs a new login.
     pub fn needs_login_to_update(&self) -> bool {
-        self.session().is_none()
+        matches!(self.session(), Ok(None))
     }
 
     /// Stores the captured session and the import it is for. A login after one
@@ -376,7 +391,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             return Ok(false);
         }
         let for_update = inner.update_attempt == Some(attempt.0);
-        let for_lookups = self.stored().is_some_and(|session| session.expired)
+        let for_lookups = self.stored()?.is_some_and(|session| session.expired)
             && matches!(self.pending(), Ok(None))
             && matches!(self.library.spotify_lookups_pending(), Ok(true));
         self.save(session)?;
@@ -425,10 +440,14 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             Ok(Some(_)) => {}
             Ok(None) => {
                 match self.library.spotify_lookups_pending() {
-                    Ok(false) => self.forget(),
+                    Ok(false) => match self.stored() {
+                        Ok(_) => self.forget(),
+                        // The next start tries again.
+                        Err(error) => tracing::warn!("could not read the Spotify session: {error}"),
+                    },
                     // Matching still needs it, or a new one.
                     Ok(true) => {
-                        if self.stored().is_some_and(|session| session.expired) {
+                        if matches!(self.stored(), Ok(Some(session)) if session.expired) {
                             self.change(&mut inner, ImportState::Expired);
                         }
                     }
@@ -442,12 +461,12 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                 return false;
             }
         }
-        let usable = self.session().is_some();
-        let state = if usable {
-            ImportState::Importing
-        } else {
-            ImportState::Expired
+        let state = match self.session() {
+            Ok(Some(_)) => ImportState::Importing,
+            Ok(None) => ImportState::Expired,
+            Err(error) => unreadable_session(&error),
         };
+        let usable = state == ImportState::Importing;
         self.change(&mut inner, state);
         usable
     }
@@ -464,7 +483,8 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
 
     /// Whether a sign-in is stored, expired or not.
     pub fn signed_in(&self) -> bool {
-        self.stored().is_some()
+        // One that cannot be read now is still there.
+        !matches!(self.stored(), Ok(None))
     }
 
     /// Forgets a sign-in that nothing is left to use for, and says so. Not one
@@ -564,9 +584,16 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                     return;
                 }
             };
-            let Some(session) = self.session() else {
-                self.show(generation, ImportState::Expired);
-                return;
+            let session = match self.session() {
+                Ok(Some(session)) => session,
+                Ok(None) => {
+                    self.show(generation, ImportState::Expired);
+                    return;
+                }
+                Err(error) => {
+                    self.show(generation, unreadable_session(&error));
+                    return;
+                }
             };
             let want = match self.want(import) {
                 Ok(Some(want)) => want,
@@ -801,7 +828,8 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         self.show(generation, state);
     }
 
-    /// The wanted page.
+    /// The wanted page. A 401 is answered with new tokens and one more try;
+    /// only a second one is a refused sign-in.
     async fn next_page(
         &self,
         generation: u64,
@@ -809,8 +837,25 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         session: &Session,
         want: Want,
     ) -> Result<Got, Failure> {
+        match self.page_once(generation, tokens, session, &want).await {
+            Err(Failure::StaleToken) => tokens.invalidate(),
+            other => return other,
+        }
+        match self.page_once(generation, tokens, session, &want).await {
+            Err(Failure::StaleToken) => Err(Failure::Refused),
+            other => other,
+        }
+    }
+
+    async fn page_once(
+        &self,
+        generation: u64,
+        tokens: &mut Tokens,
+        session: &Session,
+        want: &Want,
+    ) -> Result<Got, Failure> {
         let signed = self.authorize(generation, tokens, session).await?;
-        match want {
+        match *want {
             Want::Liked(offset) => {
                 let request = web::liked_songs(&signed, offset);
                 self.post(generation, Step::Page, request, |body| {
@@ -825,7 +870,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                 })
                 .await
             }
-            Want::Entries(queued) => {
+            Want::Entries(ref queued) => {
                 let id = &queued.playlist.spotify_id;
                 let request = web::playlist_contents(&signed, id, queued.next_offset);
                 let offset = queued.next_offset;
@@ -844,7 +889,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                         Failure::Unexpected => Failure::BadPlaylist,
                         other => other,
                     })?;
-                Ok(Got::Entries(queued, contents))
+                Ok(Got::Entries(queued.clone(), contents))
             }
         }
     }
@@ -964,6 +1009,10 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                         let failure = Failure::Forbidden;
                         (failure.verdict(), Err(failure))
                     }
+                    401 if matches!(step, Step::Page | Step::Playlist | Step::Lookup) => {
+                        let failure = Failure::StaleToken;
+                        (failure.verdict(), Err(failure))
+                    }
                     401 | 403 => {
                         let failure = step.refusal();
                         (failure.verdict(), Err(failure))
@@ -992,15 +1041,18 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     }
 
     /// The stored session, if it can still be sent.
-    fn session(&self) -> Option<Session> {
-        self.stored().filter(|session| !session.expired)
+    fn session(&self) -> Result<Option<Session>, SecretError> {
+        Ok(self.stored()?.filter(|session| !session.expired))
     }
 
-    /// The stored session, expired or not.
-    fn stored(&self) -> Option<Session> {
-        let secret = self.secrets.load().ok().flatten()?;
+    /// The stored session, expired or not. Only `Ok(None)` means signed out:
+    /// an error says nothing about whether there is one.
+    fn stored(&self) -> Result<Option<Session>, SecretError> {
+        let Some(secret) = self.secrets.load()? else {
+            return Ok(None);
+        };
         // The serde error is dropped on purpose: it can quote the cookie.
-        serde_json::from_slice(&secret).ok()
+        Ok(serde_json::from_slice(&secret).ok())
     }
 
     /// Forgets the session if nothing is left to use it for: no page to read and
@@ -1012,10 +1064,13 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         if !unused {
             return false;
         }
-        let stored = self.stored().is_some();
+        // What cannot be read now may be a good session a moment later.
+        let Ok(stored) = self.stored() else {
+            return false;
+        };
         // Also what cannot be read as a session any more.
         self.forget();
-        stored
+        stored.is_some()
     }
 
     fn save(&self, session: &Session) -> Result<(), SecretError> {
@@ -1102,6 +1157,13 @@ fn placed<T>(offset: usize, items: Vec<(usize, T)>) -> Vec<(usize, T)> {
 /// Whether the page that ends at `next_offset` was the last one.
 fn last_page(returned: usize, next_offset: usize, total: Option<usize>) -> bool {
     returned == 0 || total.map_or(returned < PAGE_SIZE, |total| next_offset >= total)
+}
+
+/// The state to show when Credential Manager cannot say who is signed in.
+fn unreadable_session(error: &SecretError) -> ImportState {
+    tracing::warn!("could not read the Spotify session: {error}");
+    let message = UNREADABLE_SESSION.to_owned();
+    ImportState::Stopped { message }
 }
 
 /// The state to show when the library cannot say how far the import has come.

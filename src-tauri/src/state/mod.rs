@@ -418,9 +418,12 @@ impl AppState {
                 page.status
             }
             Err(ServiceError::Offline) => PageStatus::Offline,
-            Err(ServiceError::Unexpected | ServiceError::NoClientId | ServiceError::Unsaved) => {
-                PageStatus::Unexpected
-            }
+            Err(
+                ServiceError::Unexpected
+                | ServiceError::NoClientId
+                | ServiceError::Unsaved
+                | ServiceError::Unreadable,
+            ) => PageStatus::Unexpected,
             Err(ServiceError::Gate(GateError::Superseded)) => PageStatus::Loading,
             Err(
                 ServiceError::Disconnected
@@ -609,9 +612,12 @@ impl AppState {
         share.status = match outcome {
             Ok(found) => share.keep(found),
             Err(ServiceError::Offline) => SearchStatus::Offline,
-            Err(ServiceError::Unexpected | ServiceError::NoClientId | ServiceError::Unsaved) => {
-                SearchStatus::Unexpected
-            }
+            Err(
+                ServiceError::Unexpected
+                | ServiceError::NoClientId
+                | ServiceError::Unsaved
+                | ServiceError::Unreadable,
+            ) => SearchStatus::Unexpected,
             Err(ServiceError::Gate(GateError::Superseded)) => SearchStatus::Idle,
             Err(
                 ServiceError::Disconnected

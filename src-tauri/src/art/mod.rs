@@ -126,6 +126,8 @@ pub struct ArtCache<F, C = SystemClock> {
     work: Semaphore,
     /// Callers waiting for the same picture share one fetch.
     inflight: Mutex<HashMap<String, Arc<Made>>>,
+    /// Callers waiting for the same color share one look at the thumbnail.
+    colors: Mutex<HashMap<String, Arc<Colored>>>,
     /// When the image host refused, and how often in a row.
     backoff: Mutex<Backoff>,
     /// Pictures that failed, and when they may be tried again.
@@ -136,6 +138,52 @@ pub struct ArtCache<F, C = SystemClock> {
 
 /// What one fetch came to; every caller waiting for it reads the same.
 type Made = OnceCell<Result<(), ArtError>>;
+
+/// What one look for a color came to.
+type Colored = OnceCell<Result<Option<String>, ArtError>>;
+
+/// One caller's share in the work under `key`. When the work is done, or the
+/// last caller has left, also by being dropped, the entry goes.
+struct Flight<'a, V> {
+    map: &'a Mutex<HashMap<String, Arc<OnceCell<V>>>>,
+    key: &'a str,
+    /// Taken only as the share ends.
+    cell: Option<Arc<OnceCell<V>>>,
+}
+
+impl<'a, V> Flight<'a, V> {
+    fn join(map: &'a Mutex<HashMap<String, Arc<OnceCell<V>>>>, key: &'a str) -> Self {
+        let cell = Arc::clone(lock(map).entry(key.to_owned()).or_default());
+        Self {
+            map,
+            key,
+            cell: Some(cell),
+        }
+    }
+
+    fn cell(&self) -> &OnceCell<V> {
+        self.cell.as_deref().expect("held until the share ends")
+    }
+}
+
+impl<V> Drop for Flight<'_, V> {
+    fn drop(&mut self) {
+        // The share is given up under the lock, so of two callers leaving at
+        // once, one sees that it is the last.
+        let mut map = lock(self.map);
+        let Some(cell) = self.cell.take() else {
+            return;
+        };
+        let ends = map.get(self.key).is_some_and(|kept| {
+            // Two: the map's and this caller's.
+            Arc::ptr_eq(kept, &cell) && (cell.initialized() || Arc::strong_count(&cell) == 2)
+        });
+        if ends {
+            map.remove(self.key);
+        }
+        drop(cell);
+    }
+}
 
 #[derive(Debug, Default)]
 struct Backoff {
@@ -153,6 +201,7 @@ impl<F: Fetch, C: Clock> ArtCache<F, C> {
             disk: Arc::new(disk),
             work: Semaphore::new(CONCURRENCY),
             inflight: Mutex::default(),
+            colors: Mutex::default(),
             backoff: Mutex::default(),
             failed: Mutex::default(),
             colors_made: std::sync::atomic::AtomicUsize::new(0),
@@ -169,14 +218,10 @@ impl<F: Fetch, C: Clock> ArtCache<F, C> {
         }
         self.recently_failed(&key)?;
 
-        let cell = Arc::clone(lock(&self.inflight).entry(key.clone()).or_default());
-        let outcome = cell.get_or_init(|| self.produce(url, &key)).await.clone();
-        {
-            let mut inflight = lock(&self.inflight);
-            if inflight.get(&key).is_some_and(|c| Arc::ptr_eq(c, &cell)) {
-                inflight.remove(&key);
-            }
-        }
+        let flight = Flight::join(&self.inflight, &key);
+        let made = flight.cell().get_or_init(|| self.produce(url, &key));
+        let outcome = made.await.clone();
+        drop(flight);
         outcome?;
         self.read(&key, size)
             .await
@@ -196,7 +241,16 @@ impl<F: Fetch, C: Clock> ArtCache<F, C> {
     /// kept next to it.
     pub async fn color(&self, address: &str) -> Result<Option<String>, ArtError> {
         let url = host::allowed(address).ok_or(ArtError::NotAllowed)?;
-        let (disk, key) = (Arc::clone(&self.disk), key(&url));
+        let key = key(&url);
+        let flight = Flight::join(&self.colors, &key);
+        let taken = flight.cell().get_or_init(|| self.take_color(&key));
+        taken.await.clone()
+    }
+
+    /// Reads the kept color, or takes it from the small thumbnail and keeps it.
+    /// One run serves everyone waiting for it.
+    async fn take_color(&self, key: &str) -> Result<Option<String>, ArtError> {
+        let (disk, key) = (Arc::clone(&self.disk), key.to_owned());
         let made: Result<_, ArtError> = tokio::task::spawn_blocking(move || {
             if let Some(kept) = disk.read_color(&key) {
                 return Ok((kept, false));

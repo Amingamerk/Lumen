@@ -4,8 +4,9 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{Size, lock};
 
@@ -42,6 +43,37 @@ fn file_name(key: &str, size: Size) -> String {
 
 fn color_name(key: &str) -> String {
     format!("{key}.{COLOR}")
+}
+
+/// How often a rename is tried while another write holds the target.
+const RENAME_TRIES: u32 = 5;
+
+/// Writes `bytes` to `name` in `dir`, whole or not at all. Each write has an
+/// unfinished file of its own, so two of them for one name do not take each
+/// other's away.
+fn put(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    let nth = WRITES.fetch_add(1, Ordering::Relaxed);
+    let unfinished = dir.join(format!("{name}.{nth}.{UNFINISHED}"));
+    let target = dir.join(name);
+    let written = fs::write(&unfinished, bytes).and_then(|()| {
+        let mut tried = 1;
+        loop {
+            match fs::rename(&unfinished, &target) {
+                // Windows refuses while another rename replaces the target.
+                Err(error)
+                    if error.kind() == io::ErrorKind::PermissionDenied && tried < RENAME_TRIES =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(u64::from(tried) * 5));
+                    tried += 1;
+                }
+                outcome => return outcome,
+            }
+        }
+    });
+    written.inspect_err(|_| {
+        let _ = fs::remove_file(&unfinished);
+    })
 }
 
 impl Disk {
@@ -115,12 +147,7 @@ impl Disk {
     /// Keeps a picture, then drops the oldest ones until the cap holds.
     pub fn write(&self, key: &str, size: Size, bytes: &[u8]) -> io::Result<()> {
         let name = file_name(key, size);
-        let unfinished = self.dir.join(format!("{name}.{UNFINISHED}"));
-        fs::write(&unfinished, bytes)?;
-        if let Err(error) = fs::rename(&unfinished, self.dir.join(&name)) {
-            let _ = fs::remove_file(&unfinished);
-            return Err(error);
-        }
+        put(&self.dir, &name, bytes)?;
         let len = bytes.len() as u64;
         {
             let mut state = lock(&self.state);
@@ -144,12 +171,11 @@ impl Disk {
 
     /// Keeps a picture's color, or that it has none.
     pub fn write_color(&self, key: &str, color: Option<&str>) -> io::Result<()> {
-        let name = color_name(key);
-        let unfinished = self.dir.join(format!("{name}.{UNFINISHED}"));
-        fs::write(&unfinished, color.unwrap_or_default())?;
-        fs::rename(&unfinished, self.dir.join(&name)).inspect_err(|_| {
-            let _ = fs::remove_file(&unfinished);
-        })
+        put(
+            &self.dir,
+            &color_name(key),
+            color.unwrap_or_default().as_bytes(),
+        )
     }
 
     fn forget(&self, name: &str) {
@@ -179,6 +205,35 @@ impl Disk {
             if let Some(key) = name.strip_suffix(&format!("-{}.{EXTENSION}", Size::Small.name())) {
                 let _ = fs::remove_file(self.dir.join(color_name(key)));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writers_of_one_color_at_once_do_not_trip_over_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = Disk::open(dir.path().to_path_buf(), 1_024).unwrap();
+        for round in 0..40 {
+            let key = format!("key{round}");
+            let start = std::sync::Barrier::new(16);
+            std::thread::scope(|scope| {
+                let writers: Vec<_> = (0..16)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            start.wait();
+                            disk.write_color(&key, Some("#c81e1e"))
+                        })
+                    })
+                    .collect();
+                for writer in writers {
+                    writer.join().unwrap().expect("the color is kept");
+                }
+            });
+            assert_eq!(disk.read_color(&key), Some(Some("#c81e1e".to_owned())));
         }
     }
 }

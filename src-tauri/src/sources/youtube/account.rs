@@ -264,24 +264,21 @@ mod tests {
     }
 
     #[test]
-    fn an_interrupted_save_reads_as_disconnected() {
+    fn an_interrupted_save_keeps_the_old_session() {
         let store = MemoryStore::default();
         let account = Account::new(store.clone());
         sign_in(&account, &session());
-        // The old entries are cleared (17 changes), two chunks land, then nothing.
-        *store.changes_left.lock().unwrap() = Some(19);
+        // Two chunks land in the other slot, then nothing.
+        *store.changes_left.lock().unwrap() = Some(2);
         let attempt = account.begin_login();
         let mut announced = Vec::new();
 
         let saved = account.complete_login(attempt, &large_session(12), |s| announced.push(s));
 
         assert_eq!(saved, Err(SecretError::Store));
-        assert!(store.keys().contains(&"chunk-1".to_owned()));
-        assert_eq!(announced, [AccountStatus::Disconnected]);
-        assert_eq!(
-            Account::new(store).status(),
-            Ok(AccountStatus::Disconnected)
-        );
+        assert!(store.keys().contains(&"chunk-1-1".to_owned()));
+        assert_eq!(announced, [AccountStatus::Connected]);
+        assert_eq!(Account::new(store).status(), Ok(AccountStatus::Connected));
     }
 
     #[test]
@@ -307,7 +304,7 @@ mod tests {
             .entries
             .lock()
             .unwrap()
-            .insert("chunk-0".to_owned(), b"not a session".to_vec());
+            .insert("chunk-0-0".to_owned(), b"not a session".to_vec());
 
         assert_eq!(account.status(), Ok(AccountStatus::Disconnected));
     }

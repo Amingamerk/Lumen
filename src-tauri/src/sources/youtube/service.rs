@@ -43,6 +43,9 @@ pub enum ServiceError {
     NoClientId,
     #[error("Lumen could not save the SoundCloud sign-in")]
     Unsaved,
+    /// SoundCloud only: Credential Manager did not answer.
+    #[error("Lumen could not read the SoundCloud sign-in")]
+    Unreadable,
     /// Spotify's search only: too many unexpected answers in a row, so nothing
     /// more is searched for in this run.
     #[error("Spotify search is paused after repeated errors")]

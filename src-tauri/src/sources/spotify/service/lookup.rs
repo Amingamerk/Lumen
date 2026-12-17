@@ -35,8 +35,13 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         }
         let mut turn = self.turn.lock().await;
         let generation = self.lock().generation;
-        let Some(session) = self.stored() else {
-            return Ok(None);
+        let session = match self.stored() {
+            Ok(Some(session)) => session,
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                tracing::warn!("could not read the Spotify session: {error}");
+                return Err(LookupError::Failed(UNREADABLE_SESSION.to_owned()));
+            }
         };
         if session.expired {
             return Err(LookupError::Expired);
@@ -82,7 +87,25 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         Ok(Some(meta))
     }
 
+    /// As a page: a 401 is answered with new tokens and one more try.
     async fn metadata(
+        &self,
+        generation: u64,
+        tokens: &mut Tokens,
+        session: &Session,
+        id: &str,
+    ) -> Result<SpotifyMeta, Failure> {
+        match self.metadata_once(generation, tokens, session, id).await {
+            Err(Failure::StaleToken) => tokens.invalidate(),
+            other => return other,
+        }
+        match self.metadata_once(generation, tokens, session, id).await {
+            Err(Failure::StaleToken) => Err(Failure::Refused),
+            other => other,
+        }
+    }
+
+    async fn metadata_once(
         &self,
         generation: u64,
         tokens: &mut Tokens,

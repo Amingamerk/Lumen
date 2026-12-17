@@ -45,12 +45,13 @@ pub struct Match {
 }
 
 /// Joins a row of `track_sources s` to its match.
-const MATCH_OF_SOURCE: &str = "JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id";
+pub(super) const MATCH_OF_SOURCE: &str =
+    "JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id";
 
 /// Every place an imported song has, to order them by: the liked songs in their
 /// list's order, then those of the playlists, playlist by playlist. A song can
 /// have several.
-const PLACES: &str = "(
+pub(super) const PLACES: &str = "(
     SELECT track_id, 0 AS part, -run AS first, position AS second, rowid AS third
     FROM spotify_likes
     UNION ALL
@@ -72,7 +73,7 @@ pub(super) const IMPORTED: &str = "(
 
 /// The places (`l`, with the song's Spotify ref `s`) of the songs still waiting:
 /// neither matched nor given up on.
-fn waiting() -> String {
+pub(super) fn waiting() -> String {
     format!(
         "FROM {PLACES} l
          JOIN track_sources s ON s.track_id = l.track_id AND s.kind = 'spotify'
@@ -96,7 +97,7 @@ fn progress_sql() -> String {
 }
 
 /// The song of a queue's next row.
-fn waiting_song(
+pub(super) fn waiting_song(
     conn: &Connection,
     spotify_id: String,
     track_id: &str,
@@ -299,6 +300,7 @@ impl Library {
 
     /// The next song to match: the liked songs in the order their list shows
     /// them, then the playlists'.
+    #[cfg(test)]
     pub fn next_to_match(&self) -> Result<Option<Waiting>, LibraryError> {
         let conn = self.conn();
         let next: Option<(String, String, bool)> = conn
@@ -468,6 +470,7 @@ impl Library {
 
     /// How many imported songs have a match, and how many there are.
     pub fn match_progress(&self) -> Result<(usize, usize), LibraryError> {
+        self.scanned();
         let (matched, total): (i64, i64) = self
             .conn()
             .query_row(&progress_sql(), [], |row| Ok((row.get(0)?, row.get(1)?)))?;

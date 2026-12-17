@@ -15,8 +15,11 @@ mod artists;
 mod backup;
 mod history;
 mod home;
+#[cfg(test)]
+mod index_tests;
 mod likes;
 mod listening;
+mod match_queue;
 mod matches;
 mod panels;
 mod playlists;
@@ -41,6 +44,7 @@ pub use history::{EndReason, HistoryChange, NoLog, PlayId, PlayLog};
 pub use home::{HOME_CARDS, HOME_SONGS, HomeView};
 pub use likes::LikeChange;
 pub use listening::{LibrarySong, Listening, Play};
+pub use match_queue::{MatchQueue, WaitingCursor};
 pub use matches::{Match, MatchScores, SpotifyMeta, Waiting};
 pub use panels::PanelWidths;
 pub use playlists::PlaylistSummary;
@@ -123,6 +127,9 @@ pub struct Library {
     clock: Box<dyn WallClock>,
     /// The search view whose offers of Matches are the ones held.
     offered_at: AtomicU64,
+    /// How often matching's questions about the whole library were asked.
+    #[cfg(test)]
+    scans: std::sync::atomic::AtomicUsize,
 }
 
 impl Library {
@@ -182,11 +189,14 @@ impl Library {
                     .map(|error| error.to_string())
             });
         schema::migrate(&mut conn)?;
+        match_queue::watch(&conn)?;
         let library = Self {
             path: path.to_owned(),
             conn: Mutex::new(conn),
             clock: Box::new(clock),
             offered_at: AtomicU64::new(0),
+            #[cfg(test)]
+            scans: Default::default(),
         };
         library.close_interrupted()?;
         Ok(Opened {
@@ -235,6 +245,18 @@ impl Library {
             Some(url) => Ok(Some(url)),
             None => playlists::cover_url(&conn, id),
         }
+    }
+
+    /// Counts a query that reads the whole library for matching.
+    fn scanned(&self) {
+        #[cfg(test)]
+        self.scans
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub fn scans(&self) -> usize {
+        self.scans.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn conn(&self) -> MutexGuard<'_, Connection> {
