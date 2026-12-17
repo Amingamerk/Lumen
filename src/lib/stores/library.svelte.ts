@@ -14,6 +14,9 @@ import { TrackWindow } from './trackWindow.svelte';
 /** The tabs of the Library page. */
 export type LibraryPart = 'collections' | 'liked' | 'recent' | 'spotify' | 'soundcloud' | 'youtube' | 'review';
 
+/** Maximum number of track IDs cached as having known like state. */
+export const MAX_KNOWN_LIKES = 5000;
+
 /**
  * A mirror of the liked songs and the history Rust keeps. Which songs are liked
  * is learned for the ones on show only; the lists stay in Rust and come as
@@ -33,8 +36,15 @@ export class LibraryStore {
 
   readonly #bridge: Bridge;
   readonly #liked = new SvelteSet<string>();
-  /** Songs whose like is known, so they are not asked about again. */
-  readonly #known = new SvelteSet<string>();
+  /**
+   * Songs whose like is known, mapped to the library revision when learned,
+   * bounded as an LRU plain Map (never read reactively).
+   */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal bounded LRU cache, never read reactively
+  readonly #known = new Map<string, number>();
+  /** Songs currently being queried via `getLikedIds`, to prevent duplicate IPC. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal in-flight tracker, never read reactively
+  readonly #inFlight = new Set<string>();
   /** So only the latest ask for the artists is taken. */
   #artistAsks = 0;
   /** The newest library event heard of. */
@@ -98,14 +108,33 @@ export class LibraryStore {
 
   /** Learns which of the songs on show are liked. */
   async watch(trackIds: string[]): Promise<void> {
-    const unknown = trackIds.filter((id) => !this.#known.has(id));
+    const unknown: string[] = [];
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- ephemeral local deduplication set
+    const batch = new Set<string>();
+    for (const id of trackIds) {
+      if (batch.has(id) || this.#known.has(id) || this.#inFlight.has(id)) continue;
+      batch.add(id);
+      unknown.push(id);
+    }
     if (unknown.length === 0) return;
+
+    const seenBefore = this.#seen;
+    for (const id of unknown) this.#inFlight.add(id);
     try {
-      const liked = await this.#bridge.getLikedIds(unknown);
-      for (const id of unknown) this.#known.add(id);
-      for (const id of liked) this.#liked.add(id);
+      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- ephemeral local lookup set
+      const liked = new Set(await this.#bridge.getLikedIds(unknown));
+      for (const id of unknown) {
+        // An authoritative like event arrived while this query was in flight.
+        const knownRevision = this.#known.get(id);
+        if (knownRevision !== undefined && knownRevision > seenBefore) continue;
+        this.#remember(id, seenBefore);
+        if (liked.has(id)) this.#liked.add(id);
+        else this.#liked.delete(id);
+      }
     } catch (error) {
       setFailure(this, error);
+    } finally {
+      for (const id of unknown) this.#inFlight.delete(id);
     }
   }
 
@@ -136,7 +165,7 @@ export class LibraryStore {
       (held) => {
         // Every row of this list is liked.
         for (const { id } of held) {
-          this.#known.add(id);
+          this.#remember(id, this.#seen);
           this.#liked.add(id);
         }
       },
@@ -172,11 +201,21 @@ export class LibraryStore {
 
   #likes(change: { revision: number; trackId: string; liked: boolean; likedCount: number }) {
     if (!this.#fresh(change.revision)) return;
-    this.#known.add(change.trackId);
+    this.#remember(change.trackId, change.revision);
     if (change.liked) this.#liked.add(change.trackId);
     else this.#liked.delete(change.trackId);
     if (this.summary) this.summary = { ...this.summary, likedCount: change.likedCount };
     this.revision += 1;
+  }
+
+  #remember(id: string, revision: number) {
+    if (this.#known.has(id)) this.#known.delete(id);
+    this.#known.set(id, revision);
+    while (this.#known.size > MAX_KNOWN_LIKES) {
+      const oldest = this.#known.keys().next().value;
+      if (oldest === undefined) break;
+      this.#known.delete(oldest);
+    }
   }
 
   /** Whether an event is newer than any heard of. */

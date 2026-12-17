@@ -30,67 +30,70 @@ export function buildTrackMenuItems(opts: TrackMenuOptions): MenuItem[] {
   const items: MenuItem[] = [];
   const choosable = playable ? playableSources(track, connected) : [];
 
+  const addGroup = (group: MenuItem[]) => {
+    if (group.length === 0) return;
+    if (items.length > 0) group[0] = { ...group[0], separated: true };
+    items.push(...group);
+  };
+
   if (playable && onqueue) {
-    items.push({
-      label: 'Play next',
-      Icon: SkipForwardIcon,
-      onselect: () => onqueue('next', track.title),
-    });
-    items.push({
-      label: 'Add to queue',
-      Icon: ListPlusIcon,
-      onselect: () => onqueue('last', track.title),
-    });
+    addGroup([
+      {
+        label: 'Play next',
+        Icon: SkipForwardIcon,
+        onselect: () => onqueue('next', track.title),
+      },
+      {
+        label: 'Add to queue',
+        Icon: ListPlusIcon,
+        onselect: () => onqueue('last', track.title),
+      },
+    ]);
   }
 
   if (playable && onplay && choosable.length > 1) {
-    let first = true;
-    for (const tag of choosable) {
-      items.push({
+    addGroup(
+      choosable.map((tag) => ({
         label: `Play on ${SOURCE_NAMES[tag.source]}`,
         Icon: MusicNotesIcon,
         onselect: () => onplay(tag.source),
-        separated: first,
-      });
-      first = false;
-    }
+      })),
+    );
   }
 
   if (playable && radio) {
-    items.push({
-      label: `Start radio from ${track.title}`,
-      Icon: BroadcastIcon,
-      onselect: () => radio(track.id),
-      separated: items.length === 0,
-    });
+    addGroup([
+      {
+        label: `Start radio from ${track.title}`,
+        Icon: BroadcastIcon,
+        onselect: () => radio(track.id),
+      },
+    ]);
   }
 
+  const libraryActions: MenuItem[] = [];
   if (onadd) {
-    items.push({
+    libraryActions.push({
       label: 'Add to playlist',
       Icon: PlusIcon,
       onselect: onadd,
-      separated: items.length === 0,
     });
   }
-
   if (onremove) {
-    items.push({
+    libraryActions.push({
       label: removeLabel,
       Icon: XIcon,
       onselect: onremove,
-      separated: items.length === 0,
     });
   }
-
   if (onlike !== undefined && isLiked !== undefined) {
-    items.push({
+    libraryActions.push({
       label: isLiked ? 'Unlike' : 'Like',
       Icon: HeartIcon,
       onselect: onlike,
-      separated: items.length === 0,
     });
   }
+  addGroup(libraryActions);
 
   return items;
 }

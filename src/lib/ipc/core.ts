@@ -29,15 +29,6 @@ export interface PlaylistSummary {
   importedFrom: SourceKind | null;
 }
 
-/** A playlist or album as a card or a page header shows it. */
-export interface CollectionSummary extends SourceTag {
-  id: string;
-  kind: 'playlist' | 'album';
-  title: string;
-  /** A playlist's description, or an album's artists. */
-  subtitle: string;
-}
-
 /** Why a service will not stream a song: `refused` covers DRM and the rest. */
 export type Unplayable = 'preview' | 'blocked' | 'refused' | 'gone';
 

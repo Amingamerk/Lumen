@@ -10,6 +10,7 @@
   import IconButton from '../lib/components/ui/IconButton.svelte';
   import { releasePointerFocus } from '../lib/focus';
   import { countLabel, formatClock } from '../lib/format';
+  import { SOURCE_NAMES } from '../lib/sources';
   import type {
     AccountStatus,
     HitRow,
@@ -72,9 +73,9 @@
 
   const chips: { value: SourceFilter; label: string }[] = [
     { value: 'all', label: 'All' },
-    { value: 'youtube', label: 'YouTube' },
-    { value: 'soundcloud', label: 'SoundCloud' },
-    { value: 'spotify', label: 'Spotify' },
+    { value: 'youtube', label: SOURCE_NAMES.youtube },
+    { value: 'soundcloud', label: SOURCE_NAMES.soundcloud },
+    { value: 'spotify', label: SOURCE_NAMES.spotify },
   ];
 
   const kinds: { value: SearchKind; label: string }[] = [
@@ -246,25 +247,33 @@
 <div class="page">
   <h1 class="page-title">Search</h1>
 
-  <fieldset class="mt-6 flex flex-wrap gap-2">
-    <legend class="sr-only">Source</legend>
-    {#each chips as { value, label } (value)}
-      <Chip name="source" {value} selected={filter === value} onselect={() => choose(value)}>
-        <span translate={value === 'all' ? undefined : 'no'}>{label}</span>
-      </Chip>
-    {/each}
-  </fieldset>
-
-  {#if typedSearch}
-    <fieldset class="mt-3 flex flex-wrap gap-2">
-      <legend class="sr-only">Type</legend>
-      {#each kinds as { value, label } (value)}
-        <Chip name="type" {value} selected={kind === value} onselect={() => chooseKind(value)}>
-          <span>{label}</span>
-        </Chip>
-      {/each}
+  <div class="search-filters mt-6">
+    <fieldset class="search-filter-row">
+      <legend class="sr-only">Source</legend>
+      <span class="search-filter-label" aria-hidden="true">Source</span>
+      <div class="flex flex-wrap gap-2">
+        {#each chips as { value, label } (value)}
+          <Chip name="source" {value} selected={filter === value} onselect={() => choose(value)}>
+            <span translate={value === 'all' ? undefined : 'no'}>{label}</span>
+          </Chip>
+        {/each}
+      </div>
     </fieldset>
-  {/if}
+
+    {#if typedSearch}
+      <fieldset class="search-filter-row search-type-row">
+        <legend class="sr-only">Type</legend>
+        <span class="search-filter-label" aria-hidden="true">Type</span>
+        <div class="flex flex-wrap gap-2">
+          {#each kinds as { value, label } (value)}
+            <Chip name="type" {value} selected={kind === value} onselect={() => chooseKind(value)}>
+              <span>{label}</span>
+            </Chip>
+          {/each}
+        </div>
+      </fieldset>
+    {/if}
+  </div>
 
   <p class="sr-only" role="status">{summary}</p>
 
@@ -318,7 +327,7 @@
           </IconButton>
         </div>
       </div>
-    {:else if spotifyBlock === 'paused'}
+    {:else if spotifyBlock === 'paused' && !dismissedSpotify}
       <div class="inline-notice">
         <div class="flex items-start justify-between gap-4">
           <div>
@@ -364,33 +373,9 @@
         <GateNotice gate={youtube?.gate} check={undefined} {onresume} closable />
       </div>
     {:else if results?.status === 'idle' || results?.status === 'blocked'}
-      <div class="inline-notice mt-6">
-        <h2 class="font-semibold text-lg">Press Enter to search</h2>
-        <p class="text-ink-faint text-sm mt-1">Type a song or an artist.</p>
-        <div class="grid grid-cols-3 gap-4 mt-4">
-          <button
-            type="button"
-            class="bg-raise/40 hover:bg-raise flex flex-col items-center justify-center rounded-card p-4 text-center cursor-pointer border border-edge"
-            onclick={() => choose('youtube')}
-          >
-            <span class="font-display font-semibold text-sm">YouTube Music</span>
-          </button>
-          <button
-            type="button"
-            class="bg-raise/40 hover:bg-raise flex flex-col items-center justify-center rounded-card p-4 text-center cursor-pointer border border-edge"
-            onclick={() => choose('soundcloud')}
-          >
-            <span class="font-display font-semibold text-sm">SoundCloud</span>
-          </button>
-          <button
-            type="button"
-            class="bg-raise/40 hover:bg-raise flex flex-col items-center justify-center rounded-card p-4 text-center cursor-pointer border border-edge"
-            onclick={() => choose('spotify')}
-          >
-            <span class="font-display font-semibold text-sm">Spotify</span>
-          </button>
-        </div>
-      </div>
+      <EmptyState Icon={MagnifyingGlassIcon} title="Press Enter to search">
+        Type a song or an artist.
+      </EmptyState>
     {:else if results?.status === 'loading'}
       <EmptyState Icon={MagnifyingGlassIcon} title="Searching {speaker}…">
         This takes a moment.
@@ -402,14 +387,28 @@
     {:else if results?.status === 'offline'}
       <EmptyState Icon={MagnifyingGlassIcon} title="Could not reach {speaker}">
         Check your internet connection.
-        <br />
-        {@render action('Try again', () => void catalog.submitSearch(results.query, results.filter))}
+        {#snippet actions()}
+          <button
+            type="button"
+            class="chip"
+            onclick={() => void catalog.submitSearch(results.query, results.filter)}
+          >
+            Try again
+          </button>
+        {/snippet}
       </EmptyState>
     {:else if results?.status === 'unexpected'}
       <EmptyState Icon={MagnifyingGlassIcon} title="{speaker} gave an unexpected answer">
         {speaker === 'Spotify' ? 'Three of these pause Spotify search.' : `Three in a row pause ${speaker}.`}
-        <br />
-        {@render action('Try again', () => void catalog.submitSearch(results.query, results.filter))}
+        {#snippet actions()}
+          <button
+            type="button"
+            class="chip"
+            onclick={() => void catalog.submitSearch(results.query, results.filter)}
+          >
+            Try again
+          </button>
+        {/snippet}
       </EmptyState>
     {:else if results?.status === 'paused'}
       <EmptyState Icon={MagnifyingGlassIcon} title="Spotify search is paused">
@@ -443,20 +442,36 @@
 </div>
 
 <style>
+  .search-filters {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .search-filter-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+  }
+
+  .search-type-row {
+    padding-top: 10px;
+    border-top: 1px solid var(--color-edge);
+  }
+
+  .search-filter-label {
+    min-width: 3.5rem;
+    font-size: var(--text-table);
+    font-weight: 600;
+    color: var(--color-ink-faint);
+  }
+
   .inline-notice {
     background: var(--color-raise);
     border-radius: var(--radius-card);
     padding: 16px 20px;
     margin-top: 16px;
-    border: 1px solid var(--color-edge, rgba(255, 255, 255, 0.08));
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    *, ::before, ::after {
-      animation-duration: 0.01ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
-      scroll-behavior: auto !important;
-    }
+    border: 1px solid var(--color-edge);
   }
 </style>

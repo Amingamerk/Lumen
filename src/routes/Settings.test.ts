@@ -334,4 +334,32 @@ describe('Settings', () => {
 
     await waitFor(() => expect(logs.error).toBe('the logs folder could not be opened: access denied'));
   });
+
+  it('uses h3 headings for service cards under h2 Accounts and clickable switch labels', async () => {
+    const { bridge, accounts } = open();
+    for (const name of ['YouTube Music', 'SoundCloud', 'Spotify import', 'Spotify playback']) {
+      expect(within(accounts).getByRole('heading', { level: 3, name })).toBeTruthy();
+    }
+
+    const playback = screen.getByRole('region', { name: 'Playback' });
+    await fireEvent.click(within(playback).getByText('Update yt-dlp automatically'));
+    expect(bridge.commands).toContainEqual(['setYtdlpAutoUpdate', false]);
+  });
+
+  it('focuses safe Cancel and closes on Escape for Disconnect all services', async () => {
+    const { accounts } = open();
+    const trigger = within(accounts).getByRole('button', { name: 'Disconnect all services' });
+    await fireEvent.click(trigger);
+
+    const cancel = within(accounts).getByRole('button', { name: 'Cancel' });
+    expect(document.activeElement).toBe(cancel);
+
+    await fireEvent.keyDown(cancel, { key: 'Escape' });
+    await waitFor(() =>
+      expect(within(accounts).getByRole('button', { name: 'Disconnect all services' })).toBeTruthy(),
+    );
+    expect(document.activeElement).toBe(
+      within(accounts).getByRole('button', { name: 'Disconnect all services' }),
+    );
+  });
 });

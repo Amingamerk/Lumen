@@ -2,7 +2,6 @@
      popular songs and albums of an artist. -->
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { SvelteMap } from 'svelte/reactivity';
   import ArrowLeftIcon from 'phosphor-svelte/lib/ArrowLeftIcon';
   import BroadcastIcon from 'phosphor-svelte/lib/BroadcastIcon';
   import DotsThreeIcon from 'phosphor-svelte/lib/DotsThreeIcon';
@@ -124,7 +123,8 @@
   /** The artist's albums under Popular, from the songs the page lists. */
   const discs = $derived.by(() => {
     if (!artist || !ready) return [];
-    const found = new SvelteMap<string, Disc>();
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local accumulator inside $derived.by
+    const found = new Map<string, Disc>();
     for (const track of tracks) {
       const name = track.album;
       if (!name) continue;
@@ -250,27 +250,30 @@
     {:else if page.status === 'offline'}
       <EmptyState Icon={MusicNotesIcon} title="Could not reach YouTube Music">
         Check your internet connection.
-        <br />
-        <button type="button" class="chip mt-4" onclick={() => void catalog.loadHitPage(id, true)}>
-          Try again
-        </button>
+        {#snippet actions()}
+          <button type="button" class="chip" onclick={() => void catalog.loadHitPage(id, true)}>
+            Try again
+          </button>
+        {/snippet}
       </EmptyState>
     {:else if page.status === 'unexpected'}
       <EmptyState Icon={MusicNotesIcon} title="YouTube Music gave an unexpected answer">
         Three in a row pause YouTube Music.
-        <br />
-        <button type="button" class="chip mt-4" onclick={() => void catalog.loadHitPage(id, true)}>
-          Try again
-        </button>
+        {#snippet actions()}
+          <button type="button" class="chip" onclick={() => void catalog.loadHitPage(id, true)}>
+            Try again
+          </button>
+        {/snippet}
       </EmptyState>
     {:else if page.status === 'blocked'}
       <EmptyState Icon={MusicNotesIcon} title="YouTube Music is not asked right now">
         Settings says why.
-        <br />
-        <button type="button" class="chip mt-4" onclick={onsettings}>Open Settings</button>
-        <button type="button" class="chip mt-4" onclick={() => void catalog.loadHitPage(id, true)}>
-          Try again
-        </button>
+        {#snippet actions()}
+          <button type="button" class="chip" onclick={onsettings}>Open Settings</button>
+          <button type="button" class="chip" onclick={() => void catalog.loadHitPage(id, true)}>
+            Try again
+          </button>
+        {/snippet}
       </EmptyState>
     {/if}
   </div>
@@ -282,7 +285,10 @@
         tracks={popularList}
         labelledby="hit-popular"
         compact
-        onplay={(position, source) => onplay(position, topTracks[position].id, source)}
+        onplay={(position, source) => {
+          const row = topTracks[position];
+          if (row) onplay(position, row.id, source);
+        }}
         liked={(trackId) => library.isLiked(trackId)}
         onlike={(trackId) => void library.toggle(trackId)}
         onadd={(track) => playlists.choose({ trackId: track.id, title: track.title })}
@@ -309,7 +315,10 @@
       <TrackTable
         tracks={listed}
         labelledby="hit-songs"
-        onplay={(position, source) => onplay(position, tracks[position].id, source)}
+        onplay={(position, source) => {
+          const row = tracks[position];
+          if (row) onplay(position, row.id, source);
+        }}
         liked={(trackId) => library.isLiked(trackId)}
         onlike={(trackId) => void library.toggle(trackId)}
         onadd={(track) => playlists.choose({ trackId: track.id, title: track.title })}
@@ -339,7 +348,7 @@
                 />
               {/snippet}
               {#snippet subtitle()}
-                <span class="min-w-0 truncate">{countLabel(disc.count, 'track', 'tracks')}</span>
+                <span class="min-w-0 truncate">{countLabel(disc.count, 'song', 'songs')}</span>
               {/snippet}
             </Card>
           </li>

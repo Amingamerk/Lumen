@@ -17,6 +17,7 @@
 
 <div
   class="alert items-center"
+  data-info=""
   role="status"
   aria-label="Update available"
   {@attach escapeCloses(ondismiss)}

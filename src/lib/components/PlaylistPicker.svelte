@@ -73,7 +73,7 @@
             >
               <span class="min-w-0 truncate">{playlist.name}</span>
               <span class="text-ink-faint flex-none text-[13px] tabular-nums">
-                {countLabel(playlist.trackCount, 'track', 'tracks')}
+                {countLabel(playlist.trackCount, 'song', 'songs')}
               </span>
             </button>
           </li>
@@ -91,7 +91,7 @@
         type="text"
         name="playlist-name"
         aria-label="Name of a new playlist"
-        placeholder="New playlist"
+        placeholder="New playlist…"
         autocomplete="off"
         spellcheck="false"
         bind:value={name}

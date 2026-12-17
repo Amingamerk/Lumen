@@ -107,7 +107,8 @@
         <!-- Beside the card only from 54rem, where a quick-play row still has room for its title. -->
         <div class="grid gap-6 @min-[54rem]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <div
-            class="bg-raise/40 relative flex items-center gap-5 rounded-card p-5"
+            class="top-result-card relative flex items-center gap-5 rounded-card p-5"
+            data-interactive={topId !== null || top.best.openable ? '' : undefined}
             {...topSong ? songMenu(topSong) : {}}
           >
             <div class="size-24 shrink-0 {top.best.kind === 'artist' ? '[&_.art]:rounded-full' : ''}">
@@ -126,7 +127,7 @@
             {#if topId !== null}
               <button
                 type="button"
-                class="row-play !rounded-card"
+                class="row-play top-result-play"
                 aria-label="Play {top.best.title} by {top.best.by.join(', ')}"
                 onclick={(event) => {
                   releasePointerFocus(event);
@@ -136,7 +137,7 @@
             {:else if top.best.openable}
               <button
                 type="button"
-                class="row-play !rounded-card"
+                class="row-play top-result-play"
                 aria-label="Open {top.best.title}"
                 onclick={(event) => {
                   releasePointerFocus(event);
@@ -189,14 +190,3 @@
 {#if cardMenu.open}
   <ContextMenu {...cardMenu.open} onclose={() => cardMenu.close()} />
 {/if}
-
-<style>
-  @media (prefers-reduced-motion: reduce) {
-    *, ::before, ::after {
-      animation-duration: 0.01ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
-      scroll-behavior: auto !important;
-    }
-  }
-</style>

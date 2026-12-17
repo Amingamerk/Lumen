@@ -33,10 +33,10 @@ async function openAppWithPlaylists() {
 }
 
 describe('playlist virtualization', () => {
-  it('removes the generic divider from virtualized playlist rows', () => {
-    const dividerRule = /\.vrow\s*\{\s*border-bottom:\s*1px solid var\(--color-edge\);\s*\}/;
+  it('removes the generic divider from virtualized playlist and library card rows', () => {
+    const dividerRule = /\.vrow\s*\{[^}]*border-bottom:\s*1px solid var\(--color-edge\);[^}]*\}/;
     const playlistReset =
-      /\.vlist\s+\.playlist-grid-item,\s*\.vlist\s+\.playlist-nav-row\s*\{\s*border-bottom:\s*0;\s*\}/;
+      /\.vlist\.card-grid\s*>\s*\.vrow,\s*\.vlist\s+\.library-card-item,\s*\.vlist\s+\.playlist-nav-row\s*\{\s*border-bottom:\s*0;\s*\}/;
     const dividerAt = appCss.search(dividerRule);
     const resetAt = appCss.search(playlistReset);
 

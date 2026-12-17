@@ -51,4 +51,10 @@ export class AboutStore {
       setFailure(this, error);
     }
   }
+
+  /** Clears pending UI timers when Settings unmounts. */
+  dispose(): void {
+    clearTimeout(this.#copiedTimer);
+    this.#copiedTimer = undefined;
+  }
 }

@@ -39,7 +39,7 @@
 
 <section class="account" aria-labelledby={titleId}>
   <div class="flex items-baseline justify-between gap-3">
-    <h2 id={titleId} class="text-ink-soft font-semibold">YouTube Music</h2>
+    <h3 id={titleId} class="text-ink-soft font-semibold">YouTube Music</h3>
     <p class="account-status" role="status" data-status={status}>{word}</p>
   </div>
   {#if status === 'expired'}

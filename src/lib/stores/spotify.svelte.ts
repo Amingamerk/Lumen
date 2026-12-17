@@ -28,10 +28,16 @@ export class SpotifyStore {
     const stops: (() => void)[] = [];
     try {
       // Listen first, so a step made while the answer is in flight still arrives.
-      stops.push(await this.#bridge.onSpotifyImportChanged((status) => this.#apply(status)));
-      this.#apply(await this.#bridge.getSpotifyImport());
-      stops.push(await this.#bridge.onMatchingChanged((status) => this.#applyMatching(status)));
-      this.#applyMatching(await this.#bridge.getMatching());
+      await Promise.all([
+        (async () => {
+          stops.push(await this.#bridge.onSpotifyImportChanged((status) => this.#apply(status)));
+          this.#apply(await this.#bridge.getSpotifyImport());
+        })(),
+        (async () => {
+          stops.push(await this.#bridge.onMatchingChanged((status) => this.#applyMatching(status)));
+          this.#applyMatching(await this.#bridge.getMatching());
+        })(),
+      ]);
     } catch (error) {
       this.#failCommand(error);
     }

@@ -86,6 +86,9 @@
 
   const route = $derived(store.navigation?.route);
   let nowPlayingOpen = $state(false);
+  $effect(() => {
+    if (!player.state?.current) nowPlayingOpen = false;
+  });
   const pageKey = $derived(
     route?.view === 'playlist' || route?.view === 'hit' ? `${route.view}/${route.id}` : route?.view,
   );

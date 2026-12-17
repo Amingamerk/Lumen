@@ -52,8 +52,9 @@
   }: Props = $props();
 
   onMount(() => {
-    void catalog.loadHome();
+    const leave = catalog.watchHome();
     void catalog.loadRecs();
+    return leave;
   });
 
   const connected = usePlayback();
@@ -182,8 +183,9 @@
     {#if !serviceConnected}
       <EmptyState Icon={VinylRecordIcon} title="Welcome to Lumen">
         One library and queue across YouTube Music, SoundCloud and Spotify.
-        <br />
-        <button type="button" class="chip mt-4" onclick={onsettings}>Connect a service</button>
+        {#snippet actions()}
+          <button type="button" class="chip" onclick={onsettings}>Connect a service</button>
+        {/snippet}
       </EmptyState>
     {:else}
       <EmptyState Icon={VinylRecordIcon} title="Nothing to play yet">
@@ -196,12 +198,11 @@
         picks={home.quick}
         {playing}
         {onopen}
-        onplay={(track) =>
-          play(
-            { kind: 'recent' },
-            home.recent,
-            home.recent.findIndex(({ id }) => id === track.id),
-          )}
+        onplay={(track) => {
+          const index = home.recent.findIndex(({ id }) => id === track.id);
+          if (index < 0) play(null, [track], 0);
+          else play({ kind: 'recent' }, home.recent, index);
+        }}
       />
     {/if}
 

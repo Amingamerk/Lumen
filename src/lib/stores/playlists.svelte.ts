@@ -1,4 +1,4 @@
-import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { SvelteMap } from 'svelte/reactivity';
 import { setFailure } from '../errors';
 import type { Bridge, PlaylistsChanged, PlaylistSummary, TrackRow } from '../ipc';
 import { TrackWindow } from './trackWindow.svelte';
@@ -62,7 +62,8 @@ export class PlaylistsStore {
     total: number | null = null,
     learn?: (held: TrackRow[]) => void,
   ): TrackWindow {
-    const failedOffsets = new SvelteSet<number>();
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- closure-local failure tracker, never read reactively
+    const failedOffsets = new Set<number>();
     return new TrackWindow(async (offset, limit) => {
       try {
         const slice = await this.#bridge.getPlaylistSlice(id, offset, limit);

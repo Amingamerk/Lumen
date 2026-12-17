@@ -43,12 +43,34 @@ describe('NowPlayingView', () => {
     opener.remove();
   });
 
-  it('switches to the Related tab', async () => {
+  it('switches to the Related tab via click and arrow keys with proper ARIA tabpanel', async () => {
     open();
 
-    await fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
-    expect(screen.getByRole('heading', { name: 'Related' })).toBeTruthy();
+    const upNextTab = screen.getByRole('tab', { name: 'Up next' });
+    const relatedTab = screen.getByRole('tab', { name: 'Related' });
+    expect(upNextTab.getAttribute('aria-selected')).toBe('true');
+    expect(upNextTab.getAttribute('tabindex')).toBe('0');
+    expect(relatedTab.getAttribute('tabindex')).toBe('-1');
+
+    await fireEvent.keyDown(upNextTab, { key: 'ArrowRight' });
+    expect(relatedTab.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(relatedTab);
+    expect(screen.getByRole('tabpanel', { name: 'Related' })).toBeTruthy();
     expect(screen.getByText('No related tracks')).toBeTruthy();
+
+    await fireEvent.keyDown(relatedTab, { key: 'ArrowLeft' });
+    expect(upNextTab.getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tabpanel', { name: 'Up next' })).toBeTruthy();
+  });
+
+  it('jumps to a queue entry when a row is clicked', async () => {
+    const { bridge } = open();
+    const firstTitle = queueSlice(0, 1, 3).items[0].track.title;
+
+    const rowBtn = await screen.findByRole('button', { name: `Play ${firstTitle}` });
+    await fireEvent.click(rowBtn);
+
+    expect(bridge.commands).toContainEqual(['jumpToQueueEntry', queueSlice(0, 1, 3).items[0].key]);
   });
 
   it('loads its own window of the queue, with the panel closed', async () => {

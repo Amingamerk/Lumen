@@ -94,9 +94,14 @@
     Array.from({ length: range.end - range.start }, (_, at) => range.start + at),
   );
 
-  // The "Date added" column appears once a row says when it was added, and then stays, so scrolling cannot move it.
+  // The "Date added" column appears once a row says when it was added, and resets when the list changes.
   let datesSeen = $state.raw(false);
+  let seenFor: TrackList | undefined;
   $effect(() => {
+    if (tracks !== seenFor) {
+      seenFor = tracks;
+      datesSeen = false;
+    }
     if (!datesSeen && positions.some((at) => tracks.row(at)?.addedAt !== undefined)) {
       datesSeen = true;
     }
@@ -117,18 +122,25 @@
     const scroller = list.closest<HTMLElement>('[data-scroller]');
     if (!scroller) return;
 
+    let stickyTop = 0;
+    const readStickyTop = () => {
+      stickyTop = head ? parseFloat(getComputedStyle(head).top) || 0 : 0;
+    };
     const measure = () => {
       const { top } = scroller.getBoundingClientRect();
       scrolled = top - list.getBoundingClientRect().top;
       viewport = scroller.clientHeight;
       // The column names stick below the top bar, as far down as their `top` says.
-      stuck =
-        head !== undefined &&
-        head.getBoundingClientRect().top - top < (parseFloat(getComputedStyle(head).top) || 0) + 1;
+      stuck = head !== undefined && head.getBoundingClientRect().top - top < stickyTop + 1;
     };
+    const onResize = () => {
+      readStickyTop();
+      measure();
+    };
+    readStickyTop();
     scroller.addEventListener('scroll', measure, { passive: true });
     // Also measures once as soon as it starts watching.
-    const resizes = new ResizeObserver(measure);
+    const resizes = new ResizeObserver(onResize);
     resizes.observe(scroller);
 
     return () => {
@@ -240,7 +252,7 @@
           {#if !compact}
             <span class="track-source" role="cell">
               {#each track.sources as tag (tag.source)}
-                {#if choosable.length > 1 && choosable.includes(tag)}
+                {#if bySource && choosable.length > 1 && choosable.includes(tag)}
                   <button
                     type="button"
                     class="source-choice"

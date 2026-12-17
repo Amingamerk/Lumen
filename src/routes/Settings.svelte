@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import AccountControl from '../lib/components/AccountControl.svelte';
   import type { AboutStore } from '../lib/stores/about.svelte';
   import SoundcloudControl from '../lib/components/SoundcloudControl.svelte';
@@ -42,6 +42,20 @@
   let disconnectAllAsking = $state(false);
   let disconnectAllBusy = $state(false);
   let disconnectAllError = $state<string | null>(null);
+  let cancelDisconnectAllButton = $state<HTMLButtonElement>();
+  let disconnectAllButton = $state<HTMLButtonElement>();
+
+  $effect(() => {
+    if (disconnectAllAsking) cancelDisconnectAllButton?.focus();
+  });
+
+  async function closeDisconnectAll(refocus: boolean) {
+    disconnectAllAsking = false;
+    if (refocus) {
+      await tick();
+      disconnectAllButton?.focus();
+    }
+  }
 
   async function disconnectAll() {
     disconnectAllBusy = true;
@@ -65,6 +79,7 @@
     void updates.connect();
     void tray.connect();
     void about.connect();
+    return () => about.dispose();
   });
 </script>
 
@@ -93,7 +108,7 @@
         />
       {/if}
       <section class="account" aria-labelledby={spotifyImportId}>
-        <h2 id={spotifyImportId} class="text-ink-soft font-semibold">Spotify import</h2>
+        <h3 id={spotifyImportId} class="text-ink-soft font-semibold">Spotify import</h3>
         <SpotifyImportControl {spotify} />
       </section>
       {#if spotifyAccount.status}
@@ -107,10 +122,24 @@
       {/if}
       <div class="setting-actions">
         {#if disconnectAllAsking}
-          <div role="group" aria-label="Disconnect all services?" class="flex flex-wrap gap-1.5">
+          <!-- The group listens for Escape and focus leaving; its buttons take the keys. -->
+          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+          <div
+            role="group"
+            aria-label="Disconnect all services?"
+            class="flex flex-wrap gap-1.5"
+            onkeydown={(event) => {
+              if (event.key === 'Escape') void closeDisconnectAll(true);
+            }}
+            onfocusout={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                disconnectAllAsking = false;
+              }
+            }}
+          >
             <button
               type="button"
-              class="chip"
+              class="chip chip-danger"
               disabled={disconnectAllBusy}
               onclick={() => {
                 disconnectAllAsking = false;
@@ -120,20 +149,26 @@
               Yes, disconnect all
             </button>
             <button
+              bind:this={cancelDisconnectAllButton}
               type="button"
               class="chip"
               disabled={disconnectAllBusy}
-              onclick={() => (disconnectAllAsking = false)}
+              onclick={(event) => {
+                releasePointerFocus(event);
+                void closeDisconnectAll(event.detail === 0);
+              }}
             >
               Cancel
             </button>
           </div>
         {:else}
           <button
+            bind:this={disconnectAllButton}
             type="button"
-            class="chip"
+            class="chip chip-danger"
             disabled={disconnectAllBusy}
-            onclick={() => {
+            onclick={(event) => {
+              releasePointerFocus(event);
               disconnectAllError = null;
               disconnectAllAsking = true;
             }}
@@ -152,17 +187,19 @@
     <h2 id="settings-playback" class="shelf-title mb-2">Playback</h2>
     <div class="setting">
       <div>
-        <p id="{ytdlpId}-title" class="font-semibold">Update yt-dlp automatically</p>
+        <label for="{ytdlpId}-switch" class="setting-label font-semibold">
+          Update yt-dlp automatically
+        </label>
         <p id="{ytdlpId}-detail" class="text-ink-faint mt-1 text-sm">
           Once a day Lumen looks for a newer yt-dlp on GitHub, checks it and uses it. The bundled
           copy stays as the fallback.
         </p>
       </div>
       <input
+        id="{ytdlpId}-switch"
         type="checkbox"
         role="switch"
         class="setting-switch"
-        aria-labelledby="{ytdlpId}-title"
         aria-describedby="{ytdlpId}-detail"
         checked={updates.ytdlpAutoUpdate ?? true}
         disabled={updates.ytdlpAutoUpdate === null}
@@ -176,17 +213,19 @@
     </div>
     <div class="setting">
       <div>
-        <p id="{trayId}-title" class="font-semibold">Keep playing in the tray when the window is closed</p>
+        <label for="{trayId}-switch" class="setting-label font-semibold">
+          Keep playing in the tray when the window is closed
+        </label>
         <p id="{trayId}-detail" class="text-ink-faint mt-1 text-sm">
           Closing the window leaves Lumen in the notification area, so the music goes on. Quit Lumen
           from the tray icon's menu.
         </p>
       </div>
       <input
+        id="{trayId}-switch"
         type="checkbox"
         role="switch"
         class="setting-switch"
-        aria-labelledby="{trayId}-title"
         aria-describedby="{trayId}-detail"
         checked={tray.closeToTray ?? true}
         disabled={tray.closeToTray === null}
@@ -304,13 +343,13 @@
   .settings-accounts {
     display: grid;
     gap: 0.75rem;
-    max-width: 32rem;
+    max-width: 40rem;
   }
 
   .settings-about {
     display: grid;
     gap: 0.25rem;
-    max-width: 32rem;
+    max-width: 40rem;
   }
 
   .setting {
@@ -318,25 +357,18 @@
     align-items: flex-start;
     justify-content: space-between;
     gap: 1.5rem;
-    max-width: 32rem;
+    max-width: 40rem;
+    padding-block: 0.75rem;
+  }
+
+  .setting + .setting {
+    border-top: 1px solid var(--color-edge);
   }
 
   .setting-actions {
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
-  }
-
-  .setting-switch {
-    flex: none;
-    width: 1.125rem;
-    height: 1.125rem;
-    margin-top: 0.2rem;
-    accent-color: var(--color-lume-hi);
-    cursor: pointer;
-  }
-
-  .setting-switch:disabled {
-    cursor: default;
+    padding-top: 0.25rem;
   }
 </style>

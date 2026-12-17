@@ -34,6 +34,8 @@ export class CatalogStore {
   #homeAsks = 0;
   #recAsks = 0;
   #pageAsks = 0;
+  #homeWatchers = 0;
+  #homeDirty = false;
 
   constructor(bridge: Bridge) {
     this.#bridge = bridge;
@@ -44,9 +46,10 @@ export class CatalogStore {
     const stops: (() => void)[] = [];
     try {
       stops.push(await this.#bridge.onSearchChanged((view) => this.#applySearch(view)));
-      // Once Home has been shown, a like, a play or a playlist change asks again.
+      // Refresh Home immediately while it is visible; otherwise mark it dirty for the next visit.
       const refresh = () => {
-        if (this.home) void this.loadHome();
+        if (this.#homeWatchers > 0) void this.loadHome();
+        else if (this.home) this.#homeDirty = true;
       };
       stops.push(await this.#bridge.onLikesChanged(refresh));
       stops.push(await this.#bridge.onHistoryChanged(refresh));
@@ -57,7 +60,20 @@ export class CatalogStore {
     return () => stops.forEach((stop) => stop());
   }
 
+  /** Marks Home as visible, loading it now if needed or dirty, and returns a cleanup. */
+  watchHome(): () => void {
+    this.#homeWatchers += 1;
+    if (this.home === null || this.#homeDirty) {
+      this.#homeDirty = false;
+      void this.loadHome();
+    }
+    return () => {
+      this.#homeWatchers = Math.max(0, this.#homeWatchers - 1);
+    };
+  }
+
   loadHome(): Promise<void> {
+    this.#homeDirty = false;
     const ask = ++this.#homeAsks;
     return this.#ask(
       () => this.#bridge.getHome(this.homeSource === 'all' ? null : this.homeSource),

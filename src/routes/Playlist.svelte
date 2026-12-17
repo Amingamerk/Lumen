@@ -156,7 +156,7 @@
         {/if}
         <p class="hero-meta text-ink-soft mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
           <span class="whitespace-nowrap">
-            {countLabel(playlist.trackCount, 'track', 'tracks')}
+            {countLabel(playlist.trackCount, 'song', 'songs')}
           </span>
           {#if playlist.trackCount > 0 && playlist.durationMs > 0}
             <span aria-hidden="true">·</span>

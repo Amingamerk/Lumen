@@ -20,14 +20,14 @@ export class ReleaseStore {
     const show = (update: AvailableUpdate | null) => {
       if (update && update.version !== this.#dismissed) this.update = update;
     };
+    let stop = () => {};
     try {
-      const stop = await this.#bridge.onUpdateAvailable(show);
+      stop = await this.#bridge.onUpdateAvailable(show);
       show(await this.#bridge.getAvailableUpdate());
-      return stop;
     } catch (error) {
       setFailure(this, error);
-      return () => {};
     }
+    return () => stop();
   }
 
   async view(): Promise<void> {

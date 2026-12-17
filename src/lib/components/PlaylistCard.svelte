@@ -19,7 +19,7 @@
   title={playlist.name}
   label="{playlist.name}, playlist{playlist.importedFrom
     ? ` from ${SOURCE_NAMES[playlist.importedFrom]}`
-    : ''}, {countLabel(playlist.trackCount, 'track', 'tracks')}"
+    : ''}, {countLabel(playlist.trackCount, 'song', 'songs')}"
   href="#playlist/{playlist.id}"
   onopen={() => onopen(playlist.id)}
 >
@@ -27,7 +27,7 @@
     <CoverArt title={playlist.name} trackId={playlist.coverTrack} size={300} />
   {/snippet}
   {#snippet subtitle()}
-    <span class="min-w-0 truncate">{countLabel(playlist.trackCount, 'track', 'tracks')}</span>
+    <span class="min-w-0 truncate">{countLabel(playlist.trackCount, 'song', 'songs')}</span>
     {#if playlist.importedFrom}
       <SourceBadge source={playlist.importedFrom} badge={SOURCE_BADGES[playlist.importedFrom]} />
     {/if}

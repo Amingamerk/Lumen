@@ -2,6 +2,7 @@
 <script lang="ts">
   import XIcon from 'phosphor-svelte/lib/XIcon';
   import { dialogFocus, releasePointerFocus } from '../focus';
+  import Button from './ui/Button.svelte';
 
   interface Props {
     service: 'youtube' | 'soundcloud' | 'spotify-import' | 'spotify-playback';
@@ -29,7 +30,7 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div
     use:dialogFocus={{ onclose: oncancel, initial: '[data-safe-action]' }}
-    class="picker overflow-y-auto"
+    class="picker scroller overflow-y-auto overscroll-contain"
     role="dialog"
     aria-modal="true"
     aria-labelledby="{uid}-title"
@@ -86,28 +87,15 @@
     {/if}
 
     <div class="flex flex-wrap justify-end gap-2">
-      <button
-        type="button"
-        class="chip"
-        data-safe-action
-        onclick={(event) => {
-          releasePointerFocus(event);
-          oncancel();
-        }}
-      >
-        Cancel
-      </button>
-      <button
-        type="button"
-        class="chip"
+      <Button variant="secondary" size="sm" data-safe-action onclick={oncancel}>Cancel</Button>
+      <Button
+        variant="primary"
+        size="sm"
         disabled={playback && !separate}
-        onclick={(event) => {
-          releasePointerFocus(event);
-          onconfirm();
-        }}
+        onclick={onconfirm}
       >
         Continue to {names.site}
-      </button>
+      </Button>
     </div>
   </div>
 </div>
