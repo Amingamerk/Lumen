@@ -18,7 +18,7 @@ describe('NowPlayingView', () => {
     open(onclose);
 
     const dialog = screen.getByRole('dialog', { name: 'Now playing view' });
-    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(dialog.getAttribute('aria-modal')).toBeNull();
     expect(screen.getByRole('tab', { name: 'Up next' })).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'Related' })).toBeTruthy();
     expect(screen.getByText('Harbor Lights')).toBeTruthy();

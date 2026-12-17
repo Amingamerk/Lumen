@@ -71,9 +71,8 @@
 <div
   class="now-playing-view scroller"
   role="dialog"
-  aria-modal="true"
   aria-label="Now playing view"
-  use:dialogFocus={{ onclose, initial: '[data-close]' }}
+  use:dialogFocus={{ onclose, initial: '[data-close]', trap: false }}
 >
   <div class="now-playing-header">
     <div bind:this={tabListEl} class="now-playing-tabs" role="tablist" aria-label="Now playing tabs">
