@@ -8,7 +8,7 @@ use tokio::task::yield_now;
 
 use super::*;
 use crate::audio::{FakeEngine, TrackLookup};
-use crate::catalog::{Catalog, SourceRef};
+use crate::catalog::SourceRef;
 use crate::library::testing::{memory, song};
 use crate::library::{Match, MatchScores};
 use crate::secrets::fake::MemoryStore;
@@ -94,7 +94,6 @@ fn signed_out(count: u128) -> Rig {
     );
     soundcloud.keep_radios_in(Arc::clone(&library));
     let player = PlayerHandle::with_tracks(
-        Arc::new(Catalog::empty()),
         Box::new(FakeEngine::default()),
         Box::new(Kept(Arc::clone(&library))),
     );
@@ -138,7 +137,7 @@ impl Rig {
     /// A press of Start radio whose services get no shorter a grace than
     /// `grace`.
     async fn press_with_grace(&self, n: u128, grace: Duration) -> Option<String> {
-        let ticket = self.player.claim_radio();
+        let ticket = self.player.with(|p| p.claim_radio());
         let seed = self.library.track(Uuid::from_u128(n)).unwrap().unwrap();
         assert!(
             self.player
@@ -530,7 +529,7 @@ async fn with_nothing_to_queue_the_queue_is_left_and_a_notice_says_so() {
 #[tokio::test]
 async fn a_radio_replaced_before_its_turn_sends_nothing() {
     let rig = rig(2);
-    let ticket = rig.player.claim_radio();
+    let ticket = rig.player.with(|p| p.claim_radio());
     let seed = other(1);
     rig.player
         .start_radio(&rig.sink, ticket, seed.id, seed.id)
@@ -552,7 +551,7 @@ async fn a_newer_radio_leaves_the_older_ones_answer_out_of_the_queue() {
     let rig = rig(2);
     let held = rig.transport.hold();
     let (first, second) = (other(1), other(2));
-    let old = rig.player.claim_radio();
+    let old = rig.player.with(|p| p.claim_radio());
     rig.player
         .start_radio(&rig.sink, old, first.id, first.id)
         .unwrap();
@@ -566,7 +565,7 @@ async fn a_newer_radio_leaves_the_older_ones_answer_out_of_the_queue() {
         })
         .await
         .expect("the first radio never sent its request");
-        let new = rig.player.claim_radio();
+        let new = rig.player.with(|p| p.claim_radio());
         rig.player
             .start_radio(&rig.sink, new, second.id, second.id)
             .unwrap();

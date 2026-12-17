@@ -207,7 +207,7 @@ impl Rig {
 
     /// What the watcher does after a change: whether a refill was due.
     async fn turn(&self) -> bool {
-        let Some(due) = self.player.due_refill() else {
+        let Some(due) = self.player.with(|p| p.due_refill()) else {
             return false;
         };
         self.fill(due).await;
@@ -278,7 +278,7 @@ async fn kept_radio_answers_are_read_on_a_blocking_thread() {
     let rig = rig(2);
     rig.youtube.keep("video000002", &[50, 51]);
     rig.play(2);
-    let due = rig.player.due_refill().expect("refill due");
+    let due = rig.player.with(|p| p.due_refill()).expect("refill due");
     let seed = rig.library.track(due.seed).unwrap().unwrap();
     let caller = thread::current().id();
 
@@ -294,7 +294,7 @@ async fn kept_radio_answers_are_read_on_a_blocking_thread() {
 async fn claiming_a_refill_does_not_block_the_async_worker() {
     let rig = rig(2);
     rig.play(2);
-    let due = rig.player.due_refill().expect("refill due");
+    let due = rig.player.with(|p| p.due_refill()).expect("refill due");
     let seed = rig.library.track(due.seed).unwrap().unwrap();
     let library = Arc::clone(&rig.library);
     let (ready, is_ready) = std::sync::mpsc::channel();
@@ -342,7 +342,7 @@ async fn a_cached_answer_gives_the_other_service_only_grace_to_answer() {
         .answers
         .forget_permits(Semaphore::MAX_PERMITS);
     rig.play(2);
-    let due = rig.player.due_refill().expect("refill due");
+    let due = rig.player.with(|p| p.due_refill()).expect("refill due");
 
     let completed = tokio::time::timeout(Duration::from_millis(500), rig.fill(due)).await;
 
@@ -374,12 +374,12 @@ async fn refills_that_send_are_ten_minutes_apart() {
 #[tokio::test]
 async fn a_long_run_with_rapid_skipping_stays_within_the_pace() {
     let rig = rig(60);
-    let ticket = rig.player.claim_radio();
+    let ticket = rig.player.with(|p| p.claim_radio());
     rig.player
         .start_radio(&rig.sink, ticket, Uuid::from_u128(1), Uuid::from_u128(1))
         .unwrap();
     rig.player.open_song();
-    rig.player.end_radio(ticket);
+    rig.player.with(|p| p.end_radio(ticket));
     let started = rig.library.now_ms();
 
     // Songs heard, with a burst of skips between, for well over an hour.
@@ -443,7 +443,7 @@ async fn a_late_answer_for_a_replaced_queue_changes_nothing() {
     let rig = rig(3);
     rig.youtube.answers.forget_permits(Semaphore::MAX_PERMITS);
     rig.play(1);
-    let due = rig.player.due_refill().unwrap();
+    let due = rig.player.with(|p| p.due_refill()).unwrap();
 
     let ((), (queue, state)) = tokio::join!(rig.fill(due), async {
         while rig.youtube.sent() == 0 {
@@ -474,7 +474,7 @@ async fn a_refill_no_longer_wanted_before_its_turn_sends_nothing() {
     for (name, change) in changes {
         let rig = rig(3);
         rig.play(1);
-        let due = rig.player.due_refill().unwrap();
+        let due = rig.player.with(|p| p.due_refill()).unwrap();
 
         change(&rig);
         let before = rig.upcoming();
@@ -534,7 +534,7 @@ async fn a_cooling_or_paused_gate_is_sent_nothing_and_playback_goes_on() {
         rig.play(1);
 
         for _ in 0..6 {
-            if let Some(due) = rig.player.due_refill() {
+            if let Some(due) = rig.player.with(|p| p.due_refill()) {
                 fill(&services, &rig.player, &rig.library, due, &rig.sink)
                     .await
                     .unwrap();
@@ -573,6 +573,93 @@ async fn the_watcher_refills_after_a_change() {
     assert_eq!(rig.upcoming(), [(2, false), (50, true)]);
 }
 
+/// A window that falls over the first time it is told of a change.
+#[derive(Default)]
+struct FallsOverOnce {
+    inner: RecordingSink,
+    fell: std::cell::Cell<bool>,
+}
+
+impl EventSink for &FallsOverOnce {
+    fn player_changed(&self, state: &crate::audio::PlayerState) -> Result<(), IpcError> {
+        if !self.fell.replace(true) {
+            panic!("the window fell over");
+        }
+        self.inner.player_changed(state)
+    }
+
+    fn player_position(&self, position: &crate::audio::PlayerPosition) -> Result<(), IpcError> {
+        self.inner.player_position(position)
+    }
+
+    fn navigation_changed(
+        &self,
+        navigation: &crate::state::NavigationState,
+    ) -> Result<(), IpcError> {
+        self.inner.navigation_changed(navigation)
+    }
+
+    fn search_changed(&self, view: &crate::catalog::SearchView) -> Result<(), IpcError> {
+        self.inner.search_changed(view)
+    }
+
+    fn likes_changed(&self, change: &crate::ipc::library::LikesChanged) -> Result<(), IpcError> {
+        self.inner.likes_changed(change)
+    }
+
+    fn history_changed(
+        &self,
+        change: &crate::ipc::library::HistoryChanged,
+    ) -> Result<(), IpcError> {
+        self.inner.history_changed(change)
+    }
+
+    fn playlists_changed(
+        &self,
+        change: &crate::ipc::playlists::PlaylistsChanged,
+    ) -> Result<(), IpcError> {
+        self.inner.playlists_changed(change)
+    }
+}
+
+#[tokio::test]
+async fn a_refill_that_panics_does_not_end_the_ones_after_it() {
+    let rig = rig(3);
+    rig.youtube.keep("video000002", &[50]);
+    rig.youtube.keep("video000003", &[60]);
+    let sink = FallsOverOnce::default();
+    rig.play(2);
+    let wake = Arc::new(Notify::new());
+    wake.notify_one();
+
+    let watching = watch(
+        rig.services(),
+        rig.player.clone(),
+        Arc::clone(&rig.library),
+        Arc::clone(&wake),
+        &sink,
+    );
+    let script = async {
+        while !sink.fell.get() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        rig.play_one(3);
+        let refilled = async {
+            while !rig.upcoming().contains(&(60, true)) {
+                wake.notify_one();
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), refilled)
+            .await
+            .expect("the next refill still happens");
+    };
+    tokio::select! {
+        () = watching => unreachable!("it goes on for good"),
+        () = script => {}
+    }
+}
+
 /// Whether each of `songs` waits in the Queue, and none of `others`.
 fn assert_waiting(rig: &Rig, songs: std::ops::Range<u128>, others: std::ops::Range<u128>) {
     let upcoming: HashSet<u128> = rig.upcoming().iter().map(|&(n, _)| n).collect();
@@ -603,7 +690,7 @@ async fn radio_songs_take_the_place_of_library_picks_not_yet_reached() {
     let rig = rig(60);
     rig.youtube.answers.forget_permits(Semaphore::MAX_PERMITS);
     rig.play_one(1);
-    let due = rig.player.due_refill().expect("refill due");
+    let due = rig.player.with(|p| p.due_refill()).expect("refill due");
 
     let ((), reached) = tokio::join!(rig.fill(due), async {
         while rig.youtube.sent() == 0 {
@@ -653,7 +740,7 @@ fn on_both(n: u128) -> Track {
 impl Rig {
     /// What the watcher does after a change, giving how long it is to wait.
     async fn attempt(&self) -> Option<Duration> {
-        let due = self.player.due_refill().expect("refill due");
+        let due = self.player.with(|p| p.due_refill()).expect("refill due");
         let (player, library) = (&self.player, &self.library);
         fill(&self.services(), player, library, due, &self.sink)
             .await
@@ -672,7 +759,7 @@ async fn two_quick_plays_send_each_service_one_request_until_the_minute_is_over(
 
     rig.clock.advance(Duration::from_secs(1));
     rig.play_one(2);
-    let due = rig.player.due_refill().expect("refill due");
+    let due = rig.player.with(|p| p.due_refill()).expect("refill due");
     let (player, library) = (&rig.player, &rig.library);
     let wait = fill(&rig.services(), player, library, due, &rig.sink)
         .await
@@ -684,7 +771,7 @@ async fn two_quick_plays_send_each_service_one_request_until_the_minute_is_over(
     assert!(!rig.turn().await, "asked once until the wait is over");
 
     rig.clock.advance(Duration::from_secs(59));
-    rig.player.reopen_refill(due.ticket);
+    rig.player.with(|p| p.reopen_refill(due.ticket));
     assert_eq!(rig.attempt().await, None);
 
     assert_eq!((rig.youtube.sent(), rig.soundcloud.sent()), (2, 2));
@@ -852,7 +939,7 @@ async fn once_a_radios_songs_are_used_up_picks_stay_with_the_session() {
 impl Rig {
     /// Starts a radio on song `seed` whose songs are `songs` of the library.
     fn start_radio_on(&self, seed: u128, songs: &[u128]) {
-        let ticket = self.player.claim_radio();
+        let ticket = self.player.with(|p| p.claim_radio());
         let seed = Uuid::from_u128(seed);
         self.player
             .start_radio(&self.sink, ticket, seed, seed)

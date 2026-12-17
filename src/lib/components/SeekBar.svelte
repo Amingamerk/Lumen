@@ -6,13 +6,23 @@
     positionMs: number;
     durationMs: number;
     disabled: boolean;
+    /** Changing this clears an in-progress drag without remounting the slider. */
+    resetKey?: unknown;
     onseek: (positionMs: number) => Promise<unknown>;
   }
 
-  let { positionMs, durationMs, disabled, onseek }: Props = $props();
+  let { positionMs, durationMs, disabled, resetKey, onseek }: Props = $props();
 
   /** Where the thumb is being held, which ticks must not move. */
   let draft = $state.raw<number | null>(null);
+  let lastResetKey: unknown = undefined;
+
+  $effect(() => {
+    if (resetKey !== lastResetKey) {
+      lastResetKey = resetKey;
+      draft = null;
+    }
+  });
 
   const shown = $derived(draft ?? positionMs);
   /** How much of the bar is lit. */
@@ -20,9 +30,14 @@
 
   async function release(target: number) {
     draft = target;
-    await onseek(target);
-    // A drag begun meanwhile keeps its own place.
-    if (draft === target) draft = null;
+    try {
+      await onseek(target);
+    } catch {
+      // Caller owns reporting the error; just release the thumb below.
+    } finally {
+      // A drag begun meanwhile keeps its own place.
+      if (draft === target) draft = null;
+    }
   }
 </script>
 

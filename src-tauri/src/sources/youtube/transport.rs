@@ -50,7 +50,7 @@ pub enum TransportError {
     Other,
 }
 
-pub trait Transport: Send + Sync {
+pub trait Transport: Send + Sync + 'static {
     /// Sends `request` once. Redirects are returned, never followed.
     fn post(
         &self,

@@ -21,7 +21,7 @@ describe('PlaylistCard', () => {
     render(PlaylistCard, { props: { playlist: playlist({ name: 'Focus', trackCount: 3 }), onopen: () => {} } });
 
     expect(screen.getByText('Focus')).toBeTruthy();
-    expect(screen.getByText('3 tracks')).toBeTruthy();
+    expect(screen.getByText('3 songs')).toBeTruthy();
   });
 
   it('opens the playlist when activated', async () => {
@@ -38,12 +38,12 @@ describe('PlaylistCard', () => {
       props: { playlist: playlist({ importedFrom: 'spotify', name: 'Liked' }), onopen: () => {} },
     });
 
-    expect(screen.getByRole('link', { name: 'Liked, playlist from Spotify, 12 tracks' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Liked, playlist from Spotify, 12 songs' })).toBeTruthy();
   });
 
   it('does not mention an import source for a local playlist', () => {
     render(PlaylistCard, { props: { playlist: playlist({ importedFrom: null }), onopen: () => {} } });
 
-    expect(screen.getByRole('link', { name: 'Night shift, playlist, 12 tracks' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Night shift, playlist, 12 songs' })).toBeTruthy();
   });
 });

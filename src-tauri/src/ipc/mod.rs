@@ -1,6 +1,8 @@
 //! Tauri commands in, events out. No business logic lives here.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::Mutex;
+
+use crate::sync::lock;
 
 pub mod about;
 pub mod account;
@@ -31,6 +33,7 @@ pub mod spotify;
 pub mod spotify_playback;
 pub mod spotify_player;
 pub mod spotify_search;
+mod switch;
 pub mod tray;
 pub mod window_state;
 pub mod youtube;
@@ -41,7 +44,7 @@ use serde::{Serialize, Serializer};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::audio::{PlayerError, PlayerPosition, PlayerState};
-use crate::catalog::{CollectionDetail, Library, SearchView, SourceKind, TrackSlice};
+use crate::catalog::{SearchView, SourceKind};
 use crate::library::HomeView;
 use crate::library::LibraryError;
 use crate::secrets::SecretError;
@@ -155,9 +158,14 @@ pub fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// A panic elsewhere must not take the whole UI down with a poisoned lock.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+/// Runs database work on a blocking thread. Commands that wait for the library
+/// must never wait on the thread that serves the window.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, IpcError> + Send + 'static,
+) -> Result<T, IpcError> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|_| IpcError::LibraryUnavailable("the library work was cut short".to_owned()))?
 }
 
 /// Applies a route change and announces it if anything changed.
@@ -229,7 +237,7 @@ pub async fn navigate<R: Runtime>(
         return navigate_and_notify(&state, route, &app);
     };
     let handle = library.inner().clone();
-    library::blocking(move || {
+    blocking(move || {
         let state = app.state::<SharedState>();
         playlists::open_and_notify(&handle, &state, &id, &app)
     })
@@ -242,31 +250,7 @@ pub async fn get_home(
     source: Option<SourceKind>,
 ) -> Result<HomeView, IpcError> {
     let handle = library.inner().clone();
-    library::blocking(move || Ok(handle.library()?.home(source)?)).await
-}
-
-#[tauri::command]
-pub fn get_library(state: State<'_, SharedState>) -> Library {
-    lock(&state).library()
-}
-
-#[tauri::command]
-pub fn get_collection(
-    state: State<'_, SharedState>,
-    id: String,
-) -> Result<CollectionDetail, IpcError> {
-    Ok(lock(&state).collection(&id)?)
-}
-
-/// The visible window of a long list. The rest of its rows stay in Rust.
-#[tauri::command]
-pub fn get_track_slice(
-    state: State<'_, SharedState>,
-    playlist_id: String,
-    offset: usize,
-    limit: usize,
-) -> Result<TrackSlice, IpcError> {
-    Ok(lock(&state).track_slice(&playlist_id, offset, limit)?)
+    blocking(move || Ok(handle.library()?.home(source)?)).await
 }
 
 #[tauri::command]

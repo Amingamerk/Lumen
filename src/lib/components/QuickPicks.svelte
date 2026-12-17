@@ -65,3 +65,78 @@
     </li>
   {/each}
 </ul>
+
+<style>
+  /* Compact tiles, two to four across: never more than four rows of them. */
+  .quick-picks {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  @container (min-width: 720px) {
+    .quick-picks {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  @container (min-width: 980px) {
+    .quick-picks {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+
+  .quick-tile {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    overflow: hidden;
+    border-radius: var(--radius-row);
+    background: var(--color-raise);
+    font-weight: 600;
+    text-align: left;
+    user-select: none;
+  }
+
+  .quick-tile:hover {
+    background: var(--color-lit);
+  }
+
+  .quick-tile:disabled {
+    background: var(--color-raise);
+    cursor: default;
+    opacity: 0.5;
+  }
+
+  .quick-tile[aria-current='true'] .quick-title {
+    color: var(--color-lume-hi);
+  }
+
+  .quick-art {
+    flex: none;
+    width: 56px;
+    height: 56px;
+  }
+
+  .quick-art :global(.art) {
+    border-radius: 0;
+  }
+
+  .quick-title {
+    display: -webkit-box;
+    overflow: hidden;
+    padding-right: 12px;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .quick-tile {
+      transition: background-color var(--duration-hover) var(--ease-glide);
+    }
+  }
+</style>

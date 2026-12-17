@@ -2,7 +2,6 @@
      popular songs and albums of an artist. -->
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { SvelteMap } from 'svelte/reactivity';
   import ArrowLeftIcon from 'phosphor-svelte/lib/ArrowLeftIcon';
   import BroadcastIcon from 'phosphor-svelte/lib/BroadcastIcon';
   import DotsThreeIcon from 'phosphor-svelte/lib/DotsThreeIcon';
@@ -16,6 +15,7 @@
   import ContextMenu from '../lib/components/ui/ContextMenu.svelte';
   import IconButton from '../lib/components/ui/IconButton.svelte';
   import { MenuState, type MenuItem } from '../lib/components/ui/menu.svelte';
+  import PageHero from '../lib/components/ui/PageHero.svelte';
   import Shelf from '../lib/components/ui/Shelf.svelte';
   import Tooltip from '../lib/components/ui/Tooltip.svelte';
   import TrackTable from '../lib/components/TrackTable.svelte';
@@ -124,7 +124,8 @@
   /** The artist's albums under Popular, from the songs the page lists. */
   const discs = $derived.by(() => {
     if (!artist || !ready) return [];
-    const found = new SvelteMap<string, Disc>();
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local accumulator inside $derived.by
+    const found = new Map<string, Disc>();
     for (const track of tracks) {
       const name = track.album;
       if (!name) continue;
@@ -160,47 +161,29 @@
   </button>
 
   {#if page}
-    <!-- The backdrop takes the dominant colour of the cover. -->
-    <header
-      class="hero mt-2"
-      data-tone={placeholderArt(page.hit.title).tone}
-      style:--glow={tint?.glow}
-      style:--ground={tint?.ground}
+    <PageHero
+      class="mt-2"
+      label={hitLabel(page.hit.kind)}
+      title={page.hit.title}
+      coverTrack={cover}
+      {tint}
+      round={artist}
+      onpicture={(trackId) => void headerTint.pictureLoaded(trackId)}
     >
-      <div class="cover {artist ? 'hit-cover-round' : ''}">
-        <CoverArt
-          title={page.hit.title}
-          trackId={cover}
-          size={300}
-          onpicture={(trackId) => void headerTint.pictureLoaded(trackId)}
-        />
-      </div>
-      <div class="min-w-0 flex-1">
-        <p class="hero-label">
-          {hitLabel(page.hit.kind)}
-        </p>
-        <h1
-          class="page-title playlist-title"
-          data-long={page.hit.title.length > 22 || undefined}
-          title={page.hit.title}
-        >
-          {page.hit.title}
-        </h1>
-        <p class="hero-meta text-ink-soft mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
+      {#snippet meta()}
+        {#if line}
+          <span class="whitespace-nowrap">{line}</span>
+        {/if}
+        {#if ready}
           {#if line}
-            <span class="whitespace-nowrap">{line}</span>
+            <span aria-hidden="true">·</span>
           {/if}
-          {#if ready}
-            {#if line}
-              <span aria-hidden="true">·</span>
-            {/if}
-            <span class="whitespace-nowrap">
-              {countLabel(tracks.length, 'song', 'songs')}
-            </span>
-          {/if}
-        </p>
-      </div>
-    </header>
+          <span class="whitespace-nowrap">
+            {countLabel(tracks.length, 'song', 'songs')}
+          </span>
+        {/if}
+      {/snippet}
+    </PageHero>
 
     {#if tracks.length}
       <div class="hero-actions">
@@ -250,27 +233,30 @@
     {:else if page.status === 'offline'}
       <EmptyState Icon={MusicNotesIcon} title="Could not reach YouTube Music">
         Check your internet connection.
-        <br />
-        <button type="button" class="chip mt-4" onclick={() => void catalog.loadHitPage(id, true)}>
-          Try again
-        </button>
+        {#snippet actions()}
+          <button type="button" class="chip" onclick={() => void catalog.loadHitPage(id, true)}>
+            Try again
+          </button>
+        {/snippet}
       </EmptyState>
     {:else if page.status === 'unexpected'}
       <EmptyState Icon={MusicNotesIcon} title="YouTube Music gave an unexpected answer">
         Three in a row pause YouTube Music.
-        <br />
-        <button type="button" class="chip mt-4" onclick={() => void catalog.loadHitPage(id, true)}>
-          Try again
-        </button>
+        {#snippet actions()}
+          <button type="button" class="chip" onclick={() => void catalog.loadHitPage(id, true)}>
+            Try again
+          </button>
+        {/snippet}
       </EmptyState>
     {:else if page.status === 'blocked'}
       <EmptyState Icon={MusicNotesIcon} title="YouTube Music is not asked right now">
         Settings says why.
-        <br />
-        <button type="button" class="chip mt-4" onclick={onsettings}>Open Settings</button>
-        <button type="button" class="chip mt-4" onclick={() => void catalog.loadHitPage(id, true)}>
-          Try again
-        </button>
+        {#snippet actions()}
+          <button type="button" class="chip" onclick={onsettings}>Open Settings</button>
+          <button type="button" class="chip" onclick={() => void catalog.loadHitPage(id, true)}>
+            Try again
+          </button>
+        {/snippet}
       </EmptyState>
     {/if}
   </div>
@@ -282,7 +268,10 @@
         tracks={popularList}
         labelledby="hit-popular"
         compact
-        onplay={(position, source) => onplay(position, topTracks[position].id, source)}
+        onplay={(position, source) => {
+          const row = topTracks[position];
+          if (row) onplay(position, row.id, source);
+        }}
         liked={(trackId) => library.isLiked(trackId)}
         onlike={(trackId) => void library.toggle(trackId)}
         onadd={(track) => playlists.choose({ trackId: track.id, title: track.title })}
@@ -309,7 +298,10 @@
       <TrackTable
         tracks={listed}
         labelledby="hit-songs"
-        onplay={(position, source) => onplay(position, tracks[position].id, source)}
+        onplay={(position, source) => {
+          const row = tracks[position];
+          if (row) onplay(position, row.id, source);
+        }}
         liked={(trackId) => library.isLiked(trackId)}
         onlike={(trackId) => void library.toggle(trackId)}
         onadd={(track) => playlists.choose({ trackId: track.id, title: track.title })}
@@ -339,7 +331,7 @@
                 />
               {/snippet}
               {#snippet subtitle()}
-                <span class="min-w-0 truncate">{countLabel(disc.count, 'track', 'tracks')}</span>
+                <span class="min-w-0 truncate">{countLabel(disc.count, 'song', 'songs')}</span>
               {/snippet}
             </Card>
           </li>
@@ -350,11 +342,6 @@
 </div>
 
 <style>
-  /* The covers of an artist head are round. */
-  .hit-cover-round :global(.art) {
-    border-radius: 999px;
-  }
-
   /* The sections under the head step down in the page's rhythm. */
   .hit-list {
     margin-top: 24px;

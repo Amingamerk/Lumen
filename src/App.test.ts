@@ -131,7 +131,7 @@ describe('app shell', () => {
 
     await waitFor(() => expect(pageTitle()).toBe('Night shift'));
     expect(bridge.requested).toEqual([{ view: 'playlist', id: 'night-shift' }]);
-    expect(screen.getByRole('main').textContent).toContain('2 tracks');
+    expect(screen.getByRole('main').textContent).toContain('2 songs');
   });
 
   it('never uses an HTML audio element', async () => {

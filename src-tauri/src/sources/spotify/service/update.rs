@@ -4,7 +4,9 @@
 
 use std::collections::HashSet;
 
-use super::{Failure, Got, ImportState, Spotify, Tokens, Want, last_page, unreadable};
+use super::import::{Got, Want, last_page};
+use super::transport::Failure;
+use super::{ImportState, Spotify, unreadable, unreadable_session};
 use crate::catalog::{SourceKind, Track};
 use crate::library::{LibraryError, SpotifyImport, SpotifyPlaylist};
 use crate::secrets::SecretStore;
@@ -12,6 +14,7 @@ use crate::sources::import::{
     ACCOUNT_PAGES, KNOWN_TAIL, NO_IMPORT, NewLikes, OTHER_ACCOUNT, sort_listed,
 };
 use crate::sources::spotify::Session;
+use crate::sources::spotify::web::token_flow::Tokens;
 use crate::sources::youtube::{GateClock, GateError, Transport};
 
 /// Playlists of the last import that have to be listed where its liked songs
@@ -87,9 +90,16 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             },
         };
         let likes_run = self.library.likes_run(kind, last.run)?;
-        let Some(session) = self.session() else {
-            self.show(generation, ImportState::Expired);
-            return Err(End::Said);
+        let session = match self.session() {
+            Ok(Some(session)) => session,
+            Ok(None) => {
+                self.show(generation, ImportState::Expired);
+                return Err(End::Said);
+            }
+            Err(error) => {
+                self.show(generation, unreadable_session(&error));
+                return Err(End::Said);
+            }
         };
         let mut run = Run {
             generation,

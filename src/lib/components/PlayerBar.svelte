@@ -100,17 +100,20 @@
     {#if current}
       {@const track = current.track}
       {@const artists = track.artists.join(', ')}
-      <button
-        type="button"
-        class="now-art cursor-pointer p-0 border-0 bg-transparent text-left"
-        disabled={!ontogglenowplaying}
-        aria-label={ontogglenowplaying ? 'Open now playing view' : undefined}
-        onclick={(event) => {
-          if (ontogglenowplaying) press(event, () => ontogglenowplaying());
-        }}
-      >
-        <CoverArt title={track.album ?? track.title} trackId={track.hasArt ? track.id : null} />
-      </button>
+      {#if ontogglenowplaying}
+        <button
+          type="button"
+          class="now-art cursor-pointer p-0 border-0 bg-transparent text-left"
+          aria-label={nowPlayingOpen ? 'Close now playing view' : 'Open now playing view'}
+          onclick={(event) => press(event, () => ontogglenowplaying())}
+        >
+          <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} />
+        </button>
+      {:else}
+        <div class="now-art">
+          <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} />
+        </div>
+      {/if}
       <div class="min-w-0">
         <p class="truncate font-semibold" title={track.title}>{track.title}</p>
         {#if artists}
@@ -187,7 +190,7 @@
         </IconButton>
       </Tooltip>
       <!-- aria-disabled here and on Next, so losing one does not throw the focus away. -->
-      <Tooltip label="Previous" side="top">
+      <Tooltip label="Previous (Ctrl+Left)" side="top">
         <IconButton
           label="Previous"
           disabled={idle}
@@ -197,7 +200,7 @@
           <SkipBackIcon size={20} weight="fill" aria-hidden="true" />
         </IconButton>
       </Tooltip>
-      <Tooltip label={playing ? 'Pause' : 'Play'} side="top">
+      <Tooltip label={playing ? 'Pause (Space)' : 'Play (Space)'} side="top">
         <IconButton
           label={playing ? 'Pause' : 'Play'}
           variant="accent"
@@ -211,7 +214,7 @@
           {/if}
         </IconButton>
       </Tooltip>
-      <Tooltip label="Next" side="top">
+      <Tooltip label="Next (Ctrl+Right)" side="top">
         <IconButton
           label="Next"
           disabled={idle}
@@ -237,15 +240,14 @@
         </IconButton>
       </Tooltip>
     </div>
-    <!-- A new track drops a half-made drag. -->
-    {#key current?.key}
-      <SeekBar
-        positionMs={player.positionMs}
-        durationMs={player.state?.durationMs ?? 0}
-        disabled={!seekable}
-        onseek={(positionMs) => player.seek(positionMs)}
-      />
-    {/key}
+    <!-- A new track drops a half-made drag without remounting the slider. -->
+    <SeekBar
+      positionMs={player.positionMs}
+      durationMs={player.state?.durationMs ?? 0}
+      disabled={!seekable}
+      resetKey={current?.key}
+      onseek={(positionMs) => player.seek(positionMs)}
+    />
   </div>
 
   <div class="player-end">

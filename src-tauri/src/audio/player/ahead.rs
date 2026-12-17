@@ -245,7 +245,6 @@ impl<E: Engine> Player<E> {
             .queue
             .coming(AHEAD)
             .iter()
-            .filter(|entry| self.catalog.track(entry.track).is_none())
             .filter(|entry| self.ahead.source(entry.key).is_none())
             .map(|entry| (entry.key, entry.track))
             .collect();
@@ -383,14 +382,11 @@ impl<E: Engine> Player<E> {
     }
 
     /// What the entries that play next play from, nearest first, as far as the
-    /// library has been read, and whether that is all of them. A sample or a
-    /// song only Spotify knows has nothing.
+    /// library has been read, and whether that is all of them. A song only
+    /// Spotify knows has nothing.
     fn coming_sources(&self) -> (Vec<SourceRef>, bool) {
         let mut sources = Vec::new();
         for entry in self.queue.coming(AHEAD) {
-            if self.catalog.track(entry.track).is_some() {
-                continue;
-            }
             let Some(source) = self.ahead.source(entry.key) else {
                 return (sources, false);
             };

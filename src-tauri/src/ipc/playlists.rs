@@ -4,7 +4,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime, State};
 use uuid::Uuid;
 
-use super::library::{LibraryHandle, blocking, find_track};
+use super::blocking;
+use super::library::{LibraryHandle, find_track};
 use super::player::PlayerHandle;
 use super::{EventSink, IpcError, SharedState, lock};
 use crate::catalog::{Track, TrackSlice};
@@ -142,15 +143,6 @@ pub async fn get_playlists(
 ) -> Result<PlaylistsChanged, IpcError> {
     let handle = library.inner().clone();
     blocking(move || Ok(handle.playlists_view(None))).await
-}
-
-#[tauri::command]
-pub async fn get_playlist(
-    library: State<'_, LibraryHandle>,
-    id: String,
-) -> Result<PlaylistSummary, IpcError> {
-    let handle = library.inner().clone();
-    blocking(move || Ok(handle.library()?.playlist(&id)?)).await
 }
 
 /// The visible window of a playlist. The rest stays in the database.

@@ -6,8 +6,8 @@ import ts from 'typescript-eslint';
 import svelteConfig from './svelte.config.js';
 
 export default defineConfig(
-  // Spikes are throwaway code with their own setup; .claude has its own tests.
-  globalIgnores(['dist/', 'src-tauri/', 'spikes/', '.claude/']),
+  // Spikes are throwaway code with their own setup; .claude and claude have local notes/tests.
+  globalIgnores(['dist/', 'src-tauri/', 'spikes/', '.claude/', 'claude/']),
   js.configs.recommended,
   ts.configs.strict,
   svelte.configs.recommended,
@@ -24,6 +24,17 @@ export default defineConfig(
     rules: {
       // Rust pushes state changes; the UI never polls.
       'no-restricted-globals': ['error', 'setInterval', 'fetch', 'XMLHttpRequest', 'WebSocket'],
+      'no-restricted-properties': [
+        'error',
+        { object: 'window', property: 'setInterval', message: 'Rust pushes state changes; the UI never polls.' },
+        { object: 'window', property: 'fetch', message: 'Network requests go through Rust IPC.' },
+        { object: 'window', property: 'XMLHttpRequest', message: 'Network requests go through Rust IPC.' },
+        { object: 'window', property: 'WebSocket', message: 'Network requests go through Rust IPC.' },
+        { object: 'globalThis', property: 'setInterval', message: 'Rust pushes state changes; the UI never polls.' },
+        { object: 'globalThis', property: 'fetch', message: 'Network requests go through Rust IPC.' },
+        { object: 'globalThis', property: 'XMLHttpRequest', message: 'Network requests go through Rust IPC.' },
+        { object: 'globalThis', property: 'WebSocket', message: 'Network requests go through Rust IPC.' },
+      ],
     },
   },
 );

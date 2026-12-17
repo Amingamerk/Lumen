@@ -1,11 +1,9 @@
 //! Shuffle and repeat over a fake engine: what Next and the end of a song do.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use super::*;
 use crate::audio::{FakeEngine, FakeTracks};
-use crate::catalog::Catalog;
 use crate::sources::youtube::testing::FakeClock;
 
 const NOW_S: u64 = 1_700_000_000;
@@ -28,7 +26,7 @@ struct Rig {
 /// A library of `count` Tracks, with nothing playing yet.
 fn rig_with(count: u128, recommender: Box<dyn Recommender>) -> Rig {
     let engine = FakeEngine::default();
-    let mut player = Player::new(engine.clone(), Arc::new(Catalog::empty()), recommender)
+    let mut player = Player::new(engine.clone(), recommender)
         .with_clock(FakeClock::at(NOW_S * 1_000))
         .with_seed(SEED);
     player.set_tracks(Box::new(FakeTracks::of(count + 20)));

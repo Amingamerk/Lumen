@@ -87,7 +87,7 @@ pub(crate) mod testing {
             dir.path().join("soundcloud-gate.json"),
             |_| {},
         );
-        (Arc::new(service), store)
+        (service, store)
     }
 
     /// The two replies a look-up of the web player's id takes.

@@ -85,13 +85,13 @@ fn signed_out(songs: u32) -> Fixture {
         |_| {},
     ));
     let soundcloud_http = FakeTransport::default();
-    let soundcloud = Arc::new(SoundCloud::new(
+    let soundcloud = SoundCloud::new(
         MemoryStore::default(),
         soundcloud_http.clone(),
         clock.clone(),
         dir.path().join("soundcloud-signed-out-gate.json"),
         |_| {},
-    ));
+    );
     let attempt = spotify.begin_login();
     let session = spotify_fake::session("fake-sp-dc");
     assert!(spotify.complete_login(attempt, &session).unwrap());
@@ -725,6 +725,11 @@ async fn repeated_failures_pause_youtube_music_and_matching_with_it() {
 async fn an_expired_spotify_sign_in_waits_and_a_cancel_matches_by_title() {
     let f = fixture(1);
     f.tokens();
+    // Refused, and refused again with the new tokens that asks for.
+    f.spotify_http.answer(status(401));
+    for body in spotify_fake::token_flow(NOW).into_iter().skip(1) {
+        f.spotify_http.answer(ok(body));
+    }
     f.spotify_http.answer(status(401));
 
     f.matcher.run().await;
@@ -1249,4 +1254,67 @@ async fn youtube_music_coming_back_keeps_a_held_soundcloud_search_held() {
 
     // Only Resume matching asks SoundCloud again.
     assert!(!f.matcher.soundcloud_changed());
+}
+
+#[tokio::test]
+async fn matching_many_songs_reads_the_whole_library_once_per_batch_not_per_song() {
+    const SONGS: u32 = 2_000;
+    let f = fixture(SONGS);
+    // Without a Spotify sign-in there is nothing to look up first.
+    f.spotify.cancel().unwrap();
+    for n in 1..=SONGS {
+        if n % 2 == 0 {
+            f.found(&format!("video{n:06}"));
+        } else {
+            f.songs(&[("videoother1", "Harbor Night", "Nils Harbor")]);
+        }
+    }
+    let before = f.library.scans();
+
+    f.matcher.run().await;
+
+    let scans = f.library.scans() - before;
+    assert_eq!(f.youtube_http.sent(), SONGS as usize);
+    let last = f.heard.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(last.state, MatchState::Done);
+    assert_eq!((last.matched, last.total), (1_000, 2_000));
+    // Fifty songs to a batch: one read of the queue and one count for each.
+    assert!(scans <= 3 * (SONGS as usize / 50), "{scans} scans");
+}
+
+#[tokio::test]
+async fn a_song_liked_while_a_batch_is_worked_on_is_matched_next() {
+    let f = fixture(3);
+    f.spotify.cancel().unwrap();
+    let held = f.youtube_http.hold();
+    f.found("videosong04");
+    f.found("videosong02");
+    f.found("videosong03");
+    let arrive = async {
+        while f.youtube_http.sent() < 1 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        // A newer import's songs come before what is left of the older one.
+        let import = f.library.begin_spotify_import().unwrap();
+        let finished = crate::library::SpotifyImport {
+            finished: true,
+            ..import
+        };
+        f.library
+            .store_spotify_page(&[(0, imported(4))], finished)
+            .unwrap();
+        held.send(ok(song_reply::reply(vec![song_reply::row(
+            "videosong01",
+            "Paper Lanterns",
+            "Ada Brook",
+        )])))
+        .unwrap();
+    };
+
+    tokio::join!(f.matcher.run(), arrive);
+
+    assert_eq!(f.video(1).as_deref(), Some("videosong01"));
+    assert_eq!(f.video(4).as_deref(), Some("videosong04"));
+    assert_eq!(f.video(2).as_deref(), Some("videosong02"));
+    assert_eq!(f.video(3).as_deref(), Some("videosong03"));
 }

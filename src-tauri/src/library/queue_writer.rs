@@ -103,7 +103,7 @@ impl SavedQueueWriter {
 fn write(library: &Library, snapshot: QueueSnapshot) -> Result<(), LibraryError> {
     let QueueSnapshot { mut queue, alone } = snapshot;
     if let Some(track) = alone {
-        queue.current = library.keep(&track)?;
+        queue.current.track = library.keep(&track)?;
     }
     library.save_queue(&queue)
 }
@@ -122,9 +122,9 @@ mod tests {
         let library = Arc::new(library);
         let writer = SavedQueueWriter::start(Arc::clone(&library)).unwrap();
         let saved = SavedQueue {
-            history: vec![song(1).id],
-            current: song(2).id,
-            upcoming: vec![song(3).id],
+            history: vec![song(1).id.into()],
+            current: song(2).id.into(),
+            upcoming: vec![song(3).id.into()],
             position_ms: 12_345,
         };
 
@@ -142,7 +142,7 @@ mod tests {
         library
             .save_queue(&SavedQueue {
                 history: vec![],
-                current: song(1).id,
+                current: song(1).id.into(),
                 upcoming: vec![],
                 position_ms: 0,
             })
@@ -169,7 +169,7 @@ mod tests {
             let writer = SavedQueueWriter::start(Arc::clone(&library)).unwrap();
             let queue = SavedQueue {
                 history: vec![],
-                current: track.id,
+                current: track.id.into(),
                 upcoming: vec![],
                 position_ms: 7_000,
             };
@@ -179,7 +179,10 @@ mod tests {
             }));
             assert!(writer.finish());
 
-            assert_eq!(library.saved_queue().unwrap().unwrap().current, expected);
+            assert_eq!(
+                library.saved_queue().unwrap().unwrap().current.track,
+                expected
+            );
         }
     }
 }

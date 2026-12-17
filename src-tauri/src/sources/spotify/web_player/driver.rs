@@ -111,7 +111,20 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
     /// Works until the engine is gone. `responses` is what the watcher saw. A
     /// panic in a step ends only that step: the song that was loaded is told it
     /// failed, once, and the loop takes what comes next.
-    pub async fn run(mut self, mut responses: mpsc::UnboundedReceiver<Seen>) {
+    pub async fn run(self, responses: mpsc::UnboundedReceiver<Seen>) {
+        // Kept outside the runs: a loop that panics between its steps goes on
+        // with the same window and commands.
+        let held = tokio::sync::Mutex::new((self, responses));
+        let held = &held;
+        guard::supervised("the Spotify player driver", || async move {
+            let mut held = held.lock().await;
+            let (driver, responses) = &mut *held;
+            driver.drive(responses).await;
+        })
+        .await;
+    }
+
+    async fn drive(&mut self, responses: &mut mpsc::UnboundedReceiver<Seen>) {
         let mut next = Instant::now();
         loop {
             let live = self.live();

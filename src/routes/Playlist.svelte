@@ -9,13 +9,13 @@
   import TrashIcon from 'phosphor-svelte/lib/TrashIcon';
   import { tick, untrack } from 'svelte';
   import { placeholderArt } from '../lib/art';
-  import CoverArt from '../lib/components/CoverArt.svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';
   import TrackTable from '../lib/components/TrackTable.svelte';
   import Button from '../lib/components/ui/Button.svelte';
   import ContextMenu from '../lib/components/ui/ContextMenu.svelte';
   import IconButton from '../lib/components/ui/IconButton.svelte';
   import { MenuState, type MenuItem } from '../lib/components/ui/menu.svelte';
+  import PageHero from '../lib/components/ui/PageHero.svelte';
   import Tooltip from '../lib/components/ui/Tooltip.svelte';
   import { countLabel, formatTotalDuration } from '../lib/format';
   import { usePageTint } from '../lib/pageTint.svelte';
@@ -108,27 +108,16 @@
 
 {#if playlist}
   <div class="page">
-    <!-- The backdrop takes the dominant colour of the cover. -->
-    <header
-      class="hero"
-      data-tone={placeholderArt(playlist.name).tone}
-      style:--glow={tint?.glow}
-      style:--ground={tint?.ground}
+    <PageHero
+      label={playlist.importedFrom
+        ? `Playlist from ${SOURCE_NAMES[playlist.importedFrom]}`
+        : 'Playlist'}
+      title={playlist.name}
+      coverTrack={playlist.coverTrack}
+      {tint}
+      onpicture={(trackId) => void headerTint.pictureLoaded(trackId)}
     >
-      <div class="cover">
-        <CoverArt
-          title={playlist.name}
-          trackId={playlist.coverTrack}
-          size={300}
-          onpicture={(trackId) => void headerTint.pictureLoaded(trackId)}
-        />
-      </div>
-      <div class="min-w-0 flex-1">
-        <p class="hero-label">
-          {playlist.importedFrom
-            ? `Playlist from ${SOURCE_NAMES[playlist.importedFrom]}`
-            : 'Playlist'}
-        </p>
+      {#snippet heading()}
         {#if renaming}
           <form class="mt-3 flex flex-wrap gap-2" onsubmit={finishRenaming}>
             <input
@@ -154,19 +143,19 @@
             {playlist.name}
           </h1>
         {/if}
-        <p class="hero-meta text-ink-soft mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
+      {/snippet}
+      {#snippet meta()}
+        <span class="whitespace-nowrap">
+          {countLabel(playlist.trackCount, 'song', 'songs')}
+        </span>
+        {#if playlist.trackCount > 0 && playlist.durationMs > 0}
+          <span aria-hidden="true">·</span>
           <span class="whitespace-nowrap">
-            {countLabel(playlist.trackCount, 'track', 'tracks')}
+            {playlist.withoutLength > 0 ? 'at least ' : ''}{formatTotalDuration(playlist.durationMs)}
           </span>
-          {#if playlist.trackCount > 0 && playlist.durationMs > 0}
-            <span aria-hidden="true">·</span>
-            <span class="whitespace-nowrap">
-              {playlist.withoutLength > 0 ? 'at least ' : ''}{formatTotalDuration(playlist.durationMs)}
-            </span>
-          {/if}
-        </p>
-      </div>
-    </header>
+        {/if}
+      {/snippet}
+    </PageHero>
 
     <div class="hero-actions">
       {#if playlist.trackCount > 0}

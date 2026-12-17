@@ -1,49 +1,10 @@
 import type { QueuePlacement } from './ipc';
-import type { AboutStore } from './stores/about.svelte';
-import type { AccountStore } from './stores/account.svelte';
 import type { AppStore } from './stores/app.svelte';
-import type { BackupsStore } from './stores/backups.svelte';
-import type { CatalogStore } from './stores/catalog.svelte';
-import type { LibraryStore } from './stores/library.svelte';
-import type { LogsStore } from './stores/logs.svelte';
-import type { PanelsStore } from './stores/panels.svelte';
-import type { MiniPlayerStore } from './stores/miniPlayer.svelte';
 import type { PlayerStore } from './stores/player.svelte';
 import type { PlaylistsStore } from './stores/playlists.svelte';
-import type { QueueStore } from './stores/queue.svelte';
-import type { ReleaseStore } from './stores/release.svelte';
-import type { SoundcloudStore } from './stores/soundcloud.svelte';
-import type { SoundcloudImportStore } from './stores/soundcloudImport.svelte';
-import type { YoutubeImportStore } from './stores/youtubeImport.svelte';
-import type { SpotifyStore } from './stores/spotify.svelte';
-import type { SpotifyPlaybackStore } from './stores/spotifyPlayback.svelte';
-import type { TrayStore } from './stores/tray.svelte';
-import type { UpdatesStore } from './stores/updates.svelte';
-import type { YoutubeStore } from './stores/youtube.svelte';
+import type { AppStores } from './stores/registry.svelte';
 
-export interface AppProps {
-  about?: AboutStore;
-  store?: AppStore;
-  catalog?: CatalogStore;
-  library?: LibraryStore;
-  player?: PlayerStore;
-  playlists?: PlaylistsStore;
-  queue?: QueueStore;
-  account?: AccountStore;
-  youtube?: YoutubeStore;
-  soundcloud?: SoundcloudStore;
-  spotify?: SpotifyStore;
-  spotifyAccount?: SpotifyPlaybackStore;
-  soundcloudImport?: SoundcloudImportStore;
-  youtubeImport?: YoutubeImportStore;
-  updates?: UpdatesStore;
-  tray?: TrayStore;
-  backups?: BackupsStore;
-  logs?: LogsStore;
-  release?: ReleaseStore;
-  panels?: PanelsStore;
-  mini?: MiniPlayerStore;
-}
+export type AppProps = Partial<AppStores>;
 
 export function createAppActions(
   getPlayer: () => PlayerStore,

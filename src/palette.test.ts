@@ -4,9 +4,10 @@ import { describe, expect, it } from 'vitest';
 import tauriConfig from '../src-tauri/tauri.conf.json';
 import indexHtml from '../index.html?raw';
 import logo from './lib/assets/lumen-logo.svg?raw';
+import { readAppCss } from './lib/testing/css';
 
-// Vitest empties CSS imports, even `?raw` ones, so read the file.
-const css = readFileSync('src/app.css', 'utf8');
+// Vitest empties CSS imports, even `?raw` ones, so read the files with `@import`s resolved.
+const css = readAppCss();
 
 function token(name: string): string {
   const value = css.match(new RegExp(`--color-${name}:\\s*(#[0-9a-f]{6});`))?.[1];
@@ -59,7 +60,7 @@ function colorMixStops(block: string): Array<{ name: string; alpha: number }> {
   return matches.map((m) => ({ name: m[1], alpha: Number(m[2]) / 100 }));
 }
 
-const surfaces = ['night', 'deck', 'stage', 'raise', 'lit'];
+const surfaces = ['night', 'deck', 'raise', 'lit'];
 const pairs = (colors: string[], grounds: string[]) =>
   colors.flatMap((color) => grounds.map((ground) => [color, ground] as const));
 
@@ -122,5 +123,20 @@ describe('palette', () => {
   it('paints the window the same night before the app loads', () => {
     expect(tauriConfig.app.windows[0].backgroundColor).toBe(token('night'));
     expect(indexHtml).toContain(`name="theme-color" content="${token('night')}"`);
+  });
+
+  it('orders z-index tokens strictly and keeps NowPlayingView off rogue z-50', () => {
+    const zToken = (name: string) => {
+      const match = css.match(new RegExp(`--z-${name}:\\s*(\\d+);`));
+      if (!match) throw new Error(`missing --z-${name}`);
+      return Number(match[1]);
+    };
+    const ladder = ['sticky', 'resizer', 'drawer', 'modal', 'toast', 'skip', 'popover'].map(zToken);
+    for (let i = 1; i < ladder.length; i += 1) {
+      expect(ladder[i]).toBeGreaterThan(ladder[i - 1]);
+    }
+    const nowPlaying = readFileSync('src/lib/components/NowPlayingView.svelte', 'utf8');
+    expect(nowPlaying).not.toContain('z-50');
+    expect(nowPlaying).not.toContain('transition-colors');
   });
 });

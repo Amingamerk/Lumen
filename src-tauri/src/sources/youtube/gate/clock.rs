@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-pub trait GateClock: Send + Sync {
+pub trait GateClock: Send + Sync + 'static {
     /// Unix milliseconds. Cool-downs are saved in this time.
     fn wall_ms(&self) -> u64;
     /// Time since some fixed point. Spacing uses it, so a clock change cannot

@@ -3,7 +3,7 @@
 //! service offered for a seed. A pick from the library alone that had to play
 //! does not count, so one unrelated favourite does not pull the rest after it.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 use super::*;
 
@@ -14,6 +14,8 @@ pub(super) struct Session {
     heard: Vec<(Uuid, bool)>,
     /// Library ids of the songs a service offered for a seed.
     offered: HashSet<Uuid>,
+    /// The same songs, the first offered first.
+    offers: VecDeque<Uuid>,
 }
 
 impl Session {
@@ -27,6 +29,19 @@ impl Session {
         }
     }
 
+    fn offer(&mut self, songs: &[Uuid]) {
+        for &song in songs {
+            if self.offered.insert(song) {
+                self.offers.push_back(song);
+            }
+        }
+        while self.offers.len() > RETAINED_OFFERS {
+            if let Some(oldest) = self.offers.pop_front() {
+                self.offered.remove(&oldest);
+            }
+        }
+    }
+
     pub(super) fn offered(&self) -> &HashSet<Uuid> {
         &self.offered
     }
@@ -35,7 +50,7 @@ impl Session {
 impl<E: Engine> Player<E> {
     /// A service offered `songs`, library ids, for a seed.
     pub fn note_offered(&mut self, songs: &[Uuid]) {
-        self.session.offered.extend(songs);
+        self.session.offer(songs);
     }
 
     /// The songs heard lately, and the one that plays, that a pick may follow.
@@ -53,5 +68,26 @@ impl<E: Engine> Player<E> {
             .filter(|&(track, own)| own || self.session.offered.contains(&track))
             .map(|(track, _)| track)
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod retention_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_latest_offered_songs_are_remembered() {
+        let mut session = Session::default();
+        let songs: Vec<Uuid> = (1..=RETAINED_OFFERS as u128 + 10)
+            .map(Uuid::from_u128)
+            .collect();
+
+        session.offer(&songs);
+        session.offer(&songs[songs.len() - 3..]);
+
+        assert_eq!(session.offered().len(), RETAINED_OFFERS);
+        assert!(!session.offered().contains(&songs[9]));
+        assert!(session.offered().contains(&songs[10]));
+        assert!(session.offered().contains(songs.last().unwrap()));
     }
 }

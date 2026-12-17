@@ -10,7 +10,7 @@ use super::{
     Engine, EngineError, EngineEvent, Media, NowPlaying, PlaybackStatus, PlayerEvent,
     PlayerPosition, PlayerState, QueueItem, QueueSlice, Skipped,
 };
-use crate::catalog::{Catalog, MAX_SLICE, SourceKind, SourceRef, TrackRow};
+use crate::catalog::{MAX_SLICE, SourceKind, SourceRef, TrackRow};
 use crate::library::{EndReason, NoLog, PlayLog};
 use crate::queue::{Entry, Queue, QueueError, Repeat};
 use crate::recs::{Near, RECENT_HISTORY, Recommender};
@@ -19,6 +19,8 @@ use crate::sources::youtube::SystemClock;
 mod ahead;
 mod commands;
 mod entries;
+#[cfg(test)]
+pub(crate) use entries::SNAPSHOTS;
 mod handover;
 mod history;
 mod modes;
@@ -31,7 +33,7 @@ mod switch;
 mod web;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use ahead::Ahead;
 pub use ahead::Lookup;
@@ -54,6 +56,13 @@ pub const RESTART_THRESHOLD: Duration = Duration::from_secs(3);
 /// How many Recommender picks wait in the Queue once autoplay has started.
 pub const AUTOPLAY_AHEAD: usize = 5;
 
+/// Lumen lives in the tray for weeks, so what grows with every song autoplay
+/// picks is capped. The history keeps this many played picks, and what is
+/// remembered per entry goes with the entries.
+const RETAINED_PICKS: usize = 500;
+/// The songs services have offered that are remembered, the latest ones.
+const RETAINED_OFFERS: usize = 5_000;
+
 #[cfg(test)]
 use super::SimulatedEngine;
 #[cfg(test)]
@@ -61,14 +70,10 @@ use super::simulated::Clock;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PlayerError {
-    #[error("no playlist or album has the id “{id}”")]
-    UnknownCollection { id: String },
     #[error("no track has the id {id}")]
     UnknownTrack { id: Uuid },
     #[error(transparent)]
     Queue(#[from] QueueError),
-    #[error("sample track, cannot be played")]
-    SampleTrack,
     #[error("“{title}” cannot be played from {service}")]
     NoSource {
         title: String,
@@ -114,7 +119,6 @@ struct Direct {
 
 pub struct Player<E: Engine> {
     engine: E,
-    catalog: Arc<Catalog>,
     recommender: Box<dyn Recommender>,
     queue: Queue,
     /// Where the Queue's library Tracks are found by id.
@@ -130,6 +134,9 @@ pub struct Player<E: Engine> {
     /// Numbers the play commands: one that has to wait for something first
     /// plays only if none was made after it.
     presses: u64,
+    /// Numbers the presses of play and pause, which overtake a radio whose
+    /// seed is still resolving and nothing else.
+    toggles: u64,
     /// Numbers the radios asked for: a newer one, or a new list, ends the one
     /// that waits.
     radio: u64,
@@ -140,6 +147,9 @@ pub struct Player<E: Engine> {
     refills: Refills,
     /// What autoplay's picks stay close to.
     session: Session,
+    /// The Queue revision and current entry the Recommender last had a pick
+    /// for. Only a pick is kept: songs to pick can arrive at any time.
+    pick_waits: std::cell::Cell<Option<(u64, u32)>>,
     /// Whether it should be playing, also while still loading.
     playing: bool,
     /// A restored position, held until the user asks the queue to play.
@@ -262,29 +272,17 @@ impl<E: Engine> Player<E> {
             })
     }
 
-    /// The real audio, or the current Queue entry's sample.
-    fn current_media(&self) -> Media {
-        if let Some(media) = self.direct.as_ref().and_then(|d| d.media.clone()) {
-            return media;
-        }
-        let duration = self
-            .queue
-            .current()
-            .and_then(|entry| self.catalog.track(entry.track))
-            .map_or(Duration::ZERO, |track| {
-                Duration::from_millis(track.duration_ms.into())
-            });
-        Media::Sample { duration }
-    }
-
-    /// Gives the engine the current media at `start`.
+    /// Gives the engine the current song's media at `start`, if it has any.
     fn load(&mut self, start: Duration, playing: bool) {
         self.restored_position = None;
-        let media = self.current_media();
-        if let Some(direct) = &mut self.direct {
-            // Where it goes on from if it never opens.
-            direct.recovery.resume_at = start;
-        }
+        let Some(direct) = &mut self.direct else {
+            return;
+        };
+        let Some(media) = direct.media.clone() else {
+            return;
+        };
+        // Where it goes on from if it never opens.
+        direct.recovery.resume_at = start;
         // Other media takes the place of what was to come, too. A Spotify song
         // takes the window that may wait for one: it is kept across the load,
         // and told what follows once the song is in.
@@ -302,14 +300,10 @@ impl<E: Engine> Player<E> {
         match loaded {
             Ok(()) => {
                 self.watch_from_now();
-                // A sample has nothing to open.
-                self.phase = match media {
-                    Media::Sample { .. } => Phase::Open,
-                    Media::File(_) | Media::Stream { .. } | Media::Spotify { .. } => Phase::Loading,
-                };
+                self.phase = Phase::Loading;
                 self.set_playing(playing);
             }
-            Err(_) if matches!(media, Media::Spotify { .. }) => {
+            Err(_) if web => {
                 self.set_playing(playing);
                 self.fall_back(start);
             }
@@ -326,14 +320,7 @@ impl<E: Engine> Player<E> {
 
     /// What the user is told: the title, never where the audio came from.
     fn failure(&self, error: EngineError) -> Phase {
-        let title = match &self.direct {
-            Some(direct) => Some(direct.row.title.as_str()),
-            None => self
-                .queue
-                .current()
-                .and_then(|entry| self.catalog.track(entry.track))
-                .map(|track| track.title.as_str()),
-        };
+        let title = self.direct.as_ref().map(|direct| direct.row.title.as_str());
         let verb = match error {
             EngineError::NotFound => "find",
             EngineError::Unplayable => "play",
@@ -360,6 +347,14 @@ impl<E: Engine> Player<E> {
             return false;
         }
         self.keep_picks_waiting();
+        // A radio runs for as long as the Queue holds its seed.
+        if self
+            .queue
+            .forget_played_picks(RETAINED_PICKS, self.refills.seed)
+        {
+            let queued = self.queued_keys();
+            self.refills.retain(&queued);
+        }
         true
     }
 
@@ -389,8 +384,9 @@ impl<E: Engine> Player<E> {
         // A pick passed over without a sound goes before the plays, so that
         // the limit never lets go of a play for it.
         let mut recent: Vec<Uuid> = Vec::new();
+        let mut seen: HashSet<Uuid> = self.played_tracks.iter().copied().collect();
         for entry in self.queue.history().iter().filter(|entry| entry.autoplay) {
-            if !self.played_tracks.contains(&entry.track) && !recent.contains(&entry.track) {
+            if seen.insert(entry.track) {
                 recent.push(entry.track);
             }
         }
@@ -399,6 +395,21 @@ impl<E: Engine> Player<E> {
             recent.drain(..recent.len() - RECENT_HISTORY);
         }
         recent
+    }
+
+    /// Whether the Recommender has a song for the end of the Queue. Asked with
+    /// every state that is described, so a yes is good until the Queue changes.
+    fn has_recommendation(&self) -> bool {
+        let Some(current) = self.queue.current() else {
+            return false;
+        };
+        let now = (self.queue.revision(), current.key);
+        if self.pick_waits.get() == Some(now) {
+            return true;
+        }
+        let found = self.recommendation().is_some();
+        self.pick_waits.set(found.then_some(now));
+        found
     }
 
     /// What the Recommender would put at the end of the Queue.

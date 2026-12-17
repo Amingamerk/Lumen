@@ -13,6 +13,8 @@ export interface DialogFocus {
   onclose: () => void;
   /** What takes the focus first. The first focusable element when absent. */
   initial?: string;
+  /** Whether Tab wraps inside the dialog (true for modal dialogs, false for docked views). */
+  trap?: boolean;
 }
 
 /**
@@ -31,7 +33,7 @@ export function dialogFocus(node: HTMLElement, options: DialogFocus) {
       current.onclose();
       return;
     }
-    if (event.key !== 'Tab') return;
+    if (event.key !== 'Tab' || current.trap === false) return;
     const items = [...node.querySelectorAll<HTMLElement>(FOCUSABLE)];
     if (items.length === 0) {
       event.preventDefault();

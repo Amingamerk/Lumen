@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it, vi } from 'vitest';
 import App from './App.svelte';
 import type { SearchStatus, SourceFilter } from './lib/ipc';
+import { SOURCE_NAMES } from './lib/sources';
 import {
   appStores,
   fakeBridge,
@@ -388,7 +389,7 @@ describe('Search', () => {
     await openResults(bridge);
 
     expect(box().value).toBe('lamp');
-    expect(chip('YouTube').checked).toBe(true);
+    expect(chip(SOURCE_NAMES.youtube).checked).toBe(true);
   });
 
   it('offers a chip for All and each source, with All chosen first', async () => {
@@ -400,7 +401,7 @@ describe('Search', () => {
         .map((radio) => [radio.labels?.[0]?.textContent?.trim(), radio.checked]),
     ).toEqual([
       ['All', true],
-      ['YouTube', false],
+      [SOURCE_NAMES.youtube, false],
       ['SoundCloud', false],
       ['Spotify', false],
     ]);
@@ -412,7 +413,7 @@ describe('Search', () => {
     await type('ha');
     await fireEvent.click(chip('SoundCloud'));
     await type('har');
-    await fireEvent.click(chip('YouTube'));
+    await fireEvent.click(chip(SOURCE_NAMES.youtube));
 
     expect(bridge.searches).toEqual([]);
     expect(bridge.filterChanges).toEqual(['soundcloud', 'youtube']);
@@ -621,7 +622,7 @@ describe('Library', () => {
     for (const name of [/YouTube\s+Music/, 'SoundCloud', 'Spotify']) {
       expect(main().getByRole('button', { name }).getAttribute('aria-pressed')).toBe('false');
     }
-    expect(main().getByRole('button', { name: 'Sort: Recent' })).toBeTruthy();
+    expect(main().getByRole('button', { name: 'Sort: Newest first' })).toBeTruthy();
     expect(main().getByRole('button', { name: 'Show the library as a list' })).toBeTruthy();
   });
 
@@ -643,11 +644,11 @@ describe('Library', () => {
     expect(main().getByRole('button', { name: 'Show the library as a grid' })).toBeTruthy();
 
     // The sort menu opens from the button and closes when a sort is chosen.
-    await fireEvent.click(main().getByRole('button', { name: 'Sort: Recent' }));
-    await main().findByRole('menuitem', { name: 'Alphabetical' });
-    await fireEvent.click(main().getByRole('menuitem', { name: 'Alphabetical' }));
+    await fireEvent.click(main().getByRole('button', { name: 'Sort: Newest first' }));
+    await main().findByRole('menuitem', { name: 'A to Z' });
+    await fireEvent.click(main().getByRole('menuitem', { name: 'A to Z' }));
     expect(main().queryByRole('menuitem')).toBeNull();
-    expect(main().getByRole('button', { name: 'Sort: Alphabetical' })).toBeTruthy();
+    expect(main().getByRole('button', { name: 'Sort: A to Z' })).toBeTruthy();
   });
 
   it('filters its sections by the source chip, with the import along', async () => {

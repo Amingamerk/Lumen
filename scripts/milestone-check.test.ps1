@@ -1,4 +1,4 @@
-# Tests the pure helpers of milestone-check.ps1 (options, song and queue reading, media session choice, result table).
+﻿# Tests the pure helpers of milestone-check.ps1 (options, song and queue reading, media session choice, result table).
 # Run: pwsh -NoProfile -File scripts/milestone-check.test.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
@@ -232,11 +232,13 @@ Test-Case 'the review buttons are told by song number' {
 }
 
 Test-Case 'one skip notice naming the unmatched song passes' {
-    $one = 'No match for “Check song 2” on YouTube Music.'
+    $lq = [char]0x201C
+    $rq = [char]0x201D
+    $one = "No match for ${lq}Check song 2${rq} on YouTube Music."
     Assert-Equal True (Test-OneNotice @(@(), @($one), @($one), @()) 'Check song 2') 'one'
     Assert-Equal False (Test-OneNotice @(@(), @()) 'Check song 2') 'none seen'
     Assert-Equal False (Test-OneNotice @(, @($one, $one)) 'Check song 2') 'two at once'
-    Assert-Equal False (Test-OneNotice @(@($one), @('“Check song 3” is not matched yet.')) 'Check song 2') 'another one'
+    Assert-Equal False (Test-OneNotice @(@($one), @("${lq}Check song 3${rq} is not matched yet.")) 'Check song 2') 'another one'
 }
 
 Test-Case 'corrections hold when 4 keeps its video and 5 got another' {
@@ -490,10 +492,10 @@ Test-Case 'the seek goes well ahead of where the song is' {
 function Invoke-Bounded([string]$Script, [double]$Seconds = 20) {
     $load = @('milestone-check.ps1', 'milestone-check-m9.ps1' | ForEach-Object { ". '$(Join-Path $PSScriptRoot $_)'" }) -join "`n"
     $file = Join-Path ([IO.Path]::GetTempPath()) "milestone-check-test-$PID.ps1"
-    Set-Content -LiteralPath $file -Value "`$ErrorActionPreference = 'Stop'`n$load`n$Script" -Encoding utf8NoBOM
+    [IO.File]::WriteAllText($file, "`$ErrorActionPreference = 'Stop'`n$load`n$Script", [Text.UTF8Encoding]::new($false))
     try {
         $info = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
-        foreach ($a in '-NoProfile', '-NonInteractive', '-File', $file) { $info.ArgumentList.Add($a) }
+        $info.Arguments = "-NoProfile -NonInteractive -File `"$file`""
         $info.UseShellExecute = $false
         $info.RedirectStandardOutput = $true
         $info.RedirectStandardError = $true

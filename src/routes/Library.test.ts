@@ -8,7 +8,7 @@ import {
   spotifyImport,
   youtubeImport,
 } from '../lib/testing';
-import { readFileSync } from 'node:fs';
+import { readAppCss } from '../lib/testing/css';
 import LibraryPage from '../lib/testing/LibraryPage.svelte';
 import { LibraryStore } from '../lib/stores/library.svelte';
 import { PlaylistsStore } from '../lib/stores/playlists.svelte';
@@ -17,7 +17,7 @@ import { SpotifyStore } from '../lib/stores/spotify.svelte';
 import { YoutubeImportStore } from '../lib/stores/youtubeImport.svelte';
 import type { LibraryArtist } from '../lib/ipc';
 
-const css = readFileSync('src/app.css', 'utf8').replace(/\r\n/g, '\n');
+const css = readAppCss();
 
 function artist(name: string, trackCount: number): LibraryArtist {
   return { name, trackCount, coverTrack: null, sources: ['youtube'] };

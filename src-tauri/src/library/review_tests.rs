@@ -157,7 +157,7 @@ fn an_accepted_match_leaves_the_list_for_good() {
     matched(&library, 1, "video000001", 10_000);
 
     library
-        .accept_match(Uuid::from_u128(1), "video000001")
+        .accept_match(Uuid::from_u128(1), &youtube("video000001"))
         .unwrap();
     matched(&library, 1, "video000009", 10_000);
     drop(library);
@@ -263,14 +263,14 @@ fn accepting_takes_the_shown_video_only() {
         .unwrap();
 
     library
-        .accept_match(Uuid::from_u128(1), "video000001")
+        .accept_match(Uuid::from_u128(1), &youtube("video000001"))
         .unwrap();
 
     assert_eq!(
         listed(&library),
         [("Song 1".to_owned(), false, Some("video000002".to_owned()))]
     );
-    let gone = library.accept_match(Uuid::from_u128(1), "video000009");
+    let gone = library.accept_match(Uuid::from_u128(1), &youtube("video000009"));
     assert!(matches!(gone, Err(LibraryError::NotImported)));
 }
 
@@ -339,8 +339,8 @@ fn a_listed_soundcloud_match_can_be_played_and_accepted() {
         .unwrap();
     let candidate = slice.tracks[0].candidate.clone().unwrap();
     assert_eq!(candidate.source, SourceKind::SoundCloud);
-    assert_eq!(library.match_ref(id, "42").unwrap(), Some(to));
-    library.accept_match(id, "42").unwrap();
+    assert_eq!(library.match_ref(id, "42").unwrap(), Some(to.clone()));
+    library.accept_match(id, &to).unwrap();
     assert!(listed(&library).is_empty());
 }
 
@@ -538,4 +538,58 @@ fn keeping_spotify_is_not_undone_by_the_dropped_video_coming_back() {
     library.begin_play(1, &held, 1_000).unwrap();
 
     assert_eq!(plays(&library, 1), Vec::<String>::new());
+}
+
+fn youtube(video: &str) -> SourceRef {
+    SourceRef {
+        kind: SourceKind::YouTube,
+        id: video.to_owned(),
+    }
+}
+
+#[test]
+fn accepting_takes_the_match_of_the_shown_service_only() {
+    let library = with_imported(1);
+    let two = SourceRef {
+        kind: SourceKind::Spotify,
+        id: "second".to_owned(),
+    };
+    let both = Track {
+        sources: vec![imported(1).sources.remove(0), two.clone()],
+        ..imported(1)
+    };
+    library.keep(&both).unwrap();
+    let scores = MatchScores {
+        artist: 75.0,
+        title: 75.0,
+        duration: 100.0,
+        overall: 75.0,
+    };
+    // Two services can give the same id to different songs.
+    let on = |kind, from: SourceRef| Match {
+        from,
+        to: SourceRef {
+            kind,
+            id: "42".to_owned(),
+        },
+        scores,
+    };
+    let youtube_match = on(SourceKind::YouTube, imported(1).sources.remove(0));
+    let soundcloud_match = on(SourceKind::SoundCloud, two);
+    library.keep_match(&youtube_match).unwrap();
+    library.keep_match(&soundcloud_match).unwrap();
+
+    library
+        .accept_match(Uuid::from_u128(1), &soundcloud_match.to)
+        .unwrap();
+
+    let accepted: Vec<String> = library
+        .conn()
+        .prepare("SELECT to_kind FROM matches WHERE manual = 1")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(accepted, ["soundcloud"]);
 }

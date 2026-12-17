@@ -1,5 +1,5 @@
 import { untrack } from 'svelte';
-import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { SvelteMap } from 'svelte/reactivity';
 import type { TrackRow } from '../ipc';
 import { pagesCovering } from '../virtual';
 
@@ -50,11 +50,13 @@ export class TrackWindow<Row = TrackRow> {
   /** The numbers of the held pages, the longest unused first. */
   #used: number[] = [];
   /** Pages waiting for a retry because their most recent request failed. */
-  readonly #failed = new SvelteSet<number>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- private internal state, never read reactively
+  readonly #failed = new Set<number>();
   #pending: number[] = [];
   #wanted: number[] = [];
   /** Pages that changed while they were on their way. */
-  readonly #stale = new SvelteSet<number>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- private internal state, never read reactively
+  readonly #stale = new Set<number>();
   /**
    * Pages to ask for again the next time the window reaches them: the ones whose
    * request failed, and rows taken over from the window before.
@@ -166,7 +168,13 @@ export class TrackWindow<Row = TrackRow> {
       this.#retryLater();
     } finally {
       this.#pending = this.#pending.filter((other) => other !== page);
-      if (this.#stale.delete(page)) void this.#fetch(page);
+      if (this.#stale.delete(page)) {
+        if (this.#stopped) {
+          if (!this.#due.includes(page)) this.#due.push(page);
+        } else {
+          void this.#fetch(page);
+        }
+      }
     }
   }
 

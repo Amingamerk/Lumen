@@ -57,13 +57,13 @@ impl Stages {
     /// Passes `result` on, noting `failure` if it is an error.
     pub fn mark<T, E>(&self, failure: Failure, result: Result<T, E>) -> Result<T, E> {
         if result.is_err() {
-            *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(failure);
+            *crate::sync::lock(&self.0) = Some(failure);
         }
         result
     }
 
     fn failed(&self) -> Option<Failure> {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+        *crate::sync::lock(&self.0)
     }
 }
 

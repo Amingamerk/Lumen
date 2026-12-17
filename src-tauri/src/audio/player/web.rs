@@ -54,8 +54,7 @@ impl<E: Engine> Player<E> {
         }
         if let Some(next) = self.queue.coming(1).first() {
             // Until the library has been read, it may be.
-            return self.catalog.track(next.track).is_none()
-                && (self.ahead.source(next.key).is_none() || self.ahead.on_web(next.key));
+            return self.ahead.source(next.key).is_none() || self.ahead.on_web(next.key);
         }
         // Nothing else comes: on repeat the current song comes round to itself,
         // unless the web player has failed it.
@@ -208,8 +207,11 @@ impl<E: Engine> Player<E> {
             }
             let failed_in_a_row =
                 format!("Spotify's player failed {MAX_WEB_FAILURES} songs in a row");
-            let reason = if worn_out { &failed_in_a_row } else { STOPPED };
-            self.stop_recovering(Some(reason));
+            if worn_out {
+                self.stop_recovering(Some(&failed_in_a_row));
+            } else {
+                self.give_up_on_entry(STOPPED);
+            }
             return;
         }
         self.start_without_web(entry.key);

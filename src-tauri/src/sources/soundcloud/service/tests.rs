@@ -40,7 +40,7 @@ impl Fixture {
         let transport = FakeTransport::default();
         let store = MemoryStore::default();
         let seen = Arc::default();
-        let service = Arc::new(Self::build(&dir, &clock, &transport, &store, &seen));
+        let service = Self::build(&dir, &clock, &transport, &store, &seen);
         Self {
             dir,
             clock,
@@ -57,7 +57,7 @@ impl Fixture {
         transport: &FakeTransport,
         store: &MemoryStore,
         seen: &Arc<Mutex<Vec<Status>>>,
-    ) -> Service {
+    ) -> Arc<Service> {
         let seen = Arc::clone(seen);
         SoundCloud::new(
             store.clone(),
@@ -69,7 +69,7 @@ impl Fixture {
     }
 
     /// The app started again on the same disk and Credential Manager.
-    fn restart(&self) -> Service {
+    fn restart(&self) -> Arc<Service> {
         Self::build(
             &self.dir,
             &self.clock,
@@ -1245,4 +1245,79 @@ async fn new_tokens_of_a_login_that_was_replaced_are_not_stored() {
 
     assert_eq!(f.stored_tokens(), (TOKEN.to_owned(), None));
     assert_eq!(f.service.status().account, AccountStatus::Connected);
+}
+
+#[tokio::test]
+async fn a_caller_dropped_after_the_refresh_was_sent_does_not_lose_the_new_tokens() {
+    let new = jwt_until(FRESH);
+    let f = Fixture::refreshable(&jwt_until(RUNNING_OUT));
+    let held = f.transport.hold();
+    let service = Arc::clone(&f.service);
+    let search = tokio::spawn(async move { service.search_results("paper", || true).await });
+    while f.transport.sent() < 1 {
+        yield_now().await;
+    }
+    assert_eq!(f.transport.urls(), [TOKEN_URL]);
+
+    // The listener skips: the future is dropped before the reply.
+    search.abort();
+    assert!(search.await.unwrap_err().is_cancelled());
+    let answered = held.send(Ok(Response {
+        status: 200,
+        body: tokens(&new, NEXT_REFRESH),
+        ..Response::default()
+    }));
+
+    assert!(answered.is_ok(), "nobody waited for the refresh reply");
+    for _ in 0..200 {
+        if f.stored_tokens().0 == new {
+            break;
+        }
+        yield_now().await;
+    }
+    assert_eq!(f.stored_tokens(), (new, Some(NEXT_REFRESH.to_owned())));
+    assert!(!f.stored().unwrap().expired);
+    assert_eq!(f.service.status().account, AccountStatus::Connected);
+    assert_eq!(f.transport.sent(), 1);
+}
+
+#[tokio::test]
+async fn a_session_that_cannot_be_read_is_not_taken_for_signed_out() {
+    let f = searchable().await;
+    let sent = f.transport.sent();
+    let keys = f.store.keys();
+    *f.store.fail_get.lock().unwrap() = true;
+
+    assert_eq!(f.service.status().account, AccountStatus::Connected);
+    let fault = f.service.ready_login().unwrap_err();
+    assert_eq!(
+        fault.to_string(),
+        "Lumen could not read the SoundCloud sign-in"
+    );
+    let outcome = search(&f, "paper").await.unwrap_err();
+    assert_eq!(
+        outcome.to_string(),
+        "Lumen could not read the SoundCloud sign-in"
+    );
+    f.service.check().await;
+    assert_eq!(
+        f.service.status().problem.as_deref(),
+        Some("Lumen could not read the SoundCloud sign-in")
+    );
+    assert_eq!(f.transport.sent(), sent);
+
+    *f.store.fail_get.lock().unwrap() = false;
+    assert_eq!(f.store.keys(), keys);
+    assert!(f.service.ready_login().is_ok());
+    assert!(f.service.open());
+}
+
+#[tokio::test]
+async fn an_expiry_of_a_session_that_cannot_be_read_pauses() {
+    let f = searchable().await;
+    *f.store.fail_get.lock().unwrap() = true;
+
+    f.service.expire(f.service.generation());
+
+    assert_eq!(f.service.status().gate, paused(PauseReason::ExpiryUnsaved));
 }

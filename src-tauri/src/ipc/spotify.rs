@@ -222,7 +222,7 @@ pub async fn get_spotify_slice(
     limit: usize,
 ) -> Result<TrackSlice, IpcError> {
     let handle = library.inner().clone();
-    library::blocking(move || Ok(handle.library()?.spotify_slice(offset, limit)?)).await
+    super::blocking(move || Ok(handle.library()?.spotify_slice(offset, limit)?)).await
 }
 
 /// Closes the login window, if one is open.

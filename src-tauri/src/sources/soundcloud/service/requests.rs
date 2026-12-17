@@ -5,10 +5,11 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
     /// first. A 401 or 403 replaces the token, unless that was just done, then
     /// looks the id up again; a refusal after all that expires the session.
     ///
-    /// The caller holds `turn`: a refresh token works once, so two of these
-    /// must not overlap.
+    /// Takes the turn: a refresh token works once, so two of these must not
+    /// overlap.
     pub(super) async fn signed<R, F, P>(
         &self,
+        turn: &mut Turn,
         run: Run<'_>,
         session: &mut Session,
         request: &F,
@@ -20,7 +21,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
     {
         let mut refreshed = false;
         if session.needs_refresh(self.clock.wall_ms() / 1_000) {
-            self.refresh_oauth_token(run, session).await?;
+            self.refresh_oauth_token(turn, run, session).await?;
             refreshed = true;
         }
         match self.ask(run, session, request, parse).await {
@@ -30,7 +31,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         let jitter = random_wait(self.clock.jitter(), 1_000);
         self.clock.sleep(RETRY_PAUSE + jitter).await;
         if !refreshed && session.refresh_token.is_some() {
-            self.refresh_oauth_token(run, session).await?;
+            self.refresh_oauth_token(turn, run, session).await?;
             match self.ask(run, session, request, parse).await {
                 Err(Failure::Refused) => {}
                 other => return other,
@@ -47,11 +48,51 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
     /// Trades the refresh token for new tokens, and saves them before they are
     /// used. Only a refusal expires the session: after anything else the same
     /// refresh token is tried again later.
+    ///
+    /// The request and the save run as one task that owns the turn. Dropping
+    /// the caller, as a skipped song does, only drops the wait: the service may
+    /// already have replaced the token, and the new one must not be lost.
     async fn refresh_oauth_token(
         &self,
+        turn: &mut Turn,
         run: Run<'_>,
         session: &mut Session,
     ) -> Result<(), Failure> {
+        if !(run.wanted)() {
+            return Err(Failure::Superseded);
+        }
+        let service = self.me.upgrade().ok_or(Failure::Superseded)?;
+        let guard = turn.lend().ok_or(Failure::Superseded)?;
+        let generation = run.generation;
+        let before = session.clone();
+        let task = tokio::spawn(async move {
+            let outcome = service.spend_refresh_token(generation, before).await;
+            if matches!(outcome, Err(Failure::Refused)) {
+                // Nobody may be left to say that the session has ended.
+                service.changed(&mut service.lock());
+            }
+            (outcome, guard)
+        });
+        // An error is a panic in the task, which has let go of the turn.
+        let (outcome, guard) = task.await.map_err(|_| Failure::Unexpected)?;
+        turn.give_back(guard);
+        *session = outcome?;
+        Ok(())
+    }
+
+    /// Sends the refresh token and saves what comes back. Returns `session`
+    /// with the new tokens.
+    async fn spend_refresh_token(
+        &self,
+        generation: u64,
+        mut session: Session,
+    ) -> Result<Session, Failure> {
+        let run = Run {
+            generation,
+            wanted: &|| true,
+            song: false,
+            several: false,
+        };
         let refresh_token = session.refresh_token.as_deref().ok_or(Failure::Refused)?;
         let claims = session.jwt_claims();
         let client_id = claims
@@ -59,7 +100,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             .as_deref()
             .or(session.client_id.as_deref())
             .ok_or(Failure::NoClientId)?;
-        let request = web::refresh(session, client_id, refresh_token);
+        let request = web::refresh(&session, client_id, refresh_token);
         let judge = |reply: Response| match reply.status {
             // Neutral: only an answer from the web API is progress.
             200 => match web::parse_refresh(&reply.body) {
@@ -98,7 +139,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         session.pin_login_id();
         session.oauth_token = new_access;
         session.refresh_token = new_refresh;
-        Ok(())
+        Ok(session)
     }
 
     pub(super) async fn ask<R, F, P>(
@@ -192,9 +233,12 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             return;
         }
         inner.rejected = true;
-        if let Some(session) = self.stored()
-            && self.save(&session.into_expired()).is_err()
-        {
+        let saved = match self.stored() {
+            Ok(Some(session)) => self.save(&session.into_expired()),
+            Ok(None) => Ok(()),
+            Err(error) => Err(error),
+        };
+        if saved.is_err() {
             self.gate.pause(PauseReason::ExpiryUnsaved);
         }
     }

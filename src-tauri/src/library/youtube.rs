@@ -4,7 +4,7 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use uuid::Uuid;
 
-use super::update::{Listable, ListedPlaylist, put_on_top};
+use super::update::{Listable, ListedPlaylist, PlaylistKey, put_on_top};
 use super::{Library, LibraryError, playlists, sql_int, tracks};
 use crate::catalog::{MAX_SLICE, SourceKind, Track, TrackSlice};
 
@@ -281,8 +281,16 @@ impl Library {
         let tx = conn.transaction()?;
         tx.execute(
             "INSERT OR REPLACE INTO left_out_playlists (playlist_id, marker, left_at)
-             SELECT 'youtube-' || youtube_id, marker, ?2 FROM youtube_queue WHERE youtube_id = ?1",
-            params![youtube_id, sql_int(self.now_ms())],
+             SELECT ?3, marker, ?2 FROM youtube_queue WHERE youtube_id = ?1",
+            params![
+                youtube_id,
+                sql_int(self.now_ms()),
+                PlaylistKey {
+                    kind: SourceKind::YouTube,
+                    remote_id: youtube_id,
+                }
+                .local_id()
+            ],
         )?;
         tx.execute(
             "DELETE FROM youtube_queue WHERE youtube_id = ?1",
@@ -453,7 +461,12 @@ fn complete(tx: &Transaction<'_>, youtube_id: &str) -> Result<Option<String>, Li
     let Some(playlist) = ready else {
         return Ok(None);
     };
-    let local = playlists::replace_from_youtube(tx, &playlist)?;
+    let local = playlists::replace_playlist(
+        tx,
+        SourceKind::YouTube,
+        playlist.listed(),
+        "FROM youtube_staging WHERE youtube_id = ?2",
+    )?;
     tx.execute(
         "DELETE FROM youtube_queue WHERE youtube_id = ?1",
         [youtube_id],

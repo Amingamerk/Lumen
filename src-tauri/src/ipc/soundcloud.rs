@@ -102,7 +102,7 @@ impl SoundCloudHandle {
 pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
     let gate_file = app.path().app_local_data_dir()?.join(GATE_FILE);
     let sink = app.clone();
-    let service = Arc::new(Client::new(
+    let service = Client::new(
         WindowsStore::new(credential_service(list)),
         HttpTransport::default(),
         SystemClock::default(),
@@ -111,7 +111,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
             // A failure means the window is gone: nobody is left to tell.
             let _ = sink.emit_to(MAIN_WINDOW, SOUNDCLOUD_CHANGED, status);
         },
-    ));
+    );
     let waiting = Arc::clone(&service);
     tauri::async_runtime::spawn(async move { waiting.follow_cooldowns().await });
     // Nothing is read until the user asks, also for an unfinished import.
@@ -243,7 +243,7 @@ pub async fn get_soundcloud_slice(
     limit: usize,
 ) -> Result<TrackSlice, IpcError> {
     let handle = library.inner().clone();
-    library::blocking(move || Ok(handle.library()?.soundcloud_slice(offset, limit)?)).await
+    super::blocking(move || Ok(handle.library()?.soundcloud_slice(offset, limit)?)).await
 }
 
 /// Closes the login window and its popup, if they are open.

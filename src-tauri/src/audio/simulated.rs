@@ -73,21 +73,15 @@ impl<C: Clock> SimulatedEngine<C> {
 }
 
 impl<C: Clock> Engine for SimulatedEngine<C> {
-    fn plays_samples(&self) -> bool {
-        true
-    }
-
-    /// Only samples: there is nothing here to open a file or stream with.
+    /// Only the streams [`song_of`] makes: there is nothing here to open
+    /// anything else with.
     fn load(&mut self, media: &Media, start: Duration) -> Result<(), EngineError> {
-        let sample = match media {
-            Media::Sample { duration } => Some(*duration),
-            Media::File(_) | Media::Stream { .. } | Media::Spotify { .. } => None,
-        };
-        self.duration = sample.unwrap_or_default();
+        let length = length_of(media);
+        self.duration = length.unwrap_or_default();
         self.base = start.min(self.duration);
         self.since = None;
         self.ended = false;
-        sample.map(|_| ()).ok_or(EngineError::Unplayable)
+        length.map(|_| ()).ok_or(EngineError::Unplayable)
     }
 
     fn stop(&mut self) {
@@ -121,6 +115,25 @@ impl<C: Clock> Engine for SimulatedEngine<C> {
     fn duration(&self) -> Duration {
         self.duration
     }
+}
+
+const SCHEME: &str = "simulated://";
+
+/// A stream of nothing that lasts `length`.
+pub fn song_of(length: Duration) -> Media {
+    Media::Stream {
+        url: format!("{SCHEME}{}", length.as_millis()),
+        headers: Vec::new(),
+        expires_at: None,
+    }
+}
+
+fn length_of(media: &Media) -> Option<Duration> {
+    let Media::Stream { url, .. } = media else {
+        return None;
+    };
+    let millis = url.strip_prefix(SCHEME)?.parse().ok()?;
+    Some(Duration::from_millis(millis))
 }
 
 /// A clock tests move by hand. Clones share the time.
@@ -159,8 +172,7 @@ mod tests {
     }
 
     fn load(engine: &mut SimulatedEngine<ManualClock>) {
-        let sample = Media::Sample { duration: LENGTH };
-        engine.load(&sample, Duration::ZERO).unwrap();
+        engine.load(&song_of(LENGTH), Duration::ZERO).unwrap();
     }
 
     fn loaded() -> (SimulatedEngine<ManualClock>, ManualClock) {

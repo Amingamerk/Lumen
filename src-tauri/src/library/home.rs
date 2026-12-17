@@ -54,6 +54,20 @@ const TRACK_HAS_SOURCE: &str = "(
     )
 )";
 
+/// The songs played from the source `?1`, the latest first, `?2` at most. The
+/// plays are grouped first, so the source is looked up once per song.
+fn recent_for_sql() -> String {
+    format!(
+        "SELECT t_ref.track_id FROM (
+             SELECT track_id, MAX(started_at) AS last_at, MAX(id) AS last_id
+             FROM history GROUP BY track_id
+         ) t_ref
+         WHERE {TRACK_HAS_SOURCE}
+         ORDER BY t_ref.last_at DESC, t_ref.last_id DESC
+         LIMIT ?2"
+    )
+}
+
 impl Library {
     /// The rows of the songs `ids`, in their order. A song the library has not
     /// is left out.
@@ -102,13 +116,7 @@ impl Library {
             return Ok(self.recent_slice(0, limit)?.tracks);
         };
         let conn = self.conn();
-        let mut ask = conn.prepare_cached(&format!(
-            "SELECT t_ref.track_id FROM history t_ref
-             WHERE {TRACK_HAS_SOURCE}
-             GROUP BY t_ref.track_id
-             ORDER BY MAX(t_ref.started_at) DESC, MAX(t_ref.id) DESC
-             LIMIT ?2"
-        ))?;
+        let mut ask = conn.prepare_cached(&recent_for_sql())?;
         let ids: Vec<String> = ask
             .query_map(
                 params![tracks::kind_name(kind), super::sql_int(limit)],
@@ -169,6 +177,93 @@ mod tests {
             id: format!("{kind:?}-{n}"),
         }];
         track
+    }
+
+    /// Songs 1 to 8, each played 300 times, with ties in the time of the latest
+    /// play. Every third is from YouTube, the rest from SoundCloud, and song 7
+    /// has a Match on YouTube.
+    fn much_history() -> rusqlite::Connection {
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::library::schema::migrate(&mut conn).unwrap();
+        for n in 1..=8_i64 {
+            let kind = if n % 3 == 0 { "youtube" } else { "soundcloud" };
+            conn.execute(
+                "INSERT INTO tracks (id, title, artists, duration_ms) VALUES (?1, ?1, '[]', 1)",
+                [format!("t{n}")],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO track_sources (kind, source_id, track_id) VALUES (?1, ?2, ?3)",
+                params![kind, format!("s{n}"), format!("t{n}")],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO matches (from_kind, from_id, to_kind, to_id,
+                 artist_score, title_score, duration_score, overall_score)
+             VALUES ('soundcloud', 's7', 'youtube', 'found', 1, 1, 1, 1)",
+            [],
+        )
+        .unwrap();
+        let tx = conn.transaction().unwrap();
+        for play in 0..300_i64 {
+            // Inserted in an order that differs from the ids, so only the
+            // latest play's row id can break a tie.
+            for n in [5_i64, 2, 8, 1, 7, 3, 6, 4] {
+                // Songs share their latest time in pairs.
+                let started = play * 10 + (n + 1) / 2;
+                tx.execute(
+                    "INSERT INTO history (track_id, started_at) VALUES (?1, ?2)",
+                    params![format!("t{n}"), started],
+                )
+                .unwrap();
+            }
+        }
+        tx.commit().unwrap();
+        conn
+    }
+
+    /// The ids `sql` gives, and how many steps of SQLite's machine it took.
+    fn recent_ids(conn: &rusqlite::Connection, sql: &str, kind: &str) -> (Vec<String>, i32) {
+        let mut ask = conn.prepare(sql).unwrap();
+        let ids = ask
+            .query_map(params![kind, 24], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        (ids, ask.get_status(rusqlite::StatementStatus::VmStep))
+    }
+
+    #[test]
+    fn the_recent_songs_of_a_source_keep_their_order_also_where_times_tie() {
+        let conn = much_history();
+
+        let (soundcloud, _) = recent_ids(&conn, &recent_for_sql(), "soundcloud");
+        let (youtube, _) = recent_ids(&conn, &recent_for_sql(), "youtube");
+
+        // Newest time first; of two with the same time, the one whose play was
+        // written later.
+        assert_eq!(soundcloud, ["t7", "t8", "t5", "t4", "t1", "t2"]);
+        assert_eq!(youtube, ["t7", "t6", "t3"]);
+    }
+
+    #[test]
+    fn the_source_of_a_recent_song_is_looked_up_once_per_song_not_per_play() {
+        let conn = much_history();
+        // What it was before: the filter runs on every row of the history.
+        let per_play = format!(
+            "SELECT t_ref.track_id FROM history t_ref
+             WHERE {TRACK_HAS_SOURCE}
+             GROUP BY t_ref.track_id
+             ORDER BY MAX(t_ref.started_at) DESC, MAX(t_ref.id) DESC
+             LIMIT ?2"
+        );
+        let (golden, before) = recent_ids(&conn, &per_play, "youtube");
+
+        let (ids, steps) = recent_ids(&conn, &recent_for_sql(), "youtube");
+
+        assert_eq!(ids, golden);
+        assert!(steps * 2 < before, "{steps} steps against {before}");
     }
 
     #[test]

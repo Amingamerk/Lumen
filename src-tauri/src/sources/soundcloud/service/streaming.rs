@@ -4,7 +4,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
     /// The login a stream may be asked for with now. Sends nothing.
     pub fn ready_login(&self) -> Result<u64, StreamFault> {
         let inner = self.lock();
-        match self.stored() {
+        match self.stored().map_err(|_| StreamFault::Unreadable)? {
             None => Err(StreamFault::Disconnected),
             Some(session) if session.expired || inner.rejected => Err(StreamFault::Expired),
             Some(_) => match self.gate.view() {
@@ -36,7 +36,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             .and_then(|id| id.parse::<u64>().ok())
             .ok_or(StreamFault::BadId)?;
         let generation = self.ready_login()?;
-        let _turn = self.turn.lock().await;
+        let mut turn = self.turn.take().await;
         if !wanted() {
             return Err(StreamFault::Superseded);
         }
@@ -46,7 +46,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             song: true,
             several: false,
         };
-        let outcome = self.audio(run, number).await;
+        let outcome = self.audio(&mut turn, run, number).await;
         // The requests may have changed the gate or ended the session.
         self.changed(&mut self.lock());
         Ok(outcome?)
@@ -54,14 +54,16 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
 
     /// The song's reply names the addresses to ask; the first that is there
     /// gives the audio.
-    async fn audio(&self, run: Run<'_>, id: u64) -> Result<Stream, Failure> {
+    async fn audio(&self, turn: &mut Turn, run: Run<'_>, id: u64) -> Result<Stream, Failure> {
         let mut session = self.session_of(run.generation)?;
         if session.client_id.is_none() {
             self.renew_client_id(run, &mut session).await?;
         }
         let request = |session: &Session, client_id: &str| web::track(session, client_id, id);
         let parse = |body: &str| stream::candidates(body, id);
-        let candidates = self.signed(run, &mut session, &request, &parse).await?;
+        let candidates = self
+            .signed(turn, run, &mut session, &request, &parse)
+            .await?;
         let candidates = candidates.map_err(Failure::Barred)?;
         for address in candidates {
             let request =

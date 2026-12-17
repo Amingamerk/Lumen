@@ -123,7 +123,7 @@ async fn a_429_on_a_lookup_cools_the_gate_down_and_keeps_nothing() {
 #[tokio::test]
 async fn a_refused_lookup_expires_the_session() {
     let f = imported().await;
-    f.reply(401, "");
+    f.refused_twice();
 
     assert_eq!(f.spotify.look_up(&id(1)).await, Err(LookupError::Expired));
 
@@ -177,7 +177,7 @@ async fn a_lookup_that_meets_a_rejected_totp_version_says_that_spotify_changed()
 #[tokio::test]
 async fn a_new_sign_in_after_a_lookup_expired_is_only_saved() {
     let f = imported().await;
-    f.reply(401, "");
+    f.refused_twice();
     assert_eq!(f.spotify.look_up(&id(1)).await, Err(LookupError::Expired));
     let again = f.restarted();
     assert!(!again.restore());
@@ -232,5 +232,33 @@ async fn cancelling_forgets_the_session_the_lookups_would_use() {
     assert_eq!(f.spotify.look_up(&id(1)).await, Ok(None));
 
     assert!(f.secrets.keys().is_empty());
+    assert_eq!(f.http.sent(), sent);
+}
+
+#[tokio::test]
+async fn a_lookup_refused_once_is_asked_again_with_new_tokens() {
+    let f = imported().await;
+    let sent = f.http.sent();
+    f.reply(401, "");
+    f.new_tokens();
+    f.ok(ISRC);
+
+    assert_eq!(f.spotify.look_up(&id(1)).await, Ok(found()));
+
+    assert_eq!(f.http.sent(), sent + 5);
+    assert!(f.stored_secret().contains(COOKIE));
+    assert_eq!(f.state(), ImportState::Done);
+}
+
+#[tokio::test]
+async fn a_lookup_that_cannot_read_the_session_fails_instead_of_passing_for_signed_out() {
+    let f = imported().await;
+    let sent = f.http.sent();
+    f.credentials_readable(false);
+
+    let outcome = f.spotify.look_up(&id(1)).await;
+
+    let message = "Lumen could not read the Spotify sign-in".to_owned();
+    assert_eq!(outcome, Err(LookupError::Failed(message)));
     assert_eq!(f.http.sent(), sent);
 }

@@ -139,29 +139,22 @@ impl<E: Engine> Player<E> {
     /// The song that is current, if it is one the library can keep: not a
     /// local file.
     fn loggable(&self) -> Option<Track> {
-        match &self.direct {
-            Some(direct) => {
-                let source = direct.source.clone()?;
-                let row = &direct.row;
-                if row.id.is_nil() {
-                    return None;
-                }
-                Some(Track {
-                    id: row.id,
-                    title: row.title.clone(),
-                    artists: row.artists.clone(),
-                    album: row.album.clone(),
-                    duration_ms: row.duration_ms,
-                    artwork_url: None,
-                    isrc: None,
-                    sources: vec![source],
-                })
-            }
-            None => {
-                let entry = self.queue.current()?;
-                self.catalog.track(entry.track).cloned()
-            }
+        let direct = self.direct.as_ref()?;
+        let source = direct.source.clone()?;
+        let row = &direct.row;
+        if row.id.is_nil() {
+            return None;
         }
+        Some(Track {
+            id: row.id,
+            title: row.title.clone(),
+            artists: row.artists.clone(),
+            album: row.album.clone(),
+            duration_ms: row.duration_ms,
+            artwork_url: None,
+            isrc: None,
+            sources: vec![source],
+        })
     }
 
     /// The current song as the library would keep it, for liking it.

@@ -3,13 +3,14 @@
 //! and says so when one fails.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use super::IpcError;
-use super::library::{LibraryHandle, blocking, open_shared};
+use super::blocking;
+use super::library::{LibraryHandle, open_shared};
 use crate::library::{Backups, Library};
 
 /// Sent to the UI with the reason, in words, when a copy failed.
@@ -36,14 +37,11 @@ impl BackupHandle {
     }
 
     fn remember(&self, message: String) {
-        *self.problem.lock().unwrap_or_else(PoisonError::into_inner) = Some(message);
+        *super::lock(&self.problem) = Some(message);
     }
 
     fn take(&self) -> Option<String> {
-        self.problem
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
+        super::lock(&self.problem).take()
     }
 }
 

@@ -45,8 +45,9 @@
     const from = anchor.getBoundingClientRect();
     const { width, height } = tip.getBoundingClientRect();
     const middle = from.left + from.width / 2 - width / 2;
+    const rawTop = side === 'top' ? from.top - height - GAP : from.bottom + GAP;
     tip.style.left = `${Math.max(GAP, Math.min(middle, window.innerWidth - width - GAP))}px`;
-    tip.style.top = `${side === 'top' ? from.top - height - GAP : from.bottom + GAP}px`;
+    tip.style.top = `${Math.max(GAP, Math.min(rawTop, window.innerHeight - height - GAP))}px`;
   };
 
   onDestroy(hide);

@@ -500,3 +500,66 @@ async fn kept_radios_survive_a_new_token_also_for_a_login_stored_without_a_name(
     assert_eq!(f.radio().await.unwrap(), first);
     assert_eq!(f.transport.sent(), 3);
 }
+
+/// The library's connection, taken by another thread until it is let go of or,
+/// failing that, five seconds have passed.
+fn busy_library(library: &Arc<Library>) -> (impl FnOnce(), std::thread::JoinHandle<bool>) {
+    let (held, is_held) = std::sync::mpsc::channel();
+    let (let_go, asked) = std::sync::mpsc::channel();
+    let library = Arc::clone(library);
+    let holder = std::thread::spawn(move || {
+        let _busy = library.hold();
+        held.send(()).unwrap();
+        asked.recv_timeout(Duration::from_secs(5)).is_ok()
+    });
+    is_held.recv().unwrap();
+    (
+        move || {
+            let _ = let_go.send(());
+        },
+        holder,
+    )
+}
+
+#[tokio::test]
+async fn a_busy_library_does_not_hold_up_the_async_worker_on_a_kept_radio() {
+    let f = fixture();
+    f.answer(ok(RELATED.to_owned()));
+    let first = f.radio().await.unwrap();
+    let (let_go, holder) = busy_library(&f.library);
+
+    // Polled after the radio, so it runs only if the radio gives way.
+    let (again, ()) = tokio::join!(f.radio(), async { let_go() });
+
+    assert!(
+        holder.join().unwrap(),
+        "the radio waited on the runtime's thread"
+    );
+    assert_eq!(again.unwrap(), first);
+}
+
+#[tokio::test]
+async fn a_busy_library_does_not_hold_up_the_async_worker_when_a_radio_is_kept() {
+    let f = fixture();
+    let held = f.transport.hold();
+    let service = Arc::clone(&f.service);
+    let radio = tokio::spawn(async move { service.radio(SEED, || true).await });
+    while f.transport.sent() < 1 {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let (let_go, holder) = busy_library(&f.library);
+    held.send(Ok(ok(RELATED.to_owned()))).unwrap();
+
+    let other = async {
+        // Long enough for the radio to reach the write.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let_go();
+    };
+    let (radio, ()) = tokio::join!(radio, other);
+
+    assert!(
+        holder.join().unwrap(),
+        "the radio was kept on the runtime's thread"
+    );
+    assert!(!radio.unwrap().unwrap().is_empty());
+}

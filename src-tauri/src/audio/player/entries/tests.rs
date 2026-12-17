@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::audio::{EngineError, FakeEngine, FakeTracks};
-use crate::catalog::{Catalog, SourceKind, SourceRef, Track, Unplayable};
+use crate::catalog::{SourceKind, SourceRef, Track, Unplayable};
 use crate::library::EndReason;
 use crate::sources::youtube::testing::FakeClock;
 
@@ -39,8 +39,8 @@ struct Rig {
 fn rig_with(count: u128, recommender: Box<dyn Recommender>) -> Rig {
     let engine = FakeEngine::default();
     let tracks = FakeTracks::of(count);
-    let mut player = Player::new(engine.clone(), Arc::new(Catalog::empty()), recommender)
-        .with_clock(FakeClock::at(NOW_S * 1_000));
+    let mut player =
+        Player::new(engine.clone(), recommender).with_clock(FakeClock::at(NOW_S * 1_000));
     player.set_tracks(Box::new(tracks.clone()));
     Rig {
         player,
@@ -234,6 +234,44 @@ fn a_problem_with_the_account_stops_instead_of_skipping() {
     assert_eq!(state.status, PlaybackStatus::Error);
     assert_eq!(state.skipped, None);
     assert_eq!(rig.due(), None);
+}
+
+#[test]
+fn a_paused_song_that_cannot_be_resolved_stays_put_instead_of_starting_the_next_one() {
+    let mut rig = rig(3);
+    rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
+    let (ticket, _) = rig.due().unwrap();
+    let paused = rig.player.toggle_play().unwrap();
+    assert_eq!(paused.status, PlaybackStatus::Paused);
+
+    let state = rig
+        .player
+        .finish_fetch(ticket, Err(no_stream(true)))
+        .unwrap();
+
+    assert_eq!(title(&state), "Track 1");
+    assert_eq!(state.status, PlaybackStatus::Error);
+    assert!(state.error.unwrap().contains("this song is unavailable"));
+    assert_eq!(state.skipped, None);
+    assert!(!rig.engine.fake().playing);
+    assert_eq!((state.history, state.upcoming), (0, 2));
+    assert_eq!(rig.due(), None);
+}
+
+#[test]
+fn giving_up_on_an_entry_skips_only_while_it_is_to_play() {
+    let mut rig = rig(3);
+    rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
+    rig.player.toggle_play();
+
+    rig.player.give_up_on_entry("it broke");
+    let state = rig.player.state();
+    assert_eq!(title(&state), "Track 1");
+    assert_eq!(state.status, PlaybackStatus::Error);
+
+    rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
+    rig.player.give_up_on_entry("it broke");
+    assert_eq!(title(&rig.player.state()), "Track 2");
 }
 
 #[test]
@@ -519,6 +557,69 @@ fn a_queued_song_that_gave_up_is_asked_for_again_by_play() {
     assert_eq!(title(&state), "Track 2");
     assert_eq!(state.upcoming, 0);
     assert_eq!(rig.due().unwrap().1, "v2");
+}
+
+#[test]
+fn a_standalone_song_is_adopted_under_the_id_the_library_kept_it_as() {
+    let mut rig = rig(5);
+    let row = TrackRow {
+        id: Uuid::from_u128(15),
+        ..TrackRow::untagged("Track 1".to_owned())
+    };
+    let (key, _) = rig.player.begin_stream(SourceRef::youtube("v1"), row);
+    rig.player.finish_stream(key, Ok(stream("v1")));
+    rig.player.on_engine_event(EngineEvent::Loaded);
+
+    let kept = Some((Uuid::from_u128(15), Uuid::from_u128(1)));
+    rig.player
+        .enqueue_behind(Uuid::from_u128(3), Placement::Next, kept)
+        .unwrap();
+
+    assert_eq!(
+        rig.player.queue.current().unwrap().track,
+        Uuid::from_u128(1)
+    );
+}
+
+#[test]
+fn another_songs_kept_id_is_not_given_to_the_standalone_song() {
+    let mut rig = rig(5);
+    let row = TrackRow::from(&FakeTracks::track(2));
+    let (key, _) = rig.player.begin_stream(SourceRef::youtube("v2"), row);
+    rig.player.finish_stream(key, Ok(stream("v2")));
+    rig.player.on_engine_event(EngineEvent::Loaded);
+
+    let kept = Some((Uuid::from_u128(15), Uuid::from_u128(1)));
+    rig.player
+        .enqueue_behind(Uuid::from_u128(3), Placement::Next, kept)
+        .unwrap();
+
+    assert_eq!(
+        rig.player.queue.current().unwrap().track,
+        Uuid::from_u128(2)
+    );
+}
+
+#[test]
+fn a_standalone_song_without_an_id_does_not_become_an_entry() {
+    let mut rig = rig(5);
+    let row = TrackRow::untagged("a file".to_owned());
+    assert!(row.id.is_nil());
+    rig.player.play_media(Media::File("song.mp3".into()), row);
+
+    rig.player
+        .enqueue(Uuid::from_u128(3), Placement::Next)
+        .unwrap();
+
+    let saved: Vec<Uuid> = rig
+        .player
+        .queue
+        .current()
+        .into_iter()
+        .map(|e| e.track)
+        .collect();
+    assert_eq!(saved, [Uuid::from_u128(3)]);
+    assert!(rig.player.queue.history().is_empty());
 }
 
 fn upcoming_titles(rig: &Rig) -> Vec<String> {

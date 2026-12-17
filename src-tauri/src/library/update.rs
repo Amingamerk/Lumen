@@ -52,8 +52,18 @@ pub enum Listed {
     Unchanged,
 }
 
-fn local_id(kind: SourceKind, service_id: &str) -> String {
-    format!("{}-{service_id}", tracks::kind_name(kind))
+/// An imported playlist as its service knows it. The one place that says what
+/// id its local copy goes by.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PlaylistKey<'a> {
+    pub kind: SourceKind,
+    pub remote_id: &'a str,
+}
+
+impl PlaylistKey<'_> {
+    pub fn local_id(self) -> String {
+        format!("{}-{}", tracks::kind_name(self.kind), self.remote_id)
+    }
 }
 
 /// The table of the liked songs imported from `kind`.
@@ -208,7 +218,11 @@ impl Library {
         kind: SourceKind,
         service_id: &str,
     ) -> Result<bool, LibraryError> {
-        self.has_playlist(&local_id(kind, service_id))
+        let key = PlaylistKey {
+            kind,
+            remote_id: service_id,
+        };
+        self.has_playlist(&key.local_id())
     }
 
     /// Compares a listed playlist with the local copy, and writes a new name and
@@ -222,7 +236,11 @@ impl Library {
         kind: SourceKind,
         listed: ListedPlaylist<'_>,
     ) -> Result<Listed, LibraryError> {
-        let id = local_id(kind, listed.service_id);
+        let id = PlaylistKey {
+            kind,
+            remote_id: listed.service_id,
+        }
+        .local_id();
         let conn = self.conn();
         let local: Option<(String, Option<String>, Option<String>)> = conn
             .query_row(

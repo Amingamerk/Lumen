@@ -24,6 +24,39 @@ describe('buildTrackMenuItems', () => {
       labels(buildTrackMenuItems({ track, onremove: () => {}, removeLabel: 'Remove from queue' })),
     ).toEqual(['Remove from queue']);
   });
+
+  it('never places a separator above item 0 and separates logical groups once', () => {
+    const track = tracks()[0];
+
+    const queueOnlyLike = buildTrackMenuItems({
+      track,
+      onremove: () => {},
+      isLiked: false,
+      onlike: () => {},
+    });
+    expect(queueOnlyLike.map((item) => item.separated ?? false)).toEqual([false, false]);
+
+    const full = buildTrackMenuItems({
+      track: both,
+      onqueue: () => {},
+      onplay: () => {},
+      radio: () => {},
+      onadd: () => {},
+      onremove: () => {},
+      isLiked: true,
+      onlike: () => {},
+    });
+    expect(full.map((item) => [item.label, Boolean(item.separated)])).toEqual([
+      ['Play next', false],
+      ['Add to queue', false],
+      [`Play on ${SOURCE_NAMES.spotify}`, true],
+      [`Play on ${SOURCE_NAMES.youtube}`, false],
+      [`Start radio from ${both.title}`, true],
+      ['Add to playlist', true],
+      ['Remove from playlist', false],
+      ['Unlike', false],
+    ]);
+  });
 });
 
 describe('MenuState', () => {

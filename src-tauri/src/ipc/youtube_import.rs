@@ -92,5 +92,5 @@ pub async fn get_youtube_slice(
     limit: usize,
 ) -> Result<TrackSlice, IpcError> {
     let handle = library.inner().clone();
-    library::blocking(move || Ok(handle.library()?.youtube_slice(offset, limit)?)).await
+    super::blocking(move || Ok(handle.library()?.youtube_slice(offset, limit)?)).await
 }

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::audio::{FakeEngine, FakeTracks, Placement};
-use crate::catalog::{Catalog, SourceKind, SourceRef, TrackRow};
+use crate::catalog::{SourceKind, SourceRef, TrackRow};
 use crate::sources::youtube::testing::FakeClock;
 
 /// Offers nothing, so the Queue holds only what a test puts there.
@@ -46,8 +46,7 @@ fn rig() -> Rig {
 fn rig_picking(picks: impl Recommender + 'static) -> Rig {
     let engine = FakeEngine::default();
     let clock = FakeClock::at(1_700_000_000_000);
-    let mut player = Player::new(engine.clone(), Arc::new(Catalog::empty()), Box::new(picks))
-        .with_clock(clock.clone());
+    let mut player = Player::new(engine.clone(), Box::new(picks)).with_clock(clock.clone());
     player.set_tracks(Box::new(FakeTracks::of(30)));
     Rig {
         player,
@@ -631,29 +630,6 @@ fn a_new_list_forgets_the_refills_of_the_one_before_it() {
 }
 
 #[test]
-fn a_new_list_of_samples_forgets_the_refills_of_the_one_before_it() {
-    let engine = crate::audio::SimulatedEngine::new(crate::audio::SystemClock::default());
-    let catalog = Arc::new(Catalog::default());
-    let tracks = catalog.listed("night-shift").unwrap().to_vec();
-    let mut player = Player::new(engine, catalog, Box::new(Silent));
-    player.play_tracks(tracks.clone(), 0).unwrap();
-    let key = player.queue.current().unwrap().key;
-    player.refills.seed = Some(key);
-    player.refills.seeds = vec![tracks[0]];
-    player.refills.picks = [key].into();
-    player.refills.picks_for = Some(key);
-    player.refills.asked = Some(key);
-    player.refills.awaited = Some(player.radio);
-
-    player.play_tracks(tracks, 0).unwrap();
-
-    let refills = &player.refills;
-    assert_eq!((refills.seed, refills.picks_for), (None, None));
-    assert!(refills.seeds.is_empty() && refills.picks.is_empty());
-    assert_eq!((refills.asked, refills.awaited), (None, None));
-}
-
-#[test]
 fn media_played_by_itself_forgets_the_refills_of_the_queue() {
     let mut rig = rig_with_refills_remembered();
 
@@ -770,4 +746,50 @@ fn a_cleared_queue_forgets_the_radios_seeds_and_picks() {
     let refills = &rig.player.refills;
     assert_eq!((refills.seed, refills.picks_for), (None, None));
     assert!(refills.seeds.is_empty() && refills.picks.is_empty());
+}
+
+/// Never runs out: songs that have played are picked again.
+struct Endless;
+
+impl Recommender for Endless {
+    fn recommend(&self, _: &[Uuid], current: Uuid, upcoming: &[Uuid]) -> Option<Uuid> {
+        (11..30)
+            .map(id)
+            .find(|&song| song != current && !upcoming.contains(&song))
+    }
+}
+
+#[test]
+fn a_long_run_of_autoplay_keeps_the_history_and_its_bookkeeping_under_the_cap() {
+    let mut rig = rig_picking(Endless);
+    rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
+    for _ in 0..3 * RETAINED_PICKS {
+        rig.player.next_track().unwrap();
+        let key = rig.player.queue.current().unwrap().key;
+        rig.player.refills.heard.insert(key);
+        rig.player.refills.served.insert(key);
+        rig.player.refills.picks.insert(key);
+    }
+
+    let history = rig.player.queue.history();
+    assert_eq!(
+        history.iter().filter(|e| e.autoplay).count(),
+        RETAINED_PICKS
+    );
+    let own: Vec<u128> = history
+        .iter()
+        .filter(|e| !e.autoplay)
+        .map(|e| e.track.as_u128())
+        .collect();
+    assert_eq!(own, [1, 2, 3], "the user's own songs all stay");
+    let most = history.len() + 1 + rig.player.queue.upcoming().len();
+    let refills = &rig.player.refills;
+    for (name, set) in [
+        ("kept", &refills.kept),
+        ("heard", &refills.heard),
+        ("served", &refills.served),
+        ("picks", &refills.picks),
+    ] {
+        assert!(set.len() <= most + 1, "{name} holds {} keys", set.len());
+    }
 }

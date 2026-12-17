@@ -94,6 +94,12 @@ pub enum Placement {
 /// songs that all fail does not send a request for each.
 pub(super) const MAX_SKIPS: usize = 5;
 
+#[cfg(test)]
+thread_local! {
+    /// How often this thread has copied a Queue out to be saved.
+    pub(crate) static SNAPSHOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl<E: Engine> Player<E> {
     pub fn set_tracks(&mut self, tracks: Box<dyn TrackLookup>) {
         self.tracks = tracks.into();
@@ -147,10 +153,12 @@ impl<E: Engine> Player<E> {
     /// already dropped missing history and upcoming Tracks; a missing current
     /// Track makes the snapshot unusable.
     pub fn restore_queue(&mut self, saved: crate::library::SavedQueue) -> Option<PlayerState> {
-        self.find(saved.current)?;
+        self.find(saved.current.track)?;
         let position = Duration::from_millis(saved.position_ms);
         let start = saved.current_index();
-        self.queue.restore_saved(saved.tracks(), start).ok()?;
+        let entries = saved.entries().into_iter();
+        let entries = entries.map(|entry| (entry.track, entry.autoplay)).collect();
+        self.queue.restore_saved(entries, start).ok()?;
         self.refills.reset();
         self.direct = None;
         self.playing = false;
@@ -178,42 +186,68 @@ impl<E: Engine> Player<E> {
         )
     }
 
+    /// [`Player::queue_persistence_snapshot`] with its revision, if `wanted`
+    /// says so of that revision and of whether a song plays. Nothing is copied
+    /// otherwise: a Queue can be very long, and most changes are not its own.
+    pub fn queue_persistence_snapshot_if(
+        &self,
+        wanted: impl FnOnce(u64, bool) -> bool,
+    ) -> Option<(u64, Option<crate::library::QueueSnapshot>)> {
+        let has_current = self.queue.current().is_some() || self.direct.is_some();
+        let playing = self.playing && self.phase == Phase::Open && has_current;
+        if !wanted(self.queue.revision(), playing) {
+            return None;
+        }
+        let (revision, _, saved) = self.queue_persistence_snapshot();
+        Some((revision, saved))
+    }
+
     /// What a new launch should put back: the Queue around its current song, or
     /// the song playing by itself. A local file cannot be kept.
     pub fn saved_queue(&self) -> Option<crate::library::SavedQueue> {
+        #[cfg(test)]
+        SNAPSHOTS.with(|taken| taken.set(taken.get() + 1));
+        let saved = |entry: &Entry| crate::library::SavedEntry {
+            track: entry.track,
+            autoplay: entry.autoplay,
+        };
         let current = match self.queue.current() {
-            Some(entry) => entry.track,
+            Some(entry) => saved(entry),
             None => {
                 let id = self.direct.as_ref()?.row.id;
-                (self.current_track().is_some() || self.find(id).is_some()).then_some(id)?
+                let kept = self.current_track().is_some() || self.find(id).is_some();
+                kept.then(|| id.into())?
             }
         };
         Some(crate::library::SavedQueue {
-            history: self
-                .queue
-                .history()
-                .iter()
-                .map(|entry| entry.track)
-                .collect(),
+            history: self.queue.history().iter().map(saved).collect(),
             current,
-            upcoming: self
-                .queue
-                .upcoming()
-                .iter()
-                .map(|entry| entry.track)
-                .collect(),
+            upcoming: self.queue.upcoming().iter().map(saved).collect(),
             position_ms: u64::try_from(self.position().as_millis()).unwrap_or(u64::MAX),
         })
+    }
+
+    /// [`Player::enqueue_behind`] with no stand-alone song that was kept.
+    #[cfg(test)]
+    pub fn enqueue(
+        &mut self,
+        id: Uuid,
+        placement: Placement,
+    ) -> Result<Option<PlayerState>, PlayerError> {
+        self.enqueue_behind(id, placement, None)
     }
 
     /// Adds a song the library knows to the Queue. The current song is left
     /// alone: it is neither restarted nor reloaded. With nothing in the Queue
     /// the song plays at once, unless a stand-alone song is playing: that one
-    /// becomes the current entry and the new song follows it.
-    pub fn enqueue(
+    /// becomes the current entry and the new song follows it. `kept` names that
+    /// song by the id its row shows and the id the library keeps it under,
+    /// which the entry gets. A song with no id at all cannot be an entry.
+    pub fn enqueue_behind(
         &mut self,
         id: Uuid,
         placement: Placement,
+        kept: Option<(Uuid, Uuid)>,
     ) -> Result<Option<PlayerState>, PlayerError> {
         if self.find(id).is_none() {
             return Err(PlayerError::UnknownTrack { id });
@@ -223,7 +257,14 @@ impl<E: Engine> Player<E> {
                 .direct
                 .as_ref()
                 .filter(|_| !matches!(self.phase, Phase::Failed(_)));
-            let Some(alone) = standalone.map(|direct| direct.row.id) else {
+            let alone = standalone
+                .map(|direct| direct.row.id)
+                .map(|shown| match kept {
+                    Some((of, kept)) if of == shown => kept,
+                    _ => shown,
+                })
+                .filter(|alone| !alone.is_nil());
+            let Some(alone) = alone else {
                 return self.play_list(vec![id], 0).map(Some);
             };
             self.adopt_alone(alone);
@@ -281,7 +322,7 @@ impl<E: Engine> Player<E> {
         self.web_failed.insert(key);
     }
 
-    fn queued_keys(&self) -> HashSet<u32> {
+    pub(super) fn queued_keys(&self) -> HashSet<u32> {
         let entries = self.queue.history().iter().chain(self.queue.upcoming());
         entries
             .chain(self.queue.current())
@@ -361,12 +402,9 @@ impl<E: Engine> Player<E> {
         }
     }
 
-    /// The Track of an entry: a catalog sample, or a Track of the library.
+    /// The Track of an entry, as the library holds it.
     pub(super) fn find(&self, id: Uuid) -> Option<Track> {
-        self.catalog
-            .track(id)
-            .cloned()
-            .or_else(|| self.tracks.track(id))
+        self.tracks.track(id)
     }
 
     /// The source the user picked for the entry `key`, which it plays from each
@@ -378,8 +416,7 @@ impl<E: Engine> Player<E> {
         (!failed).then_some(kind)
     }
 
-    /// Starts the current entry. A sample plays at once. A library Track shows
-    /// as loading and waits for its stream, which the watcher resolves; one with
+    /// Starts the current entry. Its Track shows as loading and waits for its stream, which the watcher resolves; one with
     /// no stream plays in the web player, and one that has neither is passed
     /// over.
     pub(super) fn start_entry(&mut self) {
@@ -424,11 +461,6 @@ impl<E: Engine> Player<E> {
                 return;
             };
             let picked = self.picked_for(entry.key);
-            if self.catalog.track(entry.track).is_some() {
-                self.direct = None;
-                self.load(at, true);
-                return;
-            }
             let track = self.tracks.track(entry.track);
             let source = track
                 .as_ref()
@@ -548,9 +580,21 @@ impl<E: Engine> Player<E> {
         }
     }
 
+    /// The current song cannot be played, for `reason`. The one rule for what
+    /// comes of that: a queued song that was to play is passed over, and any
+    /// other stays where it is, failed and paused, as the next one would start
+    /// playing by itself.
+    pub(super) fn give_up_on_entry(&mut self, reason: &str) {
+        if self.is_queued() && self.playing {
+            self.skip_entry(reason);
+        } else {
+            self.stop_recovering(Some(reason));
+        }
+    }
+
     /// The current queued song cannot be played. Says so and goes on with the
     /// next entry; with none to go on to, or too many passed over, it stops.
-    pub(super) fn skip_entry(&mut self, reason: &str) {
+    fn skip_entry(&mut self, reason: &str) {
         let autoplay = self.queue.current().is_some_and(|entry| entry.autoplay);
         let failed_pick = self
             .queue

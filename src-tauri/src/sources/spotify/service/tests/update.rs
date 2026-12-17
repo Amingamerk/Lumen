@@ -734,3 +734,35 @@ async fn a_first_import_cancelled_with_nothing_read_is_not_updatable() {
     assert!(message.contains("import first"), "{message}");
     assert_eq!(f.http.sent(), 0);
 }
+
+#[tokio::test]
+async fn an_update_refused_once_goes_on_with_new_tokens() {
+    let f = fixture();
+    f.import_one_for_retry().await;
+    let sent = f.http.sent();
+    f.token_flow();
+    f.reply(401, "");
+    f.new_tokens();
+    f.page(1, &[1]);
+    f.no_playlists();
+
+    // A new process asks for tokens of its own.
+    let again = f.restarted();
+    let attempt = again.begin_update_login();
+    assert!(again.complete_login(attempt, &session(COOKIE)).unwrap());
+    again.update().await;
+
+    assert_eq!(again.status().state, ImportState::Done);
+    assert_eq!(f.http.sent(), sent + 10);
+}
+
+impl Fixture {
+    async fn import_one_for_retry(&self) {
+        self.log_in();
+        self.token_flow();
+        self.page(1, &[1]);
+        self.no_playlists();
+        self.spotify.run().await;
+        assert_eq!(self.state(), ImportState::Done);
+    }
+}

@@ -36,7 +36,7 @@
 
 <section class="account" aria-labelledby={titleId}>
   <div class="flex items-baseline justify-between gap-3">
-    <h2 id={titleId} class="text-ink-soft font-semibold">SoundCloud</h2>
+    <h3 id={titleId} class="text-ink-soft font-semibold">SoundCloud</h3>
     <p class="account-status" role="status" data-status={status.account}>{word}</p>
   </div>
   {#if connected && status.name !== null}

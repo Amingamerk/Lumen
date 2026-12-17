@@ -8,7 +8,8 @@ use tauri::State;
 
 use super::IpcError;
 use super::account::AccountHandle;
-use super::library::{LibraryHandle, blocking};
+use super::blocking;
+use super::library::LibraryHandle;
 use super::soundcloud::SoundCloudHandle;
 use crate::catalog::TrackRow;
 use crate::recs::{self, Logins};

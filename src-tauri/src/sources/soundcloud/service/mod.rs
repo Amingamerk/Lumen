@@ -23,12 +23,14 @@ mod requests;
 mod searching;
 mod status;
 mod streaming;
+mod turn;
 
 pub use account::SoundCloud;
 use faults::Failure;
 pub use faults::StreamFault;
 pub use library::{Got, Want};
 pub use status::{LoginAttempt, Status};
+use turn::Turn;
 
 /// Waited before each request, on top of the gate's spacing: up to this much, at
 /// random.

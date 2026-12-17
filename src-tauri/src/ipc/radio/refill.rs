@@ -12,6 +12,7 @@ use tokio::time::Instant;
 
 use super::*;
 use crate::audio::{Refill, RefillTicket};
+use crate::guard;
 
 /// A refill that keeps a Queue going sends requests at most this often.
 const PACE_MS: u64 = 10 * 60 * 1_000;
@@ -35,6 +36,20 @@ pub(super) async fn watch<Y: Source + 'static, S: Source + 'static>(
     wake: Arc<Notify>,
     sink: impl EventSink,
 ) {
+    // A refill that panics ends only itself: the next change is looked at.
+    guard::supervised("the autoplay refill", || {
+        look_after(&services, &player, &library, &wake, &sink)
+    })
+    .await;
+}
+
+async fn look_after<Y: Source + 'static, S: Source + 'static>(
+    services: &Services<Y, S>,
+    player: &PlayerHandle,
+    library: &Arc<Library>,
+    wake: &Notify,
+    sink: &impl EventSink,
+) {
     // When a refill that could not send yet is to be asked again.
     let mut again: Option<(Instant, RefillTicket)> = None;
     loop {
@@ -42,13 +57,13 @@ pub(super) async fn watch<Y: Source + 'static, S: Source + 'static>(
             () = wake.notified() => {}
             ticket = at(again) => {
                 again = None;
-                player.reopen_refill(ticket);
+                player.with(|p| p.reopen_refill(ticket));
             }
         }
-        let Some(due) = player.due_refill() else {
+        let Some(due) = player.with(|p| p.due_refill()) else {
             continue;
         };
-        match fill(&services, &player, &library, due, &sink).await {
+        match fill(services, player, library, due, sink).await {
             Ok(wait) => again = wait.map(|wait| (Instant::now() + wait, due.ticket)),
             Err(error) => tracing::warn!("could not refill the queue: {error}"),
         }
@@ -86,7 +101,7 @@ async fn fill<Y: Source + 'static, S: Source + 'static>(
         earlier: earlier(services, player, library, seed.id).await?,
     };
     for _ in 0..PICKS {
-        let Some(context) = player.refill_context(due.ticket) else {
+        let Some(context) = player.with(|p| p.refill_context(due.ticket)) else {
             break;
         };
         let (shared, offered, about) = (Arc::clone(library), offered.clone(), about.clone());
@@ -104,7 +119,7 @@ async fn fill<Y: Source + 'static, S: Source + 'static>(
             )?)
         })
         .await?;
-        player.note_offered(&radio.related);
+        player.with(|p| p.note_offered(&radio.related));
         let songs = radio.songs;
         if songs.is_empty() || player.finish_refill(sink, due.ticket, &context, songs)? {
             break;
@@ -112,7 +127,7 @@ async fn fill<Y: Source + 'static, S: Source + 'static>(
     }
     Ok(match turn {
         Turn::Taken => {
-            player.serve_refill(due.ticket);
+            player.with(|p| p.serve_refill(due.ticket));
             None
         }
         Turn::Later(wait) => Some(wait),
@@ -128,7 +143,7 @@ async fn earlier<Y: Source + 'static, S: Source + 'static>(
     library: &Arc<Library>,
     seed: Uuid,
 ) -> Result<recs::Offered, IpcError> {
-    let seeds = player.radio_seeds();
+    let seeds = player.with(|p| p.radio_seeds());
     if seeds.iter().all(|&earlier| earlier == seed) {
         return Ok(recs::Offered::default());
     }
@@ -203,7 +218,7 @@ async fn offered<Y: Source + 'static, S: Source + 'static>(
     if asked.is_empty() {
         return Ok((offered, Turn::Taken));
     }
-    if !player.wants_refill(due.ticket) {
+    if !player.with(|p| p.wants_refill(due.ticket)) {
         return Ok((offered, Turn::Held));
     }
     let library = Arc::clone(library);
@@ -213,7 +228,7 @@ async fn offered<Y: Source + 'static, S: Source + 'static>(
     }
     let wanted = || {
         let player = player.clone();
-        move || player.wants_refill(due.ticket)
+        move || player.with(|p| p.wants_refill(due.ticket))
     };
     let youtube = ask(Arc::clone(&services.youtube), youtube, wanted());
     let soundcloud = ask(Arc::clone(&services.soundcloud), soundcloud, wanted());

@@ -16,7 +16,7 @@
   let { message, info = false, ondismiss }: Props = $props();
 </script>
 
-<div class="toast" {@attach escapeCloses(ondismiss)}>
+<div class="toast" data-info={info ? '' : undefined} {@attach escapeCloses(ondismiss)}>
   <div class="toast-message" role={info ? 'status' : 'alert'}>
     {#if info}
       <CheckCircleIcon size={20} weight="fill" aria-hidden="true" />

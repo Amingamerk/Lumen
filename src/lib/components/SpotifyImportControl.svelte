@@ -1,7 +1,7 @@
 <!-- Where the Spotify import stands, and the buttons that start, resume or cancel it. -->
 <script lang="ts">
   import { releasePointerFocus } from '../focus';
-  import { formatNumber } from '../format';
+  import { formatClock, formatNumber } from '../format';
   import { updateStep } from '../libraryUpdate';
   import type { SpotifyStore } from '../stores/spotify.svelte';
   import ListChecksIcon from 'phosphor-svelte/lib/ListChecksIcon';
@@ -55,9 +55,6 @@
     if (fresh) asking = true;
     else void spotify.start();
   }
-
-  const clock = (ms: number) =>
-    new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 </script>
 
 {#if spotify.error}
@@ -88,7 +85,7 @@
     {:else if status.state === 'coolingDown'}
       <p>
         Spotify asked Lumen to slow down. The {status.update ? 'update' : 'import'} goes on after
-        {clock(status.untilMs)}.
+        {formatClock(status.untilMs)}.
       </p>
     {:else if status.state === 'paused'}
       <p>
@@ -139,7 +136,7 @@
     <div class="mt-6" role="status">
       <p>{formatNumber(matching.matched)} of {formatNumber(matching.total)} matched</p>
       {#if matching.state === 'coolingDown'}
-        <p>Matching goes on after {clock(matching.untilMs)}.</p>
+        <p>Matching goes on after {formatClock(matching.untilMs)}.</p>
       {:else if matching.state === 'waiting'}
         <p>Matching waits: {matching.message}.</p>
       {/if}

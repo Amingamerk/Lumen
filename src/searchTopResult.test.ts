@@ -1,12 +1,12 @@
 // The Top Result card and its quick-play rows under the All type chip.
-import { readFileSync } from 'node:fs';
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
 import type { HitRow, TrackRow } from './lib/ipc';
 import { appStores, fakeBridge, searchView, showSearch, tracks } from './lib/testing';
+import { readAppCss } from './lib/testing/css';
 
-const appCss = readFileSync('src/app.css', 'utf8');
+const appCss = readAppCss();
 
 const song = (id: string, title: string): TrackRow => ({ ...tracks()[0], id, title });
 const [harbor, lamp] = tracks();

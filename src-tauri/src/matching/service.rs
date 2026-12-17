@@ -13,7 +13,9 @@ use uuid::Uuid;
 
 use super::{WEIGHTS, best, measure};
 use crate::catalog::{SourceKind, SourceRef, Track};
-use crate::library::{Library, LibraryError, Match, MatchScores, Waiting};
+use crate::library::{
+    Library, LibraryError, Match, MatchQueue, MatchScores, Waiting, WaitingCursor,
+};
 use crate::secrets::SecretStore;
 use crate::sources::soundcloud::SoundCloud;
 use crate::sources::spotify::{LookupError, Spotify};
@@ -29,6 +31,9 @@ const PAUSE: Duration = Duration::from_secs(2);
 const NAP: Duration = Duration::from_secs(5);
 /// A song whose requests have failed this often is passed over.
 const MAX_SONG_TRIES: usize = 3;
+/// The imported songs are counted again after this many songs. In between, the
+/// count moves with each song that got a match.
+const COUNT_EVERY: usize = 50;
 
 // Fixed texts: they reach the UI.
 const SIGN_IN: &str = "Log in to YouTube Music to match your songs";
@@ -110,6 +115,14 @@ enum Cooling {
     YouTube,
 }
 
+/// The counts a run announces between two songs.
+struct Tally {
+    matched: usize,
+    total: usize,
+    /// Songs settled since they were counted.
+    songs: usize,
+}
+
 /// What a song's ISRC search found without settling it. These compete with the
 /// title search, also after a wait or a resume.
 #[derive(Default)]
@@ -188,17 +201,25 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
                 return self.change(&mut inner, state);
             }
         }
+        let mut youtube = WaitingCursor::default();
+        let mut soundcloud = WaitingCursor::default();
+        let mut tally = None;
         loop {
-            let outcome = match self.library.next_to_match() {
+            let mut settled = None;
+            let outcome = match self.next(MatchQueue::YouTube, &mut youtube).await {
                 Ok(Some(song)) => {
                     self.show(MatchState::Matching);
                     let outcome = self.match_song(&song, &mut leftover).await;
-                    self.count_try(&song.spotify_id, outcome)
+                    let outcome = self.count_try(&song.spotify_id, outcome);
+                    settled = Some(song.spotify_id);
+                    outcome
                 }
-                Ok(None) => match self.next_for_soundcloud() {
+                Ok(None) => match self.next_for_soundcloud_in(&mut soundcloud).await {
                     Ok(Some(song)) => {
                         self.show(MatchState::Matching);
-                        self.search_soundcloud(&song).await
+                        let outcome = self.search_soundcloud(&song).await;
+                        settled = Some(song.spotify_id);
+                        outcome
                     }
                     Ok(None) => {
                         // Songs that went away may have left the sign-in unused.
@@ -212,7 +233,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
             match outcome {
                 // The counts moved, whatever the state says.
                 Ok(()) => {
-                    self.change(&mut self.lock(), MatchState::Matching);
+                    self.progressed(settled, &mut tally).await;
                     self.pause().await;
                 }
                 Err(Halt::CoolDown { cooling, until_ms }) => {
@@ -231,6 +252,69 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
                 }
             }
         }
+    }
+
+    /// The next song of `queue`. Read off the async workers: a new batch reads
+    /// the whole library.
+    async fn next(
+        &self,
+        queue: MatchQueue,
+        cursor: &mut WaitingCursor,
+    ) -> Result<Option<Waiting>, LibraryError> {
+        let library = Arc::clone(&self.library);
+        let mut taken = std::mem::take(cursor);
+        let read = tokio::task::spawn_blocking(move || {
+            let next = library.next_waiting(queue, &mut taken);
+            (taken, next)
+        });
+        let (taken, next) = resumed(read.await);
+        *cursor = taken;
+        next
+    }
+
+    /// Announces the counts after a song. Counting reads the whole library, so
+    /// between two counts only the song itself is asked about.
+    async fn progressed(&self, song: Option<String>, tally: &mut Option<Tally>) {
+        match tally {
+            Some(kept) if kept.songs + 1 < COUNT_EVERY => {
+                kept.songs += 1;
+                if song.is_some_and(|id| self.plays_elsewhere(&id)) {
+                    kept.matched = (kept.matched + 1).min(kept.total);
+                }
+            }
+            _ => {
+                let library = Arc::clone(&self.library);
+                let counted = tokio::task::spawn_blocking(move || library.match_progress());
+                let (matched, total) = resumed(counted.await).unwrap_or((0, 0));
+                *tally = Some(Tally {
+                    matched,
+                    total,
+                    songs: 0,
+                });
+            }
+        }
+        let Some(Tally { matched, total, .. }) = *tally else {
+            return;
+        };
+        let mut inner = self.lock();
+        inner.state = MatchState::Matching;
+        inner.revision += 1;
+        (self.announce)(MatchStatus {
+            revision: inner.revision,
+            state: MatchState::Matching,
+            matched,
+            total,
+        });
+    }
+
+    /// Whether the Spotify song has a match on another service.
+    fn plays_elsewhere(&self, spotify_id: &str) -> bool {
+        let song = SourceRef {
+            kind: SourceKind::Spotify,
+            id: spotify_id.to_owned(),
+        };
+        let found = self.library.match_for(&song);
+        matches!(found, Ok(Some(found)) if found.to.kind != SourceKind::Spotify)
     }
 
     /// The one search a song gets at its turn to play while the queue has yet
@@ -297,6 +381,16 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
             },
             None => MatchState::Done,
         });
+    }
+
+    async fn next_for_soundcloud_in(
+        &self,
+        cursor: &mut WaitingCursor,
+    ) -> Result<Option<Waiting>, LibraryError> {
+        if self.lock().soundcloud_held.is_some() || self.soundcloud.ready_login().is_err() {
+            return Ok(None);
+        }
+        self.next(MatchQueue::SoundCloud, cursor).await
     }
 
     /// The next song to search on SoundCloud, if it can be asked now.
@@ -565,6 +659,14 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What a task off the async workers gave. A panic in it goes on as one here.
+fn resumed<T>(joined: Result<T, tokio::task::JoinError>) -> T {
+    match joined {
+        Ok(value) => value,
+        Err(error) => std::panic::resume_unwind(error.into_panic()),
     }
 }
 

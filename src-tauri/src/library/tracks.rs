@@ -270,11 +270,12 @@ pub(super) fn find(conn: &Connection, id: Uuid) -> Result<Option<Track>, Library
             )
          ) ORDER BY matched, place"
     ))?;
-    let sources = refs
-        .query_map([id.to_string()], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?
-        .filter_map(Result::ok)
+    let rows: Vec<(String, String)> = refs
+        .query_map([id.to_string()], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    // A kind this Lumen does not know came from a newer one: left out.
+    let sources = rows
+        .into_iter()
         .filter_map(|(kind, id)| {
             Some(SourceRef {
                 kind: kind_of(&kind)?,
@@ -296,6 +297,31 @@ pub(super) fn find(conn: &Connection, id: Uuid) -> Result<Option<Track>, Library
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_source_row_that_cannot_be_decoded_is_an_error_not_a_song_without_it() {
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::library::schema::migrate(&mut conn).unwrap();
+        let id = uuid::Uuid::from_u128(1);
+        conn.execute(
+            "INSERT INTO tracks (id, title, artists, duration_ms) VALUES (?1, 'T', '[]', 1)",
+            [id.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO track_sources (kind, source_id, track_id)
+             VALUES ('youtube', CAST(X'fffe' AS TEXT), ?1)",
+            [id.to_string()],
+        )
+        .unwrap();
+
+        let found = super::find(&conn, id);
+
+        assert!(
+            matches!(found, Err(super::LibraryError::Database(_))),
+            "{found:?}"
+        );
+    }
+
     use uuid::Uuid;
 
     use super::super::testing::{memory, song};
