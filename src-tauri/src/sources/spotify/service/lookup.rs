@@ -1,8 +1,13 @@
 //! One song's track metadata, looked up when matching gets to it: the same gate,
 //! tokens and session as the import's pages.
 
-use super::*;
-use crate::library::SpotifyMeta;
+use super::transport::Failure;
+use super::{Spotify, UNREADABLE_SESSION};
+use crate::library::{LibraryError, SpotifyMeta};
+use crate::secrets::SecretStore;
+use crate::sources::spotify::web::token_flow::{Method, Step, Tokens};
+use crate::sources::spotify::{Session, isrc};
+use crate::sources::youtube::{GateClock, GateError, GateView, Transport};
 
 /// Why a lookup gave nothing.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -87,7 +92,6 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         Ok(Some(meta))
     }
 
-    /// As a page: a 401 is answered with new tokens and one more try.
     async fn metadata(
         &self,
         generation: u64,
@@ -95,35 +99,16 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         session: &Session,
         id: &str,
     ) -> Result<SpotifyMeta, Failure> {
-        match self.metadata_once(generation, tokens, session, id).await {
-            Err(Failure::StaleToken) => tokens.invalidate(),
-            other => return other,
-        }
-        match self.metadata_once(generation, tokens, session, id).await {
-            Err(Failure::StaleToken) => Err(Failure::Refused),
-            other => other,
-        }
-    }
-
-    async fn metadata_once(
-        &self,
-        generation: u64,
-        tokens: &mut Tokens,
-        session: &Session,
-        id: &str,
-    ) -> Result<SpotifyMeta, Failure> {
-        let signed = self.authorize(generation, tokens, session).await?;
-        let request = isrc::metadata(&signed, id).ok_or(Failure::Missing)?;
-        self.get(generation, Step::Lookup, request, |body| {
-            isrc::parse(body).ok_or(Failure::Unexpected)
-        })
-        .await
-        // The song's own request: a failure of the token flow says nothing
-        // about it.
-        .map_err(|failure| match failure {
-            Failure::Unexpected => Failure::BadSong,
-            other => other,
-        })
+        tokens
+            .request(
+                &self.gated(generation),
+                &self.clock,
+                session,
+                (Step::Lookup, Method::Get),
+                |signed| isrc::metadata(signed, id).ok_or(Failure::Missing),
+                |body| isrc::parse(body).ok_or(Failure::Unexpected),
+            )
+            .await
     }
 }
 

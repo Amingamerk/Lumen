@@ -351,7 +351,9 @@ async fn a_restart_keeps_the_session_only_while_an_import_is_unfinished() {
     assert_eq!(f.offsets(), [0, 1, 1, 0]);
     assert_eq!(f.titles(), ["Song 1", "Song 2"]);
     for song in [1, 2] {
-        f.library.give_up_matching(&page::fake::id(song)).unwrap();
+        f.library
+            .give_up_matching(&crate::sources::spotify::page::fake::id(song))
+            .unwrap();
     }
 
     // A session left behind with nothing to do is removed at the next start.

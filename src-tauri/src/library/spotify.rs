@@ -4,7 +4,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
-use super::update::{Listable, ListedPlaylist, put_on_top};
+use super::update::{Listable, ListedPlaylist, PlaylistKey, put_on_top};
 use super::{Library, LibraryError, matches, playlists, sql_int, tracks};
 use crate::catalog::{MAX_SLICE, SourceKind, Track, TrackSlice};
 
@@ -233,7 +233,12 @@ impl Library {
             )?;
         }
         let local = if complete {
-            let local = playlists::replace_imported(&tx, &queued.playlist)?;
+            let local = playlists::replace_playlist(
+                &tx,
+                SourceKind::Spotify,
+                queued.playlist.listed(),
+                "FROM spotify_staging WHERE spotify_id = ?2",
+            )?;
             tx.execute("DELETE FROM spotify_queue WHERE spotify_id = ?1", [id])?;
             Some(local)
         } else {
@@ -271,8 +276,16 @@ impl Library {
         let tx = conn.transaction()?;
         tx.execute(
             "INSERT OR REPLACE INTO left_out_playlists (playlist_id, marker, left_at)
-             SELECT 'spotify-' || spotify_id, marker, ?2 FROM spotify_queue WHERE spotify_id = ?1",
-            params![spotify_id, sql_int(self.now_ms())],
+             SELECT ?3, marker, ?2 FROM spotify_queue WHERE spotify_id = ?1",
+            params![
+                spotify_id,
+                sql_int(self.now_ms()),
+                PlaylistKey {
+                    kind: SourceKind::Spotify,
+                    remote_id: spotify_id,
+                }
+                .local_id()
+            ],
         )?;
         tx.execute(
             "DELETE FROM spotify_queue WHERE spotify_id = ?1",
