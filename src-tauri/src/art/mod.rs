@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use tokio::sync::{OnceCell, Semaphore};
+use tokio::sync::{OnceCell, Semaphore, watch};
 
 pub use fetch::{Fetch, FetchError, HttpFetch};
 pub use host::allowed as allowed_address;
@@ -127,20 +127,21 @@ pub struct ArtCache<F, C = SystemClock> {
     /// Callers waiting for the same picture share one fetch.
     inflight: Mutex<HashMap<String, Arc<Made>>>,
     /// Callers waiting for the same color share one look at the thumbnail.
-    colors: Mutex<HashMap<String, Arc<Colored>>>,
+    colors: Arc<Mutex<HashMap<String, Colored>>>,
     /// When the image host refused, and how often in a row.
     backoff: Mutex<Backoff>,
     /// Pictures that failed, and when they may be tried again.
     failed: Mutex<HashMap<String, Duration>>,
     /// How many colors were taken from pictures, so tests see the cache work.
-    colors_made: std::sync::atomic::AtomicUsize,
+    colors_made: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// What one fetch came to; every caller waiting for it reads the same.
 type Made = OnceCell<Result<(), ArtError>>;
 
-/// What one look for a color came to.
-type Colored = OnceCell<Result<Option<String>, ArtError>>;
+/// What one look for a color came to. Driven by a single blocking task so
+/// aborting one caller never starts a duplicate disk write.
+type Colored = watch::Receiver<Option<Result<Option<String>, ArtError>>>;
 
 /// One caller's share in the work under `key`. When the work is done, or the
 /// last caller has left, also by being dropped, the entry goes.
@@ -201,10 +202,10 @@ impl<F: Fetch, C: Clock> ArtCache<F, C> {
             disk: Arc::new(disk),
             work: Semaphore::new(CONCURRENCY),
             inflight: Mutex::default(),
-            colors: Mutex::default(),
+            colors: Arc::default(),
             backoff: Mutex::default(),
             failed: Mutex::default(),
-            colors_made: std::sync::atomic::AtomicUsize::new(0),
+            colors_made: Arc::default(),
         })
     }
 
@@ -242,36 +243,46 @@ impl<F: Fetch, C: Clock> ArtCache<F, C> {
     pub async fn color(&self, address: &str) -> Result<Option<String>, ArtError> {
         let url = host::allowed(address).ok_or(ArtError::NotAllowed)?;
         let key = key(&url);
-        let flight = Flight::join(&self.colors, &key);
-        let taken = flight.cell().get_or_init(|| self.take_color(&key));
-        taken.await.clone()
-    }
-
-    /// Reads the kept color, or takes it from the small thumbnail and keeps it.
-    /// One run serves everyone waiting for it.
-    async fn take_color(&self, key: &str) -> Result<Option<String>, ArtError> {
-        let (disk, key) = (Arc::clone(&self.disk), key.to_owned());
-        let made: Result<_, ArtError> = tokio::task::spawn_blocking(move || {
-            if let Some(kept) = disk.read_color(&key) {
-                return Ok((kept, false));
+        let mut rx = {
+            let mut map = lock(&self.colors);
+            if let Some(existing) = map.get(&key) {
+                existing.clone()
+            } else {
+                let (tx, rx) = watch::channel(None);
+                map.insert(key.clone(), rx.clone());
+                let disk = Arc::clone(&self.disk);
+                let colors = Arc::clone(&self.colors);
+                let colors_made = Arc::clone(&self.colors_made);
+                let task_key = key.clone();
+                tokio::task::spawn_blocking(move || {
+                    struct Clear<'a> {
+                        map: &'a Mutex<HashMap<String, Colored>>,
+                        key: &'a str,
+                    }
+                    impl Drop for Clear<'_> {
+                        fn drop(&mut self) {
+                            lock(self.map).remove(self.key);
+                        }
+                    }
+                    let clear = Clear {
+                        map: &colors,
+                        key: &task_key,
+                    };
+                    let result = take_color_sync(&disk, &task_key, &colors_made);
+                    drop(clear);
+                    let _ = tx.send(Some(result));
+                });
+                rx
             }
-            let Some(thumbnail) = disk.read(&key, Size::Small) else {
-                return Ok((None, false));
-            };
-            let color = color::dominant(&thumbnail);
-            drop(thumbnail);
-            disk.write_color(&key, color.as_deref())
-                .map_err(|error| ArtError::Disk(error.to_string()))?;
-            Ok((color, true))
-        })
-        .await
-        .map_err(|_| ArtError::Decode("the work was cut short".to_owned()))?;
-        let (color, computed) = made?;
-        if computed {
-            self.colors_made
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        };
+        loop {
+            if let Some(result) = rx.borrow().as_ref() {
+                return result.clone();
+            }
+            if rx.changed().await.is_err() {
+                return Err(ArtError::Decode("the work was cut short".to_owned()));
+            }
         }
-        Ok(color)
     }
 
     #[cfg(test)]
@@ -360,6 +371,27 @@ impl<F: Fetch, C: Clock> ArtCache<F, C> {
             None => Ok(()),
         }
     }
+}
+
+/// Reads the kept color, or takes it from the small thumbnail and keeps it.
+/// One run serves everyone waiting for it.
+fn take_color_sync(
+    disk: &disk::Disk,
+    key: &str,
+    colors_made: &std::sync::atomic::AtomicUsize,
+) -> Result<Option<String>, ArtError> {
+    if let Some(kept) = disk.read_color(key) {
+        return Ok(kept);
+    }
+    let Some(thumbnail) = disk.read(key, Size::Small) else {
+        return Ok(None);
+    };
+    let color = color::dominant(&thumbnail);
+    drop(thumbnail);
+    disk.write_color(key, color.as_deref())
+        .map_err(|error| ArtError::Disk(error.to_string()))?;
+    colors_made.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    Ok(color)
 }
 
 /// Names a picture on disk: the digest of its address.
