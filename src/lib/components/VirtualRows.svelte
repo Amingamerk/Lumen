@@ -1,20 +1,22 @@
 <!--
-  A list held in memory, drawn a window at a time: only the rows near the view are in the
-  DOM. It scrolls with the page, in the nearest `[data-scroller]`. Each visual row is as tall as
-  `rowHeight`; the `row` snippet draws an item inside its `<li>`.
+  A list held in memory (or indexed by `count`), drawn a window at a time: only the rows near the
+  view are in the DOM. It scrolls with the page, in the nearest `[data-scroller]`. Each visual row
+  is as tall as `rowHeight`; the `row` snippet draws an item inside its `<li>`.
 -->
-<script lang="ts" generics="T">
+<script lang="ts" generics="T = number">
   import type { Attachment } from 'svelte/attachments';
   import type { Snippet } from 'svelte';
   import { rowRange } from '../virtual';
 
   interface Props {
-    items: T[];
+    items?: T[];
+    /** Number of virtual rows when indexing directly by position without allocating an array. */
+    count?: number;
     rowHeight: number;
     /** The id of the heading that names the list. */
     labelledby: string;
-    /** A stable key for an item. */
-    key: (item: T) => string;
+    /** A stable key for an item; defaults to `String` for index mode. */
+    key?: (item: T) => string;
     /** Extra classes for each row. */
     rowClass?: string;
     /** Extra attributes for each row. */
@@ -33,9 +35,10 @@
 
   let {
     items,
+    count,
     rowHeight,
     labelledby,
-    key,
+    key = (item: T) => String(item),
     rowClass = '',
     rowData,
     class: className = '',
@@ -52,19 +55,27 @@
   let viewport = $state.raw(0);
   let listElement = $state<HTMLElement>();
 
-  const rowCount = $derived(Math.ceil(items.length / columns));
+  const totalItems = $derived(count ?? items?.length ?? 0);
+  const rowCount = $derived(Math.ceil(totalItems / columns));
   const range = $derived(
     rowRange({ scrolled, viewport, rowHeight, total: rowCount, overscan: OVERSCAN }),
   );
   const firstItem = $derived(range.start * columns);
-  const shown = $derived(items.slice(firstItem, Math.min(range.end * columns, items.length)));
+  const lastItem = $derived(Math.min(range.end * columns, totalItems));
+  const shown = $derived.by((): T[] => {
+    if (items) return items.slice(firstItem, lastItem);
+    return Array.from(
+      { length: Math.max(0, lastItem - firstItem) },
+      (_, offset) => (firstItem + offset) as T,
+    );
+  });
 
   $effect(() => onrange?.(range.start, range.end));
 
   $effect(() => {
     const index = scrollToIndex;
     const list = listElement;
-    if (index === undefined || index < 0 || index >= items.length || !list) return;
+    if (index === undefined || index < 0 || index >= totalItems || !list) return;
 
     const scroller = list.closest<HTMLElement>('[data-scroller]');
     if (!scroller || scroller.clientHeight === 0) return;
@@ -124,7 +135,7 @@
       class="vrow {rowClass}"
       data-kind={rowData?.(item)}
       aria-posinset={position + 1}
-      aria-setsize={items.length}
+      aria-setsize={totalItems}
       style:height="{rowHeight}px"
       style:left={columns > 1 ? `calc(${(column * 100) / columns}% + ${(column * columnGap) / columns}px)` : undefined}
       style:width={columns > 1 ? `calc(${100 / columns}% - ${((columns - 1) * columnGap) / columns}px)` : undefined}

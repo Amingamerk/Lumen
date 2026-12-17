@@ -1,0 +1,797 @@
+@layer components {
+  /* App shell & panel resizers */
+  .shell {
+    display: grid;
+    grid-template-areas:
+      'sidebar stage'
+      'player player';
+    grid-template-columns: minmax(var(--panel-left-min, 220px), var(--panel-left)) minmax(440px, 1fr);
+    grid-template-rows: minmax(0, 1fr) var(--player-height);
+    height: 100dvh;
+  }
+
+  /* The right panel takes a third column. In a tight window the side panels give
+     way before the main view does. */
+  .shell[data-right='open'] {
+    grid-template-areas:
+      'sidebar stage queue'
+      'player player player';
+    grid-template-columns:
+      minmax(var(--panel-left-min, 220px), var(--panel-left)) minmax(440px, 1fr)
+      minmax(280px, var(--panel-right));
+  }
+
+  .shell-left,
+  .shell-right {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .shell-left {
+    grid-area: sidebar;
+  }
+
+  .shell-right {
+    grid-area: queue;
+  }
+
+  .shell-left > :first-child,
+  .shell-right > :first-child {
+    flex: 1;
+  }
+
+  /* A strip just inside the edge it moves, unseen until pointed at. It lies on the
+     side of the edge that has no scrollbar. */
+  .resizer {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: var(--z-resizer);
+    width: 6px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  .resizer[data-side='left'] {
+    right: 0;
+  }
+
+  .resizer[data-side='right'] {
+    left: 0;
+  }
+
+  .resizer::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 2px;
+  }
+
+  .resizer[data-side='left']::after {
+    right: 0;
+    left: auto;
+  }
+
+  .resizer:hover::after,
+  .resizer:active::after {
+    background: var(--color-lit);
+  }
+
+  .resizer:focus-visible {
+    outline: none;
+  }
+
+  .resizer:focus-visible::after {
+    background: var(--color-lume-hi);
+  }
+
+  /* Sidebar & shared navigation rows */
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 12px;
+    user-select: none;
+  }
+
+  .brand {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 0 16px 10px;
+  }
+
+  .sidebar-rule {
+    flex-shrink: 0;
+    margin: 12px;
+    border-top: 1px solid var(--color-edge);
+  }
+
+  .new-playlist {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 38px;
+    margin: 0 4px 12px;
+    border-radius: var(--radius-chip);
+    background: var(--color-raise);
+    color: var(--color-ink);
+    font-weight: 600;
+  }
+
+  .new-playlist:hover {
+    background: var(--color-lit);
+  }
+
+  .nav-link {
+    display: flex;
+    align-items: center;
+    padding-inline: 12px;
+    border-radius: var(--radius-row);
+    color: var(--color-ink-soft);
+  }
+
+  /* Inside a scrolling list an outer ring would be clipped. */
+  .nav-link:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .nav-link:hover {
+    background: var(--color-raise);
+    color: var(--color-ink);
+  }
+
+  .nav-link:active {
+    background: var(--color-lit);
+  }
+
+  .nav-link[aria-current='page'] {
+    background: var(--color-lit);
+    color: var(--color-ink);
+  }
+
+  .nav-link[aria-current='page'] > svg {
+    color: var(--color-lume);
+  }
+
+  .library-chips {
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-inline: 2px;
+  }
+
+  .library-chips .chip {
+    height: 28px;
+    padding-inline: 10px;
+    font-size: var(--text-meta);
+  }
+
+  /* Keep the three primary sidebar filter chips on one row without orphan wrap. */
+  .sidebar .library-chips {
+    gap: 5px;
+    padding-inline: 0;
+  }
+
+  .sidebar .library-chips .chip {
+    height: 26px;
+    padding-inline: 8px;
+    font-size: var(--text-table);
+  }
+
+  /* The name search on the left, the sort order on the right. */
+  .library-tools {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 2px 4px;
+  }
+
+  .library-search {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    padding-inline: 8px;
+    border-radius: var(--radius-card);
+    background: var(--color-raise);
+    color: var(--color-ink);
+    font-size: var(--text-meta);
+  }
+
+  .library-sort {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    margin-left: auto;
+    padding-inline: 8px;
+    border-radius: var(--radius-row);
+    color: var(--color-ink-faint);
+    font-size: var(--text-meta);
+    font-weight: 600;
+  }
+
+  .library-sort:hover {
+    background: var(--color-raise);
+    color: var(--color-ink);
+  }
+
+  .library-item {
+    width: 100%;
+    height: 52px;
+    gap: 12px;
+    padding-inline: 8px;
+    text-align: left;
+  }
+
+  .library-cover {
+    flex: none;
+    width: 40px;
+    height: 40px;
+  }
+
+  /* Too small for a corner: the initials sit in the middle. */
+  .library-cover .art {
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    padding: 0;
+    border-radius: var(--radius-card);
+  }
+
+  .library-cover[data-round] .art {
+    border-radius: 999px;
+  }
+
+  /* The rail: icons and covers, centred, with no scrollbar to squeeze them. */
+  .sidebar[data-rail],
+  .sidebar[data-rail] .playlist-nav {
+    scrollbar-width: none;
+  }
+
+  .sidebar[data-rail] .brand {
+    flex-direction: column;
+    padding-left: 0;
+  }
+
+  .sidebar[data-rail] .nav-link {
+    justify-content: center;
+  }
+
+  .sidebar[data-rail] .library-item {
+    padding-inline: 4px;
+  }
+
+  .sidebar[data-rail] .new-playlist {
+    width: 40px;
+    height: 40px;
+    margin: 0 auto 12px;
+  }
+
+  /* The playlists take what is left, but keep two rows: in a low window the
+     whole sidebar scrolls instead. */
+  .playlist-nav {
+    flex: 1 1 0;
+    min-height: 104px;
+  }
+
+  /* Main frame, topbar, pages & hero headers */
+  .stage {
+    grid-area: stage;
+    position: relative;
+    isolation: isolate;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--color-deck);
+  }
+
+  .stage:focus-visible {
+    outline-offset: -2px;
+  }
+
+  /* A pool of light under a filament on the top edge. */
+  .beam {
+    position: absolute;
+    z-index: -1;
+    top: -380px;
+    left: -260px;
+    width: 960px;
+    height: 760px;
+    background: radial-gradient(
+      closest-side,
+      color-mix(in srgb, var(--color-lume) 28%, transparent),
+      color-mix(in srgb, var(--color-iris) 15%, transparent) 46%,
+      color-mix(in srgb, var(--color-iris) 4%, transparent) 72%,
+      transparent
+    );
+    pointer-events: none;
+  }
+
+  .beam::after {
+    content: '';
+    position: absolute;
+    top: 380px;
+    left: 50%;
+    width: 300px;
+    height: 2px;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      var(--color-iris),
+      var(--color-lume),
+      var(--color-ember),
+      transparent
+    );
+    translate: -50% 0;
+  }
+
+  .main-scroller {
+    height: 100%;
+    /* What the keyboard scrolls to stops below the top bar. */
+    scroll-padding-top: var(--topbar-height);
+  }
+
+  /* Stays at the top while the page scrolls under it, and fades in. */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: calc(var(--z-sticky) + 1);
+    isolation: isolate;
+  }
+
+  .topbar::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    background: var(--color-deck);
+    opacity: var(--fade, 0);
+  }
+
+  /* The colour of the page's header: see lib/pageTint.svelte.ts. */
+  .topbar[data-tone]::before {
+    background: color-mix(in oklab, var(--ground) 80%, var(--color-deck));
+  }
+
+  .topbar-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 32rem) 1fr;
+    align-items: center;
+    gap: 16px;
+    height: var(--topbar-height);
+    padding-inline: 16px;
+    user-select: none;
+  }
+
+  .page-body {
+    padding: 8px var(--page-pad) 40px;
+  }
+
+  .page-title {
+    font-family: var(--font-display);
+    font-size: var(--text-page);
+    font-weight: 740;
+    letter-spacing: -0.035em;
+    line-height: 1;
+    text-wrap: balance;
+  }
+
+  /* A playlist's name, very large; `cqi` is of the head it stands in. */
+  .playlist-title {
+    display: -webkit-box;
+    overflow: hidden;
+    margin-block: 4px 0;
+    padding-bottom: 0.08em;
+    font-size: clamp(2.5rem, 9cqi, 6rem);
+    line-height: 1.05;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  /* A long name steps down, so it still reads whole. */
+  .playlist-title[data-long] {
+    font-size: clamp(2rem, 5.5cqi, 3.5rem);
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+  }
+
+  .hero-label {
+    color: var(--color-ink);
+    font-size: var(--text-meta);
+    font-weight: 600;
+  }
+
+  /* Under a head: the play button, then what else can be done with the list. */
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px;
+    padding-block: 8px 16px;
+    user-select: none;
+  }
+
+  /* Holds the wash, which scrolls away with the page. */
+  .page-column {
+    position: relative;
+  }
+
+  /*
+   * A page with a header colour washes it down from the top edge, behind the top
+   * bar and any notice, and fades into the background. No box around the header.
+   */
+  .page-wash {
+    position: absolute;
+    z-index: -1;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 520px;
+    background:
+      radial-gradient(
+        64% 80% at 14% 0%,
+        color-mix(in oklab, var(--glow) 30%, transparent),
+        transparent 72%
+      ),
+      linear-gradient(
+        180deg,
+        color-mix(in oklab, var(--glow) 26%, transparent),
+        color-mix(in oklab, var(--ground) 42%, transparent) 55%,
+        transparent
+      );
+    pointer-events: none;
+  }
+
+  /* The head of a playlist or album. It bleeds to the edges of the main view. */
+  .hero {
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    gap: 24px;
+    margin-inline: calc(-1 * var(--page-pad));
+    padding: 1.25rem var(--page-pad) 1.5rem;
+    container-type: inline-size;
+  }
+
+  /* The large cover at the head of a playlist or album. */
+  .cover {
+    flex: none;
+    width: clamp(160px, 25cqi, 224px);
+    border-radius: var(--radius-card);
+    box-shadow: 0 24px 48px -24px rgb(4 3 9 / 0.9);
+  }
+
+  .cover[data-round] .art {
+    border-radius: 999px;
+  }
+
+  /* Home layout */
+  .home {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    container-type: inline-size;
+  }
+
+  .home-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .home-greeting {
+    font-family: var(--font-display);
+    font-size: 2rem;
+    font-weight: 740;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+  }
+
+  /* Queue panel */
+  .queue-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+    padding: 16px 12px 12px;
+    background: var(--color-night);
+    user-select: none;
+  }
+
+  /* A narrow window has no room for three columns: the panel lies over the main
+     view. */
+  @media (max-width: 1099px) {
+    .shell[data-right='open'] {
+      grid-template-areas:
+        'sidebar stage'
+        'player player';
+      grid-template-columns: minmax(var(--panel-left-min, 220px), var(--panel-left)) minmax(440px, 1fr);
+    }
+
+    .shell-right {
+      grid-area: stage;
+      justify-self: end;
+      z-index: var(--z-drawer);
+      width: min(var(--panel-right), 100%);
+    }
+
+    .queue-panel {
+      box-shadow: -1px 0 0 var(--color-edge);
+    }
+  }
+
+  .queue-label {
+    margin-bottom: 4px;
+    color: var(--color-ink-faint);
+    font-size: var(--text-meta);
+    font-weight: 600;
+  }
+
+  .queue-scroll {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .queue-list {
+    position: relative;
+    /* Rows are placed by hand, so the browser must not nudge the scroll to follow them. */
+    overflow-anchor: none;
+  }
+
+  .queue-row {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-left: 4px;
+    line-height: 1.25;
+  }
+
+  .queue-row[data-dragged='true'] {
+    opacity: 0.5;
+  }
+
+  /* Sits inside its row, so every row keeps the same height. */
+  .queue-heading {
+    overflow: hidden;
+    color: var(--color-lume-hi);
+    font-size: 11px;
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* The title and artists of a row: pressing them plays the row. */
+  .queue-play {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .queue-handle,
+  .queue-remove {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius-row);
+    color: var(--color-ink-faint);
+  }
+
+  .queue-handle {
+    cursor: grab;
+    touch-action: none;
+  }
+
+  .queue-remove {
+    cursor: pointer;
+  }
+
+  .queue-handle:hover,
+  .queue-remove:hover {
+    background: var(--color-raise);
+    color: var(--color-ink);
+  }
+
+  .queue-handle:focus-visible,
+  .queue-remove:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .queue-drop {
+    position: absolute;
+    right: 0;
+    left: 0;
+    height: 2px;
+    margin-top: -1px;
+    border-radius: 999px;
+    background: var(--color-lume);
+    pointer-events: none;
+  }
+
+  /* Player bar, seek & volume */
+  .player {
+    grid-area: player;
+    display: grid;
+    /* The sides are equal, so the transport stays in the middle of the window. */
+    grid-template-columns: minmax(180px, 1fr) minmax(240px, 1.3fr) minmax(180px, 1fr);
+    align-items: center;
+    gap: 16px;
+    padding-inline: 16px;
+    background: var(--color-night);
+    user-select: none;
+  }
+
+  .player-now {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .player-centre {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-self: center;
+    gap: 4px;
+    width: 100%;
+    max-width: 720px;
+  }
+
+  .player-end {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .art-slot {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    border-radius: var(--radius-card);
+    background: var(--color-raise);
+    color: var(--color-ink-faint);
+  }
+
+  /* A button that cannot act does not light up under the pointer. */
+  .player .icon-btn:is(:disabled, [aria-disabled='true']):hover {
+    color: var(--color-ink-soft);
+  }
+
+  .player .icon-btn-accent:is(:disabled, :disabled:hover) {
+    background: var(--color-lume);
+    color: var(--color-night);
+  }
+
+  .player .icon-btn[aria-expanded='true'] {
+    color: var(--color-lume-hi);
+  }
+
+  /* Shuffle and repeat. On shows as light and a dot, not by colour alone. */
+  .player-mode {
+    position: relative;
+  }
+
+  .player-mode[aria-pressed='true']::after {
+    content: '';
+    position: absolute;
+    bottom: 1px;
+    width: 4px;
+    height: 4px;
+    border-radius: 999px;
+    background: currentColor;
+  }
+
+  /* The cover of the current Track, small: its initials sit in the middle. */
+  .now-art {
+    flex: none;
+    width: 56px;
+  }
+
+  .now-art .art {
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .seek {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    color: var(--color-ink-faint);
+    font-size: var(--text-table);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .seek > span {
+    min-width: 36px;
+  }
+
+  .seek > span:first-child {
+    text-align: right;
+  }
+
+  /* A thin bar, lit as far as --fill. Pointing at it or reaching it with the
+     keyboard thickens it and shows its thumb. */
+  .slider {
+    --track: 4px;
+    --thumb: 0;
+    flex: 1;
+    min-width: 0;
+    height: 16px;
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .slider::-webkit-slider-runnable-track {
+    height: var(--track);
+    border-radius: 999px;
+    background: linear-gradient(
+      to right,
+      var(--color-lume) var(--fill, 0%),
+      var(--color-lit) var(--fill, 0%)
+    );
+  }
+
+  .slider::-webkit-slider-thumb {
+    appearance: none;
+    width: 12px;
+    height: 12px;
+    margin-top: calc((var(--track) - 12px) / 2);
+    border-radius: 999px;
+    background: var(--color-ink);
+    opacity: var(--thumb);
+  }
+
+  .slider:not(:disabled):is(:hover, :focus-visible, :active) {
+    --track: 6px;
+    --thumb: 1;
+  }
+
+  .slider:disabled {
+    opacity: 0.38;
+    cursor: default;
+  }
+
+  .volume {
+    display: flex;
+    flex: 0 1 132px;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    margin-left: 4px;
+    color: var(--color-ink-faint);
+  }
+
+  .volume > svg {
+    flex: none;
+  }
+}

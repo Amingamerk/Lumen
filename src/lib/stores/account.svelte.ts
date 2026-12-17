@@ -1,17 +1,16 @@
-import { setFailure } from '../errors';
 import type { AccountStatus, Bridge, DisconnectFailure } from '../ipc';
+import { FailableStore } from './base.svelte';
 
 /** Whether YouTube Music is connected, as Rust reports it. */
-export class AccountStore {
+export class AccountStore extends FailableStore {
   status = $state.raw<AccountStatus | null>(null);
-  error = $state.raw<string | null>(null);
-  failedAt = $state.raw(0);
 
   readonly #bridge: Bridge;
   // An event that beats the first answer is newer than that answer.
   #changes = 0;
 
   constructor(bridge: Bridge) {
+    super();
     this.#bridge = bridge;
   }
 
@@ -20,12 +19,12 @@ export class AccountStore {
     const listeners: (() => void)[] = [];
     try {
       listeners.push(await this.#bridge.onAccountChanged((status) => this.#apply(status)));
-      listeners.push(await this.#bridge.onSignInFailed((reason) => setFailure(this, reason)));
+      listeners.push(await this.#bridge.onSignInFailed((reason) => this.fail(reason)));
       const changes = this.#changes;
       const status = await this.#bridge.getAccountStatus();
       if (changes === this.#changes) this.status = status;
     } catch (error) {
-      setFailure(this, error);
+      this.fail(error);
     }
     return () => {
       for (const stop of listeners) stop();
@@ -33,24 +32,15 @@ export class AccountStore {
   }
 
   signIn(): Promise<void> {
-    return this.#send(() => this.#bridge.signIn());
+    return this.run(() => this.#bridge.signIn());
   }
 
   disconnect(): Promise<void> {
-    return this.#send(() => this.#bridge.disconnect());
+    return this.run(() => this.#bridge.disconnect());
   }
 
   disconnectAllServices(): Promise<DisconnectFailure[]> {
     return this.#bridge.disconnectAllServices();
-  }
-
-  async #send(command: () => Promise<void>): Promise<void> {
-    try {
-      await command();
-      this.error = null;
-    } catch (error) {
-      setFailure(this, error);
-    }
   }
 
   #apply(status: AccountStatus) {

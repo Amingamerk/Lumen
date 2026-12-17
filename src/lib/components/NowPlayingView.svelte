@@ -191,3 +191,193 @@
     </div>
   </div>
 </div>
+
+<style>
+  /* Now Playing docked view (sits above PlayerBar, below dialogs & toasts) */
+  .now-playing-view {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: var(--player-height);
+    left: 0;
+    z-index: var(--z-drawer);
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    padding: 24px var(--page-pad);
+    background: var(--color-night);
+    color: var(--color-ink);
+  }
+
+  .now-playing-header {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .now-playing-tabs {
+    display: flex;
+    gap: 16px;
+  }
+
+  .now-playing-tab {
+    padding: 6px 4px;
+    border-bottom: 2px solid transparent;
+    color: var(--color-ink-faint);
+    font-family: var(--font-display);
+    font-size: 1.05rem;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .now-playing-tab:hover {
+    color: var(--color-ink);
+  }
+
+  .now-playing-tab[aria-selected='true'] {
+    border-bottom-color: var(--color-lume);
+    color: var(--color-lume-hi);
+  }
+
+  .now-playing-body {
+    display: grid;
+    grid-template-columns: minmax(200px, clamp(220px, 32vw, 320px)) minmax(0, 1fr);
+    align-items: center;
+    gap: clamp(20px, 4vw, 48px);
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    max-width: 72rem;
+    margin-inline: auto;
+  }
+
+  @media (max-width: 760px) {
+    .now-playing-body {
+      grid-template-columns: minmax(0, 1fr);
+      align-items: stretch;
+    }
+  }
+
+  .now-playing-feature {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .now-playing-cover {
+    width: min(100%, clamp(180px, 28vw, 300px));
+    aspect-ratio: 1;
+    margin-bottom: 18px;
+    overflow: hidden;
+    border-radius: var(--radius-card);
+    box-shadow: 0 24px 48px -20px rgb(4 3 9 / 0.9);
+  }
+
+  .now-playing-empty {
+    display: grid;
+    place-items: center;
+    background: var(--color-deck);
+    color: var(--color-ink-faint);
+  }
+
+  .now-playing-title {
+    width: 100%;
+    margin-bottom: 4px;
+    overflow: hidden;
+    font-family: var(--font-display);
+    font-size: 1.5rem;
+    font-weight: 700;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .now-playing-artists {
+    width: 100%;
+    margin-bottom: 14px;
+    overflow: hidden;
+    color: var(--color-ink-faint);
+    font-size: var(--text-body);
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .now-playing-pane {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    max-height: 100%;
+    min-height: 200px;
+    padding: 16px;
+    border: 1px solid var(--color-edge);
+    border-radius: var(--radius-card);
+    background: var(--color-deck);
+  }
+
+  .now-playing-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .now-playing-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 8px 4px 4px;
+    border-radius: var(--radius-row);
+  }
+
+  .now-playing-row:hover {
+    background: var(--color-raise);
+  }
+
+  .now-playing-row-btn {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding: 4px;
+    border-radius: var(--radius-row);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .now-playing-row-btn:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+
+  .now-playing-row-art {
+    flex: none;
+    width: 40px;
+    height: 40px;
+  }
+
+  .now-playing-row-art :global(.art) {
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .now-playing-row-time {
+    flex: none;
+    color: var(--color-ink-faint);
+    font-size: var(--text-table);
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .now-playing-tab,
+    .now-playing-row {
+      transition:
+        background-color var(--duration-hover) var(--ease-glide),
+        color var(--duration-hover) var(--ease-glide);
+    }
+  }
+</style>

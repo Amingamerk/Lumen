@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import App from './App.svelte';
 import { appStores, fakeBridge } from './lib/testing';
+import { readAppCss } from './lib/testing/css';
 
 function manyPlaylists() {
   const bridge = fakeBridge();
@@ -23,7 +23,7 @@ function setViewport(scroller: HTMLElement, list: HTMLElement, height: number, l
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
 
-const appCss = readFileSync('src/app.css', 'utf8');
+const appCss = readAppCss();
 
 async function openAppWithPlaylists() {
   const bridge = manyPlaylists();

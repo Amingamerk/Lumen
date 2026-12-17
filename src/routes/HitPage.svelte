@@ -15,6 +15,7 @@
   import ContextMenu from '../lib/components/ui/ContextMenu.svelte';
   import IconButton from '../lib/components/ui/IconButton.svelte';
   import { MenuState, type MenuItem } from '../lib/components/ui/menu.svelte';
+  import PageHero from '../lib/components/ui/PageHero.svelte';
   import Shelf from '../lib/components/ui/Shelf.svelte';
   import Tooltip from '../lib/components/ui/Tooltip.svelte';
   import TrackTable from '../lib/components/TrackTable.svelte';
@@ -160,47 +161,29 @@
   </button>
 
   {#if page}
-    <!-- The backdrop takes the dominant colour of the cover. -->
-    <header
-      class="hero mt-2"
-      data-tone={placeholderArt(page.hit.title).tone}
-      style:--glow={tint?.glow}
-      style:--ground={tint?.ground}
+    <PageHero
+      class="mt-2"
+      label={hitLabel(page.hit.kind)}
+      title={page.hit.title}
+      coverTrack={cover}
+      {tint}
+      round={artist}
+      onpicture={(trackId) => void headerTint.pictureLoaded(trackId)}
     >
-      <div class="cover {artist ? 'hit-cover-round' : ''}">
-        <CoverArt
-          title={page.hit.title}
-          trackId={cover}
-          size={300}
-          onpicture={(trackId) => void headerTint.pictureLoaded(trackId)}
-        />
-      </div>
-      <div class="min-w-0 flex-1">
-        <p class="hero-label">
-          {hitLabel(page.hit.kind)}
-        </p>
-        <h1
-          class="page-title playlist-title"
-          data-long={page.hit.title.length > 22 || undefined}
-          title={page.hit.title}
-        >
-          {page.hit.title}
-        </h1>
-        <p class="hero-meta text-ink-soft mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
+      {#snippet meta()}
+        {#if line}
+          <span class="whitespace-nowrap">{line}</span>
+        {/if}
+        {#if ready}
           {#if line}
-            <span class="whitespace-nowrap">{line}</span>
+            <span aria-hidden="true">·</span>
           {/if}
-          {#if ready}
-            {#if line}
-              <span aria-hidden="true">·</span>
-            {/if}
-            <span class="whitespace-nowrap">
-              {countLabel(tracks.length, 'song', 'songs')}
-            </span>
-          {/if}
-        </p>
-      </div>
-    </header>
+          <span class="whitespace-nowrap">
+            {countLabel(tracks.length, 'song', 'songs')}
+          </span>
+        {/if}
+      {/snippet}
+    </PageHero>
 
     {#if tracks.length}
       <div class="hero-actions">
@@ -359,11 +342,6 @@
 </div>
 
 <style>
-  /* The covers of an artist head are round. */
-  .hit-cover-round :global(.art) {
-    border-radius: 999px;
-  }
-
   /* The sections under the head step down in the page's rhythm. */
   .hit-list {
     margin-top: 24px;

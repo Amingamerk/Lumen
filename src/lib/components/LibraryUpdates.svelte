@@ -3,6 +3,7 @@
   stands while the page shows no one service.
 -->
 <script lang="ts">
+  import { formatClock } from '../format';
   import { isUpdating, updateStep, type AnyImport } from '../libraryUpdate';
   import type { SourceKind } from '../ipc';
   import { SOURCE_NAMES } from '../sources';
@@ -24,9 +25,6 @@
 
   const ready = $derived(services.filter((service) => service.ready && service.status?.updatable));
 
-  const time = (ms: number) =>
-    new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
   /** What to say of an update under way or one that did not get through. */
   function line(source: SourceKind, status: AnyImport): string | null {
     if (!status.update) return null;
@@ -34,7 +32,7 @@
       case 'importing':
         return updateStep(status);
       case 'coolingDown':
-        return `Asked to slow down, goes on after ${time(status.untilMs)}`;
+        return `Asked to slow down, goes on after ${formatClock(status.untilMs)}`;
       case 'stopped':
         return `The update stopped: ${status.message}.`;
       case 'paused':

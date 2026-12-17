@@ -221,6 +221,76 @@
       : '',
   );
 
+  interface InlineNotice {
+    title: string;
+    body: string;
+    dismissLabel: string;
+    ondismiss: () => void;
+    action?: { label: string; run: (event: MouseEvent) => void };
+  }
+
+  const inlineNotice = $derived.by((): InlineNotice | null => {
+    if (soundcloudBlock === 'disconnected' && !dismissedSoundcloud) {
+      return {
+        title: 'Connect SoundCloud to search it',
+        body: 'Sign in with email, Google, Apple or Facebook.',
+        dismissLabel: 'Dismiss SoundCloud notice',
+        ondismiss: () => (dismissedSoundcloud = true),
+        action: { label: 'Connect', run: ask('soundcloud') },
+      };
+    }
+    if (soundcloudBlock === 'expired' && !dismissedSoundcloud) {
+      return {
+        title: 'Your SoundCloud session expired',
+        body: 'Log in again to search SoundCloud.',
+        dismissLabel: 'Dismiss SoundCloud notice',
+        ondismiss: () => (dismissedSoundcloud = true),
+        action: { label: 'Log in again', run: onsoundcloudlogin },
+      };
+    }
+    if (soundcloudBlock === 'gate') return null;
+    if (spotifyBlock === 'disconnected' && !dismissedSpotify) {
+      return {
+        title: 'Connect Spotify playback to search it',
+        body: 'Use a separate free Spotify account, never your main one.',
+        dismissLabel: 'Dismiss Spotify notice',
+        ondismiss: () => (dismissedSpotify = true),
+        action: { label: 'Connect', run: ask('spotify-playback') },
+      };
+    }
+    if (spotifyBlock === 'paused' && !dismissedSpotify) {
+      return {
+        title: 'Spotify search is paused',
+        body: spotifyPause,
+        dismissLabel: 'Dismiss Spotify notice',
+        ondismiss: () => (dismissedSpotify = true),
+        action:
+          spotifyPlayback?.paused?.kind === 'login'
+            ? { label: 'Log in again', run: onspotifyconnect }
+            : undefined,
+      };
+    }
+    if (youtubeFills && youtubeBlock === 'disconnected' && !dismissedYoutube) {
+      return {
+        title: 'Sign in to search YouTube Music',
+        body: 'Lumen searches with your own account.',
+        dismissLabel: 'Dismiss YouTube notice',
+        ondismiss: () => (dismissedYoutube = true),
+        action: { label: 'Sign in', run: ask('youtube') },
+      };
+    }
+    if (youtubeFills && youtubeBlock === 'expired' && !dismissedYoutube) {
+      return {
+        title: 'Your session expired',
+        body: 'Log in again to search YouTube Music.',
+        dismissLabel: 'Dismiss YouTube notice',
+        ondismiss: () => (dismissedYoutube = true),
+        action: { label: 'Log in again', run: onsignin },
+      };
+    }
+    return null;
+  });
+
   onMount(() => void catalog.openSearch());
 
   $effect(() => {
@@ -278,28 +348,17 @@
   <p class="sr-only" role="status">{summary}</p>
 
   <div aria-live="polite">
-    {#if soundcloudBlock === 'disconnected' && !dismissedSoundcloud}
+    {#if inlineNotice}
       <div class="inline-notice">
         <div class="flex items-start justify-between gap-4">
           <div>
-            <h2 class="font-semibold text-lg">Connect SoundCloud to search it</h2>
-            <p class="text-ink-faint text-sm mt-1">Sign in with email, Google, Apple or Facebook.</p>
-            {@render action('Connect', ask('soundcloud'))}
+            <h2 class="font-semibold text-lg">{inlineNotice.title}</h2>
+            <p class="text-ink-faint text-sm mt-1">{inlineNotice.body}</p>
+            {#if inlineNotice.action}
+              {@render action(inlineNotice.action.label, inlineNotice.action.run)}
+            {/if}
           </div>
-          <IconButton label="Dismiss SoundCloud notice" size="sm" onclick={() => dismissedSoundcloud = true}>
-            <XIcon size={16} aria-hidden="true" />
-          </IconButton>
-        </div>
-      </div>
-    {:else if soundcloudBlock === 'expired' && !dismissedSoundcloud}
-      <div class="inline-notice">
-        <div class="flex items-start justify-between gap-4">
-          <div>
-            <h2 class="font-semibold text-lg">Your SoundCloud session expired</h2>
-            <p class="text-ink-faint text-sm mt-1">Log in again to search SoundCloud.</p>
-            {@render action('Log in again', onsoundcloudlogin)}
-          </div>
-          <IconButton label="Dismiss SoundCloud notice" size="sm" onclick={() => dismissedSoundcloud = true}>
+          <IconButton label={inlineNotice.dismissLabel} size="sm" onclick={inlineNotice.ondismiss}>
             <XIcon size={16} aria-hidden="true" />
           </IconButton>
         </div>
@@ -313,60 +372,6 @@
           onresume={onsoundcloudresume}
           closable
         />
-      </div>
-    {:else if spotifyBlock === 'disconnected' && !dismissedSpotify}
-      <div class="inline-notice">
-        <div class="flex items-start justify-between gap-4">
-          <div>
-            <h2 class="font-semibold text-lg">Connect Spotify playback to search it</h2>
-            <p class="text-ink-faint text-sm mt-1">Use a separate free Spotify account, never your main one.</p>
-            {@render action('Connect', ask('spotify-playback'))}
-          </div>
-          <IconButton label="Dismiss Spotify notice" size="sm" onclick={() => dismissedSpotify = true}>
-            <XIcon size={16} aria-hidden="true" />
-          </IconButton>
-        </div>
-      </div>
-    {:else if spotifyBlock === 'paused' && !dismissedSpotify}
-      <div class="inline-notice">
-        <div class="flex items-start justify-between gap-4">
-          <div>
-            <h2 class="font-semibold text-lg">Spotify search is paused</h2>
-            <p class="text-ink-faint text-sm mt-1">{spotifyPause}</p>
-            {#if spotifyPlayback?.paused?.kind === 'login'}
-              {@render action('Log in again', onspotifyconnect)}
-            {/if}
-          </div>
-          <IconButton label="Dismiss Spotify notice" size="sm" onclick={() => dismissedSpotify = true}>
-            <XIcon size={16} aria-hidden="true" />
-          </IconButton>
-        </div>
-      </div>
-    {:else if youtubeFills && youtubeBlock === 'disconnected' && !dismissedYoutube}
-      <div class="inline-notice">
-        <div class="flex items-start justify-between gap-4">
-          <div>
-            <h2 class="font-semibold text-lg">Sign in to search YouTube Music</h2>
-            <p class="text-ink-faint text-sm mt-1">Lumen searches with your own account.</p>
-            {@render action('Sign in', ask('youtube'))}
-          </div>
-          <IconButton label="Dismiss YouTube notice" size="sm" onclick={() => dismissedYoutube = true}>
-            <XIcon size={16} aria-hidden="true" />
-          </IconButton>
-        </div>
-      </div>
-    {:else if youtubeFills && youtubeBlock === 'expired' && !dismissedYoutube}
-      <div class="inline-notice">
-        <div class="flex items-start justify-between gap-4">
-          <div>
-            <h2 class="font-semibold text-lg">Your session expired</h2>
-            <p class="text-ink-faint text-sm mt-1">Log in again to search YouTube Music.</p>
-            {@render action('Log in again', onsignin)}
-          </div>
-          <IconButton label="Dismiss YouTube notice" size="sm" onclick={() => dismissedYoutube = true}>
-            <XIcon size={16} aria-hidden="true" />
-          </IconButton>
-        </div>
       </div>
     {:else if youtubeFills}
       <div class="mt-8 max-w-xl">

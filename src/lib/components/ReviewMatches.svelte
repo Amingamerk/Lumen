@@ -27,7 +27,6 @@
 
   const rows = $derived(spotify.reviews());
   const total = $derived(rows.total);
-  const positions = $derived(Array.from({ length: total ?? 0 }, (_, position) => position));
 
   // Matching announces every song it settles, and every correction.
   const revision = $derived(spotify.matching?.revision ?? 0);
@@ -132,14 +131,13 @@
       onpointerleave={release}
     >
       <VirtualRows
-        items={positions}
+        count={total}
         rowHeight={ROW_HEIGHT}
         labelledby="library-review"
-        key={String}
         rowClass="review-row"
         onrange={(start, end) => rows.show(start, end)}
       >
-        {#snippet row(position)}
+        {#snippet row(position: number)}
           {@const item = rows.row(position)}
           {#if item}
             {@const { track, candidate } = item}

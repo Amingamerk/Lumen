@@ -12,8 +12,10 @@
   import type {
     AccountStatus,
     PlayList,
+    QueuePlacement,
     SoundcloudStatus,
     SourceFilter,
+    SourceKind,
     SpotifyImport,
     SpotifyPlayback,
     TrackRow,
@@ -22,10 +24,12 @@
   import { SOURCE_NAMES } from '../lib/sources';
   import type { CatalogStore } from '../lib/stores/catalog.svelte';
   import type { LibraryPart, LibraryStore } from '../lib/stores/library.svelte';
+  import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
 
   interface Props {
     catalog: CatalogStore;
     library: LibraryStore;
+    playlists: PlaylistsStore;
     account: AccountStatus | null;
     soundcloud: SoundcloudStatus | null;
     spotify: SpotifyImport | null;
@@ -34,6 +38,7 @@
     playing?: string | null;
     onsettings: () => void;
     onopen: (id: string) => void;
+    onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
     /** Opens the Library on this tab. */
     onshowall: (part: LibraryPart) => void;
   }
@@ -41,6 +46,7 @@
   let {
     catalog,
     library,
+    playlists,
     account,
     soundcloud,
     spotify,
@@ -48,6 +54,7 @@
     playing = null,
     onsettings,
     onopen,
+    onqueue,
     onshowall,
   }: Props = $props();
 
@@ -119,12 +126,13 @@
    * Queues `list` and plays from the card pressed. A row with no list of its
    * own, or one the chip has filtered, is queued as it is shown.
    */
-  function play(list: PlayList | null, cards: TrackRow[], position: number) {
+  function play(list: PlayList | null, cards: TrackRow[], position: number, chosenSource?: SourceKind) {
     const whole = list && !source ? list : null;
     void library.play(
       whole ?? { kind: 'row', ids: cards.map((card) => card.id) },
       position,
       cards[position].id,
+      chosenSource,
     );
   }
 
@@ -147,6 +155,7 @@
         meta: note ? `${note} · ${artists}` : artists,
         hasArt: track.hasArt,
         off: !!note,
+        track,
       };
     });
   }
@@ -223,7 +232,9 @@
         songs={songs(home.liked)}
         {playing}
         {library}
-        onplay={(_, position) => play({ kind: 'liked' }, home.liked, position)}
+        {onqueue}
+        onadd={(track) => playlists.choose({ trackId: track.id, title: track.title })}
+        onplay={(_, position, chosenSource) => play({ kind: 'liked' }, home.liked, position, chosenSource)}
         onplayall={() => playAll({ kind: 'liked' }, home.liked)}
         allLabel="More"
         onall={() => onshowall('liked')}
@@ -252,7 +263,9 @@
         songs={songs(recommended.more)}
         {playing}
         {library}
-        onplay={(_, position) => play(null, recommended.more, position)}
+        {onqueue}
+        onadd={(track) => playlists.choose({ trackId: track.id, title: track.title })}
+        onplay={(_, position, chosenSource) => play(null, recommended.more, position, chosenSource)}
         onplayall={() => playAll(null, recommended.more)}
       />
     {/if}

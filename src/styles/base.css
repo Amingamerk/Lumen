@@ -1,0 +1,129 @@
+@layer base {
+  :root {
+    --topbar-height: 64px;
+    --player-height: 92px;
+    /* The side padding of a page; headers and column names bleed across it. */
+    --page-pad: 24px;
+    /* Stacking ladder: every layered region uses a named token. */
+    --z-sticky: 10;
+    --z-resizer: 20;
+    --z-drawer: 30;
+    --z-modal: 40;
+    --z-toast: 50;
+    --z-skip: 60;
+    --z-popover: 70;
+  }
+
+  html {
+    color-scheme: dark;
+  }
+
+  html,
+  body,
+  #app {
+    height: 100%;
+  }
+
+  body {
+    overflow: hidden;
+    background: var(--color-night);
+    color: var(--color-ink);
+    font-size: var(--text-body);
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  a,
+  button {
+    touch-action: manipulation;
+  }
+
+  /* A desktop window should not rubber-band. */
+  @media (pointer: fine) {
+    html {
+      overscroll-behavior: none;
+    }
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-lume-hi);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .skip-link {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    z-index: var(--z-skip);
+    padding: 8px 14px;
+    border-radius: var(--radius-row);
+    background: var(--color-lume);
+    color: var(--color-night);
+    font-weight: 700;
+    translate: 0 -200%;
+  }
+
+  .skip-link:focus-visible {
+    translate: 0 0;
+  }
+
+  .scroller {
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: rgb(226 220 255 / 0.18) transparent;
+  }
+
+  /* A page without links takes the focus itself, so the keys can scroll it. */
+  .scroller:focus-visible {
+    outline-offset: -2px;
+  }
+
+  /* Source tints */
+  [data-source='youtube'] {
+    --source: var(--color-youtube);
+  }
+
+  [data-source='soundcloud'] {
+    --source: var(--color-soundcloud);
+  }
+
+  [data-source='spotify'] {
+    --source: var(--color-spotify);
+  }
+
+  /* Placeholder cover & page wash tones (see lib/art.ts). */
+  [data-tone='0'] {
+    --glow: var(--color-ember);
+    --ground: #4a2612;
+  }
+
+  [data-tone='1'] {
+    --glow: var(--color-lume);
+    --ground: #47142b;
+  }
+
+  [data-tone='2'] {
+    --glow: #c04dd2;
+    --ground: #36143f;
+  }
+
+  [data-tone='3'] {
+    --glow: #9d83d6;
+    --ground: #281d44;
+  }
+
+  [data-tone='4'] {
+    --glow: #8fb56b;
+    --ground: #1f3019;
+  }
+
+  [data-tone='5'] {
+    --glow: #5aa8bd;
+    --ground: #102c35;
+  }
+}

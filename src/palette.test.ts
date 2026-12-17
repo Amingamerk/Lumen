@@ -4,9 +4,10 @@ import { describe, expect, it } from 'vitest';
 import tauriConfig from '../src-tauri/tauri.conf.json';
 import indexHtml from '../index.html?raw';
 import logo from './lib/assets/lumen-logo.svg?raw';
+import { readAppCss } from './lib/testing/css';
 
-// Vitest empties CSS imports, even `?raw` ones, so read the file.
-const css = readFileSync('src/app.css', 'utf8');
+// Vitest empties CSS imports, even `?raw` ones, so read the files with `@import`s resolved.
+const css = readAppCss();
 
 function token(name: string): string {
   const value = css.match(new RegExp(`--color-${name}:\\s*(#[0-9a-f]{6});`))?.[1];

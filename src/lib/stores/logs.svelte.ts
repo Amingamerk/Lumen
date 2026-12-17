@@ -1,23 +1,16 @@
-import { setFailure } from '../errors';
 import type { Bridge } from '../ipc';
+import { FailableStore } from './base.svelte';
 
 /** Where Lumen's log files are. Rust opens the folder; the webview opens no path. */
-export class LogsStore {
-  error = $state.raw<string | null>(null);
-  failedAt = $state.raw(0);
-
+export class LogsStore extends FailableStore {
   readonly #bridge: Bridge;
 
   constructor(bridge: Bridge) {
+    super();
     this.#bridge = bridge;
   }
 
-  async openFolder(): Promise<void> {
-    try {
-      await this.#bridge.openLogsFolder();
-      this.error = null;
-    } catch (error) {
-      setFailure(this, error);
-    }
+  openFolder(): Promise<void> {
+    return this.run(() => this.#bridge.openLogsFolder());
   }
 }

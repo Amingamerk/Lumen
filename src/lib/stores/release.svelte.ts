@@ -1,42 +1,33 @@
-import { setFailure } from '../errors';
 import type { AvailableUpdate, Bridge } from '../ipc';
+import { FailableStore, connectAndSync } from './base.svelte';
 
 /** A newer release, as Rust found it. Only Rust talks to GitHub. */
-export class ReleaseStore {
+export class ReleaseStore extends FailableStore {
   /** `null` when there is none, or the notice was dismissed. */
   update = $state.raw<AvailableUpdate | null>(null);
-  error = $state.raw<string | null>(null);
-  failedAt = $state.raw(0);
 
   readonly #bridge: Bridge;
   /** The version whose notice was closed; a newer one shows again. */
   #dismissed: string | null = null;
 
   constructor(bridge: Bridge) {
+    super();
     this.#bridge = bridge;
   }
 
-  async connect(): Promise<() => void> {
-    const show = (update: AvailableUpdate | null) => {
-      if (update && update.version !== this.#dismissed) this.update = update;
-    };
-    let stop = () => {};
-    try {
-      stop = await this.#bridge.onUpdateAvailable(show);
-      show(await this.#bridge.getAvailableUpdate());
-    } catch (error) {
-      setFailure(this, error);
-    }
-    return () => stop();
+  connect(): Promise<() => void> {
+    return connectAndSync(
+      (show) => this.#bridge.onUpdateAvailable(show),
+      () => this.#bridge.getAvailableUpdate(),
+      (update) => {
+        if (update && update.version !== this.#dismissed) this.update = update;
+      },
+      (error) => this.fail(error),
+    );
   }
 
-  async view(): Promise<void> {
-    try {
-      await this.#bridge.openReleasePage();
-      this.error = null;
-    } catch (error) {
-      setFailure(this, error);
-    }
+  view(): Promise<void> {
+    return this.run(() => this.#bridge.openReleasePage());
   }
 
   /** Until a newer release, or the next start. */

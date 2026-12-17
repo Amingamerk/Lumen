@@ -622,7 +622,7 @@ describe('Library', () => {
     for (const name of [/YouTube\s+Music/, 'SoundCloud', 'Spotify']) {
       expect(main().getByRole('button', { name }).getAttribute('aria-pressed')).toBe('false');
     }
-    expect(main().getByRole('button', { name: 'Sort: Recent' })).toBeTruthy();
+    expect(main().getByRole('button', { name: 'Sort: Newest first' })).toBeTruthy();
     expect(main().getByRole('button', { name: 'Show the library as a list' })).toBeTruthy();
   });
 
@@ -644,11 +644,11 @@ describe('Library', () => {
     expect(main().getByRole('button', { name: 'Show the library as a grid' })).toBeTruthy();
 
     // The sort menu opens from the button and closes when a sort is chosen.
-    await fireEvent.click(main().getByRole('button', { name: 'Sort: Recent' }));
-    await main().findByRole('menuitem', { name: 'Alphabetical' });
-    await fireEvent.click(main().getByRole('menuitem', { name: 'Alphabetical' }));
+    await fireEvent.click(main().getByRole('button', { name: 'Sort: Newest first' }));
+    await main().findByRole('menuitem', { name: 'A to Z' });
+    await fireEvent.click(main().getByRole('menuitem', { name: 'A to Z' }));
     expect(main().queryByRole('menuitem')).toBeNull();
-    expect(main().getByRole('button', { name: 'Sort: Alphabetical' })).toBeTruthy();
+    expect(main().getByRole('button', { name: 'Sort: A to Z' })).toBeTruthy();
   });
 
   it('filters its sections by the source chip, with the import along', async () => {
