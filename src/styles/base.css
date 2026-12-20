@@ -50,6 +50,11 @@
     }
   }
 
+  /* Smooth curves over snapped edges, for the logo and every icon. */
+  svg {
+    shape-rendering: geometricPrecision;
+  }
+
   :focus-visible {
     outline: 2px solid var(--color-lume-hi);
     outline-offset: 2px;
