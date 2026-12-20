@@ -11,6 +11,7 @@
   import SkipBackIcon from 'phosphor-svelte/lib/SkipBackIcon';
   import SkipForwardIcon from 'phosphor-svelte/lib/SkipForwardIcon';
   import { releasePointerFocus } from '../focus';
+  import { stageWords } from '../loading';
   import type { PlaybackStatus, RepeatMode } from '../ipc';
   import { usePlayback } from '../playback';
   import { playableSources, SOURCE_BADGES, SOURCE_NAMES } from '../sources';
@@ -22,6 +23,7 @@
   import SeekBar from './SeekBar.svelte';
   import SourceBadge from './SourceBadge.svelte';
   import IconButton from './ui/IconButton.svelte';
+  import LoadingRing from './ui/LoadingRing.svelte';
   import Tooltip from './ui/Tooltip.svelte';
   import VolumeSlider from './VolumeSlider.svelte';
 
@@ -121,7 +123,7 @@
         {/if}
         <div class="flex items-center gap-2">
           <p class="text-ink-soft truncate text-[12px] empty:-mr-2" role="status">
-            {WORDS[status]}
+            {stageWords(status, player.state?.loadingStage) ?? WORDS[status]}
           </p>
           {#if status === 'error'}
             <button
@@ -200,20 +202,22 @@
           <SkipBackIcon size={20} weight="fill" aria-hidden="true" />
         </IconButton>
       </Tooltip>
-      <Tooltip label={playing ? 'Pause (Space)' : 'Play (Space)'} side="top">
-        <IconButton
-          label={playing ? 'Pause' : 'Play'}
-          variant="accent"
-          disabled={idle}
-          onclick={() => void player.togglePlay()}
-        >
-          {#if playing}
-            <PauseIcon size={16} weight="fill" aria-hidden="true" />
-          {:else}
-            <PlayIcon size={16} weight="fill" aria-hidden="true" />
-          {/if}
-        </IconButton>
-      </Tooltip>
+      <LoadingRing {status} stage={player.state?.loadingStage} entry={current?.key}>
+        <Tooltip label={playing ? 'Pause (Space)' : 'Play (Space)'} side="top">
+          <IconButton
+            label={playing ? 'Pause' : 'Play'}
+            variant="accent"
+            disabled={idle}
+            onclick={() => void player.togglePlay()}
+          >
+            {#if playing}
+              <PauseIcon size={16} weight="fill" aria-hidden="true" />
+            {:else}
+              <PlayIcon size={16} weight="fill" aria-hidden="true" />
+            {/if}
+          </IconButton>
+        </Tooltip>
+      </LoadingRing>
       <Tooltip label="Next (Ctrl+Right)" side="top">
         <IconButton
           label="Next"

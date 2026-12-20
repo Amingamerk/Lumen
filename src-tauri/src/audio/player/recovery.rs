@@ -451,6 +451,7 @@ impl<E: Engine> Player<E> {
         self.phase = Phase::Broken;
         if let Some(direct) = &mut self.direct {
             direct.media = None;
+            direct.reached = None;
             direct.recovery.resume_at = at;
             if !duration.is_zero() {
                 direct.recovery.duration = duration;
@@ -502,6 +503,7 @@ impl<E: Engine> Player<E> {
         self.tickets = self.tickets.wrapping_add(1);
         let ticket = self.tickets;
         if let Some(direct) = &mut self.direct {
+            direct.reached = None;
             direct.recovery.planned = Some(Planned {
                 ticket,
                 due,

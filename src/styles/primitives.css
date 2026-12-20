@@ -85,6 +85,47 @@
     height: 56px;
   }
 
+  /* The ring lies just outside its button and takes no room. */
+  .loading-ring {
+    position: relative;
+    display: grid;
+    flex: none;
+  }
+
+  .loading-ring > svg {
+    position: absolute;
+    top: -5px;
+    left: -5px;
+    width: calc(100% + 10px);
+    height: calc(100% + 10px);
+    rotate: -90deg;
+    fill: none;
+    stroke-width: 2.5px;
+    pointer-events: none;
+  }
+
+  .loading-ring-rail {
+    stroke: var(--color-lit);
+  }
+
+  .loading-ring-fill {
+    stroke: var(--color-lume);
+    stroke-linecap: round;
+    stroke-dasharray: 100 100;
+    stroke-dashoffset: var(--ring-offset);
+  }
+
+  .loading-ring > .is-done {
+    opacity: 0;
+  }
+
+  .loading-ring > .loading-ring-head {
+    display: none;
+    stroke: var(--color-lume-hi);
+    stroke-linecap: round;
+    stroke-dasharray: 8 92;
+  }
+
   .icon-btn:hover {
     color: var(--color-ink);
   }

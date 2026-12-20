@@ -99,6 +99,7 @@ impl<E: Engine> Player<E> {
         PlayerState {
             revision: self.revision,
             status,
+            loading_stage: self.loading_stage(status),
             // The engine's last word can fall just short of the end.
             position_ms: match self.phase {
                 Phase::Ended => duration_ms,
@@ -167,6 +168,7 @@ impl<E: Engine> Player<E> {
             source: None,
             row,
             recovery: Recovery::default(),
+            reached: None,
         });
         self.load(Duration::ZERO, true);
         self.commit()
@@ -189,6 +191,7 @@ impl<E: Engine> Player<E> {
             web: false,
             row,
             recovery: Recovery::default(),
+            reached: None,
         });
         self.phase = Phase::Loading;
         self.set_playing(true);
@@ -442,6 +445,9 @@ impl<E: Engine> Player<E> {
             return None;
         }
         match event {
+            EngineEvent::Opening => self
+                .web_opens()
+                .map(|state| PlayerEvent::Changed(Box::new(state))),
             EngineEvent::Loaded => {
                 if self.phase != Phase::Loading {
                     return None;

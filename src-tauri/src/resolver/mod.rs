@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use tokio::sync::oneshot;
+
 use args::{CLIENTS, Paths, watch_url, ytdlp_args};
 use jar::CookieJarFile;
 pub use jar::default_dir as jar_dir;
@@ -165,6 +167,18 @@ pub trait Resolver: Send + Sync {
         wanted: impl Fn() -> bool + Send + Sync,
     ) -> impl Future<Output = Result<StreamInfo, ResolveError>> + Send;
 
+    /// As [`Self::resolve`], telling `waiting` the Unix time in milliseconds
+    /// the URL works from, if it has to be waited for.
+    fn resolve_telling(
+        &self,
+        reference: &SourceRef,
+        wanted: impl Fn() -> bool + Send + Sync,
+        waiting: oneshot::Sender<u64>,
+    ) -> impl Future<Output = Result<StreamInfo, ResolveError>> + Send {
+        drop(waiting);
+        self.resolve(reference, wanted)
+    }
+
     /// As [`Self::resolve`], for a song before its turn: the stream may come
     /// back before its URL works, so it is not to be loaded. Whoever loads it
     /// asks [`Self::resolve`], which waits.
@@ -212,6 +226,24 @@ impl<Y: Resolver, S: Resolver> Resolver for ByService<Y, S> {
             SourceKind::SoundCloud => self.soundcloud.resolve(reference, wanted).await,
             SourceKind::YouTube | SourceKind::Spotify => {
                 self.youtube.resolve(reference, wanted).await
+            }
+        }
+    }
+
+    async fn resolve_telling(
+        &self,
+        reference: &SourceRef,
+        wanted: impl Fn() -> bool + Send + Sync,
+        waiting: oneshot::Sender<u64>,
+    ) -> Result<StreamInfo, ResolveError> {
+        match reference.kind {
+            SourceKind::SoundCloud => {
+                let soundcloud = &self.soundcloud;
+                soundcloud.resolve_telling(reference, wanted, waiting).await
+            }
+            SourceKind::YouTube | SourceKind::Spotify => {
+                let youtube = &self.youtube;
+                youtube.resolve_telling(reference, wanted, waiting).await
             }
         }
     }
@@ -373,7 +405,11 @@ impl<Y: YtDlp, C: GateClock, S: SecretStore, T: Transport, G: GateClock>
     }
 
     /// Returns once the stream's URL works.
-    async fn wait_for(&self, stream: &StreamInfo) -> Result<(), ResolveError> {
+    async fn wait_for(
+        &self,
+        stream: &StreamInfo,
+        mut waiting: Option<oneshot::Sender<u64>>,
+    ) -> Result<(), ResolveError> {
         let at_ms = stream.available_at.unwrap_or(0).saturating_mul(1_000);
         loop {
             let left = at_ms.saturating_sub(self.clock.wall_ms());
@@ -382,6 +418,10 @@ impl<Y: YtDlp, C: GateClock, S: SecretStore, T: Transport, G: GateClock>
             }
             if left > MAX_WAIT_MS {
                 return Err(ResolveError::AvailableTooLate);
+            }
+            if let Some(waiting) = waiting.take() {
+                // Nobody may be listening.
+                let _ = waiting.send(at_ms);
             }
             self.clock.sleep(Duration::from_millis(left)).await;
         }
@@ -466,8 +506,18 @@ where
         reference: &SourceRef,
         wanted: impl Fn() -> bool + Send + Sync,
     ) -> Result<StreamInfo, ResolveError> {
+        let (tell, _) = oneshot::channel();
+        self.resolve_telling(reference, wanted, tell).await
+    }
+
+    async fn resolve_telling(
+        &self,
+        reference: &SourceRef,
+        wanted: impl Fn() -> bool + Send + Sync,
+        waiting: oneshot::Sender<u64>,
+    ) -> Result<StreamInfo, ResolveError> {
         let (generation, stream) = self.obtain(reference, &wanted).await?;
-        self.wait_for(&stream).await?;
+        self.wait_for(&stream, Some(waiting)).await?;
         self.still_signed_in(generation)?;
         Ok(stream)
     }

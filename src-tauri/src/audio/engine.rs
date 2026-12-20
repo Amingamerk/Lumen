@@ -122,6 +122,9 @@ impl<E: Engine + ?Sized> Engine for Box<E> {
 /// The only way progress, the end and failures reach the player.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineEvent {
+    /// Whoever plays the media is up and now opens it. Only the web player
+    /// says so: libmpv opens as soon as it is given something.
+    Opening,
     /// The media is open and can play.
     Loaded,
     /// The length became known or changed.

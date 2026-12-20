@@ -260,6 +260,24 @@ async fn nothing_is_handed_out_before_available_at() {
 }
 
 #[tokio::test]
+async fn a_wait_for_available_at_is_told_with_the_time_it_ends() {
+    for (available_at, told) in [
+        (Some(NOW_S as f64 + 5.5), Some((NOW_S + 6) * 1_000)),
+        (None, None),
+    ] {
+        let f = fixture(printing(answer(STREAM, available_at)));
+        let (tell, heard) = oneshot::channel();
+
+        f.resolver
+            .resolve_telling(&song(VIDEO), || true, tell)
+            .await
+            .unwrap();
+
+        assert_eq!(heard.await.ok(), told);
+    }
+}
+
+#[tokio::test]
 async fn a_stream_prepared_ahead_waits_only_when_it_is_asked_for() {
     let f = fixture(printing(answer(STREAM, Some(NOW_S as f64 + 5.5))));
 

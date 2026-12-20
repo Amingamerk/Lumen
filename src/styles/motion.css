@@ -56,6 +56,26 @@
     animation-delay: -300ms;
   }
 
+  .loading-ring-fill {
+    transition: stroke-dashoffset var(--ring-ms) var(--ease-glide);
+  }
+
+  /* A new ring sweeps in from here. */
+  @starting-style {
+    .loading-ring-fill {
+      stroke-dashoffset: 85;
+    }
+  }
+
+  .loading-ring > .is-done {
+    transition: opacity 300ms var(--ease-glide) 200ms;
+  }
+
+  .loading-ring > .loading-ring-head {
+    display: block;
+    animation: ring-spin 1.1s linear infinite;
+  }
+
   .shelf-row {
     scroll-behavior: smooth;
   }
@@ -89,6 +109,12 @@
   from {
     opacity: 0;
     transform: translateY(8px);
+  }
+}
+
+@keyframes ring-spin {
+  to {
+    rotate: 270deg;
   }
 }
 
