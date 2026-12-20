@@ -1,5 +1,5 @@
 <!--
-  The library panel: the logo, Home and Library, "New playlist", then the
+  The library panel: the logo, Home, Discover and Library, "New playlist", then the
   library's lists and artists with their filters. Collapsed, it is a rail of icons
   and covers.
 -->
@@ -7,6 +7,7 @@
   import ArrowsDownUpIcon from 'phosphor-svelte/lib/ArrowsDownUpIcon';
   import BooksIcon from 'phosphor-svelte/lib/BooksIcon';
   import CheckIcon from 'phosphor-svelte/lib/CheckIcon';
+  import CompassIcon from 'phosphor-svelte/lib/CompassIcon';
   import HeartIcon from 'phosphor-svelte/lib/HeartIcon';
   import HouseIcon from 'phosphor-svelte/lib/HouseIcon';
   import { tick, untrack } from 'svelte';
@@ -72,6 +73,7 @@
 
   const destinations = [
     { view: 'home', label: 'Home', Icon: HouseIcon },
+    { view: 'discover', label: 'Discover', Icon: CompassIcon },
     { view: 'library', label: 'Library', Icon: BooksIcon },
   ] as const;
 

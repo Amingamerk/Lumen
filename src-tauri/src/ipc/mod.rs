@@ -12,6 +12,7 @@ pub mod backups;
 mod break_url;
 pub mod diagnostics;
 pub mod disconnect_all;
+pub mod discover;
 pub mod hidden;
 pub mod home;
 pub mod library;

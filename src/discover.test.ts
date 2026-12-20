@@ -1,0 +1,138 @@
+// The Discover page, driven through the whole app against the fake Rust side.
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { describe, expect, it } from 'vitest';
+import App from './App.svelte';
+import { appStores, fakeBridge, tracks } from './lib/testing';
+
+const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
+const main = () => within(screen.getByRole('main'));
+const region = (name: string) => screen.findByRole('region', { name });
+
+/** A fake with something in every section. */
+function listener() {
+  const bridge = fakeBridge();
+  const [first, second] = tracks();
+  bridge.discover = {
+    source: null,
+    recentSeeds: [first, second],
+    because: [
+      { seed: 'First seed', tracks: [first] },
+      { seed: 'Second seed', tracks: [second] },
+    ],
+    forYou: [second],
+    playlists: [
+      {
+        id: 'night-shift',
+        name: 'Night shift',
+        trackCount: 2,
+        durationMs: 0,
+        withoutLength: 0,
+        coverTrack: null,
+        importedFrom: null,
+      },
+    ],
+    rediscover: [first],
+  };
+  return { bridge, first, second };
+}
+
+async function openDiscover(bridge = fakeBridge()) {
+  render(App, { props: appStores(bridge) });
+  await fireEvent.click(await sidebar().findByRole('link', { name: 'Discover' }));
+  await waitFor(() =>
+    expect(main().getByRole('heading', { level: 1 }).textContent).toBe('Discover'),
+  );
+  return bridge;
+}
+
+const chip = (name: string) =>
+  within(main().getByRole('group', { name: 'Source' })).getByRole<HTMLInputElement>('radio', {
+    name,
+  });
+
+describe('Discover', () => {
+  it('sits between Home and Library in the sidebar', async () => {
+    render(App, { props: appStores(fakeBridge()) });
+    await sidebar().findByRole('link', { name: 'Discover' });
+
+    const links = sidebar()
+      .getAllByRole('link')
+      .map((link) => link.textContent?.trim())
+      .filter((name) => ['Home', 'Discover', 'Library'].includes(name ?? ''));
+
+    expect(links).toEqual(['Home', 'Discover', 'Library']);
+  });
+
+  it('shows every section Rust answers', async () => {
+    const { bridge } = listener();
+    await openDiscover(bridge);
+
+    for (const name of [
+      'Start a mix from what you played',
+      'Because you played First seed',
+      'Because you played Second seed',
+      'Picked from your likes',
+      'Playlists for you',
+      'Rediscover',
+    ]) {
+      expect(await region(name)).toBeTruthy();
+    }
+    expect(bridge.discoverSources).toEqual([null]);
+  });
+
+  it('starts a radio from a recently played song, without playing the row', async () => {
+    const { bridge, first } = listener();
+    await openDiscover(bridge);
+    const seeds = within(await region('Start a mix from what you played'));
+
+    await fireEvent.click(
+      seeds.getByRole('button', { name: new RegExp(`^Start a mix from ${first.title},`) }),
+    );
+
+    expect(bridge.commands).toEqual([['startRadio', first.id]]);
+  });
+
+  it('plays a picked song from its row as shown', async () => {
+    const { bridge, second } = listener();
+    await openDiscover(bridge);
+    const picks = within(await region('Picked from your likes'));
+
+    await fireEvent.click(picks.getByRole('button', { name: new RegExp(`^Play ${second.title}`) }));
+
+    expect(bridge.commands).toEqual([
+      ['playList', { kind: 'row', ids: [second.id] }, 0, second.id],
+    ]);
+  });
+
+  it('asks Rust again for the chosen source', async () => {
+    const { bridge } = listener();
+    await openDiscover(bridge);
+    await region('Rediscover');
+
+    await fireEvent.click(chip('SoundCloud'));
+
+    await waitFor(() => expect(bridge.discoverSources).toEqual([null, 'soundcloud']));
+  });
+
+  it('says so when the library has nothing for it', async () => {
+    await openDiscover();
+
+    expect(await main().findByText('Nothing to discover yet')).toBeTruthy();
+    expect(main().queryByRole('group', { name: 'Source' })).toBeNull();
+  });
+
+  it('says so when a source has nothing, and keeps the chips', async () => {
+    const { bridge } = listener();
+    bridge.discover.because = [];
+    await openDiscover(bridge);
+    await region('Rediscover');
+    for (const part of ['recentSeeds', 'forYou', 'playlists', 'rediscover'] as const) {
+      bridge.discover[part] = [];
+    }
+
+    await fireEvent.click(chip('Spotify'));
+
+    expect(await main().findByText('Nothing from Spotify here yet.')).toBeTruthy();
+    expect(chip('All')).toBeTruthy();
+  });
+});

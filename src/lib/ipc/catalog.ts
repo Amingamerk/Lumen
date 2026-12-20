@@ -30,6 +30,22 @@ export interface HomeRecs {
   rediscover: TrackRow[];
 }
 
+/** The Discover page's sections. A section with nothing to show is empty. */
+export interface DiscoverView {
+  /** The source these sections are filtered by, or `null` for all of them. */
+  source: SourceKind | null;
+  /** Songs played lately, the latest first: each can seed a radio. */
+  recentSeeds: TrackRow[];
+  /** At most two rows of songs from the radios of songs played lately. */
+  because: { seed: string; tracks: TrackRow[] }[];
+  /** Picks from what the user likes. */
+  forYou: TrackRow[];
+  /** The playlists that fit the user best. */
+  playlists: PlaylistSummary[];
+  /** Liked or often-played songs not played for a month. */
+  rediscover: TrackRow[];
+}
+
 export type SourceFilter = 'all' | 'youtube' | 'soundcloud' | 'spotify';
 
 /** The type chip: which kind of result a live search asks for. */
@@ -103,6 +119,8 @@ export interface CatalogBridge {
   getHome(source: SourceKind | null): Promise<HomeView>;
   /** Builds the recommendation rows from what the library holds. Sends nothing to a service. */
   getHomeRecs(): Promise<HomeRecs>;
+  /** Builds Discover from what the library holds. Sends nothing to a service. */
+  getDiscover(source: SourceKind | null): Promise<DiscoverView>;
   /** The search Rust remembers, with its results. */
   getSearch(): Promise<SearchView>;
   /** The only thing that sends a search. The outcome arrives as events. */
@@ -128,6 +146,7 @@ const SEARCH_CHANGED = 'search-changed';
 export const catalogBridge: CatalogBridge = {
   getHome: (source) => invoke<HomeView>('get_home', { source }),
   getHomeRecs: () => invoke<HomeRecs>('get_home_recs'),
+  getDiscover: (source) => invoke<DiscoverView>('get_discover', { source }),
   getSearch: () => invoke<SearchView>('get_search'),
   submitSearch: (query, filter) => invoke('submit_search', { query, filter }),
   setSearchFilter: (filter) => invoke('set_search_filter', { filter }),

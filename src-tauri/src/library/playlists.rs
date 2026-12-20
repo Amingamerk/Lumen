@@ -1,6 +1,8 @@
 //! Local playlists: named lists of Tracks the user puts together. An entry is a
 //! place in a playlist, so the same Track can be there more than once.
 
+use std::collections::HashMap;
+
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 use uuid::Uuid;
@@ -311,7 +313,7 @@ impl Library {
 
     /// Up to `limit` playlists, narrowed to `source` when given, in the order
     /// they were made.
-    pub(super) fn playlists_for(
+    pub(crate) fn playlists_for(
         &self,
         source: Option<SourceKind>,
         limit: usize,
@@ -340,6 +342,20 @@ impl Library {
                 Ok(found)
             }
         }
+    }
+
+    /// When each playlist that has been played last was, in Unix milliseconds.
+    pub(crate) fn playlists_played_at(&self) -> Result<HashMap<String, u64>, LibraryError> {
+        let conn = self.conn();
+        let mut ask =
+            conn.prepare_cached("SELECT id, played_at FROM playlists WHERE played_at IS NOT NULL")?;
+        let found = ask
+            .query_map([], |row| {
+                let at: i64 = row.get(1)?;
+                Ok((row.get(0)?, u64::try_from(at).unwrap_or(0)))
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(found)
     }
 
     /// Up to `limit` playlists that have been played, the latest first,

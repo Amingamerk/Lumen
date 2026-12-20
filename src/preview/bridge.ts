@@ -57,6 +57,25 @@ export function previewBridge() {
   for (const row of [...because, ...more]) {
     bridge.rowsById.set(row.id, row);
   }
+  bridge.discover = {
+    source: null,
+    recentSeeds: bridge.played.slice(0, 8),
+    because: [
+      { seed: nightShift[0].title, tracks: because.slice(0, 8) },
+      { seed: morningRun[0].title, tracks: library.slice(12, 20) },
+    ],
+    forYou: more,
+    playlists: bridge.lists.map((list) => ({
+      id: list.id,
+      name: list.name,
+      trackCount: list.entries.length,
+      durationMs: list.entries.reduce((sum, row) => sum + row.durationMs, 0),
+      withoutLength: 0,
+      coverTrack: null,
+      importedFrom: list.importedFrom ?? null,
+    })),
+    rediscover: library.slice(30, 38),
+  };
 
   // The services.
   bridge.accountStatus = 'connected';
