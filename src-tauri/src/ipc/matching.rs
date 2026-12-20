@@ -12,7 +12,7 @@ use super::spotify::SpotifyHandle;
 use super::{IpcError, MAIN_WINDOW, library};
 use crate::matching::{MatchStatus, Matcher};
 use crate::secrets::WindowsStore;
-use crate::sources::youtube::{HttpTransport, SystemClock};
+use crate::sources::youtube::{HttpTransport, SystemClock, in_background};
 
 /// Sent on every step of the matching queue. Mirrored in `src/lib/ipc.ts`.
 pub const MATCHING_CHANGED: &str = "matching-changed";
@@ -61,7 +61,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
     run(Arc::clone(&service));
     let mut soundcloud_statuses = soundcloud.watch();
     let searcher = Arc::clone(&service);
-    tauri::async_runtime::spawn(async move {
+    tauri::async_runtime::spawn(in_background(async move {
         // Runs here, so the changes its own searches announce meanwhile make
         // one look afterwards rather than a run each.
         while soundcloud_statuses.changed().await.is_ok() {
@@ -69,7 +69,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
                 searcher.run().await;
             }
         }
-    });
+    }));
     let mut statuses = youtube.watch();
     tauri::async_runtime::spawn(async move {
         while statuses.changed().await.is_ok() {
@@ -81,7 +81,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
 }
 
 fn run(service: Arc<Service>) {
-    tauri::async_runtime::spawn(async move { service.run().await });
+    tauri::async_runtime::spawn(in_background(async move { service.run().await }));
 }
 
 /// Matches what waits, unless something has stopped the queue. Called when an

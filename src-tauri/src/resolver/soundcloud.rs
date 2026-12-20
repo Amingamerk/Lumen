@@ -156,7 +156,7 @@ mod tests {
     use crate::sources::soundcloud::testing::{
         CLIENT_ID, Service, TOKEN, address, connected, link, ok, session, status, track,
     };
-    use crate::sources::youtube::testing::{FakeClock, FakeTransport, TempDir};
+    use crate::sources::youtube::testing::{FOLLOW_GAP, FakeClock, FakeTransport, TempDir};
     use crate::sources::youtube::{AccountStatus, GateView, Response};
 
     const NOW_MS: u64 = 1_700_000_000_000;
@@ -213,6 +213,19 @@ mod tests {
                 other => panic!("no SoundCloud fault: {other:?}"),
             }
         }
+    }
+
+    #[tokio::test]
+    async fn the_address_is_asked_for_shortly_after_the_song() {
+        let rig = rig();
+        rig.playable(EXPIRES_S);
+        let before = rig.clock.slept().len();
+
+        rig.resolve().await.unwrap();
+
+        // The first may wait for the requests of the sign-in before it.
+        assert_eq!(rig.clock.slept()[before..].last(), Some(&FOLLOW_GAP));
+        assert_eq!(rig.transport.sent(), 2);
     }
 
     #[tokio::test]

@@ -260,6 +260,19 @@ async fn nothing_is_handed_out_before_available_at() {
 }
 
 #[tokio::test]
+async fn a_stream_prepared_ahead_waits_only_when_it_is_asked_for() {
+    let f = fixture(printing(answer(STREAM, Some(NOW_S as f64 + 5.5))));
+
+    let prepared = f.resolver.prepare(&song(VIDEO), || true).await.unwrap();
+
+    assert_eq!(prepared.available_at, Some(NOW_S + 6));
+    assert!(f.clock.slept().is_empty());
+    f.resolve().await.unwrap();
+    assert_eq!(f.clock.slept(), [Duration::from_secs(6)]);
+    assert_eq!(f.runs(), 1);
+}
+
+#[tokio::test]
 async fn a_wait_over_a_minute_is_an_error() {
     let f = fixture(printing(answer(STREAM, Some(NOW_S as f64 + 60.5))));
 

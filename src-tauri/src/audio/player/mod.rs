@@ -36,7 +36,7 @@ mod web;
 pub(crate) mod tests;
 
 use ahead::Ahead;
-pub use ahead::Lookup;
+pub use ahead::{AHEAD_DELAY, Lookup};
 use entries::NoTracks;
 pub use entries::{Placement, TrackLookup};
 use handover::Handover;

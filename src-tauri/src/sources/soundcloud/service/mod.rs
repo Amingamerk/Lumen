@@ -11,8 +11,8 @@ use crate::catalog::{Results, SearchKind, Unplayable};
 use crate::library::Library;
 use crate::secrets::SecretStore;
 use crate::sources::youtube::{
-    GateClock, GateError, GateView, Kind, Parsed, PauseReason, Request, Response, SearchCache,
-    ServiceError, Transport, TransportError, Verdict,
+    GateClock, GateError, GateView, Kind, Link, Parsed, PauseReason, Request, Response,
+    SearchCache, ServiceError, Transport, TransportError, Verdict,
 };
 
 mod account;
@@ -59,6 +59,8 @@ pub(super) struct Run<'a> {
     pub(super) song: bool,
     /// Whether it asks for several songs by id, which may all be gone.
     pub(super) several: bool,
+    /// Its place among requests sent one right after the other, if any.
+    pub(super) link: Option<Link>,
 }
 
 pub(super) fn songs(body: &str) -> Option<Results> {

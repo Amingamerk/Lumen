@@ -218,7 +218,7 @@ fn a_song_spotify_has_since_given_a_version_still_starts() {
 #[test]
 fn a_song_the_page_starts_by_itself_is_never_pressed() {
     let mut rig = rig();
-    rig.hold(2, &track_page());
+    rig.hold(1, &track_page());
 
     let started = rig.look(bar(ID, true, 0));
     rig.play(1, 20);
@@ -254,9 +254,9 @@ fn it_reports_the_load_then_the_length_and_the_progress() {
 fn play_is_pressed_once_when_the_page_does_not_start_the_song() {
     let mut rig = rig();
 
-    rig.hold(4, &track_page());
+    rig.hold(1, &track_page());
     assert_eq!(rig.actions, [], "the page gets time to start it");
-    rig.hold(2, &track_page());
+    rig.hold(1, &track_page());
     assert_eq!(rig.actions, [Action::Start]);
 
     let look = rig.hold(30, &track_page());
@@ -282,10 +282,10 @@ fn the_song_shown_paused_is_resumed_once() {
 #[test]
 fn a_song_that_has_just_shown_in_the_bar_is_given_time_to_sound() {
     let mut rig = rig();
-    rig.hold(3, &track_page());
+    rig.hold(1, &track_page());
     let mut shown = bar(ID, false, 0);
     shown.media = None;
-    rig.hold(2, &shown);
+    rig.hold(1, &shown);
 
     let started = rig.look(bar(ID, true, 0));
 
@@ -348,10 +348,10 @@ fn nothing_is_pressed_during_an_ad_or_in_an_unclear_state() {
 #[test]
 fn the_wait_before_a_press_starts_over_after_an_unclear_look() {
     let mut rig = rig();
-    rig.hold(3, &track_page());
+    rig.hold(1, &track_page());
     rig.look(advert());
 
-    rig.hold(3, &track_page());
+    rig.hold(1, &track_page());
 
     assert_eq!(rig.actions, [Action::SkipAd]);
 }
@@ -530,7 +530,7 @@ fn no_control_is_pressed_while_an_ad_signal_is_up() {
 fn a_start_part_way_in_is_sought_once_the_song_plays() {
     let mut rig = rig_at(50, true);
     assert_eq!(rig.session.position(), Duration::from_secs(50));
-    rig.hold(2, &track_page());
+    rig.hold(1, &track_page());
 
     rig.look(bar(ID, true, 0));
     rig.look(bar(ID, true, 50));

@@ -328,6 +328,17 @@ async fn it_is_heard_only_while_the_requested_song_plays_without_an_ad() {
 }
 
 #[tokio::test]
+async fn the_page_is_looked_at_more_often_until_the_song_starts() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    assert_eq!(rig.driver.interval(), Duration::from_millis(200));
+
+    rig.look(shown(ID, true, 0)).await;
+
+    assert_eq!(rig.driver.interval(), LOOK_EVERY);
+}
+
+#[tokio::test]
 async fn a_pause_mutes_at_once() {
     let mut rig = rig();
     rig.load(ID).await;

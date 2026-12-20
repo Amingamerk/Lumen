@@ -3,18 +3,23 @@
 //! a gate of its own.
 
 mod clock;
+mod lane;
 mod policy;
 mod state_file;
 
 use std::future::Future;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{MutexGuard, PoisonError};
 use std::time::Duration;
+
+use tokio::sync::watch;
 
 pub use clock::GateClock;
 pub use clock::SystemClock;
 #[cfg(test)]
 pub(crate) use clock::fake::FakeClock;
+pub use lane::{Lane, in_background, inherit};
 use policy::GateState;
 pub use policy::{GateView, PauseReason, Verdict};
 use state_file::StateFile;
@@ -26,6 +31,27 @@ pub(crate) use state_file::fake::TempDir;
 pub enum Kind {
     Api,
     YtDlp,
+}
+
+/// Requests of one sequence, such as the two that give a stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Chain(u64);
+
+/// A run's place in a [`Chain`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Link {
+    /// Spaced as any run; one that follows may come close behind it.
+    Leads(Chain),
+    /// Needs only [`FOLLOW_GAP`] if the run that ended last is of its chain.
+    Follows(Chain),
+}
+
+impl Link {
+    fn chain(self) -> Chain {
+        match self {
+            Self::Leads(chain) | Self::Follows(chain) => chain,
+        }
+    }
 }
 
 /// Why a run did not happen.
@@ -41,6 +67,8 @@ pub enum GateError {
 
 const SPACING: Duration = Duration::from_secs(1);
 const YT_DLP_SPACING: Duration = Duration::from_secs(5);
+/// Between a request and the one that follows from its answer at once.
+pub const FOLLOW_GAP: Duration = Duration::from_millis(150);
 /// The longest single wait for a cool-down to end, so a suspended PC or a
 /// changed clock is noticed soon.
 const NAP: Duration = Duration::from_secs(60);
@@ -50,6 +78,13 @@ pub struct Gate<C> {
     file: StateFile,
     /// Held for a whole run. Tokio's lock serves callers in order.
     turn: tokio::sync::Mutex<Ends>,
+    /// Held for a whole background run, so that they keep their order while
+    /// only the first of them stands aside for the others.
+    line: tokio::sync::Mutex<()>,
+    /// How many interactive runs wait or are under way.
+    urgent: watch::Sender<usize>,
+    /// Numbers the chains.
+    chains: AtomicU64,
     /// Held briefly, so status and Resume never wait behind a request.
     state: std::sync::Mutex<GateState>,
 }
@@ -59,17 +94,37 @@ pub struct Gate<C> {
 struct Ends {
     any: Option<Duration>,
     yt_dlp: Option<Duration>,
+    /// The chain of the run that ended last.
+    chain: Option<Chain>,
 }
 
 impl Ends {
     /// The earliest time a run of `kind` may start.
-    fn earliest(&self, kind: Kind) -> Duration {
-        let after_any = self.any.map(|end| end + SPACING);
+    fn earliest(&self, kind: Kind, link: Option<Link>) -> Duration {
+        let follows = matches!(link, Some(Link::Follows(chain)) if self.chain == Some(chain));
+        let spacing = if follows { FOLLOW_GAP } else { SPACING };
+        let after_any = self.any.map(|end| end + spacing);
         let after_yt_dlp = self
             .yt_dlp
             .filter(|_| kind == Kind::YtDlp)
             .map(|end| end + YT_DLP_SPACING);
         after_any.max(after_yt_dlp).unwrap_or_default()
+    }
+}
+
+/// One interactive run, waiting or under way.
+struct Claim<'a>(&'a watch::Sender<usize>);
+
+impl<'a> Claim<'a> {
+    fn new(urgent: &'a watch::Sender<usize>) -> Self {
+        urgent.send_modify(|runs| *runs += 1);
+        Self(urgent)
+    }
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|runs| *runs -= 1);
     }
 }
 
@@ -79,12 +134,14 @@ struct Running<'a, C: GateClock> {
     ends: &'a mut Ends,
     clock: &'a C,
     kind: Kind,
+    link: Option<Link>,
 }
 
 impl<C: GateClock> Drop for Running<'_, C> {
     fn drop(&mut self) {
         let now = self.clock.monotonic();
         self.ends.any = Some(now);
+        self.ends.chain = self.link.map(Link::chain);
         if self.kind == Kind::YtDlp {
             self.ends.yt_dlp = Some(now);
         }
@@ -100,13 +157,17 @@ impl<C: GateClock> Gate<C> {
             clock,
             file,
             turn: Default::default(),
+            line: Default::default(),
+            urgent: watch::Sender::new(0),
+            chains: AtomicU64::new(0),
             state: std::sync::Mutex::new(state),
         }
     }
 
     /// Waits for its turn, then runs `work` and applies its verdict. A blocked
     /// gate refuses at once; spacing only waits. `wanted` is asked again after
-    /// waiting.
+    /// waiting. Under a background [`Lane`], every interactive run that waits
+    /// goes first.
     pub async fn run<T, Fut>(
         &self,
         kind: Kind,
@@ -116,22 +177,83 @@ impl<C: GateClock> Gate<C> {
     where
         Fut: Future<Output = (Verdict, T)>,
     {
+        self.run_linked(kind, None, wanted, work).await
+    }
+
+    /// A new chain, for [`Self::run_linked`].
+    pub fn chain(&self) -> Chain {
+        Chain(self.chains.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// As [`Self::run`], for a run that is part of a chain.
+    pub async fn run_linked<T, Fut>(
+        &self,
+        kind: Kind,
+        link: Option<Link>,
+        wanted: impl Fn() -> bool,
+        work: impl FnOnce() -> Fut,
+    ) -> Result<T, GateError>
+    where
+        Fut: Future<Output = (Verdict, T)>,
+    {
         self.check()?;
-        let mut ends = self.turn.lock().await;
         let still_wanted = || {
             self.check()?;
             wanted().then_some(()).ok_or(GateError::Superseded)
         };
-        still_wanted()?;
-        let wait = ends.earliest(kind).saturating_sub(self.clock.monotonic());
-        if !wait.is_zero() {
-            self.clock.sleep(wait).await;
+        let lane = lane::current();
+        let waiting = lane.as_ref().filter(|lane| !lane.urgent());
+        let _line = match waiting {
+            Some(lane) => tokio::select! {
+                line = self.line.lock() => Some(line),
+                () = lane.promoted() => None,
+            },
+            None => None,
+        };
+        // Given up after the turn, when the run is over.
+        let mut claim = None;
+        let mut ends = loop {
+            let background = lane.as_ref().filter(|lane| !lane.urgent());
+            let mut others = self.urgent.subscribe();
+            if let Some(lane) = background {
+                tokio::select! {
+                    // Fails only without a sender, which the gate holds.
+                    _ = others.wait_for(|runs| *runs == 0) => {}
+                    () = lane.promoted() => continue,
+                }
+            } else {
+                claim.get_or_insert_with(|| Claim::new(&self.urgent));
+            }
+            let ends = self.turn.lock().await;
+            let background = lane.as_ref().filter(|lane| !lane.urgent());
+            if background.is_some() && *self.urgent.borrow() > 0 {
+                continue;
+            }
             still_wanted()?;
-        }
+            let wait = ends
+                .earliest(kind, link)
+                .saturating_sub(self.clock.monotonic());
+            if wait.is_zero() {
+                break ends;
+            }
+            match background {
+                // Nothing has been sent, so the turn can still be given up.
+                Some(lane) => tokio::select! {
+                    biased;
+                    _ = others.wait_for(|runs| *runs > 0) => continue,
+                    () = lane.promoted() => continue,
+                    () = self.clock.sleep(wait) => {}
+                },
+                None => self.clock.sleep(wait).await,
+            }
+            still_wanted()?;
+            break ends;
+        };
         let running = Running {
             ends: &mut ends,
             clock: &self.clock,
             kind,
+            link,
         };
         let (verdict, output) = work().await;
         drop(running);
@@ -459,5 +581,114 @@ mod tests {
         std::fs::remove_dir_all(path(&f.dir)).unwrap();
         f.gate.resume();
         assert_eq!(f.gate.view(), GateView::Ready);
+    }
+
+    /// As [`spawn`], behind everything interactive.
+    fn spawn_in(
+        lane: Lane,
+        gate: &Arc<Gate<FakeClock>>,
+        log: &Arc<Mutex<Vec<&'static str>>>,
+        name: &'static str,
+    ) -> JoinHandle<Result<(), GateError>> {
+        let (gate, log) = (gate.clone(), log.clone());
+        tokio::spawn(lane.hold(async move {
+            gate.run(
+                Kind::Api,
+                || true,
+                || async move {
+                    log.lock().unwrap().push(name);
+                    (Verdict::Success, ())
+                },
+            )
+            .await
+        }))
+    }
+
+    #[tokio::test]
+    async fn what_the_user_waits_for_goes_ahead_of_queued_background_work() {
+        let f = fixture();
+        let log = Arc::default();
+        let (release, hold) = oneshot::channel();
+        let first = spawn(&f.gate, &log, "first", Some(hold));
+        settle().await;
+        let queued =
+            ["import", "matching"].map(|name| spawn_in(Lane::background(), &f.gate, &log, name));
+        settle().await;
+        let play = spawn(&f.gate, &log, "play", None);
+        settle().await;
+
+        release.send(Verdict::Success).unwrap();
+
+        for run in [first, play].into_iter().chain(queued) {
+            assert_eq!(run.await.unwrap(), Ok(()));
+        }
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["first", "play", "import", "matching"]
+        );
+    }
+
+    #[tokio::test]
+    async fn background_work_gives_up_its_turn_while_it_waits_out_the_spacing() {
+        let f = fixture();
+        let log = Arc::default();
+        run(&f.gate, Kind::Api, Verdict::Success).await.unwrap();
+        let release = f.clock.hold_next_sleep();
+        let import = spawn_in(Lane::background(), &f.gate, &log, "import");
+        settle().await;
+
+        let play = spawn(&f.gate, &log, "play", None);
+
+        assert_eq!(play.await.unwrap(), Ok(()));
+        assert_eq!(import.await.unwrap(), Ok(()));
+        assert_eq!(*log.lock().unwrap(), ["play", "import"]);
+        // Each still a full second after the run before it.
+        assert_eq!(f.clock.slept(), [SECOND; 3]);
+        drop(release);
+    }
+
+    #[tokio::test]
+    async fn work_the_user_comes_to_wait_for_moves_up() {
+        let f = fixture();
+        let log = Arc::default();
+        let (release, hold) = oneshot::channel();
+        let first = spawn(&f.gate, &log, "first", Some(hold));
+        settle().await;
+        let import = spawn_in(Lane::background(), &f.gate, &log, "import");
+        settle().await;
+        let lane = Lane::background();
+        let ahead = spawn_in(lane.clone(), &f.gate, &log, "ahead");
+        settle().await;
+
+        lane.promote();
+        settle().await;
+        release.send(Verdict::Success).unwrap();
+
+        for run in [first, import, ahead] {
+            assert_eq!(run.await.unwrap(), Ok(()));
+        }
+        assert_eq!(*log.lock().unwrap(), ["first", "ahead", "import"]);
+    }
+
+    #[tokio::test]
+    async fn a_run_that_follows_its_lead_waits_only_the_gap() {
+        let f = fixture();
+        let chain = f.gate.chain();
+        let linked = |link| {
+            f.gate.run_linked(
+                Kind::Api,
+                Some(link),
+                || true,
+                || async { (Verdict::Success, ()) },
+            )
+        };
+
+        linked(Link::Leads(chain)).await.unwrap();
+        linked(Link::Follows(chain)).await.unwrap();
+        // Another run came between: the usual spacing.
+        run(&f.gate, Kind::Api, Verdict::Success).await.unwrap();
+        linked(Link::Follows(chain)).await.unwrap();
+
+        assert_eq!(f.clock.slept(), [FOLLOW_GAP, SECOND, SECOND]);
     }
 }
