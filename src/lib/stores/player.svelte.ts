@@ -8,6 +8,7 @@ import type {
   SleepTimerState,
   SourceKind,
   TrackLyrics,
+  TrackRow,
 } from '../ipc';
 
 /** How long the player bar says that an ad was skipped. */
@@ -173,6 +174,11 @@ export class PlayerStore {
     return this.#send(async () => {
       this.sleepTimer = await this.#bridge.setSleepTimer(mode);
     });
+  }
+
+  /** The songs like `trackId`, listed apart from the Queue. */
+  getRelatedTracks(trackId: string): Promise<TrackRow[]> {
+    return this.#bridge.getRelatedTracks(trackId);
   }
 
   /** Fetches parsed synced/plain lyrics for a track through Rust (SQLite cache + LRCLIB). */

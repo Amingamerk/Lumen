@@ -444,7 +444,14 @@
   {#if nowPlayingOpen}
     {@const NowPlayingView = nowPlayingView.current}
     {#if NowPlayingView}
-      <NowPlayingView {player} {queue} {library} onclose={() => (nowPlayingOpen = false)} />
+      <NowPlayingView
+        {player}
+        {queue}
+        {library}
+        onclose={() => (nowPlayingOpen = false)}
+        onqueue={queueTrack}
+        onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
+      />
     {/if}
   {/if}
 

@@ -176,6 +176,11 @@ export interface PlayerBridge {
    */
   startRadio(trackId: string): Promise<string | null>;
   /**
+   * The songs like this one, for the Related tab. Rust keeps them in the library and
+   * leaves the Queue alone; a kept answer sends nothing to any service.
+   */
+  getRelatedTracks(trackId: string): Promise<TrackRow[]>;
+  /**
    * Plays a queue entry now. An upcoming one passes over those before it; a played
    * one plays again, and everything after it stays queued.
    */
@@ -234,6 +239,7 @@ export const playerBridge: PlayerBridge = {
   moveQueueEntry: (key, before) => invoke('move_queue_entry', { key, before }),
   queueTrack: (trackId, placement) => invoke('queue_track', { trackId, placement }),
   startRadio: (trackId) => invoke<string | null>('start_radio', { trackId }),
+  getRelatedTracks: (trackId) => invoke<TrackRow[]>('get_related_tracks', { trackId }),
   jumpToQueueEntry: (key) => invoke('jump_to_queue_entry', { key }),
   removeQueueEntry: (key) => invoke('remove_queue_entry', { key }),
   clearQueue: () => invoke('clear_queue'),

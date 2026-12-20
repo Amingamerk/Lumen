@@ -210,6 +210,7 @@ fn build_and_run(
             ipc::private_session::get_private_session,
             ipc::private_session::set_private_session,
             ipc::radio::start_radio,
+            ipc::radio::get_related_tracks,
             ipc::library::get_library_summary,
             ipc::library::get_listening_stats,
             ipc::backups::back_up_library,

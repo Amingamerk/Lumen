@@ -79,6 +79,9 @@ export function previewBridge() {
     rediscover: library.slice(30, 38),
   };
 
+  // Songs like the one playing, for the Related tab.
+  bridge.answerRelated = (trackId) => sampleTracks(12, 60, 'r').filter((row) => row.id !== trackId);
+
   // Sample synced lyrics and cross-service listening stats for UI preview.
   bridge.answerLyrics = (trackId) => ({
     trackId,

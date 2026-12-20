@@ -8,7 +8,7 @@ use tokio::task::yield_now;
 
 use super::*;
 use crate::audio::{FakeEngine, TrackLookup};
-use crate::catalog::SourceRef;
+use crate::catalog::{SourceRef, TrackRow};
 use crate::library::testing::{memory, song};
 use crate::library::{Match, MatchScores};
 use crate::secrets::fake::MemoryStore;
@@ -626,4 +626,117 @@ fn a_song_nobody_knows_is_refused() {
     let handle = LibraryHandle::available(Arc::new(memory().0), None);
 
     assert!(seed_of(&handle, None, Uuid::from_u128(1)).is_err());
+}
+
+impl Rig {
+    /// The Related tab opened on the song 10.
+    async fn related(&self) -> Vec<TrackRow> {
+        let services = Services {
+            youtube: Arc::clone(&self.youtube),
+            soundcloud: Arc::clone(&self.soundcloud),
+            grace: GRACE,
+        };
+        let seed = self.library.track(Uuid::from_u128(10)).unwrap().unwrap();
+        related_of(services, Arc::clone(&self.library), seed)
+            .await
+            .unwrap()
+    }
+}
+
+fn related_titles(rows: &[TrackRow]) -> Vec<&str> {
+    rows.iter().map(|row| row.title.as_str()).collect()
+}
+
+#[tokio::test]
+async fn the_services_songs_are_listed_and_kept_without_touching_the_queue() {
+    let rig = rig(1);
+    rig.seed(true, false);
+    rig.transport.answer(ok(RADIO));
+
+    let rows = rig.related().await;
+
+    assert_eq!(related_titles(&rows), YOUTUBE_SONGS);
+    assert_eq!(rig.sent(), (1, 0));
+    assert!(rig.upcoming().is_empty());
+    assert!(rig.player.state().current.is_none());
+    for row in &rows {
+        assert!(
+            rig.library.track(row.id).unwrap().is_some(),
+            "{}",
+            row.title
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_kept_answer_is_listed_again_with_no_request_at_all() {
+    let rig = rig(1);
+    rig.seed(true, true);
+    rig.transport.answer(ok(RADIO));
+    rig.cloud_transport.answer(cloud_answer(RELATED));
+    let first = rig.related().await;
+    assert_eq!(rig.sent(), (1, 1));
+
+    let again = rig.related().await;
+
+    assert_eq!(related_titles(&again), related_titles(&first));
+    assert_eq!(rig.sent(), (1, 1));
+}
+
+#[tokio::test]
+async fn one_kept_answer_is_enough_to_send_nothing() {
+    let rig = rig(1);
+    rig.seed(true, false);
+    rig.transport.answer(ok(RADIO));
+    rig.related().await;
+    // The seed is matched to SoundCloud afterwards.
+    rig.seed(true, true);
+
+    let rows = rig.related().await;
+
+    assert_eq!(related_titles(&rows), YOUTUBE_SONGS);
+    assert_eq!(rig.sent(), (1, 0));
+}
+
+#[tokio::test]
+async fn both_services_songs_are_blended_and_the_seed_is_left_out() {
+    let rig = rig(1);
+    rig.seed(true, true);
+    rig.transport.answer(ok(RADIO));
+    rig.cloud_transport.answer(cloud_answer(RELATED));
+
+    let rows = rig.related().await;
+
+    let titles = related_titles(&rows);
+    for song in YOUTUBE_SONGS.iter().chain(&CLOUD_SONGS) {
+        assert!(titles.contains(song), "{song} is missing from {titles:?}");
+    }
+    assert!(rows.iter().all(|row| row.id != Uuid::from_u128(10)));
+}
+
+#[tokio::test]
+async fn a_service_that_is_offline_leaves_picks_from_the_library() {
+    let rig = rig(3);
+    rig.seed(true, false);
+    rig.transport.answer(Err(TransportError::Connect));
+
+    let rows = rig.related().await;
+
+    assert!(!rows.is_empty());
+    for row in &rows {
+        assert!(row.id != Uuid::from_u128(10));
+        assert!(row.title.starts_with("Song "), "{}", row.title);
+    }
+    assert!(rig.upcoming().is_empty());
+}
+
+#[tokio::test]
+async fn signed_out_of_youtube_the_library_answers_and_nothing_is_sent() {
+    let rig = signed_out(3);
+    rig.seed(true, false);
+
+    let rows = rig.related().await;
+
+    assert!(!rows.is_empty());
+    assert_eq!(rig.sent(), (0, 0));
 }

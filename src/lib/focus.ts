@@ -29,6 +29,8 @@ export function dialogFocus(node: HTMLElement, options: DialogFocus) {
   function onkeydown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
       if (event.defaultPrevented || event.isComposing) return;
+      // Let an open popup menu handle Escape and restore focus to its trigger.
+      if (event.target instanceof Element && event.target.closest('[role="menu"]')) return;
       event.stopPropagation();
       current.onclose();
       return;

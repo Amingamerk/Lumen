@@ -1,16 +1,22 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
-import { appStores, fakeBridge, playerState, queueSlice } from '../testing';
+import { appStores, deferred, fakeBridge, playerState, queueSlice, tracks } from '../testing';
+import type { TrackRow } from '../ipc';
 import NowPlayingView from './NowPlayingView.svelte';
 
-function open(onclose = () => {}) {
+function open(onclose = () => {}, extra: Record<string, unknown> = {}) {
   const bridge = fakeBridge();
   bridge.snapshotState = playerState();
   const { player, queue, library } = appStores(bridge);
   player.state = bridge.snapshotState;
-  const view = render(NowPlayingView, { props: { player, queue, library, onclose } });
+  const view = render(NowPlayingView, { props: { player, queue, library, onclose, ...extra } });
   return { bridge, player, queue, library, view };
 }
+
+const more = (n: number): TrackRow => ({ ...tracks()[0], id: `r${n}`, title: `Related ${n}` });
+const related = (): TrackRow[] => [tracks()[1], more(1), more(2)];
+const asked = (bridge: { commands: unknown[][] }) =>
+  bridge.commands.filter(([name]) => name === 'getRelatedTracks');
 
 describe('NowPlayingView', () => {
   it('renders the view with Up next and Related tabs, and closes', async () => {
@@ -56,7 +62,7 @@ describe('NowPlayingView', () => {
     expect(relatedTab.getAttribute('aria-selected')).toBe('true');
     expect(document.activeElement).toBe(relatedTab);
     expect(screen.getByRole('tabpanel', { name: 'Related' })).toBeTruthy();
-    expect(screen.getByText('No related tracks')).toBeTruthy();
+    expect(await screen.findByText('No related tracks')).toBeTruthy();
 
     await fireEvent.keyDown(relatedTab, { key: 'ArrowLeft' });
     expect(upNextTab.getAttribute('aria-selected')).toBe('true');
@@ -160,5 +166,187 @@ describe('NowPlayingView', () => {
     await fireEvent.click(screen.getByRole('tab', { name: 'Lyrics' }));
 
     expect(await screen.findByText(new RegExp(expectedText))).toBeTruthy();
+  });
+});
+
+describe('NowPlayingView Related tab', () => {
+  it('asks for related songs only while the tab is open', async () => {
+    const { bridge, player } = open();
+    bridge.relatedByTrack.t1 = related();
+    await screen.findByText('Harbor Lights');
+    expect(asked(bridge)).toHaveLength(0);
+
+    await fireEvent.click(screen.getByRole('tab', { name: 'Lyrics' }));
+    expect(asked(bridge)).toHaveLength(0);
+
+    await fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    expect(await screen.findByRole('button', { name: 'Play Lamplighter' })).toBeTruthy();
+    expect(asked(bridge)).toEqual([['getRelatedTracks', 't1']]);
+
+    // Up next stays the queue, and a skip with the tab closed asks nothing.
+    await fireEvent.click(screen.getByRole('tab', { name: 'Up next' }));
+    player.state = playerState({
+      current: { key: 2, track: tracks()[1], autoplay: false, alone: false },
+    });
+    await screen.findByText(queueSlice(0, 1, 3).items[0].track.title);
+    expect(asked(bridge)).toHaveLength(1);
+    expect(bridge.commands.some(([name]) => name === 'startRadio')).toBe(false);
+    expect(bridge.commands.some(([name]) => name === 'queueTrack')).toBe(false);
+  });
+
+  it('shows a loading state, then the songs', async () => {
+    const { bridge } = open();
+    const answer = deferred<TrackRow[]>();
+    bridge.answerRelated = () => answer.promise;
+
+    await fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    expect(screen.getByRole('status').textContent).toContain('Finding related tracks');
+
+    answer.resolve(related());
+    expect(await screen.findByRole('button', { name: 'Play Lamplighter' })).toBeTruthy();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('drops an answer for a song that has gone', async () => {
+    const { bridge, player } = open();
+    const first = deferred<TrackRow[]>();
+    const answers: Record<string, Promise<TrackRow[]> | TrackRow[]> = {
+      t1: first.promise,
+      t2: [more(9)],
+    };
+    bridge.answerRelated = (id) => answers[id];
+    await fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+
+    player.state = playerState({
+      current: { key: 2, track: tracks()[1], autoplay: false, alone: false },
+    });
+    const second = more(9);
+    expect(await screen.findByRole('button', { name: `Play ${second.title}` })).toBeTruthy();
+    first.resolve(related());
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(screen.queryByRole('button', { name: 'Play Lamplighter' })).toBeNull();
+    expect(screen.getByRole('button', { name: `Play ${second.title}` })).toBeTruthy();
+  });
+
+  it('drops an answer that arrives after the tab was left', async () => {
+    const { bridge } = open();
+    const answer = deferred<TrackRow[]>();
+    bridge.answerRelated = () => answer.promise;
+    await fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    await fireEvent.click(screen.getByRole('tab', { name: 'Up next' }));
+
+    answer.resolve(related());
+    await Promise.resolve();
+    await fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+
+    expect(screen.queryByRole('button', { name: 'Play Lamplighter' })).toBeNull();
+  });
+
+  it('says what went wrong, and tries again', async () => {
+    const { bridge } = open();
+    let tries = 0;
+    bridge.answerRelated = async () => {
+      tries += 1;
+      if (tries === 1) throw new Error('offline');
+      return related();
+    };
+
+    await fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    expect(await screen.findByText('Could not load related tracks')).toBeTruthy();
+    expect(screen.getByText('offline')).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByRole('button', { name: 'Play Lamplighter' })).toBeTruthy();
+  });
+
+  it('plays a row from the related songs, leaving the queue to the list', async () => {
+    const { bridge } = open();
+    bridge.relatedByTrack.t1 = related();
+    await fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+
+    await fireEvent.click(await screen.findByRole('button', { name: 'Play Lamplighter' }));
+
+    expect(bridge.commands).toContainEqual([
+      'playList',
+      { kind: 'row', ids: related().map((row) => row.id) },
+      0,
+      related()[0].id,
+    ]);
+  });
+
+  it('queues a row next or last from its own buttons, and likes it', async () => {
+    const onqueue = vi.fn();
+    const { bridge } = open(() => {}, { onqueue });
+    bridge.relatedByTrack.t1 = related();
+    await fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    const [row] = related();
+
+    await fireEvent.click(await screen.findByRole('button', { name: `Play ${row.title} next` }));
+    await fireEvent.click(screen.getByRole('button', { name: `Add ${row.title} to the queue` }));
+    await fireEvent.click(screen.getByRole('button', { name: `Like ${row.title}` }));
+
+    expect(onqueue).toHaveBeenNthCalledWith(1, row.id, 'next', row.title);
+    expect(onqueue).toHaveBeenNthCalledWith(2, row.id, 'last', row.title);
+    await waitFor(() => expect(bridge.likedIds).toContain(row.id));
+  });
+
+  // No radio is provided here, so its item is left out.
+  it('opens the full track menu on a row', async () => {
+    const onqueue = vi.fn();
+    const onadd = vi.fn();
+    const { bridge } = open(() => {}, { onqueue, onadd });
+    bridge.relatedByTrack.t1 = related();
+    await fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    const [row] = related();
+    const play = await screen.findByRole('button', { name: `Play ${row.title}` });
+
+    await fireEvent.contextMenu(play);
+
+    const menu = await screen.findByRole('menu');
+    const labels = Array.from(menu.querySelectorAll('[role="menuitem"]')).map((item) =>
+      item.textContent?.trim(),
+    );
+    expect(labels).toEqual([
+      'Play next',
+      'Add to queue',
+      'Add to playlist',
+      'Like',
+    ]);
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Add to playlist' }));
+    expect(onadd).toHaveBeenCalledWith(row);
+  });
+
+  it('watches related rows so already-liked songs show as liked and unlike on click', async () => {
+    const { bridge } = open();
+    const [row] = related();
+    bridge.likedIds = [row.id];
+    bridge.relatedByTrack.t1 = related();
+
+    await fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+
+    const likeBtn = await screen.findByRole('button', { name: `Like ${row.title}` });
+    await waitFor(() => expect(likeBtn.getAttribute('aria-pressed')).toBe('true'));
+    await fireEvent.click(likeBtn);
+    await waitFor(() => expect(bridge.likedIds).not.toContain(row.id));
+  });
+
+  it('dismisses the related context menu on Escape without closing the view', async () => {
+    const onclose = vi.fn();
+    const { bridge } = open(onclose);
+    bridge.relatedByTrack.t1 = related();
+    await fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    const [row] = related();
+    const play = await screen.findByRole('button', { name: `Play ${row.title}` });
+
+    await fireEvent.contextMenu(play);
+    const menu = await screen.findByRole('menu');
+    const firstItem = menu.querySelector('[role="menuitem"]') as HTMLElement;
+    await fireEvent.keyDown(firstItem, { key: 'Escape' });
+
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(onclose).not.toHaveBeenCalled();
   });
 });
