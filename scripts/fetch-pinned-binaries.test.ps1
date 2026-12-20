@@ -44,5 +44,46 @@ Test-Case 'the vulkan loader archive yields the x64 vulkan-1.dll' {
         Assert (-not (Test-Path "$dest/vulkan-1.dll")) 'derived loader survived'
     } finally { Remove-Item $d -Recurse -Force }
 }
+function New-YtDlpFixture([string]$Dir, [string]$Content, [switch]$NoInternal) {
+    $tree = Join-Path $Dir "tree-$Content"; New-Item -ItemType Directory -Force $tree | Out-Null
+    [IO.File]::WriteAllText("$tree/yt-dlp.exe", $Content)
+    if (-not $NoInternal) { New-Item -ItemType Directory -Force "$tree/_internal/sub" | Out-Null; [IO.File]::WriteAllText("$tree/_internal/sub/lib.dll", $Content) }
+    $zip = Join-Path $Dir "$Content.zip"; Compress-Archive -Path "$tree/*" -DestinationPath $zip
+    $manifest = Join-Path $Dir 'manifest.json'
+    @{ artifacts = @(@{ name = 'yt-dlp'; version = $Content; url = ([uri]$zip).AbsoluteUri; sha256 = (Get-FileHash $zip -Algorithm SHA256).Hash; file = 'yt-dlp_win.zip' }) } | ConvertTo-Json -Depth 4 | Set-Content $manifest
+    $manifest
+}
+Test-Case 'the yt-dlp archive is unpacked into its own folder, subfolders kept' {
+    $d = New-TestDir; try {
+        $manifest = New-YtDlpFixture $d 'one'; $dest = Join-Path $d 'out'
+        & $PSScriptRoot/fetch-pinned-binaries.ps1 -ManifestPath $manifest -DestDir $dest
+        Assert ([IO.File]::ReadAllText("$dest/yt-dlp/yt-dlp.exe") -eq 'one') 'yt-dlp.exe missing'
+        Assert ([IO.File]::ReadAllText("$dest/yt-dlp/_internal/sub/lib.dll") -eq 'one') '_internal missing'
+        Assert (-not (Test-Path "$dest/yt-dlp-unpack")) 'unpack folder left behind'
+        [IO.File]::WriteAllText("$dest/yt-dlp_win.zip", 'tampered')
+        Assert-Throws { & $PSScriptRoot/fetch-pinned-binaries.ps1 -ManifestPath $manifest -DestDir $dest -VerifyOnly }
+        Assert (-not (Test-Path "$dest/yt-dlp")) 'derived folder survived'
+    } finally { Remove-Item $d -Recurse -Force }
+}
+Test-Case 'a new yt-dlp pin replaces the folder and drops the old onefile copy' {
+    $d = New-TestDir; try {
+        $dest = Join-Path $d 'out'
+        & $PSScriptRoot/fetch-pinned-binaries.ps1 -ManifestPath (New-YtDlpFixture $d 'one') -DestDir $dest
+        [IO.File]::WriteAllText("$dest/yt-dlp/stale.txt", 'stale')
+        [IO.File]::WriteAllText("$dest/yt-dlp-x86_64-pc-windows-msvc.exe", 'onefile')
+        & $PSScriptRoot/fetch-pinned-binaries.ps1 -ManifestPath (New-YtDlpFixture $d 'two') -DestDir $dest
+        Assert ([IO.File]::ReadAllText("$dest/yt-dlp/yt-dlp.exe") -eq 'two') 'old pin kept'
+        Assert (-not (Test-Path "$dest/yt-dlp/stale.txt")) 'stale file kept'
+        Assert (-not (Test-Path "$dest/yt-dlp-x86_64-pc-windows-msvc.exe")) 'onefile copy kept'
+    } finally { Remove-Item $d -Recurse -Force }
+}
+Test-Case 'a yt-dlp archive without _internal is refused' {
+    $d = New-TestDir; try {
+        $manifest = New-YtDlpFixture $d 'one' -NoInternal; $dest = Join-Path $d 'out'
+        Assert-Throws { & $PSScriptRoot/fetch-pinned-binaries.ps1 -ManifestPath $manifest -DestDir $dest }
+        Assert (-not (Test-Path "$dest/yt-dlp")) 'partial folder left'
+        Assert (-not (Test-Path "$dest/yt-dlp-unpack")) 'unpack folder left behind'
+    } finally { Remove-Item $d -Recurse -Force }
+}
 Write-Host "$script:passed passed, $script:failed failed"
 if ($script:failed -gt 0) { exit 1 }

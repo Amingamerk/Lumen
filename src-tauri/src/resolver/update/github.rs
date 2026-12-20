@@ -11,7 +11,7 @@ use reqwest::{Response, StatusCode, Url};
 use serde::Deserialize;
 
 use super::record::parse_version;
-use super::{EXE_ASSET, Release, ReleaseSource, SUMS_ASSET, UpdateError};
+use super::{Release, ReleaseSource, SUMS_ASSET, UpdateError, ZIP_ASSET};
 
 const LATEST: &str = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
 /// Every release file lives under this, then the version.
@@ -23,7 +23,7 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 /// Far above what each answer needs; a larger one is refused.
 const MAX_JSON: usize = 2 * 1024 * 1024;
 const MAX_TEXT: usize = 64 * 1024;
-const MAX_EXE: usize = 128 * 1024 * 1024;
+const MAX_DOWNLOAD: usize = 128 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
 
 pub struct GitHub {
@@ -160,7 +160,7 @@ pub fn release_from(body: &[u8]) -> Option<Release> {
             .filter(|url| url == &format!("{prefix}{name}"))
     };
     Some(Release {
-        exe_url: url_of(EXE_ASSET)?,
+        zip_url: url_of(ZIP_ASSET)?,
         sums_url: url_of(SUMS_ASSET)?,
         version: latest.tag_name,
     })
@@ -185,7 +185,7 @@ impl ReleaseSource for GitHub {
         let mut written = 0;
         while let Some(chunk) = response.chunk().await.map_err(|_| UpdateError::Network)? {
             written += chunk.len();
-            if written > MAX_EXE {
+            if written > MAX_DOWNLOAD {
                 return Err(UpdateError::Unexpected);
             }
             file.write_all(&chunk).map_err(|_| UpdateError::Disk)?;
@@ -214,13 +214,14 @@ mod tests {
             &[
                 ("yt-dlp", &format!("{base}/yt-dlp")),
                 ("yt-dlp.exe", &format!("{base}/yt-dlp.exe")),
+                ("yt-dlp_win.zip", &format!("{base}/yt-dlp_win.zip")),
                 ("SHA2-256SUMS", &format!("{base}/SHA2-256SUMS")),
             ],
         ))
         .unwrap();
 
         assert_eq!(release.version, "2026.12.01");
-        assert_eq!(release.exe_url, format!("{base}/yt-dlp.exe"));
+        assert_eq!(release.zip_url, format!("{base}/yt-dlp_win.zip"));
         assert_eq!(release.sums_url, format!("{base}/SHA2-256SUMS"));
     }
 
@@ -231,7 +232,7 @@ mod tests {
             release_from(&body(
                 "2026.12.01",
                 &[
-                    ("yt-dlp.exe", &format!("{elsewhere}/yt-dlp.exe")),
+                    ("yt-dlp_win.zip", &format!("{elsewhere}/yt-dlp_win.zip")),
                     ("SHA2-256SUMS", &format!("{elsewhere}/SHA2-256SUMS")),
                 ],
             )),
@@ -242,7 +243,7 @@ mod tests {
             release_from(&body(
                 "../x",
                 &[
-                    ("yt-dlp.exe", &format!("{base}/yt-dlp.exe")),
+                    ("yt-dlp_win.zip", &format!("{base}/yt-dlp_win.zip")),
                     ("SHA2-256SUMS", &format!("{base}/SHA2-256SUMS")),
                 ],
             )),

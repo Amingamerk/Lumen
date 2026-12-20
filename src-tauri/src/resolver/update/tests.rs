@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::record::{Record, checksum_for, is_newer, sha256_of};
+use super::unpack::zip_of;
 use super::*;
 use crate::sources::youtube::testing::FakeClock;
 
@@ -18,14 +19,23 @@ fn hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn sums_for(bytes: &[u8]) -> String {
-    format!("{}  yt-dlp\n{}  yt-dlp.exe\n", "0".repeat(64), hex(bytes))
+fn sums_for(zip: &[u8]) -> String {
+    format!(
+        "{}  yt-dlp.exe\n{}  yt-dlp_win.zip\n",
+        "0".repeat(64),
+        hex(zip)
+    )
+}
+
+/// A release archive whose program holds `exe`.
+fn zipped(exe: &[u8]) -> Vec<u8> {
+    zip_of(&[("yt-dlp.exe", exe), ("_internal/lib.dll", b"lib")])
 }
 
 fn release(version: &str) -> Release {
     Release {
         version: version.into(),
-        exe_url: format!("exe/{version}"),
+        zip_url: format!("zip/{version}"),
         sums_url: format!("sums/{version}"),
     }
 }
@@ -36,7 +46,7 @@ struct FakeSource(Arc<Mutex<Served>>);
 struct Served {
     latest: Result<Release, UpdateError>,
     sums: String,
-    exe: Vec<u8>,
+    zip: Vec<u8>,
     /// The download writes part of the file, then fails.
     breaks: bool,
     calls: Vec<String>,
@@ -46,10 +56,11 @@ struct Served {
 
 impl FakeSource {
     fn serving(version: &str, exe: &[u8]) -> Self {
+        let zip = zipped(exe);
         Self(Arc::new(Mutex::new(Served {
             latest: Ok(release(version)),
-            sums: sums_for(exe),
-            exe: exe.to_vec(),
+            sums: sums_for(&zip),
+            zip,
             breaks: false,
             calls: Vec::new(),
             during_download: None,
@@ -85,10 +96,10 @@ impl ReleaseSource for FakeSource {
             during();
         }
         if served.breaks {
-            std::fs::write(to, &served.exe[..served.exe.len() / 2]).unwrap();
+            std::fs::write(to, &served.zip[..served.zip.len() / 2]).unwrap();
             return Err(UpdateError::Network);
         }
-        std::fs::write(to, &served.exe).unwrap();
+        std::fs::write(to, &served.zip).unwrap();
         Ok(())
     }
 }
@@ -136,15 +147,19 @@ impl Binaries for FakeBinaries {
             .map(|(_, version)| version.clone())
     }
 
-    fn swap_in(&self, staged: &Path, target: &Path) -> std::io::Result<bool> {
+    fn swap_in(
+        &self,
+        program: &Path,
+        swap: impl FnOnce() -> std::io::Result<()>,
+    ) -> std::io::Result<bool> {
         let mut bins = self.0.lock().unwrap();
         if bins.busy_for > 0 {
             bins.busy_for -= 1;
             return Ok(false);
         }
-        std::fs::rename(staged, target)?;
+        swap()?;
         bins.swaps += 1;
-        bins.preferred = Some(Some(target.to_owned()));
+        bins.preferred = Some(Some(program.to_owned()));
         Ok(true)
     }
 
@@ -184,8 +199,27 @@ impl Setup {
         )
     }
 
-    fn program(&self) -> PathBuf {
-        self.folder.join("yt-dlp.exe")
+    fn version_folder(&self, version: &str) -> PathBuf {
+        self.folder.join("versions").join(version)
+    }
+
+    fn program(&self, version: &str) -> PathBuf {
+        self.version_folder(version).join("yt-dlp.exe")
+    }
+
+    /// The names in the update folder's `versions`, in order.
+    fn versions(&self) -> Vec<String> {
+        let mut names: Vec<_> = std::fs::read_dir(self.folder.join("versions"))
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn staged(&self) -> PathBuf {
+        self.folder.join("yt-dlp_win.zip.part")
     }
 
     fn record(&self) -> Record {
@@ -194,8 +228,8 @@ impl Setup {
 
     /// An earlier update of `version` holding `exe`.
     fn installed(&self, version: &str, exe: &[u8]) {
-        std::fs::create_dir_all(&self.folder).unwrap();
-        std::fs::write(self.program(), exe).unwrap();
+        std::fs::create_dir_all(self.version_folder(version)).unwrap();
+        std::fs::write(self.program(version), exe).unwrap();
         Record {
             installed: Some(record::Installed {
                 version: version.into(),
@@ -223,16 +257,76 @@ async fn a_newer_checked_release_is_swapped_in_and_used() {
     let outcome = setup.updater().check(on).await;
 
     assert_eq!(outcome, Outcome::Updated(NEWER.into()));
-    assert_eq!(std::fs::read(setup.program()).unwrap(), exe);
-    assert_eq!(setup.binaries.preferred(), Some(Some(setup.program())));
+    assert_eq!(std::fs::read(setup.program(NEWER)).unwrap(), exe);
+    let library = setup.version_folder(NEWER).join("_internal/lib.dll");
+    assert_eq!(std::fs::read(library).unwrap(), b"lib");
+    assert_eq!(setup.binaries.preferred(), Some(Some(setup.program(NEWER))));
     assert_eq!(
         setup.source.calls(),
-        ["latest", "sums/2026.12.01", "exe/2026.12.01"]
+        ["latest", "sums/2026.12.01", "zip/2026.12.01"]
     );
     let installed = setup.record().installed.unwrap();
     assert_eq!(installed.version, NEWER);
     assert_eq!(installed.sha256, hex(exe));
-    assert!(!setup.folder.join("yt-dlp.exe.part").exists());
+    assert_eq!(setup.versions(), [NEWER]);
+    assert!(!setup.staged().exists());
+}
+
+#[tokio::test]
+async fn a_swap_removes_older_versions_and_the_onefile_copy() {
+    let exe = b"next yt-dlp";
+    let setup = Setup::new(
+        FakeSource::serving("2026.12.24", exe),
+        FakeBinaries::running(exe, "2026.12.24"),
+    );
+    setup.installed(NEWER, b"older");
+    std::fs::write(setup.folder.join("yt-dlp.exe"), b"onefile").unwrap();
+
+    let outcome = setup.updater().check(on).await;
+
+    assert_eq!(outcome, Outcome::Updated("2026.12.24".into()));
+    assert_eq!(setup.versions(), ["2026.12.24"]);
+    assert!(!setup.folder.join("yt-dlp.exe").exists());
+}
+
+#[tokio::test]
+async fn a_record_that_cannot_be_saved_leaves_the_old_copy_in_place() {
+    let exe = b"next yt-dlp";
+    let setup = Setup::new(
+        FakeSource::serving("2026.12.24", exe),
+        FakeBinaries::running(exe, "2026.12.24"),
+    );
+    setup.installed(NEWER, b"older");
+    // A folder where the record is written first makes every later save fail.
+    let part = setup.folder.join("update.json.part");
+    setup.source.set(|served| {
+        served.during_download = Some(Box::new(move || {
+            std::fs::create_dir_all(&part).unwrap();
+        }));
+    });
+
+    let outcome = setup.updater().check(on).await;
+
+    assert_eq!(outcome, Outcome::Failed(UpdateError::Disk));
+    assert_eq!(setup.versions(), [NEWER]);
+    assert_eq!(setup.record().installed.unwrap().version, NEWER);
+}
+
+#[tokio::test]
+async fn an_archive_that_leaves_its_folder_is_not_used() {
+    let setup = Setup::new(FakeSource::serving(NEWER, b"x"), FakeBinaries::default());
+    let zip = zip_of(&[("yt-dlp.exe", b"x"), ("../../escaped", b"x")]);
+    setup.source.set(|served| {
+        served.sums = sums_for(&zip);
+        served.zip = zip;
+    });
+
+    let outcome = setup.updater().check(on).await;
+
+    assert_eq!(outcome, Outcome::Failed(UpdateError::Unexpected));
+    assert!(!setup.folder.join("escaped").exists());
+    assert_eq!(setup.versions(), [""; 0]);
+    assert!(!setup.staged().exists());
 }
 
 #[tokio::test]
@@ -250,10 +344,11 @@ async fn a_corrupt_download_keeps_the_working_binary() {
     let outcome = setup.updater().check(on).await;
 
     assert_eq!(outcome, Outcome::Failed(UpdateError::Checksum));
-    assert_eq!(std::fs::read(setup.program()).unwrap(), good);
+    assert_eq!(std::fs::read(setup.program(NEWER)).unwrap(), good);
     assert_eq!(setup.binaries.swaps(), 0);
     assert_eq!(setup.record().installed.unwrap().version, NEWER);
-    assert!(!setup.folder.join("yt-dlp.exe.part").exists());
+    assert_eq!(setup.versions(), [NEWER]);
+    assert!(!setup.staged().exists());
 }
 
 #[tokio::test]
@@ -269,9 +364,9 @@ async fn a_broken_off_download_keeps_the_working_binary() {
     let outcome = setup.updater().check(on).await;
 
     assert_eq!(outcome, Outcome::Failed(UpdateError::Network));
-    assert_eq!(std::fs::read(setup.program()).unwrap(), good);
+    assert_eq!(std::fs::read(setup.program(NEWER)).unwrap(), good);
     assert_eq!(setup.binaries.swaps(), 0);
-    assert!(!setup.folder.join("yt-dlp.exe.part").exists());
+    assert!(!setup.staged().exists());
 }
 
 #[tokio::test]
@@ -282,7 +377,7 @@ async fn a_download_that_does_not_run_is_not_used() {
     let outcome = setup.updater().check(on).await;
 
     assert_eq!(outcome, Outcome::Failed(UpdateError::Broken));
-    assert!(!setup.program().exists());
+    assert_eq!(setup.versions(), [""; 0]);
     assert_eq!(setup.binaries.swaps(), 0);
     assert_eq!(setup.record().installed, None);
 }
@@ -373,7 +468,7 @@ async fn a_resolve_that_never_ends_leaves_the_old_binary() {
     let outcome = setup.updater().check(on).await;
 
     assert_eq!(outcome, Outcome::Failed(UpdateError::Busy));
-    assert!(!setup.program().exists());
+    assert_eq!(setup.versions(), [""; 0]);
 }
 
 #[tokio::test]
@@ -391,7 +486,7 @@ async fn a_busy_swap_does_not_back_off_and_keeps_the_checked_download() {
     let record = setup.record();
     assert_eq!(record.failures, 0);
     assert_eq!(record.wait_ms, record::DAY_MS);
-    assert!(setup.folder.join("yt-dlp.exe.part").exists());
+    assert!(setup.staged().exists());
 
     // A day later the kept copy is swapped in without downloading it again.
     setup.binaries.0.lock().unwrap().busy_for = 0;
@@ -404,7 +499,7 @@ async fn a_busy_swap_does_not_back_off_and_keeps_the_checked_download() {
         .source
         .calls()
         .iter()
-        .filter(|call| call.starts_with("exe/"))
+        .filter(|call| call.starts_with("zip/"))
         .count();
     assert_eq!(downloads, 1);
 }
@@ -424,23 +519,70 @@ fn at_start_a_whole_update_is_used() {
     setup.installed(NEWER, b"updated");
 
     assert_eq!(setup.updater().take_up(), Some(NEWER.into()));
-    assert_eq!(setup.binaries.preferred(), Some(Some(setup.program())));
+    assert_eq!(setup.binaries.preferred(), Some(Some(setup.program(NEWER))));
     assert!(setup.source.calls().is_empty());
+}
+
+#[test]
+fn at_start_what_no_run_needs_is_removed() {
+    let setup = Setup::new(FakeSource::serving(NEWER, b""), FakeBinaries::default());
+    setup.installed(NEWER, b"updated");
+    for left in ["2026.11.30", "2026.12.05.part"] {
+        std::fs::create_dir_all(setup.version_folder(left).join("_internal")).unwrap();
+    }
+    std::fs::write(setup.folder.join("yt-dlp.exe"), b"onefile").unwrap();
+    std::fs::write(setup.folder.join("yt-dlp.exe.part"), b"onefile").unwrap();
+    std::fs::write(setup.staged(), b"download").unwrap();
+
+    assert_eq!(setup.updater().take_up(), Some(NEWER.into()));
+
+    assert_eq!(setup.versions(), [NEWER]);
+    assert!(!setup.folder.join("yt-dlp.exe").exists());
+    assert!(!setup.folder.join("yt-dlp.exe.part").exists());
+    assert!(!setup.staged().exists());
+}
+
+/// The record of a onefile update, as earlier Lumen versions left it.
+#[test]
+fn at_start_an_update_of_the_onefile_build_gives_way_to_the_bundled_copy() {
+    let setup = Setup::new(FakeSource::serving(NEWER, b""), FakeBinaries::default());
+    setup.installed(NEWER, b"onefile");
+    std::fs::remove_dir_all(setup.folder.join("versions")).unwrap();
+    std::fs::write(setup.folder.join("yt-dlp.exe"), b"onefile").unwrap();
+
+    assert_eq!(setup.updater().take_up(), None);
+
+    assert_eq!(setup.binaries.preferred(), Some(None));
+    assert_eq!(setup.record().installed, None);
+    assert!(!setup.folder.join("yt-dlp.exe").exists());
+}
+
+#[test]
+fn a_record_naming_another_folder_is_not_followed() {
+    let setup = Setup::new(FakeSource::serving(NEWER, b""), FakeBinaries::default());
+    setup.installed(NEWER, b"updated");
+    let mut record = setup.record();
+    record.installed.as_mut().unwrap().version = "../..".into();
+    record.save(&setup.folder.join("update.json")).unwrap();
+
+    retire(&setup.folder);
+
+    assert!(setup.folder.join("update.json").exists());
 }
 
 #[test]
 fn at_start_a_changed_or_missing_update_falls_back_to_the_bundled_copy() {
     let setup = Setup::new(FakeSource::serving(NEWER, b""), FakeBinaries::default());
     setup.installed(NEWER, b"updated");
-    std::fs::write(setup.program(), b"changed on disk").unwrap();
+    std::fs::write(setup.program(NEWER), b"changed on disk").unwrap();
 
     assert_eq!(setup.updater().take_up(), None);
     assert_eq!(setup.binaries.preferred(), Some(None));
-    assert!(!setup.program().exists());
+    assert_eq!(setup.versions(), [""; 0]);
     assert_eq!(setup.record().installed, None);
 
     setup.installed(NEWER, b"updated");
-    std::fs::remove_file(setup.program()).unwrap();
+    std::fs::remove_file(setup.program(NEWER)).unwrap();
     assert_eq!(setup.updater().take_up(), None);
     assert_eq!(setup.binaries.preferred(), Some(None));
 }
@@ -452,7 +594,7 @@ fn at_start_an_update_older_than_the_bundled_copy_is_removed() {
 
     assert_eq!(setup.updater().take_up(), None);
     assert_eq!(setup.binaries.preferred(), Some(None));
-    assert!(!setup.program().exists());
+    assert_eq!(setup.versions(), [""; 0]);
 }
 
 #[test]
@@ -462,7 +604,7 @@ fn a_retired_update_is_gone_and_the_next_start_uses_the_bundled_copy() {
 
     retire(&setup.folder);
 
-    assert!(!setup.program().exists());
+    assert_eq!(setup.versions(), [""; 0]);
     assert_eq!(setup.record().installed, None);
     assert_eq!(setup.updater().take_up(), None);
     assert_eq!(setup.binaries.preferred(), Some(None));
@@ -496,7 +638,7 @@ async fn a_retire_during_a_check_is_not_lost_when_the_check_saves() {
     let record = setup.record();
     assert_eq!(record.installed, None);
     assert_eq!(record.rejected.as_deref(), Some(NEWER));
-    assert!(!setup.program().exists());
+    assert_eq!(setup.versions(), [""; 0]);
 }
 
 #[tokio::test]
@@ -510,12 +652,12 @@ async fn a_retired_release_is_not_installed_again_but_a_newer_one_is() {
     retire(&setup.folder);
 
     assert_eq!(setup.updater().check(on).await, Outcome::UpToDate);
-    assert!(!setup.program().exists());
+    assert_eq!(setup.versions(), [""; 0]);
 
     setup.source.set(|served| {
         served.latest = Ok(release("2026.12.05"));
-        served.sums = sums_for(exe);
-        served.exe = exe.to_vec();
+        served.zip = zipped(exe);
+        served.sums = sums_for(&served.zip);
     });
     setup.clock.advance(Duration::from_millis(record::DAY_MS));
 
@@ -523,7 +665,10 @@ async fn a_retired_release_is_not_installed_again_but_a_newer_one_is() {
         setup.updater().check(on).await,
         Outcome::Updated("2026.12.05".into())
     );
-    assert_eq!(setup.binaries.preferred(), Some(Some(setup.program())));
+    assert_eq!(
+        setup.binaries.preferred(),
+        Some(Some(setup.program("2026.12.05")))
+    );
     assert_eq!(setup.record().rejected, None);
 }
 
@@ -539,16 +684,22 @@ fn versions_compare_by_number() {
 }
 
 #[test]
-fn the_sums_file_gives_the_hash_of_the_exe_only() {
+fn the_sums_file_gives_the_hash_of_the_named_file_only() {
     let hash = "AB".repeat(32);
     let sums = format!(
-        "{}  yt-dlp\n{hash}  yt-dlp.exe\n{}  yt-dlp_x86.exe\n",
+        "{}  yt-dlp.exe\n{hash}  yt-dlp_win.zip\n{}  yt-dlp_win_x86.zip\n",
         "1".repeat(64),
         "2".repeat(64)
     );
 
-    assert_eq!(checksum_for(&sums, "yt-dlp.exe"), Some(hash.to_lowercase()));
-    assert_eq!(checksum_for("short  yt-dlp.exe", "yt-dlp.exe"), None);
+    assert_eq!(
+        checksum_for(&sums, "yt-dlp_win.zip"),
+        Some(hash.to_lowercase())
+    );
+    assert_eq!(
+        checksum_for("short  yt-dlp_win.zip", "yt-dlp_win.zip"),
+        None
+    );
 }
 
 #[test]
