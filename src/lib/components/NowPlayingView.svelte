@@ -77,6 +77,7 @@
   $effect(() => {
     const id = current?.track.id;
     void attempt;
+    relatedMenu.close();
     if (activeTab !== 'related' || !id) {
       related = { status: 'idle' };
       return;
@@ -85,7 +86,10 @@
     related = { status: 'loading' };
     player.getRelatedTracks(id).then(
       (songs) => {
-        if (!stale) related = { status: 'ready', songs };
+        if (!stale) {
+          related = { status: 'ready', songs };
+          if (songs.length > 0) void library.watch(songs.map((song) => song.id));
+        }
       },
       (error: unknown) => {
         if (!stale) related = { status: 'failed', message: describeError(error) };
@@ -95,6 +99,14 @@
       stale = true;
     };
   });
+
+  function closeView() {
+    if (relatedMenu.open) {
+      relatedMenu.close();
+      return;
+    }
+    onclose();
+  }
 
   /** Plays the list of related songs from this one. */
   function playRelated(songs: TrackRow[], at: number) {
@@ -130,7 +142,7 @@
   class="now-playing-view scroller"
   role="dialog"
   aria-label="Now playing view"
-  use:dialogFocus={{ onclose, initial: '[data-close]', trap: false }}
+  use:dialogFocus={{ onclose: closeView, initial: '[data-close]', trap: false }}
 >
   <div class="now-playing-header" data-titlebar>
     <div bind:this={tabListEl} class="now-playing-tabs" role="tablist" aria-label="Now playing tabs">

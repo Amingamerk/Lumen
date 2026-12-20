@@ -318,4 +318,35 @@ describe('NowPlayingView Related tab', () => {
     await fireEvent.click(screen.getByRole('menuitem', { name: 'Add to playlist' }));
     expect(onadd).toHaveBeenCalledWith(row);
   });
+
+  it('watches related rows so already-liked songs show as liked and unlike on click', async () => {
+    const { bridge } = open();
+    const [row] = related();
+    bridge.likedIds = [row.id];
+    bridge.relatedByTrack.t1 = related();
+
+    await fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+
+    const likeBtn = await screen.findByRole('button', { name: `Like ${row.title}` });
+    await waitFor(() => expect(likeBtn.getAttribute('aria-pressed')).toBe('true'));
+    await fireEvent.click(likeBtn);
+    await waitFor(() => expect(bridge.likedIds).not.toContain(row.id));
+  });
+
+  it('dismisses the related context menu on Escape without closing the view', async () => {
+    const onclose = vi.fn();
+    const { bridge } = open(onclose);
+    bridge.relatedByTrack.t1 = related();
+    await fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    const [row] = related();
+    const play = await screen.findByRole('button', { name: `Play ${row.title}` });
+
+    await fireEvent.contextMenu(play);
+    const menu = await screen.findByRole('menu');
+    const firstItem = menu.querySelector('[role="menuitem"]') as HTMLElement;
+    await fireEvent.keyDown(firstItem, { key: 'Escape' });
+
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(onclose).not.toHaveBeenCalled();
+  });
 });
