@@ -8,6 +8,7 @@ import type {
   SleepTimerState,
   SourceKind,
   TrackLyrics,
+  TrackRow,
 } from '../ipc';
 import type { FakeContext } from './fakeContext';
 import { idleState, queueSlice } from './fixtures';
@@ -34,6 +35,10 @@ export function createFakePlayer(ctx: FakeContext) {
       offset: number,
       limit: number,
     ) => QueueSlice | Promise<QueueSlice>,
+    /** What `getRelatedTracks` answers, by track id. */
+    relatedByTrack: {} as Record<string, TrackRow[]>,
+    /** Optional custom related handler for tests (e.g. loading or error states). */
+    answerRelated: null as ((trackId: string) => TrackRow[] | Promise<TrackRow[]>) | null,
     /** What `startRadio` says. */
     radioNotice: null as string | null,
     loudnessNormalization: false,
@@ -140,6 +145,11 @@ export function createFakePlayer(ctx: FakeContext) {
     async startRadio(trackId: string): Promise<string | null> {
       await ctx.command('startRadio', trackId);
       return part.radioNotice;
+    },
+    async getRelatedTracks(trackId: string): Promise<TrackRow[]> {
+      await ctx.command('getRelatedTracks', trackId);
+      if (part.answerRelated) return part.answerRelated(trackId);
+      return part.relatedByTrack[trackId] ?? [];
     },
     jumpToQueueEntry: (key: number) => ctx.command('jumpToQueueEntry', key),
     removeQueueEntry: (key: number) => ctx.command('removeQueueEntry', key),

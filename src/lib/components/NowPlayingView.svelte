@@ -1,12 +1,18 @@
 <!--
   Docked Now Playing view above PlayerBar: large cover on the left, tabs on the
-  right: Up next (the Queue), Related (radio tracks), and Lyrics (synced LRCLIB).
+  right: Up next (the Queue), Related (songs like the playing one, asked for only
+  while that tab is open, apart from the Queue), and Lyrics (synced LRCLIB).
 -->
 <script lang="ts">
   import BroadcastIcon from 'phosphor-svelte/lib/BroadcastIcon';
+  import ListPlusIcon from 'phosphor-svelte/lib/ListPlusIcon';
+  import SkipForwardIcon from 'phosphor-svelte/lib/SkipForwardIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
+  import { describeError } from '../errors';
   import { dialogFocus, releasePointerFocus } from '../focus';
-  import { formatDuration } from '../format';
+  import { formatDuration, UNPLAYABLE } from '../format';
+  import type { QueuePlacement, TrackRow } from '../ipc';
+  import { usePlayback } from '../playback';
   import { useRadio } from '../radio';
   import type { LibraryStore } from '../stores/library.svelte';
   import type { PlayerStore } from '../stores/player.svelte';
@@ -15,15 +21,22 @@
   import LikeButton from './LikeButton.svelte';
   import LyricsPanel from './LyricsPanel.svelte';
   import RadioButton from './RadioButton.svelte';
+  import ContextMenu from './ui/ContextMenu.svelte';
+  import { MenuState } from './ui/menu.svelte';
+  import { buildTrackMenuItems } from '../trackMenu';
 
   interface Props {
     player: PlayerStore;
     queue: QueueStore;
     library: LibraryStore;
     onclose: () => void;
+    /** Adds a song to the Queue, and says so. Without it, rows have no queue buttons. */
+    onqueue?: (trackId: string, placement: QueuePlacement, title: string) => void;
+    /** Opens the choice of a playlist for a song. */
+    onadd?: (track: TrackRow) => void;
   }
 
-  let { player, queue, library, onclose }: Props = $props();
+  let { player, queue, library, onclose, onqueue, onadd }: Props = $props();
 
   /** How many upcoming rows the view lists. */
   const UP_NEXT_ROWS = 50;
@@ -45,8 +58,48 @@
   const radio = useRadio();
   const queueRevision = $derived(player.state?.queueRevision);
   const queueItems = $derived(queue.upNext?.items ?? []);
-  const relatedTracks = $derived(queueItems.filter((item) => item.autoplay));
-  const shownItems = $derived(activeTab === 'queue' ? queueItems : relatedTracks);
+  const connected = usePlayback();
+  const relatedMenu = new MenuState();
+
+  /** What the Related tab holds: songs like the playing one, apart from the Queue. */
+  type Related =
+    | { status: 'idle' }
+    | { status: 'loading' }
+    | { status: 'failed'; message: string }
+    | { status: 'ready'; songs: TrackRow[] };
+  let related = $state.raw<Related>({ status: 'idle' });
+  const relatedSongs = $derived(related.status === 'ready' ? related.songs : []);
+  /** Counts presses of "Try again", so the same song is asked about once more. */
+  let attempt = $state(0);
+
+  // Asked for only while the tab is open, and again if the song changes. An
+  // answer for a song that has gone, or a tab that closed, is dropped.
+  $effect(() => {
+    const id = current?.track.id;
+    void attempt;
+    if (activeTab !== 'related' || !id) {
+      related = { status: 'idle' };
+      return;
+    }
+    let stale = false;
+    related = { status: 'loading' };
+    player.getRelatedTracks(id).then(
+      (songs) => {
+        if (!stale) related = { status: 'ready', songs };
+      },
+      (error: unknown) => {
+        if (!stale) related = { status: 'failed', message: describeError(error) };
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  });
+
+  /** Plays the list of related songs from this one. */
+  function playRelated(songs: TrackRow[], at: number) {
+    void library.play({ kind: 'row', ids: songs.map((song) => song.id) }, at, songs[at].id);
+  }
 
   // The view loads its own window: the panel may be closed, and its window is its own.
   $effect(() => {
@@ -150,16 +203,40 @@
     >
       {#if activeTab === 'lyrics'}
         <LyricsPanel {player} trackId={current?.track.id ?? null} />
-      {:else if shownItems.length === 0}
-        <div class="now-playing-empty-pane">
-          {#if activeTab === 'related'}
+      {:else if activeTab === 'related'}
+        {#if !current}
+          <div class="now-playing-empty-pane">
+            <p class="font-semibold text-ink">No related tracks</p>
+            <p class="text-ink-faint text-meta">Play a song to see songs like it.</p>
+          </div>
+        {:else if related.status === 'failed'}
+          <div class="now-playing-empty-pane" role="alert">
+            <p class="font-semibold text-ink">Could not load related tracks</p>
+            <p class="text-ink-faint text-meta">{related.message}</p>
+            <button
+              type="button"
+              class="btn btn-sm mt-2"
+              onclick={(event) => {
+                releasePointerFocus(event);
+                attempt += 1;
+              }}
+            >
+              Try again
+            </button>
+          </div>
+        {:else if related.status !== 'ready'}
+          <div class="now-playing-empty-pane" role="status">
+            <p class="text-ink-faint">Finding related tracks…</p>
+          </div>
+        {:else if relatedSongs.length === 0}
+          <div class="now-playing-empty-pane">
             <p class="font-semibold text-ink">No related tracks</p>
             <p class="text-ink-faint text-meta">
               {canStartRadio
-                ? 'Related shows radio and autoplay picks for what is playing.'
+                ? 'Nothing like this song was found yet. A radio can still find more.'
                 : 'Play a song from YouTube Music, SoundCloud, or Spotify to get related tracks.'}
             </p>
-            {#if canStartRadio && current && radio}
+            {#if canStartRadio && radio}
               <button
                 type="button"
                 class="btn btn-primary btn-sm mt-2"
@@ -172,13 +249,99 @@
                 <span>Start radio from {current.track.title}</span>
               </button>
             {/if}
-          {:else}
-            <p class="text-ink-faint">Nothing up next</p>
-          {/if}
+          </div>
+        {:else}
+          <ol class="now-playing-list" aria-label="Related tracks">
+            {#each relatedSongs as track, at (track.id)}
+              {@const artists = track.artists.join(', ')}
+              {@const playable = !track.unplayable}
+              <li
+                class="now-playing-row"
+                {...relatedMenu.handler(track.title, () =>
+                  buildTrackMenuItems({
+                    track,
+                    playable,
+                    connected: connected(),
+                    onqueue: onqueue
+                      ? (placement, title) => onqueue(track.id, placement, title)
+                      : undefined,
+                    onadd: onadd ? () => onadd(track) : undefined,
+                    radio: playable ? radio : undefined,
+                    isLiked: library.isLiked(track.id),
+                    onlike: () => void library.toggle(track.id),
+                  }),
+                )}
+              >
+                <button
+                  type="button"
+                  class="now-playing-row-btn"
+                  aria-label="Play {track.title}"
+                  disabled={!playable}
+                  onclick={(event) => {
+                    releasePointerFocus(event);
+                    playRelated(relatedSongs, at);
+                  }}
+                >
+                  <span class="now-playing-row-art">
+                    <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} />
+                  </span>
+                  <span class="min-w-0 flex-1 text-left">
+                    <span class="block truncate font-semibold" title={track.title}>
+                      {track.title}
+                    </span>
+                    <span class="text-ink-faint text-table block truncate" title={artists}>
+                      {#if track.unplayable}<span class="font-semibold"
+                          >{UNPLAYABLE[track.unplayable]}</span
+                        > ·
+                      {/if}{artists}
+                    </span>
+                  </span>
+                  {#if track.durationMs > 0}
+                    <span class="now-playing-row-time">{formatDuration(track.durationMs)}</span>
+                  {/if}
+                </button>
+                {#if onqueue && playable}
+                  <button
+                    type="button"
+                    class="step"
+                    aria-label="Play {track.title} next"
+                    title="Play next"
+                    onclick={(event) => {
+                      releasePointerFocus(event);
+                      onqueue(track.id, 'next', track.title);
+                    }}
+                  >
+                    <SkipForwardIcon size={17} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    class="step"
+                    aria-label="Add {track.title} to the queue"
+                    title="Add to queue"
+                    onclick={(event) => {
+                      releasePointerFocus(event);
+                      onqueue(track.id, 'last', track.title);
+                    }}
+                  >
+                    <ListPlusIcon size={17} aria-hidden="true" />
+                  </button>
+                {/if}
+                <LikeButton
+                  liked={library.isLiked(track.id)}
+                  title={track.title}
+                  ontoggle={() => void library.toggle(track.id)}
+                />
+              </li>
+            {/each}
+          </ol>
+        {/if}
+      {:else if queueItems.length === 0}
+        <div class="now-playing-empty-pane">
+          <p class="text-ink-faint">Nothing up next</p>
         </div>
       {:else}
         <ol class="now-playing-list">
-          {#each shownItems as item (item.key)}
+          {#each queueItems as item (item.key)}
             {@const artists = item.track.artists.join(', ')}
             <li class="now-playing-row">
               <button
@@ -205,7 +368,7 @@
                     {artists}
                   </span>
                 </span>
-                {#if activeTab === 'queue' && item.autoplay}
+                {#if item.autoplay}
                   <span class="now-playing-row-tag">Radio</span>
                 {/if}
                 {#if item.track.durationMs > 0}
@@ -226,6 +389,10 @@
     </div>
   </div>
 </div>
+
+{#if relatedMenu.open}
+  <ContextMenu {...relatedMenu.open} onclose={() => relatedMenu.close()} />
+{/if}
 
 <style>
   /* Now Playing docked view (sits above PlayerBar, below dialogs & toasts) */
