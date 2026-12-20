@@ -18,7 +18,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use tauri::{AppHandle, Manager, Runtime, State};
 use tracing::Subscriber;
 use tracing::level_filters::LevelFilter;
 use tracing_appender::non_blocking::{NonBlocking, WorkerGuard};
@@ -28,7 +27,6 @@ use tracing_subscriber::fmt::writer::MakeWriterExt;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::{Layer, registry};
 
-use crate::ipc::IpcError;
 use rotate::{Release, RotatingFile};
 pub use scrub::scrub;
 
@@ -56,6 +54,22 @@ impl Logs {
     /// The folder the log files are in.
     pub fn dir(&self) -> &Path {
         &self.0.dir
+    }
+
+    /// Makes the folder if it is missing and shows it in the file explorer.
+    pub fn open_folder(&self) -> io::Result<()> {
+        show_folder(&self.0.dir, |dir| {
+            // Not waited for: the explorer's exit code says nothing about success.
+            logs_folder_command(dir).spawn().map(drop)
+        })
+    }
+
+    /// Called once this is known to be the only instance: from here the files
+    /// rotate.
+    pub fn rotate_from_now(&self) {
+        if let Some(release) = &self.0.release {
+            release.clone().release();
+        }
     }
 
     /// Writes what is still waiting. The event loop ends the process, so the
@@ -124,27 +138,10 @@ fn open_log(dir: &Path) -> Option<(NonBlocking, WorkerGuard, Release)> {
     Some((writer, guard, release))
 }
 
-/// Called once this is known to be the only instance: from here the files rotate.
-pub fn rotate_from_now<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(release) = app
-        .try_state::<Logs>()
-        .and_then(|logs| logs.0.release.clone())
-    {
-        release.release();
-    }
-}
-
 /// Writes down that the app could not start; release builds have no console to
 /// show it on.
 pub fn start_failed(error: &dyn Display) {
     tracing::error!("Lumen failed to start: {error}");
-}
-
-/// Writes what is still waiting, when the app exits.
-pub fn stop<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(logs) = app.try_state::<Logs>() {
-        logs.flush();
-    }
 }
 
 /// Lumen's own events from `own` up, the libraries it uses only when they warn.
@@ -299,17 +296,6 @@ impl<W: Write> Write for ScrubbingWriter<W> {
     fn flush(&mut self) -> io::Result<()> {
         self.0.flush()
     }
-}
-
-/// Makes the folder if it is missing and shows it in the file explorer. The
-/// webview only asks; it never opens a path itself.
-#[tauri::command]
-pub fn open_logs_folder(logs: State<'_, Logs>) -> Result<(), IpcError> {
-    show_folder(&logs.0.dir, |dir| {
-        // Not waited for: the explorer's exit code says nothing about success.
-        logs_folder_command(dir).spawn().map(drop)
-    })?;
-    Ok(())
 }
 
 fn logs_folder_command(dir: &Path) -> std::process::Command {

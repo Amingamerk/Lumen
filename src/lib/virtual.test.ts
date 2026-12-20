@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pagesCovering, rowRange } from './virtual';
+import { pagesCovering, rowRange, positionsIn } from './virtual';
 
 /** A 5,000-row list with 56 px rows in a viewport that fits ten of them. */
 const range = (scrolled: number, { viewport = 560, total = 5000, overscan = 8 } = {}) =>
@@ -65,5 +65,12 @@ describe('pagesCovering', () => {
     [5000, 5000, []],
   ])('rows %i to %i sit on pages %j', (start, end, pages) => {
     expect(pagesCovering({ start, end }, 50)).toEqual(pages);
+  });
+});
+
+describe('positionsIn', () => {
+  it('lists the rows of a range, the end left out', () => {
+    expect(positionsIn({ start: 3, end: 6 })).toEqual([3, 4, 5]);
+    expect(positionsIn({ start: 4, end: 4 })).toEqual([]);
   });
 });

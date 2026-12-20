@@ -3,17 +3,14 @@
 //! is `spotify_player.rs`.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use tauri::webview::NewWindowResponse;
-use tauri::{
-    AppHandle, Emitter, Manager, Runtime, State, Url, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
-};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow};
 use tokio::sync::Mutex;
 
+use super::login_window::{LoginWindow, Profile, Watched};
 use super::spotify::{COOKIE_URL, LOGIN_URL};
-use super::{IpcError, MAIN_WINDOW, login_window, search, spotify_player};
+use super::{IpcError, MAIN_WINDOW, lock, login_window, search, spotify_player};
 use crate::secrets::WindowsStore;
 use crate::sources::spotify::{
     AccountCheck, FreeCheck, Login, PLAYBACK_CREDENTIAL_SERVICE, PLAYBACK_LIST_CREDENTIAL_SERVICE,
@@ -28,7 +25,13 @@ pub const SPOTIFY_PLAYBACK_CHANGED: &str = "spotify-playback-changed";
 /// The login window's label. No capability may name it, so the remote pages it
 /// shows cannot call into Rust.
 const LOGIN_WINDOW: &str = "spotify-playback-login";
-const TITLE: &str = "Log in with your separate free Spotify account";
+const LOGIN: LoginWindow = LoginWindow {
+    label: LOGIN_WINDOW,
+    title: "Log in with your separate free Spotify account",
+    url: LOGIN_URL,
+    // Wide enough for the web player to show its upgrade button.
+    size: (1280.0, 800.0),
+};
 /// Evaluated in the login page. The origin comes back with the values, so they
 /// are known to belong to it. It reads which of the player's parts exist, and
 /// nothing about the account itself.
@@ -42,9 +45,6 @@ const PAGE_SCRIPT: &str = r#"(() => {
     has('upgrade-button'),
   ];
 })()"#;
-/// How often the login window is looked at. Local, no network.
-const LOOK_EVERY: Duration = Duration::from_secs(1);
-const LOGIN_TIMEOUT: Duration = Duration::from_secs(600);
 
 // Fixed texts: an error from the webview or the store is never passed on.
 const TIMED_OUT: &str = "The Spotify playback sign-in took too long.";
@@ -163,8 +163,7 @@ pub async fn connect_spotify_playback<R: Runtime>(
         return Ok(());
     }
     if let Some(window) = app.get_webview_window(LOGIN_WINDOW) {
-        window.unminimize()?;
-        return Ok(window.set_focus()?);
+        return Ok(login_window::focus(&window)?);
     }
     let attempt = handle.account.begin_login().await?;
     if let Err(error) = open_login(&app, handle.account.profile().clone()) {
@@ -213,18 +212,14 @@ pub fn close_login<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 /// The web player in a window on the playback account's own profile, which
 /// keeps its cookies: the player will need them.
 fn open_login<R: Runtime>(app: &AppHandle<R>, profile: std::path::PathBuf) -> tauri::Result<()> {
-    let url = Url::parse(LOGIN_URL).map_err(tauri::Error::InvalidUrl)?;
-    WebviewWindowBuilder::new(app, LOGIN_WINDOW, WebviewUrl::External(url))
-        .title(TITLE)
-        // Wide enough for the web player to show its upgrade button.
-        .inner_size(1280.0, 800.0)
+    LOGIN
+        .builder(app, Profile::Folder(profile))?
         // Kept from shrinking, or the button could hide and a free account be refused.
         .min_inner_size(1280.0, 600.0)
-        .data_directory(profile)
         .additional_browser_args(spotify_player::BROWSER_ARGS)
         .on_navigation(login_window::allows_navigation)
         // A second window would hold the profile after this one is destroyed.
-        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_new_window(|_, _| login_window::refuse_new_window())
         .build()?;
     Ok(())
 }
@@ -244,22 +239,19 @@ async fn watch_login<R: Runtime>(
     account: Arc<Account>,
     attempt: PlaybackAttempt,
 ) {
-    let started = Instant::now();
-    let mut check = FreeCheck::default();
-    let end = loop {
-        tokio::time::sleep(LOOK_EVERY).await;
-        if !account.is_current(attempt) {
-            return;
-        }
-        let Some(window) = app.get_webview_window(LOGIN_WINDOW) else {
-            break End::Nothing(None);
-        };
-        if let Some(end) = look(window, &mut check).await {
-            break end;
-        }
-        if started.elapsed() > LOGIN_TIMEOUT {
-            break End::Nothing(Some(TIMED_OUT));
-        }
+    let check = std::sync::Mutex::new(FreeCheck::default());
+    // A replaced or cancelled attempt stops looking at the window, which is the
+    // newer one's.
+    let window = || {
+        account
+            .is_current(attempt)
+            .then(|| app.get_webview_window(LOGIN_WINDOW))
+            .flatten()
+    };
+    let end = match login_window::watch(window, |window| look(window, &check)).await {
+        Watched::Found(end) => end,
+        Watched::Closed => End::Nothing(None),
+        Watched::TimedOut => End::Nothing(Some(TIMED_OUT)),
     };
     let handle = app.state::<SpotifyPlaybackHandle>();
     let turn = handle.turn.lock().await;
@@ -282,11 +274,16 @@ async fn watch_login<R: Runtime>(
 }
 
 /// What one look at the login window settles, if anything.
-async fn look<R: Runtime>(window: WebviewWindow<R>, check: &mut FreeCheck) -> Option<End> {
+async fn look<R: Runtime>(
+    window: WebviewWindow<R>,
+    check: &std::sync::Mutex<FreeCheck>,
+) -> Option<End> {
     let page = login_window::evaluate(&window, PAGE_SCRIPT)
         .await
         .and_then(|result| page_from(&result));
-    match check.look(page.as_ref(), Instant::now()) {
+    // Let go before the next await.
+    let checked = lock(check).look(page.as_ref(), Instant::now());
+    match checked {
         AccountCheck::NotYet => None,
         AccountCheck::NoUpgradeButton => Some(End::Nothing(Some(LOOKS_PREMIUM))),
         AccountCheck::Free => {
@@ -311,6 +308,8 @@ fn page_from(result: &str) -> Option<PlayerPage> {
 
 #[cfg(test)]
 mod tests {
+    use tauri::Url;
+
     use super::*;
 
     #[test]

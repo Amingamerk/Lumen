@@ -44,7 +44,7 @@ pub fn run() -> Result<(), tauri::Error> {
     let stages = startup::Stages::default();
     let result = match startup::require_libmpv(startup::load_libmpv) {
         Ok(()) => build_and_run(context, args, &logs, &stages)
-            .map_err(|error| (startup::classify(&error, &stages), error)),
+            .map_err(|error| (startup::classify(&stages, from_setup(&error)), error)),
         Err(failure) => Err((
             failure,
             tauri::Error::Anyhow(anyhow::anyhow!("libmpv-2.dll could not be loaded")),
@@ -63,6 +63,11 @@ pub fn run() -> Result<(), tauri::Error> {
     result.map_err(|(_, error)| error)
 }
 
+/// Whether Tauri stopped in the setup, rather than at the window itself.
+fn from_setup(error: &tauri::Error) -> bool {
+    matches!(error, tauri::Error::Setup(_) | tauri::Error::Anyhow(_))
+}
+
 fn build_and_run(
     context: tauri::Context<tauri::Wry>,
     args: Vec<String>,
@@ -73,6 +78,7 @@ fn build_and_run(
     let keep = state::wants_kept_list(&args);
     let quit_on_close = ipc::tray::wants_quit_on_close(&args);
     let play_file = audio::play_file_arg(std::env::args_os().skip(1));
+    let exit_logs = logs.clone();
     tauri::Builder::default()
         // First, so a second launch exits before it sets anything up.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -104,10 +110,11 @@ fn build_and_run(
         .manage(ipc::SharedState::new(state::AppState::from_args(args)))
         .setup({
             let stages = stages.clone();
+            let logs = logs.clone();
             move |app| {
                 // The single-instance plugin has run by now: a second launch has
                 // already exited, so the log's files may rotate.
-                logging::rotate_from_now(app.handle());
+                logs.rotate_from_now();
                 tracing::info!("Lumen {} started", env!("CARGO_PKG_VERSION"));
                 stages.mark(Failure::Folders, ipc::art::start(app.handle()))?;
                 stages.mark(Failure::Folders, ipc::youtube::start(app.handle()))?;
@@ -258,10 +265,10 @@ fn build_and_run(
             ipc::review::replace_match,
             ipc::review::keep_spotify_match,
             ipc::review::play_spotify_match,
-            logging::open_logs_folder,
+            ipc::diagnostics::open_logs_folder,
         ])
         .build(context)?
-        .run(|app, event| {
+        .run(move |app, event| {
             if matches!(event, RunEvent::Exit) {
                 ipc::media::stop(app);
                 ipc::playback::stop(app);
@@ -269,8 +276,56 @@ fn build_and_run(
                 ipc::player::stop(app);
                 ipc::library::stop(app);
                 // Last, so what the others report on the way out is written.
-                logging::stop(app);
+                exit_logs.flush();
             }
         });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::from_setup;
+
+    fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                rust_files(&path, found);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                found.push(path);
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_setup_or_app_error_is_from_the_setup() {
+        let boom = Box::<dyn std::error::Error>::from("boom").into();
+
+        assert!(from_setup(&tauri::Error::Setup(boom)));
+        assert!(from_setup(&tauri::Error::Anyhow(anyhow::anyhow!("boom"))));
+        assert!(!from_setup(&tauri::Error::WindowLabelAlreadyExists(
+            "main".into()
+        )));
+    }
+
+    /// The core stays free of Tauri, so it can move to a crate of its own.
+    #[test]
+    fn only_ipc_and_the_app_setup_use_tauri() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        rust_files(&src, &mut files);
+        let app = [src.join("lib.rs"), src.join("main.rs")];
+        let coupled: Vec<_> = files
+            .into_iter()
+            .filter(|path| !path.starts_with(src.join("ipc")) && !app.contains(path))
+            .filter(|path| {
+                let text = std::fs::read_to_string(path).unwrap();
+                text.contains("tauri::") || text.contains("use tauri")
+            })
+            .collect();
+
+        assert!(coupled.is_empty(), "{coupled:#?}");
+    }
 }

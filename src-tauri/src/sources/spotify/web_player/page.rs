@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use serde::Deserialize;
-use tauri::Url;
+use url::Url;
 
 use super::{StopReason, navigation_stop};
 

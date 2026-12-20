@@ -10,6 +10,7 @@ use regex::Regex;
 use tauri::{AppHandle, Manager, Runtime, State};
 use windows::System::Profile::AnalyticsInfo;
 
+use super::IpcError;
 use super::about::{AboutInfo, YtDlpSource, make_info};
 use super::account::AccountHandle;
 use super::playback::AppResolver;
@@ -36,6 +37,12 @@ static USER_FOLDER: LazyLock<Regex> = LazyLock::new(|| {
 static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+").expect("the email pattern is valid")
 });
+
+/// Shows the log folder. The webview only asks; it never opens a path itself.
+#[tauri::command]
+pub fn open_logs_folder(logs: State<'_, Logs>) -> Result<(), IpcError> {
+    Ok(logs.open_folder()?)
+}
 
 /// All the report says about a service.
 #[derive(Debug, Clone, Copy, PartialEq)]

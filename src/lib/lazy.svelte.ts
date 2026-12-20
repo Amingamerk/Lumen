@@ -12,7 +12,10 @@ export function lazy<T>(load: () => Promise<{ default: T }>) {
         loading = true;
         void load().then(
           (module) => (component = module.default),
-          () => (loading = false),
+          (error: unknown) => {
+            loading = false;
+            console.error('Could not load a part of the app', error);
+          },
         );
       }
       return component;

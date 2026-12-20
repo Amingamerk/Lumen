@@ -6,7 +6,7 @@
 <script lang="ts" generics="T = number">
   import type { Attachment } from 'svelte/attachments';
   import type { Snippet } from 'svelte';
-  import { rowRange } from '../virtual';
+  import { virtualScroll } from '../virtualScroll.svelte';
 
   interface Props {
     items?: T[];
@@ -51,15 +51,20 @@
 
   const OVERSCAN = 8;
 
-  let scrolled = $state.raw(0);
-  let viewport = $state.raw(0);
   let listElement = $state<HTMLElement>();
 
   const totalItems = $derived(count ?? items?.length ?? 0);
   const rowCount = $derived(Math.ceil(totalItems / columns));
-  const range = $derived(
-    rowRange({ scrolled, viewport, rowHeight, total: rowCount, overscan: OVERSCAN }),
-  );
+  const virtual = virtualScroll({
+    get total() {
+      return rowCount;
+    },
+    get rowHeight() {
+      return rowHeight;
+    },
+    overscan: OVERSCAN,
+  });
+  const range = $derived(virtual.range);
   const firstItem = $derived(range.start * columns);
   const lastItem = $derived(Math.min(range.end * columns, totalItems));
   const shown = $derived.by((): T[] => {
@@ -89,33 +94,17 @@
 
     if (itemTop < viewTop) {
       scroller.scrollTop = itemTop;
-      measure(scroller, list);
+      virtual.measure(scroller, list);
     } else if (itemBottom > viewBottom) {
       scroller.scrollTop = itemBottom - scroller.clientHeight;
-      measure(scroller, list);
+      virtual.measure(scroller, list);
     }
   });
-
-  function measure(scroller: HTMLElement, list: HTMLElement) {
-    scrolled = scroller.getBoundingClientRect().top - list.getBoundingClientRect().top;
-    viewport = scroller.clientHeight;
-  }
 
   /** Follows how much of the list is in view. */
   const follow: Attachment<HTMLElement> = (list) => {
     const scroller = list.closest<HTMLElement>('[data-scroller]');
-    if (!scroller) return;
-
-    const onscroll = () => measure(scroller, list);
-    scroller.addEventListener('scroll', onscroll, { passive: true });
-    // Also measures once as soon as it starts watching.
-    const resizes = new ResizeObserver(onscroll);
-    resizes.observe(scroller);
-
-    return () => {
-      scroller.removeEventListener('scroll', onscroll);
-      resizes.disconnect();
-    };
+    return scroller ? virtual.follow(scroller, () => list) : undefined;
   };
 </script>
 
