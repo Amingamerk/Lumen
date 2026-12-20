@@ -19,7 +19,7 @@ mod real_audio_tests;
 #[cfg(test)]
 mod simulated;
 
-pub use engine::{Engine, EngineError, EngineEvent, Media};
+pub use engine::{AudioDevice, Engine, EngineError, EngineEvent, Media};
 #[cfg(test)]
 pub use fake::{FakeEngine, FakeTracks};
 pub use local::{file_media, play_file_arg};

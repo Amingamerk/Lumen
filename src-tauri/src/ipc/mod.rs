@@ -7,6 +7,7 @@ use crate::sync::lock;
 pub mod about;
 pub mod account;
 pub mod art;
+pub mod audio_settings;
 pub mod backups;
 #[cfg(debug_assertions)]
 mod break_url;
@@ -17,6 +18,7 @@ pub mod hidden;
 pub mod home;
 pub mod library;
 mod login_window;
+pub mod lyrics;
 pub mod matching;
 pub mod media;
 pub mod mini;
@@ -24,11 +26,13 @@ pub mod panels;
 pub mod playback;
 pub mod player;
 pub mod playlists;
+pub mod private_session;
 pub mod radio;
 mod recovery;
 pub mod release;
 pub mod review;
 pub mod search;
+pub mod sleep_timer;
 pub mod soundcloud;
 pub mod spotify;
 pub mod spotify_playback;
@@ -92,6 +96,12 @@ pub enum IpcError {
     Licenses(String),
     #[error("the release page could not be opened: {0}")]
     ReleasePage(String),
+    #[error("{0}")]
+    AudioDevice(String),
+    #[error("{0}")]
+    SleepTimer(String),
+    #[error(transparent)]
+    Lyrics(#[from] crate::lyrics::LyricsError),
 }
 
 /// The webview receives the message as a plain string.
@@ -110,6 +120,7 @@ pub trait EventSink {
     fn likes_changed(&self, change: &library::LikesChanged) -> Result<(), IpcError>;
     fn history_changed(&self, change: &library::HistoryChanged) -> Result<(), IpcError>;
     fn playlists_changed(&self, change: &playlists::PlaylistsChanged) -> Result<(), IpcError>;
+    fn sleep_timer_ended(&self) {}
 }
 
 impl<R: Runtime> EventSink for AppHandle<R> {
@@ -146,6 +157,10 @@ impl<R: Runtime> EventSink for AppHandle<R> {
 
     fn playlists_changed(&self, change: &playlists::PlaylistsChanged) -> Result<(), IpcError> {
         Ok(self.emit(playlists::PLAYLISTS_CHANGED, change)?)
+    }
+
+    fn sleep_timer_ended(&self) {
+        sleep_timer::on_track_ended(self);
     }
 }
 

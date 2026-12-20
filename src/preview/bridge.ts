@@ -8,6 +8,8 @@ import type {
   QueuePlacement,
   QueueSlice,
   RepeatMode,
+  SleepTimerMode,
+  SleepTimerState,
   TrackRow,
 } from '../lib/ipc';
 import { fakeBridge } from '../lib/testing/bridge';
@@ -77,6 +79,92 @@ export function previewBridge() {
     rediscover: library.slice(30, 38),
   };
 
+  // Sample synced lyrics and cross-service listening stats for UI preview.
+  bridge.answerLyrics = (trackId) => ({
+    trackId,
+    status: 'synced',
+    synced: [
+      { timeMs: 0, text: 'Streetlights humming down the wet avenue' },
+      { timeMs: 4_500, text: 'Every window holding amber and blue' },
+      { timeMs: 9_000, text: 'Keep the engine low while the harbour turns' },
+      { timeMs: 14_000, text: 'Watching where the distant signal burns' },
+      { timeMs: 20_000, text: 'Hold the tempo steady through the night' },
+      { timeMs: 26_000, text: 'Drifting past the bridge into the quiet light' },
+    ],
+    plain: null,
+    source: 'LRCLIB',
+  });
+  const topTracks = nightShift.slice(0, 6);
+  const topArtists = artistsOf(library).slice(0, 6);
+  bridge.listeningStatsByRange = {
+    week: {
+      range: 'week',
+      totalPlays: 42,
+      totalListenedMs: 148 * 60_000,
+      uniqueTracks: 19,
+      services: [
+        { source: 'youtube', plays: 22, listenedMs: 78 * 60_000 },
+        { source: 'soundcloud', plays: 11, listenedMs: 39 * 60_000 },
+        { source: 'spotify', plays: 9, listenedMs: 31 * 60_000 },
+      ],
+      topTracks: topTracks.map((track, idx) => ({
+        track,
+        plays: 10 - idx,
+        listenedMs: (10 - idx) * 210_000,
+      })),
+      topArtists: topArtists.map((artist, idx) => ({
+        name: artist.name,
+        plays: 12 - idx,
+        listenedMs: (12 - idx) * 240_000,
+        coverTrack: artist.coverTrack,
+      })),
+    },
+    month: {
+      range: 'month',
+      totalPlays: 168,
+      totalListenedMs: 590 * 60_000,
+      uniqueTracks: 54,
+      services: [
+        { source: 'youtube', plays: 86, listenedMs: 302 * 60_000 },
+        { source: 'soundcloud', plays: 46, listenedMs: 162 * 60_000 },
+        { source: 'spotify', plays: 36, listenedMs: 126 * 60_000 },
+      ],
+      topTracks: topTracks.map((track, idx) => ({
+        track,
+        plays: 24 - idx * 2,
+        listenedMs: (24 - idx * 2) * 210_000,
+      })),
+      topArtists: topArtists.map((artist, idx) => ({
+        name: artist.name,
+        plays: 31 - idx * 3,
+        listenedMs: (31 - idx * 3) * 240_000,
+        coverTrack: artist.coverTrack,
+      })),
+    },
+    all: {
+      range: 'all',
+      totalPlays: 412,
+      totalListenedMs: 1_435 * 60_000,
+      uniqueTracks: 112,
+      services: [
+        { source: 'youtube', plays: 214, listenedMs: 748 * 60_000 },
+        { source: 'soundcloud', plays: 108, listenedMs: 376 * 60_000 },
+        { source: 'spotify', plays: 90, listenedMs: 311 * 60_000 },
+      ],
+      topTracks: topTracks.map((track, idx) => ({
+        track,
+        plays: 48 - idx * 4,
+        listenedMs: (48 - idx * 4) * 210_000,
+      })),
+      topArtists: topArtists.map((artist, idx) => ({
+        name: artist.name,
+        plays: 64 - idx * 5,
+        listenedMs: (64 - idx * 5) * 240_000,
+        coverTrack: artist.coverTrack,
+      })),
+    },
+  };
+
   // The services.
   bridge.accountStatus = 'connected';
   bridge.youtubeStatus = serviceStatus({ check: 'verified' });
@@ -95,6 +183,8 @@ export function previewBridge() {
   let revision = 1;
   let queueRevision = 1;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let sleepTimeout: ReturnType<typeof setTimeout> | null = null;
+  let sleepState: SleepTimerState = { kind: 'off' };
 
   function state(): PlayerState {
     const track = queue[index] ?? null;
@@ -145,6 +235,13 @@ export function previewBridge() {
 
   function finished() {
     positionMs = 0;
+    if (sleepState.kind === 'endOfTrack') {
+      sleepState = { kind: 'off' };
+      status = 'ended';
+      bridge.emitSleepTimer(sleepState);
+      announce();
+      return;
+    }
     if (repeat === 'one') {
       announce();
     } else if (index < queue.length - 1) {
@@ -312,6 +409,32 @@ export function previewBridge() {
       keys = keys.slice(0, index + 1);
       announce(true);
     },
+    async getSleepTimer(): Promise<SleepTimerState> {
+      return sleepState;
+    },
+    async setSleepTimer(mode: SleepTimerMode): Promise<SleepTimerState> {
+      if (sleepTimeout !== null) {
+        clearTimeout(sleepTimeout);
+        sleepTimeout = null;
+      }
+      if (mode.kind === 'duration') {
+        const delayMs = mode.minutes * 60_000;
+        sleepState = { kind: 'until', endsAtMs: Date.now() + delayMs };
+        sleepTimeout = setTimeout(() => {
+          sleepTimeout = null;
+          if (status === 'playing') {
+            status = 'paused';
+            announce();
+          }
+          sleepState = { kind: 'off' };
+          bridge.emitSleepTimer(sleepState);
+        }, delayMs);
+      } else {
+        sleepState = mode;
+      }
+      bridge.emitSleepTimer(sleepState);
+      return sleepState;
+    },
   });
 
   // `?mini` in the address opens the preview as the mini player; there is no
@@ -326,6 +449,8 @@ export function previewBridge() {
     dispose() {
       if (timer !== null) clearTimeout(timer);
       timer = null;
+      if (sleepTimeout !== null) clearTimeout(sleepTimeout);
+      sleepTimeout = null;
     },
   });
 }

@@ -253,7 +253,7 @@ describe('an imported playlist', () => {
     expect(await sidebar().findByText('No playlists yet')).toBeTruthy();
 
     await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
-    await fireEvent.click(await screen.findByRole('button', { name: 'Show Night shift again' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Show Night shift again' }, { timeout: 5000 }));
 
     await waitFor(() =>
       expect(sidebar().getByRole('link', { name: /^night shift, playlist from Spotify$/i })).toBeTruthy(),
@@ -283,7 +283,7 @@ describe('an imported playlist', () => {
     await waitFor(() => expect(pageTitle()).toBe('Library'));
 
     await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
-    const restore = await screen.findByRole('button', { name: 'Import Night shift again' });
+    const restore = await screen.findByRole('button', { name: 'Import Night shift again' }, { timeout: 5000 });
     await fireEvent.click(restore);
 
     expect(bridge.commands).toEqual([

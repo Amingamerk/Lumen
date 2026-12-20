@@ -428,6 +428,128 @@
     scale: 1;
   }
 
+  /* Discover: tighter, YouTube Music style covers, more of them across. */
+  .discover-page .shelf-row:not([data-layout='songs']) {
+    --fit: 4;
+  }
+
+  @container (min-width: 580px) {
+    .discover-page .shelf-row:not([data-layout='songs']) {
+      --fit: 5;
+    }
+  }
+
+  @container (min-width: 760px) {
+    .discover-page .shelf-row:not([data-layout='songs']) {
+      --fit: 6;
+    }
+  }
+
+  @container (min-width: 980px) {
+    .discover-page .shelf-row:not([data-layout='songs']) {
+      --fit: 7;
+    }
+  }
+
+  @container (min-width: 1180px) {
+    .discover-page .shelf-row:not([data-layout='songs']) {
+      --fit: 8;
+    }
+  }
+
+  @container (min-width: 1380px) {
+    .discover-page .shelf-row:not([data-layout='songs']) {
+      --fit: 9;
+    }
+  }
+
+  .discover-page .card {
+    padding: 6px;
+  }
+
+  .discover-page .card .card-play {
+    width: 38px;
+    height: 38px;
+  }
+
+  /* Compact horizontal seed tiles, two to four across. */
+  .seed-tiles {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  @container (min-width: 720px) {
+    .seed-tiles {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  @container (min-width: 1020px) {
+    .seed-tiles {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+
+  .seed-tile {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    overflow: hidden;
+    padding-right: 12px;
+    border-radius: var(--radius-row);
+    background: var(--color-raise);
+    text-align: left;
+    user-select: none;
+  }
+
+  .seed-tile:hover {
+    background: var(--color-lit);
+  }
+
+  .seed-art {
+    flex: none;
+    width: 48px;
+    height: 48px;
+  }
+
+  .seed-art .art {
+    border-radius: 0;
+  }
+
+  .seed-text {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .seed-title {
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .seed-artist {
+    overflow: hidden;
+    color: var(--color-ink-faint);
+    font-size: var(--text-meta);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .seed-icon {
+    flex: none;
+    color: var(--color-ink-faint);
+  }
+
+  .seed-tile:hover .seed-icon,
+  .seed-tile:focus-visible .seed-icon {
+    color: var(--color-lume);
+  }
+
   /* Search top result card */
   .top-result-card {
     background: color-mix(in oklab, var(--color-raise) 45%, var(--color-deck));

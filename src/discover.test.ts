@@ -104,6 +104,30 @@ describe('Discover', () => {
     ]);
   });
 
+  it('plays a "Because you played" song from its row', async () => {
+    const { bridge, first } = listener();
+    await openDiscover(bridge);
+    const row = within(await region('Because you played First seed'));
+
+    await fireEvent.click(row.getByRole('button', { name: new RegExp(`^Play ${first.title}`) }));
+
+    expect(bridge.commands).toEqual([
+      ['playList', { kind: 'row', ids: [first.id] }, 0, first.id],
+    ]);
+    expect(row.getByRole('button', { name: /Play all/ })).toBeTruthy();
+  });
+
+  it('labels a seed tile without artists by its title alone', async () => {
+    const { bridge, first } = listener();
+    bridge.discover.recentSeeds = [{ ...first, artists: [] }];
+    await openDiscover(bridge);
+    const seeds = within(await region('Start a mix from what you played'));
+
+    await fireEvent.click(seeds.getByRole('button', { name: `Start a mix from ${first.title}` }));
+
+    expect(bridge.commands).toEqual([['startRadio', first.id]]);
+  });
+
   it('asks Rust again for the chosen source', async () => {
     const { bridge } = listener();
     await openDiscover(bridge);

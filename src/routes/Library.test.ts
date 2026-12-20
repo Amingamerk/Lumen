@@ -308,4 +308,28 @@ describe('the liked cover', () => {
     const heart = document.querySelector('.library-cover .liked-cover svg');
     expect(heart?.getAttribute('width')).toBe('18');
   });
+
+  it('opens the Stats tab from Library and shows listening stats', async () => {
+    const { bridge } = openFull();
+    bridge.listeningStatsByRange = {
+      week: {
+        range: 'week',
+        totalPlays: 7,
+        totalListenedMs: 1_200_000,
+        uniqueTracks: 4,
+        services: [
+          { source: 'youtube', plays: 5, listenedMs: 900_000 },
+          { source: 'soundcloud', plays: 2, listenedMs: 300_000 },
+          { source: 'spotify', plays: 0, listenedMs: 0 },
+        ],
+        topTracks: [],
+        topArtists: [],
+      },
+    };
+
+    await fireEvent.click(screen.getByRole('radio', { name: 'Stats' }));
+
+    expect(await screen.findByText('Across services')).toBeTruthy();
+    expect(screen.getByText('7')).toBeTruthy();
+  });
 });

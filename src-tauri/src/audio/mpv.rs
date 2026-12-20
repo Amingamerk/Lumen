@@ -15,7 +15,11 @@ use libmpv2::{Format, Mpv, mpv_end_file_reason};
 
 use super::local::local_path;
 use super::mpv_events::{Timeline, time, translate};
-use super::{Engine, EngineError, EngineEvent, Media};
+use super::{AudioDevice, Engine, EngineError, EngineEvent, Media};
+
+/// Dynamic loudness normalizer filter applied in libmpv when enabled.
+/// Uses a short 150 ms frame window so seeking and gapless handovers stay responsive.
+pub(crate) const LOUDNESS_FILTER: &str = "lavfi=[dynaudnorm=f=150:g=15]";
 
 /// Audio only with small buffers (docs/PROJECT.md section 2), and nothing read
 /// from the user's mpv setup.
@@ -274,6 +278,27 @@ impl Engine for MpvEngine {
 
     fn set_volume(&mut self, volume: u8) {
         let _ = self.mpv.set_property("volume", i64::from(volume));
+    }
+
+    fn set_loudness_normalization(&mut self, enabled: bool) {
+        let filter = if enabled { LOUDNESS_FILTER } else { "" };
+        let _ = self.mpv.set_property("af", filter);
+    }
+
+    fn audio_devices(&self) -> Vec<AudioDevice> {
+        let Ok(raw) = self.mpv.get_property::<String>("audio-device-list") else {
+            return Vec::new();
+        };
+        serde_json::from_str(&raw).unwrap_or_default()
+    }
+
+    fn set_audio_device(&mut self, name: &str) -> Result<(), EngineError> {
+        if name.is_empty() || name.contains(['\0', '\r', '\n']) {
+            return Err(EngineError::Unplayable);
+        }
+        self.mpv
+            .set_property("audio-device", name)
+            .map_err(|_| EngineError::Unplayable)
     }
 
     fn position(&self) -> Duration {

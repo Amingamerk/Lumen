@@ -1,7 +1,13 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { PlayList } from './player';
-import type { IgnoredPlaylist, PlaylistSummary, SourceKind, TrackSlice } from './types';
+import type {
+  IgnoredPlaylist,
+  PlaylistSummary,
+  SourceKind,
+  TrackRow,
+  TrackSlice,
+} from './types';
 
 /** An artist of the songs kept. Mirrors src-tauri/src/library/artists.rs. */
 export interface LibraryArtist {
@@ -40,6 +46,39 @@ export interface LibrarySummary {
   problem: string | null;
 }
 
+// Cross-service listening statistics. Mirrors src-tauri/src/library/stats.rs.
+
+export type StatsRange = 'week' | 'month' | 'all';
+
+export interface ServiceStat {
+  source: SourceKind;
+  plays: number;
+  listenedMs: number;
+}
+
+export interface TopTrackStat {
+  track: TrackRow;
+  plays: number;
+  listenedMs: number;
+}
+
+export interface TopArtistStat {
+  name: string;
+  plays: number;
+  listenedMs: number;
+  coverTrack: string | null;
+}
+
+export interface ListeningStats {
+  range: StatsRange;
+  totalPlays: number;
+  totalListenedMs: number;
+  uniqueTracks: number;
+  services: ServiceStat[];
+  topTracks: TopTrackStat[];
+  topArtists: TopArtistStat[];
+}
+
 // Local playlists. Mirrors src-tauri/src/ipc/playlists.rs.
 
 /** Every playlist as it stands, after a change or as a starting point. */
@@ -64,6 +103,12 @@ export interface LibraryBridge {
   getLikedSlice(offset: number, limit: number): Promise<TrackSlice>;
   /** Up to `limit` played songs from `offset`, the one played last first. */
   getRecentSlice(offset: number, limit: number): Promise<TrackSlice>;
+  /** Cross-service listening statistics aggregated in SQLite. */
+  getListeningStats(range: StatsRange): Promise<ListeningStats>;
+  /** Session-only private listening mode (resets to false on launch). */
+  getPrivateSession(): Promise<boolean>;
+  setPrivateSession(enabled: boolean): Promise<boolean>;
+  onPrivateSessionChanged(handler: (enabled: boolean) => void): Promise<() => void>;
   /**
    * Queues a whole list and plays from one of its rows, named by its place and
    * its song. The answer arrives as an event.
@@ -103,6 +148,8 @@ export interface LibraryBridge {
 /** Must match the names in src-tauri/src/ipc/library.rs. */
 const LIKES_CHANGED = 'likes-changed';
 const HISTORY_CHANGED = 'history-changed';
+/** Must match the name in src-tauri/src/ipc/private_session.rs. */
+const PRIVATE_SESSION_CHANGED = 'private-session-changed';
 /** Must match the name in src-tauri/src/ipc/playlists.rs. */
 const PLAYLISTS_CHANGED = 'playlists-changed';
 
@@ -114,6 +161,11 @@ export const libraryBridge: LibraryBridge = {
   getLikedIds: (trackIds) => invoke<string[]>('get_liked_ids', { trackIds }),
   getLikedSlice: (offset, limit) => invoke<TrackSlice>('get_liked_slice', { offset, limit }),
   getRecentSlice: (offset, limit) => invoke<TrackSlice>('get_recent_slice', { offset, limit }),
+  getListeningStats: (range) => invoke<ListeningStats>('get_listening_stats', { range }),
+  getPrivateSession: () => invoke<boolean>('get_private_session'),
+  setPrivateSession: (enabled) => invoke<boolean>('set_private_session', { enabled }),
+  onPrivateSessionChanged: (handler) =>
+    listen<boolean>(PRIVATE_SESSION_CHANGED, (event) => handler(event.payload)),
   playList: (list, position, trackId, source) =>
     invoke('play_list', { list, position, trackId, source }),
   onLikesChanged: (handler) =>

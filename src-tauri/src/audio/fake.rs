@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use uuid::Uuid;
 
-use super::{Engine, EngineError, Media, TrackLookup};
+use super::{AudioDevice, Engine, EngineError, Media, TrackLookup};
 use crate::catalog::{SourceKind, SourceRef, Track};
 
 #[derive(Debug, Default)]
@@ -32,6 +32,10 @@ pub struct Fake {
     pub handed: Vec<Media>,
     /// Whether it refuses what it is given to go on to.
     pub refuses_next: bool,
+    pub loudness_normalization: bool,
+    pub audio_devices: Vec<AudioDevice>,
+    pub audio_device: Option<String>,
+    pub refuse_audio_device: bool,
 }
 
 /// Clones share the state, so a test keeps one after the player takes another.
@@ -104,6 +108,23 @@ impl Engine for FakeEngine {
 
     fn set_volume(&mut self, volume: u8) {
         self.fake().volume = volume;
+    }
+
+    fn set_loudness_normalization(&mut self, enabled: bool) {
+        self.fake().loudness_normalization = enabled;
+    }
+
+    fn audio_devices(&self) -> Vec<AudioDevice> {
+        self.fake().audio_devices.clone()
+    }
+
+    fn set_audio_device(&mut self, name: &str) -> Result<(), EngineError> {
+        let mut fake = self.fake();
+        if fake.refuse_audio_device {
+            return Err(EngineError::Unplayable);
+        }
+        fake.audio_device = Some(name.to_owned());
+        Ok(())
     }
 
     fn position(&self) -> Duration {

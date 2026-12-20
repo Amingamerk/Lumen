@@ -8,6 +8,7 @@
   import { describeError } from '../lib/errors';
   import { releasePointerFocus } from '../lib/focus';
   import type { AccountStore } from '../lib/stores/account.svelte';
+  import type { AudioSettingsStore } from '../lib/stores/audioSettings.svelte';
   import type { BackupsStore } from '../lib/stores/backups.svelte';
   import type { LogsStore } from '../lib/stores/logs.svelte';
   import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
@@ -22,6 +23,7 @@
   interface Props {
     about: AboutStore;
     account: AccountStore;
+    audioSettings: AudioSettingsStore;
     youtube: YoutubeStore;
     soundcloud: SoundcloudStore;
     spotify: SpotifyStore;
@@ -30,12 +32,15 @@
     tray: TrayStore;
     backups: BackupsStore;
     logs: LogsStore;
+    privateSession?: boolean;
+    onprivatesession?: (enabled: boolean) => void | Promise<void>;
     playlists: PlaylistsStore;
   }
 
   let {
     about,
     account,
+    audioSettings,
     youtube,
     soundcloud,
     spotify,
@@ -44,11 +49,16 @@
     tray,
     backups,
     logs,
+    privateSession = false,
+    onprivatesession,
     playlists,
   }: Props = $props();
 
   const uid = $props.id();
   const spotifyImportId = `${uid}-spotify-import`;
+  const loudnessId = `${uid}-loudness`;
+  const audioDeviceId = `${uid}-audio-device`;
+  const privateSessionId = `${uid}-private-session`;
   const ytdlpId = `${uid}-ytdlp`;
   const trayId = `${uid}-tray`;
   const logsId = `${uid}-logs`;
@@ -90,11 +100,24 @@
     }
   }
 
+  const deviceOptions = $derived.by(() => {
+    const list =
+      audioSettings.audioDevices.length > 0
+        ? audioSettings.audioDevices
+        : [{ name: 'auto', description: 'Autoselect device' }];
+    const current = audioSettings.audioDevice;
+    if (current && !list.some((device) => device.name === current)) {
+      return [...list, { name: current, description: current }];
+    }
+    return list;
+  });
+
   // Asked when the page opens, so the start of the app asks nothing more.
   onMount(() => {
     void updates.connect();
     void tray.connect();
     void about.connect();
+    void audioSettings.refreshDevices();
     void playlists.loadManaged();
     return () => about.dispose();
   });
@@ -202,6 +225,85 @@
 
   <section class="mt-9" aria-labelledby="settings-playback">
     <h2 id="settings-playback" class="shelf-title mb-2">Playback</h2>
+    <div class="setting">
+      <div>
+        <label for="{loudnessId}-switch" class="setting-label font-semibold">
+          Normalize loudness
+        </label>
+        <p id="{loudnessId}-detail" class="text-ink-faint mt-1 text-sm">
+          Evens out loudness across tracks. Applies to YouTube Music and SoundCloud playback via
+          libmpv.
+        </p>
+      </div>
+      <input
+        id="{loudnessId}-switch"
+        type="checkbox"
+        role="switch"
+        class="setting-switch"
+        aria-describedby="{loudnessId}-detail"
+        checked={audioSettings.loudnessNormalization ?? false}
+        disabled={audioSettings.loudnessNormalization === null}
+        onchange={async (event) => {
+          const toggle = event.currentTarget;
+          await audioSettings.setLoudnessNormalization(toggle.checked);
+          // A refused change leaves the store as it was; the box follows it.
+          toggle.checked = audioSettings.loudnessNormalization ?? false;
+        }}
+      />
+    </div>
+    <div class="setting">
+      <div>
+        <label for="{audioDeviceId}-select" class="setting-label font-semibold">
+          Audio output device
+        </label>
+        <p id="{audioDeviceId}-detail" class="text-ink-faint mt-1 text-sm">
+          Choose where YouTube Music and SoundCloud audio plays via libmpv. Falls back to the
+          system default if the saved device is unplugged.
+        </p>
+      </div>
+      <select
+        id="{audioDeviceId}-select"
+        class="setting-select"
+        aria-describedby="{audioDeviceId}-detail"
+        value={audioSettings.audioDevice ?? 'auto'}
+        disabled={audioSettings.audioDevice === null}
+        onchange={async (event) => {
+          const select = event.currentTarget;
+          await audioSettings.setAudioDevice(select.value);
+          // A refused change leaves the store as it was; the selector follows it.
+          select.value = audioSettings.audioDevice ?? 'auto';
+        }}
+      >
+        {#each deviceOptions as device (device.name)}
+          <option value={device.name}>{device.description}</option>
+        {/each}
+      </select>
+    </div>
+    <div class="setting">
+      <div>
+        <label for="{privateSessionId}-switch" class="setting-label font-semibold">
+          Private session
+        </label>
+        <p id="{privateSessionId}-detail" class="text-ink-faint mt-1 text-sm">
+          Pause play history recording for this session so background or sleep listening does not
+          affect recommendations or stats. Resets when Lumen restarts.
+        </p>
+      </div>
+      <input
+        id="{privateSessionId}-switch"
+        type="checkbox"
+        role="switch"
+        class="setting-switch"
+        aria-describedby="{privateSessionId}-detail"
+        checked={privateSession}
+        disabled={!onprivatesession}
+        onchange={async (event) => {
+          const toggle = event.currentTarget;
+          await onprivatesession?.(toggle.checked);
+          toggle.checked = privateSession;
+        }}
+      />
+    </div>
     <div class="setting">
       <div>
         <label for="{ytdlpId}-switch" class="setting-label font-semibold">

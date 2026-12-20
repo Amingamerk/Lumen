@@ -102,6 +102,41 @@ export interface QueueSlice {
   items: QueueItem[];
 }
 
+/** One audio output device reported by libmpv. */
+export interface AudioDevice {
+  name: string;
+  description: string;
+}
+
+/** Rust-owned sleep timer state mirrored through `sleep-timer-changed`. */
+export type SleepTimerState =
+  | { kind: 'off' }
+  | { kind: 'endOfTrack' }
+  | { kind: 'until'; endsAtMs: number };
+
+/** Sleep timer configuration requested by the UI. */
+export type SleepTimerMode =
+  | { kind: 'off' }
+  | { kind: 'endOfTrack' }
+  | { kind: 'duration'; minutes: number };
+
+/** One timed lyric line parsed from LRC in Rust. Mirrors src-tauri/src/lyrics/lrc.rs. */
+export interface LyricLine {
+  timeMs: number;
+  text: string;
+}
+
+export type LyricsStatus = 'synced' | 'plain' | 'instrumental' | 'notFound';
+
+/** Parsed lyrics payload returned from Rust. Mirrors src-tauri/src/lyrics/mod.rs. */
+export interface TrackLyrics {
+  trackId: string;
+  status: LyricsStatus;
+  synced: LyricLine[];
+  plain: string | null;
+  source: string | null;
+}
+
 export interface PlayerBridge {
   getPlayerState(): Promise<PlayerState>;
   /** Up to `limit` upcoming entries, starting at `offset`. */
@@ -153,6 +188,17 @@ export interface PlayerBridge {
   /** Off, all, one, and off again. */
   cycleRepeat(): Promise<void>;
   toggleQueue(): Promise<void>;
+  getLoudnessNormalization(): Promise<boolean>;
+  setLoudnessNormalization(enabled: boolean): Promise<boolean>;
+  getAudioDevices(): Promise<AudioDevice[]>;
+  getAudioDevice(): Promise<string>;
+  setAudioDevice(name: string): Promise<string>;
+  onAudioDeviceChanged(handler: (name: string) => void): Promise<() => void>;
+  getSleepTimer(): Promise<SleepTimerState>;
+  setSleepTimer(mode: SleepTimerMode): Promise<SleepTimerState>;
+  onSleepTimerChanged(handler: (state: SleepTimerState) => void): Promise<() => void>;
+  /** Synced or plain lyrics for a track from SQLite cache or LRCLIB via Rust. */
+  getLyrics(trackId: string): Promise<TrackLyrics>;
   onPlayerChanged(handler: (state: PlayerState) => void): Promise<() => void>;
   onPlayerPosition(handler: (position: PlayerPosition) => void): Promise<() => void>;
   /** Lumen left a Spotify song for its match because Spotify's player showed an ad. */
@@ -164,6 +210,10 @@ const PLAYER_CHANGED = 'player-changed';
 const PLAYER_POSITION = 'player-position';
 /** Must match the name in src-tauri/src/ipc/spotify_player.rs. */
 const SPOTIFY_AD_SKIPPED = 'spotify-ad-skipped';
+/** Must match the name in src-tauri/src/ipc/audio_settings.rs. */
+const AUDIO_DEVICE_CHANGED = 'audio-device-changed';
+/** Must match the name in src-tauri/src/ipc/sleep_timer.rs. */
+const SLEEP_TIMER_CHANGED = 'sleep-timer-changed';
 
 export const playerBridge: PlayerBridge = {
   getPlayerState: () => invoke<PlayerState>('get_player_state'),
@@ -190,6 +240,19 @@ export const playerBridge: PlayerBridge = {
   toggleShuffle: () => invoke('toggle_shuffle'),
   cycleRepeat: () => invoke('cycle_repeat'),
   toggleQueue: () => invoke('toggle_queue'),
+  getLoudnessNormalization: () => invoke<boolean>('get_loudness_normalization'),
+  setLoudnessNormalization: (enabled) =>
+    invoke<boolean>('set_loudness_normalization', { enabled }),
+  getAudioDevices: () => invoke<AudioDevice[]>('get_audio_devices'),
+  getAudioDevice: () => invoke<string>('get_audio_device'),
+  setAudioDevice: (name) => invoke<string>('set_audio_device', { name }),
+  onAudioDeviceChanged: (handler) =>
+    listen<string>(AUDIO_DEVICE_CHANGED, (event) => handler(event.payload)),
+  getSleepTimer: () => invoke<SleepTimerState>('get_sleep_timer'),
+  setSleepTimer: (mode) => invoke<SleepTimerState>('set_sleep_timer', { mode }),
+  onSleepTimerChanged: (handler) =>
+    listen<SleepTimerState>(SLEEP_TIMER_CHANGED, (event) => handler(event.payload)),
+  getLyrics: (trackId) => invoke<TrackLyrics>('get_lyrics', { trackId }),
   onPlayerChanged: (handler) =>
     listen<PlayerState>(PLAYER_CHANGED, (event) => handler(event.payload)),
   onPlayerPosition: (handler) =>
