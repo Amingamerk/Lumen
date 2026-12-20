@@ -148,4 +148,19 @@ describe('previewBridge', () => {
     expect(positions[positions.length - 1].revision).toBe(last().revision);
     expect(positions[positions.length - 1].positionMs).toBeGreaterThanOrEqual(60_000);
   });
+
+  it('supports sleep timer presets and audio settings in preview mode', async () => {
+    vi.useFakeTimers();
+    bridge = previewBridge();
+    const { last } = watch();
+    expect(await bridge.getLoudnessNormalization()).toBe(false);
+    expect(await bridge.setLoudnessNormalization(true)).toBe(true);
+    expect((await bridge.getAudioDevices()).length).toBeGreaterThan(0);
+
+    await bridge.setSleepTimer({ kind: 'duration', minutes: 15 });
+    expect((await bridge.getSleepTimer()).kind).toBe('until');
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    expect(last().status).toBe('paused');
+    expect((await bridge.getSleepTimer()).kind).toBe('off');
+  });
 });

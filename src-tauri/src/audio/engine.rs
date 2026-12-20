@@ -4,6 +4,16 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
+/// One audio output device reported by the local audio engine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioDevice {
+    pub name: String,
+    pub description: String,
+}
+
 /// What an engine is asked to play. Resolving happens before this.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Media {
@@ -72,6 +82,16 @@ pub trait Engine: Send {
     fn seek(&mut self, position: Duration);
     /// From 0 to 100.
     fn set_volume(&mut self, volume: u8);
+    /// Enables or disables loudness normalization on the local audio engine.
+    fn set_loudness_normalization(&mut self, _enabled: bool) {}
+    /// Audio output devices reported by the local audio engine.
+    fn audio_devices(&self) -> Vec<AudioDevice> {
+        Vec::new()
+    }
+    /// Selects an audio output device by its engine name (for example `"auto"`).
+    fn set_audio_device(&mut self, _name: &str) -> Result<(), EngineError> {
+        Ok(())
+    }
     fn position(&self) -> Duration;
     /// Zero while unknown.
     fn duration(&self) -> Duration;
@@ -108,6 +128,18 @@ impl<E: Engine + ?Sized> Engine for Box<E> {
 
     fn set_volume(&mut self, volume: u8) {
         (**self).set_volume(volume);
+    }
+
+    fn set_loudness_normalization(&mut self, enabled: bool) {
+        (**self).set_loudness_normalization(enabled);
+    }
+
+    fn audio_devices(&self) -> Vec<AudioDevice> {
+        (**self).audio_devices()
+    }
+
+    fn set_audio_device(&mut self, name: &str) -> Result<(), EngineError> {
+        (**self).set_audio_device(name)
     }
 
     fn position(&self) -> Duration {

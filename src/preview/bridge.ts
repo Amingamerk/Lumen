@@ -8,6 +8,8 @@ import type {
   QueuePlacement,
   QueueSlice,
   RepeatMode,
+  SleepTimerMode,
+  SleepTimerState,
   TrackRow,
 } from '../lib/ipc';
 import { fakeBridge } from '../lib/testing/bridge';
@@ -95,6 +97,8 @@ export function previewBridge() {
   let revision = 1;
   let queueRevision = 1;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let sleepTimeout: ReturnType<typeof setTimeout> | null = null;
+  let sleepState: SleepTimerState = { kind: 'off' };
 
   function state(): PlayerState {
     const track = queue[index] ?? null;
@@ -145,6 +149,13 @@ export function previewBridge() {
 
   function finished() {
     positionMs = 0;
+    if (sleepState.kind === 'endOfTrack') {
+      sleepState = { kind: 'off' };
+      status = 'ended';
+      bridge.emitSleepTimer(sleepState);
+      announce();
+      return;
+    }
     if (repeat === 'one') {
       announce();
     } else if (index < queue.length - 1) {
@@ -312,6 +323,32 @@ export function previewBridge() {
       keys = keys.slice(0, index + 1);
       announce(true);
     },
+    async getSleepTimer(): Promise<SleepTimerState> {
+      return sleepState;
+    },
+    async setSleepTimer(mode: SleepTimerMode): Promise<SleepTimerState> {
+      if (sleepTimeout !== null) {
+        clearTimeout(sleepTimeout);
+        sleepTimeout = null;
+      }
+      if (mode.kind === 'duration') {
+        const delayMs = mode.minutes * 60_000;
+        sleepState = { kind: 'until', endsAtMs: Date.now() + delayMs };
+        sleepTimeout = setTimeout(() => {
+          sleepTimeout = null;
+          if (status === 'playing') {
+            status = 'paused';
+            announce();
+          }
+          sleepState = { kind: 'off' };
+          bridge.emitSleepTimer(sleepState);
+        }, delayMs);
+      } else {
+        sleepState = mode;
+      }
+      bridge.emitSleepTimer(sleepState);
+      return sleepState;
+    },
   });
 
   // `?mini` in the address opens the preview as the mini player; there is no
@@ -326,6 +363,8 @@ export function previewBridge() {
     dispose() {
       if (timer !== null) clearTimeout(timer);
       timer = null;
+      if (sleepTimeout !== null) clearTimeout(sleepTimeout);
+      sleepTimeout = null;
     },
   });
 }

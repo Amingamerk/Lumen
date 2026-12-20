@@ -1,6 +1,8 @@
 <!-- The player's controls. It shows what Rust says and asks Rust for changes. -->
 <script lang="ts">
   import ArrowsOutSimpleIcon from 'phosphor-svelte/lib/ArrowsOutSimpleIcon';
+  import CheckIcon from 'phosphor-svelte/lib/CheckIcon';
+  import MoonIcon from 'phosphor-svelte/lib/MoonIcon';
   import MusicNoteIcon from 'phosphor-svelte/lib/MusicNoteIcon';
   import PauseIcon from 'phosphor-svelte/lib/PauseIcon';
   import PlayIcon from 'phosphor-svelte/lib/PlayIcon';
@@ -10,11 +12,13 @@
   import ShuffleIcon from 'phosphor-svelte/lib/ShuffleIcon';
   import SkipBackIcon from 'phosphor-svelte/lib/SkipBackIcon';
   import SkipForwardIcon from 'phosphor-svelte/lib/SkipForwardIcon';
+  import SpeakerHifiIcon from 'phosphor-svelte/lib/SpeakerHifiIcon';
   import { releasePointerFocus } from '../focus';
   import { stageWords } from '../loading';
   import type { PlaybackStatus, RepeatMode } from '../ipc';
   import { usePlayback } from '../playback';
   import { playableSources, SOURCE_BADGES, SOURCE_NAMES } from '../sources';
+  import type { AudioSettingsStore } from '../stores/audioSettings.svelte';
   import type { LibraryStore } from '../stores/library.svelte';
   import type { PlayerStore } from '../stores/player.svelte';
   import CoverArt from './CoverArt.svelte';
@@ -22,14 +26,17 @@
   import RadioButton from './RadioButton.svelte';
   import SeekBar from './SeekBar.svelte';
   import SourceBadge from './SourceBadge.svelte';
+  import ContextMenu from './ui/ContextMenu.svelte';
   import IconButton from './ui/IconButton.svelte';
   import LoadingRing from './ui/LoadingRing.svelte';
+  import { MenuState, type MenuItem } from './ui/menu.svelte';
   import Tooltip from './ui/Tooltip.svelte';
   import VolumeSlider from './VolumeSlider.svelte';
 
   interface Props {
     player: PlayerStore;
     library: LibraryStore;
+    audioSettings?: AudioSettingsStore;
     queueOpen: boolean;
     ontogglequeue: () => void;
     nowPlayingOpen?: boolean;
@@ -40,6 +47,7 @@
   let {
     player,
     library,
+    audioSettings,
     queueOpen,
     ontogglequeue,
     nowPlayingOpen = false,
@@ -84,6 +92,29 @@
   const shuffle = $derived(player.state?.shuffle ?? false);
   const repeat = $derived(player.state?.repeat ?? 'off');
 
+  const SLEEP_PRESETS = [15, 30, 45, 60] as const;
+  const menu = new MenuState();
+
+  const sleepTimer = $derived(player.sleepTimer);
+  const sleepActive = $derived(sleepTimer.kind !== 'off');
+  const sleepLabel = $derived.by(() => {
+    if (sleepTimer.kind === 'endOfTrack') return 'Sleep timer: end of track';
+    if (sleepTimer.kind === 'until') {
+      const time = new Date(sleepTimer.endsAtMs).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      return `Sleep timer: until ${time}`;
+    }
+    return 'Sleep timer';
+  });
+
+  const activeDevice = $derived(audioSettings?.audioDevice ?? 'auto');
+  const activeDeviceLabel = $derived.by(() => {
+    const match = audioSettings?.audioDevices.find((device) => device.name === activeDevice);
+    return match ? `Audio output: ${match.description}` : 'Audio output device';
+  });
+
   // Asks Rust about the song that plays, once per song.
   $effect(() => {
     const id = current?.track.id;
@@ -94,6 +125,63 @@
   function press(event: MouseEvent, action: () => unknown) {
     releasePointerFocus(event);
     void action();
+  }
+
+  function openMenuAt(target: HTMLElement | null, label: string, items: MenuItem[]) {
+    const box = target?.getBoundingClientRect();
+    menu.open = {
+      x: box ? box.left : 0,
+      y: box ? box.top : 0,
+      label,
+      items,
+    };
+  }
+
+  function openSleepMenu(event: MouseEvent) {
+    if (menu.open?.label === 'Sleep timer') {
+      menu.close();
+      return;
+    }
+    const items: MenuItem[] = SLEEP_PRESETS.map((minutes) => ({
+      label: `${minutes} minutes`,
+      onselect: () => void player.setSleepTimer({ kind: 'duration', minutes }),
+    }));
+    items.push({
+      label: 'End of current track',
+      Icon: sleepTimer.kind === 'endOfTrack' ? CheckIcon : undefined,
+      onselect: () => void player.setSleepTimer({ kind: 'endOfTrack' }),
+    });
+    const offLabel =
+      sleepTimer.kind === 'until'
+        ? `Turn off (${Math.max(1, Math.ceil((sleepTimer.endsAtMs - Date.now()) / 60_000))} min left)`
+        : 'Turn off';
+    items.push({
+      label: offLabel,
+      separated: true,
+      disabled: !sleepActive,
+      onselect: () => void player.setSleepTimer({ kind: 'off' }),
+    });
+    openMenuAt(event.currentTarget as HTMLElement | null, 'Sleep timer', items);
+  }
+
+  async function openDeviceMenu(event: MouseEvent) {
+    if (!audioSettings) return;
+    if (menu.open?.label === 'Audio output device') {
+      menu.close();
+      return;
+    }
+    const target = event.currentTarget as HTMLElement | null;
+    await audioSettings.refreshDevices();
+    const list =
+      audioSettings.audioDevices.length > 0
+        ? audioSettings.audioDevices
+        : [{ name: 'auto', description: 'Autoselect device' }];
+    const items: MenuItem[] = list.map((device) => ({
+      label: device.description,
+      Icon: device.name === activeDevice ? CheckIcon : undefined,
+      onselect: () => void audioSettings.setAudioDevice(device.name),
+    }));
+    openMenuAt(target, 'Audio output device', items);
   }
 </script>
 
@@ -281,6 +369,36 @@
         <QueueIcon size={20} weight={queueOpen ? 'fill' : 'regular'} aria-hidden="true" />
       </IconButton>
     </Tooltip>
+    <Tooltip label={sleepLabel} side="top">
+      <IconButton
+        label={sleepLabel}
+        class="player-mode"
+        aria-pressed={sleepActive}
+        aria-haspopup="menu"
+        aria-expanded={menu.open?.label === 'Sleep timer'}
+        onclick={openSleepMenu}
+      >
+        <MoonIcon size={20} weight={sleepActive ? 'fill' : 'regular'} aria-hidden="true" />
+      </IconButton>
+    </Tooltip>
+    {#if audioSettings}
+      <Tooltip label={activeDeviceLabel} side="top">
+        <IconButton
+          label={activeDeviceLabel}
+          class="player-mode"
+          aria-pressed={activeDevice !== 'auto'}
+          aria-haspopup="menu"
+          aria-expanded={menu.open?.label === 'Audio output device'}
+          onclick={(event) => void openDeviceMenu(event)}
+        >
+          <SpeakerHifiIcon
+            size={20}
+            weight={activeDevice !== 'auto' ? 'fill' : 'regular'}
+            aria-hidden="true"
+          />
+        </IconButton>
+      </Tooltip>
+    {/if}
     <VolumeSlider
       volume={player.state?.volume ?? 0}
       disabled={player.state === null}
@@ -288,3 +406,7 @@
     />
   </div>
 </section>
+
+{#if menu.open}
+  <ContextMenu {...menu.open} onclose={() => menu.close()} />
+{/if}

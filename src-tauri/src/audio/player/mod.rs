@@ -7,7 +7,8 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use super::{
-    Engine, EngineError, EngineEvent, LoadingStage, Media, NowPlaying, PlaybackStatus, PlayerEvent,
+    AudioDevice, Engine, EngineError, EngineEvent, LoadingStage, Media, NowPlaying, PlaybackStatus,
+    PlayerEvent,
     PlayerPosition, PlayerState, QueueItem, QueueSlice, Skipped,
 };
 use crate::catalog::{MAX_SLICE, SourceKind, SourceRef, TrackRow};
@@ -200,6 +201,10 @@ pub struct Player<E: Engine> {
     end_reason: Option<EndReason>,
     /// The app is closing: no more plays start.
     log_closed: bool,
+    /// When set, natural track end pauses playback instead of advancing or replaying.
+    stop_after_track: bool,
+    /// Set once when `stop_after_track` stops playback at a natural track end.
+    sleep_ended: bool,
 }
 
 /// Commands that may have nothing to change return `None` when they do not.

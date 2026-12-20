@@ -1,4 +1,13 @@
-import type { PlayerPosition, PlayerState, QueuePlacement, QueueSlice, SourceKind } from '../ipc';
+import type {
+  AudioDevice,
+  PlayerPosition,
+  PlayerState,
+  QueuePlacement,
+  QueueSlice,
+  SleepTimerMode,
+  SleepTimerState,
+  SourceKind,
+} from '../ipc';
 import type { FakeContext } from './fakeContext';
 import { idleState, queueSlice } from './fixtures';
 
@@ -6,6 +15,8 @@ export function createFakePlayer(ctx: FakeContext) {
   const playerHandlers = new Set<(state: PlayerState) => void>();
   const positionHandlers = new Set<(position: PlayerPosition) => void>();
   const adSkippedHandlers = new Set<() => void>();
+  const audioDeviceHandlers = new Set<(name: string) => void>();
+  const sleepTimerHandlers = new Set<(state: SleepTimerState) => void>();
 
   const part = {
     /** What `getPlayerState` answers. */
@@ -24,8 +35,22 @@ export function createFakePlayer(ctx: FakeContext) {
     ) => QueueSlice | Promise<QueueSlice>,
     /** What `startRadio` says. */
     radioNotice: null as string | null,
+    loudnessNormalization: false,
+    audioDevice: 'auto',
+    audioDevices: [
+      { name: 'auto', description: 'Autoselect device' },
+      { name: 'wasapi/{speakers}', description: 'Speakers (Realtek)' },
+      { name: 'wasapi/{headphones}', description: 'Headphones (USB DAC)' },
+    ] as AudioDevice[],
+    sleepTimer: { kind: 'off' } as SleepTimerState,
     get playerListeners() {
-      return playerHandlers.size + positionHandlers.size + adSkippedHandlers.size;
+      return (
+        playerHandlers.size +
+        positionHandlers.size +
+        adSkippedHandlers.size +
+        audioDeviceHandlers.size +
+        sleepTimerHandlers.size
+      );
     },
     emitPlayer(state: PlayerState) {
       for (const handler of playerHandlers) handler(state);
@@ -35,6 +60,14 @@ export function createFakePlayer(ctx: FakeContext) {
     },
     emitSpotifyAdSkipped() {
       for (const handler of adSkippedHandlers) handler();
+    },
+    emitAudioDevice(name: string) {
+      part.audioDevice = name;
+      for (const handler of audioDeviceHandlers) handler(name);
+    },
+    emitSleepTimer(state: SleepTimerState) {
+      part.sleepTimer = state;
+      for (const handler of sleepTimerHandlers) handler(state);
     },
     async onPlayerChanged(handler: (state: PlayerState) => void) {
       ctx.calls.push('onPlayerChanged');
@@ -107,6 +140,55 @@ export function createFakePlayer(ctx: FakeContext) {
     removeQueueEntry: (key: number) => ctx.command('removeQueueEntry', key),
     clearQueue: () => ctx.command('clearQueue'),
     toggleQueue: () => ctx.command('toggleQueue'),
+    async getLoudnessNormalization(): Promise<boolean> {
+      ctx.calls.push('getLoudnessNormalization');
+      return part.loudnessNormalization;
+    },
+    async setLoudnessNormalization(enabled: boolean): Promise<boolean> {
+      await ctx.command('setLoudnessNormalization', enabled);
+      part.loudnessNormalization = enabled;
+      return enabled;
+    },
+    async getAudioDevices(): Promise<AudioDevice[]> {
+      ctx.calls.push('getAudioDevices');
+      return part.audioDevices.map((device) => ({ ...device }));
+    },
+    async getAudioDevice(): Promise<string> {
+      ctx.calls.push('getAudioDevice');
+      return part.audioDevice;
+    },
+    async setAudioDevice(name: string): Promise<string> {
+      await ctx.command('setAudioDevice', name);
+      part.emitAudioDevice(name);
+      return name;
+    },
+    async onAudioDeviceChanged(handler: (name: string) => void) {
+      ctx.calls.push('onAudioDeviceChanged');
+      audioDeviceHandlers.add(handler);
+      return () => {
+        audioDeviceHandlers.delete(handler);
+      };
+    },
+    async getSleepTimer(): Promise<SleepTimerState> {
+      ctx.calls.push('getSleepTimer');
+      return part.sleepTimer;
+    },
+    async setSleepTimer(mode: SleepTimerMode): Promise<SleepTimerState> {
+      await ctx.command('setSleepTimer', mode);
+      const next: SleepTimerState =
+        mode.kind === 'duration'
+          ? { kind: 'until', endsAtMs: Date.now() + mode.minutes * 60_000 }
+          : mode;
+      part.emitSleepTimer(next);
+      return next;
+    },
+    async onSleepTimerChanged(handler: (state: SleepTimerState) => void) {
+      ctx.calls.push('onSleepTimerChanged');
+      sleepTimerHandlers.add(handler);
+      return () => {
+        sleepTimerHandlers.delete(handler);
+      };
+    },
   };
 
   return part;

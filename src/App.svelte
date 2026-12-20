@@ -44,6 +44,7 @@
   const {
     about,
     store,
+    audioSettings,
     catalog,
     library,
     player,
@@ -367,7 +368,19 @@
     {:else if route?.view === 'settings'}
       {@const Settings = settingsPage.current}
       {#if Settings}
-        <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} {updates} {tray} {backups} {logs} {about} />
+        <Settings
+          {account}
+          {audioSettings}
+          {youtube}
+          {soundcloud}
+          {spotify}
+          {spotifyAccount}
+          {updates}
+          {tray}
+          {backups}
+          {logs}
+          {about}
+        />
       {/if}
     {:else if route?.view === 'playlist'}
       {@const id = route.id}
@@ -410,6 +423,7 @@
   <PlayerBar
     {player}
     {library}
+    {audioSettings}
     {queueOpen}
     {nowPlayingOpen}
     ontogglequeue={() => void store.toggleQueue()}
