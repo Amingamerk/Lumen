@@ -1,5 +1,6 @@
 //! The Recommender the app runs with. A thread of its own copies the library
-//! into memory as it changes; a pick reads that copy and nothing else.
+//! into memory as it changes; a pick reads that copy and nothing else. The copy
+//! is shared with the pages that read the whole library too.
 
 use std::collections::HashSet;
 use std::sync::mpsc::{self, Receiver};
@@ -9,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
-use super::taste::{PickContext, Snapshot, WEIGHTS};
+use super::copy::SharedCopy;
+use super::taste::{PickContext, WEIGHTS};
 use super::{Near, Recommender};
 use crate::library::{Library, LibraryError};
 
@@ -18,23 +20,23 @@ use crate::library::{Library, LibraryError};
 const GATHER: Duration = Duration::from_secs(1);
 /// The fastest sustained import or matching can make a new copy useful.
 const MIN_READ_INTERVAL: Duration = Duration::from_secs(10);
-
-/// The latest copy. Held only to take it or to put a new one in its place.
-type Latest = Arc<Mutex<Arc<Snapshot>>>;
+/// How long the first read waits, so that it does not slow the start. A change
+/// ends the wait, and a page that asks first reads for both.
+const FIRST_READ_DELAY: Duration = Duration::from_secs(2);
 
 pub struct LibraryRecommender {
     /// For its clock, and for [`Self::refresh`]: a pick reads no row.
     library: Arc<Library>,
-    latest: Latest,
+    copy: SharedCopy,
     failed: Mutex<HashSet<Uuid>>,
 }
 
 impl LibraryRecommender {
     /// Picks nothing until the library has been read.
-    pub fn new(library: Arc<Library>) -> Self {
+    pub fn new(library: Arc<Library>, copy: SharedCopy) -> Self {
         Self {
             library,
-            latest: Latest::default(),
+            copy,
             failed: Mutex::default(),
         }
     }
@@ -42,33 +44,35 @@ impl LibraryRecommender {
     /// Reads the library again, now.
     #[cfg(test)]
     pub fn refresh(&self) {
-        read(&self.library, &self.latest);
+        read(&self.library, &self.copy);
     }
 
-    /// Reads the library on a thread of its own, now and after each change.
-    pub fn start(library: Arc<Library>) -> Result<Self, LibraryError> {
-        let recommender = Self::new(library);
+    /// Reads the library on a thread of its own, soon and after each change.
+    pub fn start(library: Arc<Library>, copy: SharedCopy) -> Result<Self, LibraryError> {
+        let recommender = Self::new(library, copy);
         // One waiting word is enough: a read sees every change so far.
         let (changed, changes) = mpsc::sync_channel(1);
         recommender.library.on_listening_change(move || {
             let _ = changed.try_send(());
-        })?;
+        });
         let library = Arc::downgrade(&recommender.library);
-        let latest = Arc::clone(&recommender.latest);
+        let copy = recommender.copy.clone();
         thread::Builder::new()
             .name("recommender".to_owned())
-            .spawn(move || keep_up(&library, &latest, &changes))?;
+            .spawn(move || keep_up(&library, &copy, &changes))?;
         Ok(recommender)
     }
 }
 
 /// Reads the library once, then after changes, until it is gone.
-fn keep_up(library: &Weak<Library>, latest: &Latest, changes: &Receiver<()>) {
+fn keep_up(library: &Weak<Library>, copy: &SharedCopy, changes: &Receiver<()>) {
+    // Ends early at a change, or when there is nothing left to read for.
+    let _ = changes.recv_timeout(FIRST_READ_DELAY);
     keep_up_with(changes, GATHER, MIN_READ_INTERVAL, || {
         let Some(library) = library.upgrade() else {
             return false;
         };
-        read(&library, latest);
+        read(&library, copy);
         true
     });
 }
@@ -117,18 +121,11 @@ fn keep_up_with(
     }
 }
 
-/// Puts a new copy in place. A library that cannot be read leaves the last one.
-fn read(library: &Library, latest: &Latest) {
-    match library.listening() {
-        Ok(listening) => {
-            let snapshot = Arc::new(Snapshot::new(&WEIGHTS, &listening));
-            let mut held = latest.lock().unwrap_or_else(PoisonError::into_inner);
-            let old = std::mem::replace(&mut *held, snapshot);
-            drop(held);
-            // Freed after unlocking, so a pick never waits for it.
-            drop(old);
-        }
-        Err(error) => tracing::warn!("autoplay could not read the library: {error}"),
+/// Brings the copy up to date. A library that cannot be read leaves the last
+/// one.
+fn read(library: &Library, copy: &SharedCopy) {
+    if let Err(error) = copy.current(library) {
+        tracing::warn!("autoplay could not read the library: {error}");
     }
 }
 
@@ -145,7 +142,7 @@ impl Recommender for LibraryRecommender {
         upcoming: &[Uuid],
         near: Near<'_>,
     ) -> Option<Uuid> {
-        let snapshot = self.latest_snapshot();
+        let copy = self.copy.held()?;
         let failed: Vec<Uuid> = self
             .failed
             .lock()
@@ -155,7 +152,7 @@ impl Recommender for LibraryRecommender {
             .collect();
         let mut recent = recently_played.to_vec();
         recent.extend(failed.iter().copied());
-        snapshot.pick_with_tail(
+        copy.snapshot.pick_with_tail(
             &WEIGHTS,
             self.library.now_ms(),
             PickContext {
@@ -174,13 +171,6 @@ impl Recommender for LibraryRecommender {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(id);
-    }
-}
-
-impl LibraryRecommender {
-    fn latest_snapshot(&self) -> Arc<Snapshot> {
-        let latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
-        Arc::clone(&latest)
     }
 }
 

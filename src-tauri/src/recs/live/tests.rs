@@ -12,6 +12,7 @@ use crate::audio::{EngineEvent, FakeEngine, Media, Player, TrackLookup};
 use crate::catalog::Track;
 use crate::library::testing::{memory, song};
 use crate::queue::Repeat;
+use crate::recs::SharedCopy;
 
 fn id(n: u128) -> Uuid {
     Uuid::from_u128(n)
@@ -31,7 +32,7 @@ fn library(count: u128) -> Arc<Library> {
 }
 
 fn ready(library: &Arc<Library>) -> LibraryRecommender {
-    let recommender = LibraryRecommender::new(Arc::clone(library));
+    let recommender = LibraryRecommender::new(Arc::clone(library), SharedCopy::default());
     recommender.refresh();
     recommender
 }
@@ -48,7 +49,8 @@ fn picks(recommender: &LibraryRecommender, wanted: Option<Uuid>) {
 #[test]
 fn it_reads_the_library_when_it_starts_and_again_after_a_change() {
     let library = library(1);
-    let recommender = LibraryRecommender::start(Arc::clone(&library)).unwrap();
+    let recommender =
+        LibraryRecommender::start(Arc::clone(&library), SharedCopy::default()).unwrap();
     picks(&recommender, Some(id(1)));
 
     let liked = Track {

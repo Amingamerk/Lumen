@@ -67,7 +67,9 @@ impl AccountHandle {
 pub async fn get_account_status(
     handle: State<'_, AccountHandle>,
 ) -> Result<AccountStatus, IpcError> {
-    Ok(handle.youtube.account().status()?)
+    // Read from Credential Manager, so off the window's thread.
+    let youtube = Arc::clone(&handle.youtube);
+    super::blocking(move || Ok(youtube.account().status()?)).await
 }
 
 /// Opens the login window, or focuses the one already open. The stored session

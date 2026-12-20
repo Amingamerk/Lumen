@@ -145,7 +145,8 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
 pub async fn get_soundcloud_status(
     handle: State<'_, SoundCloudHandle>,
 ) -> Result<Status, IpcError> {
-    Ok(handle.service.status())
+    let service = Arc::clone(&handle.service);
+    super::blocking(move || Ok(service.status())).await
 }
 
 /// Opens the login window, or focuses the one already open. The stored session
@@ -208,7 +209,8 @@ pub async fn resume_soundcloud(handle: State<'_, SoundCloudHandle>) -> Result<()
 pub async fn get_soundcloud_import(
     handle: State<'_, SoundCloudHandle>,
 ) -> Result<ImportStatus, IpcError> {
-    Ok(handle.import()?.status())
+    let import = Arc::clone(handle.import()?);
+    super::blocking(move || Ok(import.status())).await
 }
 
 /// Starts an import of the likes and playlists, or goes on with the unfinished

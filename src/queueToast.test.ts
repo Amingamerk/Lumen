@@ -43,7 +43,7 @@ describe('the toast after queueing', () => {
 
     await fireEvent.click(main().getByRole('button', { name: /^Add Harbor Lights to a playlist$/ }));
     await fireEvent.click(
-      await within(screen.getByRole('dialog')).findByRole('button', { name: /^Night shift/ }),
+      await within(await screen.findByRole('dialog')).findByRole('button', { name: /^Night shift/ }),
     );
 
     await waitFor(() => expect(toast()).toContain('Harbor Lights'));

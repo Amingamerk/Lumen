@@ -128,7 +128,8 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
 pub async fn get_spotify_import(
     handle: State<'_, SpotifyHandle>,
 ) -> Result<ImportStatus, IpcError> {
-    Ok(handle.service()?.status())
+    let service = Arc::clone(handle.service()?);
+    super::blocking(move || Ok(service.status())).await
 }
 
 /// Goes on with an unfinished import, or opens the login window for a new one.

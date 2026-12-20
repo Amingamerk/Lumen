@@ -152,7 +152,7 @@ describe('Top result quick-play rows', () => {
 
     expect(bridge.likedIds).toEqual([lamp.id]);
     expect(bridge.commands).toContainEqual(['queueTrack', lamp.id, 'next']);
-    expect(screen.getByRole('dialog').textContent).toContain(lamp.title);
+    expect((await screen.findByRole('dialog')).textContent).toContain(lamp.title);
   });
 
   it('lay out cover, title, source and actions in one line, like the Songs rows', async () => {

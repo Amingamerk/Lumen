@@ -6,8 +6,10 @@ use uuid::Uuid;
 
 use super::*;
 use crate::catalog::{SourceRef, Track};
+use crate::library::PlaylistSummary;
 use crate::library::testing::{memory, song as base};
 use crate::library::{EndReason, Match, MatchScores};
+use crate::recs::SharedCopy;
 use crate::sources::youtube::testing::FakeClock;
 
 const DAY: Duration = Duration::from_secs(24 * 3_600);
@@ -40,6 +42,20 @@ fn from(n: u128, kind: SourceKind) -> Track {
 
 fn numbers(songs: &[Uuid]) -> Vec<u128> {
     songs.iter().map(Uuid::as_u128).collect()
+}
+
+/// The sections over the library as it stands.
+fn rows(
+    library: &Library,
+    logins: &Logins,
+    source: Option<SourceKind>,
+) -> Result<DiscoverRecs, LibraryError> {
+    let copy = SharedCopy::default().current(library)?;
+    super::rows(library, &copy, logins, source)
+}
+
+fn ids(lists: &[PlaylistSummary]) -> Vec<String> {
+    lists.iter().map(|list| list.id.clone()).collect()
 }
 
 struct Shelf {
@@ -267,7 +283,7 @@ fn playlists_are_ranked_by_liked_artists_and_by_how_long_they_rested() {
 
     let found = shelf.rows(None);
 
-    assert_eq!(found.playlists, [all, half, other, played]);
+    assert_eq!(ids(&found.playlists), [all, half, other, played]);
 }
 
 #[test]
@@ -302,7 +318,7 @@ fn a_source_narrows_every_section_and_counts_matched_songs() {
     assert_eq!(found.because.len(), 1);
     assert_eq!(numbers(&found.because[0].songs), [21]);
     assert_eq!(numbers(&found.for_you), [2]);
-    assert_eq!(found.playlists, [cloud_list]);
+    assert_eq!(ids(&found.playlists), [cloud_list]);
 
     let found = shelf.rows(Some(SourceKind::Spotify));
     assert_eq!(numbers(&found.recent_seeds), [3]);
@@ -312,7 +328,7 @@ fn a_source_narrows_every_section_and_counts_matched_songs() {
 
     let found = shelf.rows(Some(SourceKind::YouTube));
     assert_eq!(numbers(&found.recent_seeds), [3, 1]);
-    assert_eq!(found.playlists, [tube_list]);
+    assert_eq!(ids(&found.playlists), [tube_list]);
 
     shelf.clock.advance(DAY * 40);
     let found = shelf.rows(Some(SourceKind::SoundCloud));

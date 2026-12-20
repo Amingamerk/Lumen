@@ -127,17 +127,19 @@ fn build_and_run(
                 // After the resolver, whose yt-dlp it keeps current.
                 ipc::ytdlp_update::start(app.handle());
                 stages.mark(Failure::Player, ipc::player::start(app.handle(), play_file))?;
+                // Never on at launch; the tray menu and the window turn it on.
+                app.manage(ipc::mini::MiniPlayer::default());
+                app.manage(ipc::window_controls::Maximized::default());
+                // Shows the window. What follows is not needed to draw it, and
+                // no command or event is handled before setup returns.
+                ipc::window_state::restore_and_start(app.handle(), list)?;
                 ipc::radio::start(app.handle());
                 ipc::release::start(app.handle(), list);
                 // After the library, whose switch it reads, and the player its
                 // menu drives.
                 ipc::tray::start(app.handle(), quit_on_close);
-                // Never on at launch; the tray menu and the window turn it on.
-                app.manage(ipc::mini::MiniPlayer::default());
-                app.manage(ipc::window_controls::Maximized::default());
-                // Last: it follows the player, and needs the window.
+                // It follows the player, and needs the window.
                 ipc::media::start(app.handle());
-                ipc::window_state::restore_and_start(app.handle(), list)?;
                 Ok(())
             }
         })

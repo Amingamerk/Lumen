@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use uuid::Uuid;
 
+use super::copy::LibraryCopy;
 use super::radio::{Offered, add_offers, keep_offered};
 use super::taste::{Snapshot, WEIGHTS};
 use crate::catalog::{SourceKind, SourceRef, Track};
@@ -35,15 +36,18 @@ pub struct Logins<'a> {
     pub soundcloud: Option<&'a str>,
 }
 
-/// The rows as they stand now, with the radio answers kept for `logins`. No
+/// The rows over `copy`, with the radio answers kept for `logins`. No
 /// song is in two of them: "Because you played X" is filled first, then
 /// "Rediscover", then the artists' songs. The radio songs shown are kept in the
 /// library, so that they can be played.
-pub fn rows(library: &Library, logins: &Logins) -> Result<HomeRecs, LibraryError> {
-    let listening = library.listening()?;
-    let own = Snapshot::new(&WEIGHTS, &listening);
+pub fn rows(
+    library: &Library,
+    copy: &LibraryCopy,
+    logins: &Logins,
+) -> Result<HomeRecs, LibraryError> {
+    let own = &copy.snapshot;
     let mut taken = HashSet::new();
-    let because = because(library, logins, &listening, &own, &mut taken)?;
+    let because = because(library, logins, &copy.listening, own, &mut taken)?;
     let now_ms = library.now_ms();
     let rediscover = own.rediscover_row(&WEIGHTS, now_ms, &taken, HOME_CARDS);
     taken.extend(&rediscover);
