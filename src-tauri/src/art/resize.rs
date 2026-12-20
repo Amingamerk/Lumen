@@ -4,7 +4,7 @@ use std::io::Cursor;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::{self, FilterType};
-use image::{ImageReader, Limits};
+use image::{GenericImageView, ImageReader, Limits, Rgb, RgbImage};
 
 use super::{ArtError, Size};
 
@@ -38,6 +38,11 @@ fn turn_for(source: &[u8]) -> Option<std::sync::MutexGuard<'static, ()>> {
     (pixels > LARGE_PIXELS).then(large_turn)
 }
 
+/// A square picture at the pixels of `size`.
+fn scaled(from: &impl GenericImageView<Pixel = Rgb<u8>>, size: Size) -> RgbImage {
+    imageops::resize(from, size.px(), size.px(), FilterType::Lanczos3)
+}
+
 /// Both thumbnails of a picture as JPEG, each cut square from the middle.
 pub fn thumbnails(source: &[u8]) -> Result<Vec<(Size, Vec<u8>)>, ArtError> {
     let decode = |error: image::ImageError| ArtError::Decode(error.to_string());
@@ -50,26 +55,34 @@ pub fn thumbnails(source: &[u8]) -> Result<Vec<(Size, Vec<u8>)>, ArtError> {
     limits.max_image_height = Some(MAX_SIDE);
     limits.max_alloc = Some(MAX_ALLOC);
     reader.limits(limits);
-    let picture = reader.decode().map_err(decode)?.to_rgb8();
+    // Takes the decoded pixels over, without a copy if they are RGB already.
+    let picture = reader.decode().map_err(decode)?.into_rgb8();
 
     let side = picture.width().min(picture.height());
+    // A view of the middle: nothing is copied to cut it.
     let square = imageops::crop_imm(
         &picture,
         (picture.width() - side) / 2,
         (picture.height() - side) / 2,
         side,
         side,
-    )
-    .to_image();
-    drop(picture);
+    );
+    let large = scaled(&*square, Size::Large);
+    // The small one is made from the large one, which has far fewer pixels,
+    // unless the large one had to be stretched from the source.
+    let small = if side >= Size::Large.px() {
+        drop(picture);
+        scaled(&large, Size::Small)
+    } else {
+        scaled(&*square, Size::Small)
+    };
 
-    Size::ALL
+    [(Size::Small, small), (Size::Large, large)]
         .into_iter()
-        .map(|size| {
-            let scaled = imageops::resize(&square, size.px(), size.px(), FilterType::Lanczos3);
+        .map(|(size, thumbnail)| {
             let mut jpeg = Vec::new();
             JpegEncoder::new_with_quality(&mut jpeg, QUALITY)
-                .encode_image(&scaled)
+                .encode_image(&thumbnail)
                 .map_err(decode)?;
             Ok((size, jpeg))
         })
@@ -89,6 +102,51 @@ mod tests {
             .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
             .unwrap();
         bytes
+    }
+
+    fn thumbnails_of(picture: &image::RgbImage) -> Vec<(Size, image::RgbImage)> {
+        let mut bytes = Vec::new();
+        picture
+            .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .unwrap();
+        thumbnails(&bytes)
+            .unwrap()
+            .into_iter()
+            .map(|(size, jpeg)| (size, image::load_from_memory(&jpeg).unwrap().to_rgb8()))
+            .collect()
+    }
+
+    #[test]
+    fn both_thumbnails_are_the_square_middle_of_the_picture() {
+        // Green in the middle square, red outside it: wide, tall, square, and
+        // one smaller than both thumbnails.
+        for (width, height) in [(900, 600), (600, 900), (600, 600), (48, 32)] {
+            let side = width.min(height);
+            let picture = image::RgbImage::from_fn(width, height, |x, y| {
+                let inside =
+                    |at: u32, long: u32| at >= (long - side) / 2 && at < (long - side) / 2 + side;
+                if inside(x, width) && inside(y, height) {
+                    image::Rgb([0, 200, 0])
+                } else {
+                    image::Rgb([200, 0, 0])
+                }
+            });
+
+            let made = thumbnails_of(&picture);
+
+            let sizes: Vec<Size> = made.iter().map(|(size, _)| *size).collect();
+            assert_eq!(sizes, Size::ALL);
+            for (size, thumbnail) in made {
+                assert_eq!(thumbnail.dimensions(), (size.px(), size.px()));
+                for pixel in thumbnail.pixels() {
+                    assert!(
+                        pixel[0] < 40 && pixel[1] > 160,
+                        "{width}x{height} at {}: {pixel:?}",
+                        size.px()
+                    );
+                }
+            }
+        }
     }
 
     /// Asks for the turn of a picture on another thread, and says when it came.

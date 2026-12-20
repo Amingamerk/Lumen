@@ -248,18 +248,21 @@ impl Library {
                 },
             )?
             .collect::<Result<_, _>>()?;
-        let mut rows = Vec::with_capacity(found.len());
-        for (id, candidate) in found {
-            let Ok(id) = Uuid::parse_str(&id) else {
-                continue;
-            };
-            if let Some(track) = tracks::find(&conn, id)? {
-                rows.push(ReviewRow {
-                    track: TrackRow::from(&track),
+        let found: Vec<(Uuid, Option<Candidate>)> = found
+            .into_iter()
+            .filter_map(|(id, candidate)| Uuid::parse_str(&id).ok().map(|id| (id, candidate)))
+            .collect();
+        let ids: Vec<Uuid> = found.iter().map(|(id, _)| *id).collect();
+        let held = tracks::find_many(&conn, &ids)?;
+        let rows = found
+            .into_iter()
+            .filter_map(|(id, candidate)| {
+                held.get(&id).map(|track| ReviewRow {
+                    track: TrackRow::from(track),
                     candidate,
-                });
-            }
-        }
+                })
+            })
+            .collect();
         Ok(ReviewSlice {
             total: usize::try_from(total).unwrap_or(0),
             offset,

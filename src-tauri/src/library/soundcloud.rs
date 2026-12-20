@@ -1,7 +1,9 @@
 //! The songs imported from the SoundCloud likes, in SoundCloud's order, how far
 //! the import has come, and the playlists it is still reading.
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use std::collections::HashMap;
+
+use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
 use uuid::Uuid;
 
 use super::update::{Listable, ListedPlaylist, PlaylistKey, put_on_top};
@@ -431,10 +433,8 @@ impl Library {
         limit: usize,
     ) -> Result<TrackSlice, LibraryError> {
         let conn = self.conn();
-        let rows = liked_ids(&conn, sql_int(limit.min(MAX_SLICE)), sql_int(offset))?
-            .into_iter()
-            .filter_map(|id| tracks::find_row(&conn, id).transpose())
-            .collect::<Result<_, _>>()?;
+        let ids = liked_ids(&conn, sql_int(limit.min(MAX_SLICE)), sql_int(offset))?;
+        let rows = tracks::list_rows(&conn, &ids)?;
         Ok(TrackSlice {
             total: count(&conn)?,
             offset,
@@ -476,6 +476,31 @@ pub(super) fn unplayable(
         .query_row([&source.id], |row| row.get(0))
         .optional()?;
     Ok(said.flatten().as_deref().and_then(reason_of))
+}
+
+/// [`unplayable`] for many SoundCloud songs at once: why each of `ids` that
+/// carries a mark will not be streamed.
+pub(super) fn unplayable_among(
+    conn: &Connection,
+    ids: &[String],
+) -> Result<HashMap<String, Unplayable>, LibraryError> {
+    let mut ask = conn.prepare_cached(&format!(
+        "SELECT source_id, unplayable FROM soundcloud_playability WHERE source_id IN ({})",
+        tracks::chunk_params()
+    ))?;
+    let mut marks = HashMap::new();
+    for chunk in ids.chunks(tracks::CHUNK) {
+        let said = ask.query_map(params_from_iter(tracks::padded(chunk)), |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })?;
+        for row in said {
+            let (id, why) = row?;
+            if let Some(why) = why.as_deref().and_then(reason_of) {
+                marks.insert(id, why);
+            }
+        }
+    }
+    Ok(marks)
 }
 
 /// Records that the SoundCloud song `id` can be played, if it was marked.

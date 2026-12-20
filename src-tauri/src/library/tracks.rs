@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use uuid::Uuid;
 
 use super::{Library, LibraryError, matches, soundcloud};
@@ -221,78 +221,142 @@ pub(super) fn artwork_url(conn: &Connection, id: Uuid) -> Result<Option<String>,
     Ok(url.flatten())
 }
 
-/// The Track kept under `id`, as a list shows it.
-pub(super) fn find_row(conn: &Connection, id: Uuid) -> Result<Option<TrackRow>, LibraryError> {
-    let Some(track) = find(conn, id)? else {
-        return Ok(None);
+/// How many Tracks one query asks for. Every chunk binds as many, the spare
+/// ones NULL, so that each statement is prepared once.
+pub(super) const CHUNK: usize = 100;
+
+/// The parameters of one chunk: `?1,?2,` up to [`CHUNK`].
+pub(super) fn chunk_params() -> String {
+    let marks: Vec<String> = (1..=CHUNK).map(|n| format!("?{n}")).collect();
+    marks.join(",")
+}
+
+/// The values [`chunk_params`] are bound to.
+pub(super) fn padded(chunk: &[impl AsRef<str>]) -> impl Iterator<Item = Option<&str>> {
+    let values = chunk.iter().map(|value| Some(value.as_ref()));
+    values.chain(std::iter::repeat(None)).take(CHUNK)
+}
+
+/// The rows of the Tracks `ids`, as a list shows them: one for each id, in
+/// their order and as often as asked for, `None` for one the library has not.
+pub(super) fn find_rows(
+    conn: &Connection,
+    ids: &[Uuid],
+) -> Result<Vec<Option<TrackRow>>, LibraryError> {
+    let tracks = find_many(conn, ids)?;
+    let from_soundcloud = |track: &Track| {
+        let source = track.playable_source();
+        source
+            .filter(|source| source.kind == SourceKind::SoundCloud)
+            .map(|source| source.id.clone())
     };
-    Ok(Some(TrackRow {
-        unplayable: soundcloud::unplayable(conn, &track)?,
-        ..TrackRow::from(&track)
-    }))
+    let asked: Vec<String> = tracks.values().filter_map(from_soundcloud).collect();
+    let marks = soundcloud::unplayable_among(conn, &asked)?;
+    Ok(ids
+        .iter()
+        .map(|id| {
+            tracks.get(id).map(|track| TrackRow {
+                unplayable: from_soundcloud(track).and_then(|source| marks.get(&source).copied()),
+                ..TrackRow::from(track)
+            })
+        })
+        .collect())
+}
+
+/// [`find_rows`] without the songs the library has not.
+pub(super) fn list_rows(conn: &Connection, ids: &[Uuid]) -> Result<Vec<TrackRow>, LibraryError> {
+    Ok(find_rows(conn, ids)?.into_iter().flatten().collect())
 }
 
 /// The Track kept under `id`.
 pub(super) fn find(conn: &Connection, id: Uuid) -> Result<Option<Track>, LibraryError> {
-    let row = conn
-        .query_row(
-            "SELECT title, artists, album, duration_ms, artwork_url, isrc FROM tracks WHERE id = ?1",
-            [id.to_string()],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, u32>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                ))
-            },
-        )
-        .optional()?;
-    let Some((title, artists, album, duration_ms, artwork_url, isrc)) = row else {
-        return Ok(None);
-    };
-    // Its own refs, then what matches give it to play from. A stream of its
-    // own, as a Search row brings, gives way to a Match or Source choice that
-    // it would otherwise be played ahead of.
-    let mut refs = conn.prepare_cached(&format!(
-        "SELECT kind, source_id FROM (
-            SELECT kind, source_id, 0 AS matched, rowid AS place
-            FROM track_sources own WHERE track_id = ?1 AND NOT {OUTRANKS_THE_CHOICE}
+    Ok(find_many(conn, &[id])?.remove(&id))
+}
+
+/// One chunk of Tracks, without their refs.
+pub(super) fn songs_sql() -> String {
+    format!(
+        "SELECT id, title, artists, album, duration_ms, artwork_url, isrc FROM tracks
+         WHERE id IN ({})",
+        chunk_params()
+    )
+}
+
+/// The refs of one chunk of Tracks: their own, then what matches give them to
+/// play from. A stream of its own, as a Search row brings, gives way to a Match
+/// or Source choice that it would otherwise be played ahead of.
+pub(super) fn refs_sql() -> String {
+    let asked = chunk_params();
+    format!(
+        "SELECT track_id, kind, source_id FROM (
+            SELECT track_id, kind, source_id, 0 AS matched, rowid AS place
+            FROM track_sources own
+            WHERE track_id IN ({asked}) AND NOT {OUTRANKS_THE_CHOICE}
             UNION ALL
-            SELECT m.to_kind, m.to_id, 1, s.rowid
+            SELECT s.track_id, m.to_kind, m.to_id, 1, s.rowid
             FROM track_sources s
             JOIN matches m ON m.from_kind = s.kind AND m.from_id = s.source_id
-            WHERE s.track_id = ?1 AND NOT EXISTS (
+            WHERE s.track_id IN ({asked}) AND NOT EXISTS (
                 SELECT 1 FROM track_sources own
-                WHERE own.track_id = ?1 AND own.kind = m.to_kind AND own.source_id = m.to_id
+                WHERE own.track_id = s.track_id AND own.kind = m.to_kind
+                    AND own.source_id = m.to_id
             )
          ) ORDER BY matched, place"
-    ))?;
-    let rows: Vec<(String, String)> = refs
-        .query_map([id.to_string()], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<Result<_, _>>()?;
-    // A kind this Lumen does not know came from a newer one: left out.
-    let sources = rows
-        .into_iter()
-        .filter_map(|(kind, id)| {
-            Some(SourceRef {
-                kind: kind_of(&kind)?,
-                id,
-            })
-        })
-        .collect();
-    Ok(Some(Track {
-        id,
-        title,
-        artists: serde_json::from_str(&artists).unwrap_or_default(),
-        album,
-        duration_ms,
-        artwork_url,
-        isrc,
-        sources,
-    }))
+    )
+}
+
+/// The Tracks kept under any of `ids`, by id.
+pub(super) fn find_many(
+    conn: &Connection,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, Track>, LibraryError> {
+    let mut wanted: Vec<String> = ids.iter().map(Uuid::to_string).collect();
+    wanted.sort_unstable();
+    wanted.dedup();
+    let mut songs = conn.prepare_cached(&songs_sql())?;
+    let mut refs = conn.prepare_cached(&refs_sql())?;
+    let mut tracks = HashMap::with_capacity(wanted.len());
+    for chunk in wanted.chunks(CHUNK) {
+        let found = songs.query_map(params_from_iter(padded(chunk)), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                Track {
+                    id: Uuid::nil(),
+                    title: row.get(1)?,
+                    artists: serde_json::from_str(&row.get::<_, String>(2)?).unwrap_or_default(),
+                    album: row.get(3)?,
+                    duration_ms: row.get(4)?,
+                    artwork_url: row.get(5)?,
+                    isrc: row.get(6)?,
+                    sources: Vec::new(),
+                },
+            ))
+        })?;
+        for song in found {
+            let (id, track) = song?;
+            if let Ok(id) = Uuid::parse_str(&id) {
+                tracks.insert(id, Track { id, ..track });
+            }
+        }
+        let found = refs.query_map(params_from_iter(padded(chunk)), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        for held in found {
+            let (track, kind, id) = held?;
+            let track = Uuid::parse_str(&track)
+                .ok()
+                .and_then(|track| tracks.get_mut(&track));
+            // A kind this Lumen does not know came from a newer one: left out.
+            if let (Some(track), Some(kind)) = (track, kind_of(&kind)) {
+                track.sources.push(SourceRef { kind, id });
+            }
+        }
+    }
+    Ok(tracks)
 }
 
 #[cfg(test)]
@@ -322,11 +386,88 @@ mod tests {
         );
     }
 
+    #[test]
+    fn rows_come_in_the_order_asked_as_often_as_asked() {
+        let (library, _) = memory();
+        for n in 1..=3 {
+            library.keep(&song(n)).unwrap();
+        }
+        let ids = [3, 1, 9, 3, 2].map(Uuid::from_u128);
+
+        let rows = super::find_rows(&library.conn(), &ids).unwrap();
+
+        let found: Vec<Option<Uuid>> = rows.iter().map(|row| row.as_ref().map(|r| r.id)).collect();
+        let asked = |n| Some(Uuid::from_u128(n));
+        assert_eq!(found, [asked(3), asked(1), None, asked(3), asked(2)]);
+        assert!(super::find_rows(&library.conn(), &[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn rows_of_many_chunks_each_get_their_own_refs_and_mark() {
+        let (library, _) = memory();
+        let barred = mark_soundcloud(&library, 1_000);
+        // A Spotify song that plays from its Match, and one of three services.
+        library.keep(&with(2_000, &[spot(2_000)])).unwrap();
+        library
+            .keep_match(&Match {
+                from: spot(2_000),
+                to: tube(2_000),
+                scores: scores(0.0),
+            })
+            .unwrap();
+        library
+            .keep(&with(2_001, &[tube(2_001), cloud(2_001), spot(2_001)]))
+            .unwrap();
+        for n in 1..=250 {
+            library.keep(&song(n)).unwrap();
+        }
+        let mut ids: Vec<Uuid> = (1..=250).map(Uuid::from_u128).collect();
+        ids.insert(0, barred.id);
+        ids.insert(150, Uuid::from_u128(2_000));
+        ids.push(Uuid::from_u128(2_001));
+        ids.push(barred.id);
+
+        let rows = super::find_rows(&library.conn(), &ids).unwrap();
+
+        assert_eq!(rows.len(), ids.len());
+        for (id, row) in ids.iter().zip(&rows) {
+            let track = library.track(*id).unwrap().unwrap();
+            let unplayable = (*id == barred.id).then_some(Unplayable::Preview);
+            let expected = TrackRow {
+                unplayable,
+                ..TrackRow::from(&track)
+            };
+            assert_eq!(row.as_ref(), Some(&expected));
+        }
+        assert_eq!(refs(&library, 1), [tube(1)]);
+        assert_eq!(refs(&library, 250), [tube(250)]);
+        assert_eq!(refs(&library, 2_000), [spot(2_000), tube(2_000)]);
+        assert_eq!(
+            refs(&library, 2_001),
+            [tube(2_001), cloud(2_001), spot(2_001)]
+        );
+    }
+
+    #[test]
+    fn a_playlist_that_holds_a_song_twice_lists_it_twice() {
+        let (library, _) = memory();
+        let list = library.create_playlist("Twice").unwrap();
+        for n in [1, 2, 1] {
+            library.add_to_playlist(&list.id, &song(n)).unwrap();
+        }
+
+        let slice = library.playlist_slice(&list.id, 0, 10).unwrap();
+
+        let found: Vec<Uuid> = slice.tracks.iter().map(|row| row.id).collect();
+        assert_eq!(found, [1, 2, 1].map(Uuid::from_u128));
+        assert!(slice.tracks.iter().all(|row| row.added_at.is_some()));
+    }
+
     use uuid::Uuid;
 
-    use super::super::testing::{memory, song};
+    use super::super::testing::{mark_soundcloud, memory, song};
     use super::super::{Library, Match, MatchScores, Owner};
-    use crate::catalog::{SourceKind, SourceRef, Track};
+    use crate::catalog::{SourceKind, SourceRef, Track, TrackRow, Unplayable};
 
     fn tube(n: u128) -> SourceRef {
         song(n).sources.remove(0)
