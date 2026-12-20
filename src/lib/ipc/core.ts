@@ -6,6 +6,7 @@ import { libraryBridge, type LibraryBridge } from './library';
 import { navigationBridge, type NavigationBridge } from './navigation';
 import { playerBridge, type PlayerBridge } from './player';
 import { systemBridge, type SystemBridge } from './system';
+import { windowBridge, type WindowBridge } from './window';
 
 export * from './types';
 export * from './navigation';
@@ -15,6 +16,7 @@ export * from './library';
 export * from './accounts';
 export * from './imports';
 export * from './system';
+export * from './window';
 
 export type Bridge = NavigationBridge &
   CatalogBridge &
@@ -22,7 +24,8 @@ export type Bridge = NavigationBridge &
   LibraryBridge &
   AccountsBridge &
   ImportsBridge &
-  SystemBridge;
+  SystemBridge &
+  WindowBridge;
 
 export const tauriBridge: Bridge = {
   ...navigationBridge,
@@ -32,4 +35,5 @@ export const tauriBridge: Bridge = {
   ...accountsBridge,
   ...importsBridge,
   ...systemBridge,
+  ...windowBridge,
 };

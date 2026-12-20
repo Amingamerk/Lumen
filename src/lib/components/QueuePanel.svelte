@@ -201,7 +201,7 @@
   }}
 />
 
-<aside id="queue-panel" class="queue-panel" aria-label="Queue">
+<aside id="queue-panel" class="queue-panel" aria-label="Queue" data-titlebar="self">
   <QueuePanelHeader
     {player}
     {onclose}

@@ -17,6 +17,8 @@
         "width": 1200,
         "height": 800,
         "visible": false,
+        "decorations": false,
+        "shadow": true,
         "minWidth": 880,
         "minHeight": 560,
         "theme": "Dark",

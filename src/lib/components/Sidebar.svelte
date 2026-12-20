@@ -243,7 +243,7 @@
 {/snippet}
 
 <nav class="sidebar scroller" aria-label="Main" data-rail={collapsed ? '' : undefined}>
-  <div class="brand">
+  <div class="brand" data-titlebar>
     <BrandMark compact={collapsed} />
     <Tooltip label={collapsed ? 'Expand' : 'Collapse'}>
       <IconButton

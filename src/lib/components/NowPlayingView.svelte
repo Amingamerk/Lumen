@@ -74,7 +74,7 @@
   aria-label="Now playing view"
   use:dialogFocus={{ onclose, initial: '[data-close]', trap: false }}
 >
-  <div class="now-playing-header">
+  <div class="now-playing-header" data-titlebar>
     <div bind:this={tabListEl} class="now-playing-tabs" role="tablist" aria-label="Now playing tabs">
       {#each TABS as tab, index (tab.id)}
         <button
@@ -205,7 +205,7 @@
     display: flex;
     flex-direction: column;
     gap: 20px;
-    padding: 24px var(--page-pad);
+    padding: calc(var(--caption-height) + 8px) var(--page-pad) 24px;
     background: var(--color-night);
     color: var(--color-ink);
   }

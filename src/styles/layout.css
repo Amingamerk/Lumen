@@ -376,6 +376,49 @@
     user-select: none;
   }
 
+  /* The stage reaches the window's top right: leave room for the caption buttons. */
+  .shell:not([data-right='open']) .topbar-row {
+    padding-right: calc(3 * var(--caption-width) + 8px);
+  }
+
+  /* Caption buttons: over every view and dialog, so the window can always go. */
+  .window-controls {
+    position: fixed;
+    top: 0;
+    right: 0;
+    z-index: var(--z-window);
+    display: flex;
+    user-select: none;
+  }
+
+  .caption-btn {
+    display: grid;
+    place-items: center;
+    width: var(--caption-width);
+    height: var(--caption-height);
+    color: var(--color-ink-soft);
+  }
+
+  .caption-btn:hover {
+    background: var(--color-raise);
+    color: var(--color-ink);
+  }
+
+  .caption-btn:active {
+    background: var(--color-lit);
+  }
+
+  /* Windows' own red for Close. */
+  .caption-close:hover,
+  .caption-close:active {
+    background: #c42b1c;
+    color: #fff;
+  }
+
+  .caption-btn:focus-visible {
+    outline-offset: -2px;
+  }
+
   .page-body {
     padding: 8px var(--page-pad) 40px;
   }
@@ -508,7 +551,7 @@
     flex-direction: column;
     gap: 12px;
     min-height: 0;
-    padding: 16px 12px 12px;
+    padding: calc(var(--caption-height) + 8px) 12px 12px;
     background: var(--color-night);
     user-select: none;
   }

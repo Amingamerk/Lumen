@@ -81,6 +81,7 @@ fn build_and_run(
         .on_window_event(|window, event| {
             ipc::window_state::on_window_event(window, event);
             ipc::tray::on_window_event(window, event);
+            ipc::window_controls::on_window_event(window, event);
             // Without the main window the login window would keep Lumen alive.
             if window.label() == ipc::MAIN_WINDOW && matches!(event, WindowEvent::Destroyed) {
                 // If this fails, the user can still close it by hand.
@@ -133,6 +134,7 @@ fn build_and_run(
                 ipc::tray::start(app.handle(), quit_on_close);
                 // Never on at launch; the tray menu and the window turn it on.
                 app.manage(ipc::mini::MiniPlayer::default());
+                app.manage(ipc::window_controls::Maximized::default());
                 // Last: it follows the player, and needs the window.
                 ipc::media::start(app.handle());
                 ipc::window_state::restore_and_start(app.handle(), list)?;
@@ -219,6 +221,11 @@ fn build_and_run(
             ipc::mini::get_mini_player,
             ipc::mini::set_mini_player,
             ipc::mini::drag_mini_player,
+            ipc::window_controls::minimize_window,
+            ipc::window_controls::toggle_maximize_window,
+            ipc::window_controls::close_window,
+            ipc::window_controls::start_window_drag,
+            ipc::window_controls::is_window_maximized,
             ipc::spotify_player::get_spotify_web_playback,
             ipc::spotify_player::set_spotify_web_playback,
             ipc::spotify::get_spotify_import,
