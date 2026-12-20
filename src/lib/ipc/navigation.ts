@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 
 export type Route =
   | { view: 'home' }
+  | { view: 'discover' }
   | { view: 'search' }
   | { view: 'library' }
   | { view: 'settings' }

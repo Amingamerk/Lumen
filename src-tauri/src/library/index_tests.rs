@@ -3,7 +3,7 @@
 
 use rusqlite::Connection;
 
-use super::{schema, soundcloud};
+use super::{schema, soundcloud, tracks};
 
 fn plan(sql: &str) -> String {
     let mut conn = Connection::open_in_memory().unwrap();
@@ -41,4 +41,17 @@ fn a_tracks_playlist_entries_are_found_by_the_track() {
 fn a_tracks_staged_spotify_places_are_found_by_the_track() {
     let plan = plan("SELECT 1 FROM spotify_staging WHERE track_id = ?1");
     assert!(plan.contains("spotify_staging_by_track"), "{plan}");
+}
+
+#[test]
+fn a_slice_of_tracks_and_their_refs_are_read_without_a_table_scan() {
+    for sql in [tracks::songs_sql(), tracks::refs_sql()] {
+        let plan = plan(&sql);
+        let scanned = plan.lines().any(|line| {
+            ["tracks", "own", "s", "m"].iter().any(|table| {
+                line == format!("SCAN {table}") || line.starts_with(&format!("SCAN {table} "))
+            })
+        });
+        assert!(!scanned, "{sql}\n{plan}");
+    }
 }

@@ -49,6 +49,10 @@ pub struct Weights {
     /// This many heard plays make a song often played, and this many finished
     /// ones an artist often finished.
     pub often: u32,
+    /// What each liked artist on a song adds to it among Discover's picks.
+    pub liked_artist: f64,
+    /// Times the share of a playlist's songs that are by a liked artist.
+    pub playlist_artists: f64,
 }
 
 pub const WEIGHTS: Weights = Weights {
@@ -68,6 +72,8 @@ pub const WEIGHTS: Weights = Weights {
     radio_soundcloud: 1.0,
     radio_history: 1.0,
     often: 3,
+    liked_artist: 2.0,
+    playlist_artists: 3.0,
 };
 
 /// What the history and the likes say of one song.

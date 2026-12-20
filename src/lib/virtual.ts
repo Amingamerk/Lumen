@@ -25,6 +25,11 @@ export function rowRange({ scrolled, viewport, rowHeight, total, overscan }: Vie
   };
 }
 
+/** Every row position of the range, in order. */
+export function positionsIn({ start, end }: RowRange): number[] {
+  return Array.from({ length: end - start }, (_, at) => start + at);
+}
+
 /** The pages of `pageSize` rows that hold any row of the range, counted from 0. */
 export function pagesCovering({ start, end }: RowRange, pageSize: number): number[] {
   if (end <= start) return [];

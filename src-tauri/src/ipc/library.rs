@@ -16,6 +16,7 @@ use crate::library::{
     Backups, HOME_SONGS, HistoryChange, HistoryWriter, Library, LibraryArtist, LibraryError,
     LikeChange, Opened, QueueSnapshot, SavedQueueWriter,
 };
+use crate::recs::SharedCopy;
 use crate::sources::youtube::SystemClock;
 
 /// Events sent to the UI. Mirrored in `src/lib/ipc.ts`.
@@ -67,6 +68,8 @@ pub struct LibraryHandle {
     writer: Option<Arc<HistoryWriter>>,
     queue_writer: Option<Arc<SavedQueueWriter>>,
     revision: Arc<AtomicU64>,
+    /// What Home, Discover and autoplay read the library from.
+    copy: SharedCopy,
 }
 
 impl LibraryHandle {
@@ -85,6 +88,7 @@ impl LibraryHandle {
             writer,
             queue_writer,
             revision: Arc::new(AtomicU64::new(0)),
+            copy: SharedCopy::default(),
         }
     }
 
@@ -94,6 +98,7 @@ impl LibraryHandle {
             writer: None,
             queue_writer: None,
             revision: Arc::new(AtomicU64::new(0)),
+            copy: SharedCopy::default(),
         }
     }
 
@@ -101,6 +106,10 @@ impl LibraryHandle {
         self.library
             .as_ref()
             .map_err(|problem| IpcError::LibraryUnavailable(problem.clone()))
+    }
+
+    pub(super) fn copy(&self) -> &SharedCopy {
+        &self.copy
     }
 
     pub(super) fn next_revision(&self) -> u64 {
@@ -259,6 +268,12 @@ pub fn stop<R: Runtime>(app: &AppHandle<R>) {
             && !writer.finish()
         {
             tracing::warn!("the history writer did not finish in time; a play may be missing");
+        }
+        // Last: what is written after it has the next start check the file.
+        if let Ok(library) = handle.library()
+            && let Err(error) = library.mark_clean()
+        {
+            tracing::warn!("could not mark the library as closed: {error}");
         }
     }
 }

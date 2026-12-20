@@ -23,7 +23,7 @@ playing). Avoid large `backdrop-filter` blurs and full-window animated gradients
 | Search | Spotify + YouTube Music | Empty query: browse tiles (by source and by recent searches). With a query: source chips and type chips, then Top result card beside the first 4 songs, then shelves. |
 | Player bar | Spotify | Left: cover, title, artists, like, source badge. Centre: shuffle, previous, round play/pause, next, repeat; under it a thin progress bar with times that thickens and shows its thumb on hover. Right: radio, now-playing view, queue, volume. |
 | Now playing | YouTube Music | A full-window view (toggle from the player bar or by clicking the cover): large cover on the left, tabs on the right: Up next (the Queue), Related (radio), no lyrics. Escape closes it. |
-| Library panel (sidebar) | YouTube Music + Spotify | Logo, then Home and Library (no Search entry: the top bar holds the search field) with a filled highlight on the open page, a hairline, a "New playlist" pill, then a plain list of items: title and a muted "Source · count" line, no boxes around groups. #371 adds the filter chips (Playlists, Artists, Liked songs, by source), a sort/search row, 40 px covers and a collapsed icon rail. |
+| Library panel (sidebar) | YouTube Music + Spotify | Logo, then Home, Discover and Library (no Search entry: the top bar holds the search field) with a filled highlight on the open page, a hairline, a "New playlist" pill, then a plain list of items: title and a muted "Source · count" line, no boxes around groups. #371 adds the filter chips (Playlists, Artists, Liked songs, by source), a sort/search row, 40 px covers and a collapsed icon rail. |
 
 ### References
 

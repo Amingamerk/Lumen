@@ -62,13 +62,13 @@ describe('adding songs', () => {
     return bridge;
   }
 
-  const picker = () => within(screen.getByRole('dialog'));
+  const picker = async () => within(await screen.findByRole('dialog'));
 
   it('puts a search result in the chosen playlist', async () => {
     const bridge = await openResults();
 
     await fireEvent.click(main().getByRole('button', { name: /^Add Harbor Lights to a playlist$/ }));
-    await fireEvent.click(await picker().findByRole('button', { name: /^Night shift/ }));
+    await fireEvent.click(await (await picker()).findByRole('button', { name: /^Night shift/ }));
 
     expect(bridge.commands).toEqual([['addToPlaylist', 'night-shift', 't1']]);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -84,7 +84,7 @@ describe('adding songs', () => {
       await fireEvent.click(
         main().getByRole('button', { name: /^Add Harbor Lights to a playlist$/ }),
       );
-      await fireEvent.click(await picker().findByRole('button', { name: /^Night shift/ }));
+      await fireEvent.click(await (await picker()).findByRole('button', { name: /^Night shift/ }));
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     }
 
@@ -95,7 +95,7 @@ describe('adding songs', () => {
     const bridge = await openResults();
 
     await fireEvent.click(main().getByRole('button', { name: /^Add Lamplighter to a playlist$/ }));
-    const box = picker().getByRole('textbox', { name: 'Name of a new playlist' });
+    const box = (await picker()).getByRole('textbox', { name: 'Name of a new playlist' });
     await fireEvent.input(box, { target: { value: 'Fresh' } });
     await fireEvent.submit(box.closest('form') as HTMLFormElement);
 
@@ -110,7 +110,7 @@ describe('adding songs', () => {
     const bridge = await openResults();
     await fireEvent.click(main().getByRole('button', { name: /^Add Harbor Lights to a playlist$/ }));
 
-    await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await fireEvent.keyDown(await screen.findByRole('dialog'), { key: 'Escape' });
 
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(bridge.commands).toEqual([]);

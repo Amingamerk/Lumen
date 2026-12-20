@@ -3,10 +3,7 @@
   every page, and Settings. The main frame holds it and tints it.
 -->
 <script lang="ts">
-  import CaretLeftIcon from 'phosphor-svelte/lib/CaretLeftIcon';
-  import CaretRightIcon from 'phosphor-svelte/lib/CaretRightIcon';
-  import GearSixIcon from 'phosphor-svelte/lib/GearSixIcon';
-  import MagnifyingGlassIcon from 'phosphor-svelte/lib/MagnifyingGlassIcon';
+  import ChromeIcon from './ui/ChromeIcon.svelte';
   import IconButton from './ui/IconButton.svelte';
   import Tooltip from './ui/Tooltip.svelte';
 
@@ -51,7 +48,7 @@
   <div class="flex gap-2">
     <Tooltip label="Back (Alt+Left)">
       <IconButton label="Go back" variant="raised" aria-disabled={!canGoBack} onclick={onback}>
-        <CaretLeftIcon size={16} weight="bold" aria-hidden="true" />
+        <ChromeIcon name="back" />
       </IconButton>
     </Tooltip>
     <Tooltip label="Forward (Alt+Right)">
@@ -61,7 +58,7 @@
         aria-disabled={!canGoForward}
         onclick={onforward}
       >
-        <CaretRightIcon size={16} weight="bold" aria-hidden="true" />
+        <ChromeIcon name="forward" />
       </IconButton>
     </Tooltip>
   </div>
@@ -74,7 +71,7 @@
       onsubmit();
     }}
   >
-    <MagnifyingGlassIcon size={20} aria-hidden="true" />
+    <ChromeIcon name="search" />
     <input
       bind:this={box}
       type="search"
@@ -98,7 +95,7 @@
         aria-current={inSettings ? 'page' : undefined}
         onclick={onsettings}
       >
-        <GearSixIcon size={18} weight={inSettings ? 'fill' : 'regular'} aria-hidden="true" />
+        <ChromeIcon name="gear" />
       </IconButton>
     </Tooltip>
   </div>

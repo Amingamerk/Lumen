@@ -13,6 +13,7 @@ use crate::sources::youtube::GateClock;
 
 mod artists;
 mod backup;
+mod clean;
 mod history;
 mod home;
 #[cfg(test)]
@@ -125,6 +126,11 @@ pub struct Library {
     path: PathBuf,
     conn: Mutex<Connection>,
     clock: Box<dyn WallClock>,
+    /// The writes of what [`Library::listening`] reads.
+    changes: listening::Changes,
+    /// Whether this open read the whole file to check it.
+    #[cfg(test)]
+    checked: bool,
     /// The search view whose offers of Matches are the ones held.
     offered_at: AtomicU64,
     /// How often matching's questions about the whole library were asked.
@@ -158,6 +164,8 @@ impl Library {
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;
         }
+        // Before the file is opened, as reading it can make its log.
+        let closed_well = clean::take(path);
         let mut conn = Connection::open(path).map_err(damaged)?;
         // Reading first: a file that is not a database says so here, before
         // any setting below would write to it.
@@ -170,11 +178,16 @@ impl Library {
                 supported: schema::CURRENT,
             });
         }
-        let check: String = conn
-            .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
-            .map_err(damaged)?;
-        if check != "ok" {
-            return Err(LibraryError::Corrupt(check));
+        // The check reads the whole file, which holds up the window: it is
+        // left out after a clean close, unless the schema is to change.
+        let checked = !closed_well || found < schema::CURRENT;
+        if checked {
+            let check: String = conn
+                .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
+                .map_err(damaged)?;
+            if check != "ok" {
+                return Err(LibraryError::Corrupt(check));
+            }
         }
         conn.execute_batch(
             "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
@@ -190,10 +203,15 @@ impl Library {
             });
         schema::migrate(&mut conn)?;
         match_queue::watch(&conn)?;
+        let changes = listening::Changes::default();
+        changes.watch(&mut conn)?;
         let library = Self {
             path: path.to_owned(),
             conn: Mutex::new(conn),
             clock: Box::new(clock),
+            changes,
+            #[cfg(test)]
+            checked,
             offered_at: AtomicU64::new(0),
             #[cfg(test)]
             scans: Default::default(),
@@ -203,6 +221,23 @@ impl Library {
             library,
             backup_problem,
         })
+    }
+
+    /// Says that the run ends well, so that the next start need not check the
+    /// file. A write after this takes it back: it is in the log, which the next
+    /// open sees.
+    pub fn mark_clean(&self) -> Result<(), LibraryError> {
+        let conn = self.conn();
+        let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+        if busy == 0 {
+            clean::leave(&self.path)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn was_checked(&self) -> bool {
+        self.checked
     }
 
     #[cfg(test)]
@@ -356,6 +391,106 @@ mod tests {
         let library = Library::open(&dir.path().join("lumen.db"), clock()).unwrap();
 
         assert_eq!(library.schema_version(), schema::CURRENT);
+    }
+
+    #[test]
+    fn the_listening_version_moves_only_with_what_listening_reads() {
+        let (library, _) = testing::memory();
+        let at_start = library.listening_version();
+
+        library.create_playlist("Mix").unwrap();
+        assert_eq!(library.listening_version(), at_start);
+
+        library.like(&testing::song(1)).unwrap();
+        assert!(library.listening_version() > at_start);
+    }
+
+    /// A library with one song, closed as the app closes it.
+    fn closed_cleanly() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lumen.db");
+        let library = Library::open(&path, clock()).unwrap();
+        library.like(&testing::song(1)).unwrap();
+        library.mark_clean().unwrap();
+        (dir, path)
+    }
+
+    fn opened(path: &Path) -> Library {
+        Library::open(path, clock()).unwrap()
+    }
+
+    #[test]
+    fn a_new_file_and_one_not_closed_cleanly_are_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lumen.db");
+
+        let first = opened(&path);
+        assert!(first.was_checked());
+        drop(first);
+
+        assert!(opened(&path).was_checked());
+    }
+
+    #[test]
+    fn a_clean_close_skips_the_check_once() {
+        let (_dir, path) = closed_cleanly();
+
+        let again = opened(&path);
+        assert!(!again.was_checked());
+        assert_eq!(again.liked_count().unwrap(), 1);
+        drop(again);
+
+        // That run did not say that it ended well.
+        assert!(opened(&path).was_checked());
+    }
+
+    #[test]
+    fn the_mark_holds_for_an_app_that_ends_with_the_library_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lumen.db");
+        let library = opened(&path);
+        library.like(&testing::song(1)).unwrap();
+        library.mark_clean().unwrap();
+        std::mem::forget(library);
+
+        assert!(!opened(&path).was_checked());
+    }
+
+    #[test]
+    fn a_write_after_the_clean_mark_is_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lumen.db");
+        let library = opened(&path);
+        library.mark_clean().unwrap();
+        library.like(&testing::song(1)).unwrap();
+        // Ended without closing, as a killed process does.
+        std::mem::forget(library);
+
+        assert!(opened(&path).was_checked());
+    }
+
+    #[test]
+    fn a_file_changed_since_the_clean_close_is_checked() {
+        let (_dir, path) = closed_cleanly();
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("CREATE TABLE more (x);").unwrap();
+        drop(other);
+
+        assert!(opened(&path).was_checked());
+    }
+
+    #[test]
+    fn a_damaged_file_is_still_reported_after_a_clean_close() {
+        let (_dir, path) = closed_cleanly();
+        fs::write(
+            &path,
+            b"this is not a database, but it is long enough to be read as one.....",
+        )
+        .unwrap();
+
+        let error = Library::open(&path, clock()).err().expect("refused");
+
+        assert!(matches!(error, LibraryError::Corrupt(_)), "{error}");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 <!--
-  The library panel: the logo, Home and Library, "New playlist", then the
+  The library panel: the logo, Home, Discover and Library, "New playlist", then the
   library's lists and artists with their filters. Collapsed, it is a rail of icons
   and covers.
 -->
@@ -7,11 +7,9 @@
   import ArrowsDownUpIcon from 'phosphor-svelte/lib/ArrowsDownUpIcon';
   import BooksIcon from 'phosphor-svelte/lib/BooksIcon';
   import CheckIcon from 'phosphor-svelte/lib/CheckIcon';
+  import CompassIcon from 'phosphor-svelte/lib/CompassIcon';
   import HeartIcon from 'phosphor-svelte/lib/HeartIcon';
   import HouseIcon from 'phosphor-svelte/lib/HouseIcon';
-  import MagnifyingGlassIcon from 'phosphor-svelte/lib/MagnifyingGlassIcon';
-  import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
-  import SidebarSimpleIcon from 'phosphor-svelte/lib/SidebarSimpleIcon';
   import { tick, untrack } from 'svelte';
   import { releasePointerFocus } from '../focus';
   import type { LibraryArtist, PlaylistSummary, Route, SourceKind } from '../ipc';
@@ -33,6 +31,7 @@
   import BrandMark from './BrandMark.svelte';
   import CoverArt from './CoverArt.svelte';
   import Chip from './ui/Chip.svelte';
+  import ChromeIcon from './ui/ChromeIcon.svelte';
   import ContextMenu from './ui/ContextMenu.svelte';
   import IconButton from './ui/IconButton.svelte';
   import { MenuState } from './ui/menu.svelte';
@@ -74,6 +73,7 @@
 
   const destinations = [
     { view: 'home', label: 'Home', Icon: HouseIcon },
+    { view: 'discover', label: 'Discover', Icon: CompassIcon },
     { view: 'library', label: 'Library', Icon: BooksIcon },
   ] as const;
 
@@ -250,7 +250,7 @@
         label={collapsed ? 'Expand the library panel' : 'Collapse the library panel'}
         onclick={ontoggle}
       >
-        <SidebarSimpleIcon size={20} aria-hidden="true" />
+        <ChromeIcon name="panel" />
       </IconButton>
     </Tooltip>
   </div>
@@ -268,7 +268,7 @@
           aria-current={current ? 'page' : undefined}
           onclick={(event) => open(event, { view })}
         >
-          <Icon size={22} weight={current ? 'fill' : 'regular'} aria-hidden="true" />
+          <Icon size={24} weight={current ? 'fill' : 'regular'} aria-hidden="true" />
           {#if !collapsed}{label}{/if}
         </a>
       </li>
@@ -302,7 +302,7 @@
       aria-label={collapsed ? 'New playlist' : undefined}
       onclick={startNaming}
     >
-      <PlusIcon size={16} weight="bold" aria-hidden="true" />
+      <ChromeIcon name="plus" />
       {#if !collapsed}New playlist{/if}
     </button>
   {/if}
@@ -326,7 +326,7 @@
         aria-expanded={filtering}
         onclick={() => void toggleFiltering()}
       >
-        <MagnifyingGlassIcon size={16} aria-hidden="true" />
+        <ChromeIcon name="searchSmall" />
       </IconButton>
       {#if filtering}
         <input
@@ -354,7 +354,7 @@
       >
         <span class="sr-only">Sort:</span>
         {SORT_NAMES[shownSort]}
-        <ArrowsDownUpIcon size={14} aria-hidden="true" />
+        <ChromeIcon name="sort" />
       </button>
     </div>
   {/if}

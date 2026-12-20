@@ -21,6 +21,19 @@ pub enum PlaybackStatus {
     Error,
 }
 
+/// How far a song has come while it is not heard yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "stage", rename_all = "camelCase")]
+pub enum LoadingStage {
+    /// Its stream is being resolved, or the web player is starting.
+    Resolving,
+    /// The stream is known, but its URL does not work before this Unix time.
+    #[serde(rename_all = "camelCase")]
+    Waiting { ready_at_ms: u64 },
+    /// Whoever plays it is opening it.
+    Opening,
+}
+
 /// The current Queue entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,6 +53,8 @@ pub struct PlayerState {
     /// Grows with every change except the passing of time.
     pub revision: u64,
     pub status: PlaybackStatus,
+    /// Set while loading or reconnecting only.
+    pub loading_stage: Option<LoadingStage>,
     pub current: Option<NowPlaying>,
     /// The service whose audio the engine holds: none while nothing is loaded,
     /// or for a file or a sample.

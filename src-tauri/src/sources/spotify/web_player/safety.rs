@@ -2,7 +2,7 @@
 //! account. Only the kind of endpoint and the status code leave this module:
 //! URLs can carry tokens, so they are never stored or logged.
 
-use tauri::Url;
+use url::Url;
 
 use super::StopReason;
 

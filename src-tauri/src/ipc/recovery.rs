@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::{AppHandle, Runtime};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 
 use super::playback::AppResolver;
 use super::player::{AppPlayer, report_playback_failure};
@@ -354,11 +354,16 @@ async fn fetch(
     request: Fetch,
 ) {
     let wanted = || lock(player).awaits_fetch(request.ticket);
-    let outcome = resolver
-        .resolve(&request.source, wanted)
-        .await
-        .map(|stream| stream.media())
-        .map_err(no_stream);
+    let (tell, told) = oneshot::channel();
+    let resolve = resolver.resolve_telling(&request.source, wanted, tell);
+    let report = async {
+        if let Ok(ready_at_ms) = told.await {
+            let waiting = lock(player).fetch_waits(request.ticket, ready_at_ms);
+            announce(waiting, sink);
+        }
+    };
+    let (outcome, ()) = tokio::join!(resolve, report);
+    let outcome = outcome.map(|stream| stream.media()).map_err(no_stream);
     let finished = lock(player).finish_fetch(request.ticket, outcome);
     announce(finished, sink);
 }

@@ -2,6 +2,8 @@
 //! history.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rusqlite::hooks::Action;
 use rusqlite::{Connection, OpenFlags};
@@ -22,6 +24,31 @@ const TABLES: [&str; 9] = [
     "soundcloud_playability",
     "history",
 ];
+
+type Listener = Box<dyn Fn() + Send>;
+
+/// What the writes of [`TABLES`] tell.
+#[derive(Default)]
+pub(super) struct Changes {
+    version: Arc<AtomicU64>,
+    heard: Arc<Mutex<Option<Listener>>>,
+}
+
+impl Changes {
+    /// Counts each row written through `conn`, and tells the listener of it.
+    pub(super) fn watch(&self, conn: &mut Connection) -> Result<(), LibraryError> {
+        let (version, heard) = (Arc::clone(&self.version), Arc::clone(&self.heard));
+        conn.update_hook(Some(move |_: Action, _: &str, table: &str, _: i64| {
+            if TABLES.contains(&table) {
+                version.fetch_add(1, Ordering::SeqCst);
+                if let Some(changed) = &*heard.lock().unwrap_or_else(PoisonError::into_inner) {
+                    changed();
+                }
+            }
+        }))?;
+        Ok(())
+    }
+}
 
 /// One song of the library.
 #[derive(Debug, Clone, PartialEq)]
@@ -76,19 +103,21 @@ impl Library {
         self.clock.wall_ms()
     }
 
-    /// Calls `changed` for each row written that [`Self::listening`] reads,
-    /// from inside the write: it must neither wait nor use the library.
-    pub fn on_listening_change(
-        &self,
-        changed: impl Fn() + Send + 'static,
-    ) -> Result<(), LibraryError> {
-        self.conn()
-            .update_hook(Some(move |_: Action, _: &str, table: &str, _: i64| {
-                if TABLES.contains(&table) {
-                    changed();
-                }
-            }))?;
-        Ok(())
+    /// Rises with every row written that [`Self::listening`] reads, so a copy
+    /// read at this number still holds while it stands.
+    pub fn listening_version(&self) -> u64 {
+        self.changes.version.load(Ordering::SeqCst)
+    }
+
+    /// Calls `changed` for each of those writes, from inside the write: it must
+    /// neither wait nor use the library.
+    pub fn on_listening_change(&self, changed: impl Fn() + Send + 'static) {
+        let mut heard = self
+            .changes
+            .heard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *heard = Some(Box::new(changed));
     }
 }
 
@@ -354,11 +383,9 @@ mod tests {
         let (library, _) = memory();
         let told = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&told);
-        library
-            .on_listening_change(move || {
-                count.fetch_add(1, Ordering::SeqCst);
-            })
-            .unwrap();
+        library.on_listening_change(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        });
 
         library.set_setting("shuffle", "on").unwrap();
         assert_eq!(told.load(Ordering::SeqCst), 0);

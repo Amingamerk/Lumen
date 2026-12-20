@@ -96,6 +96,7 @@ impl<E: Engine> Player<E> {
             web: self.tracks.web_only(track),
             row: TrackRow::from(track),
             recovery: Recovery::going_on(at, duration),
+            reached: None,
         });
         self.phase = Phase::Loading;
         self.set_playing(playing);

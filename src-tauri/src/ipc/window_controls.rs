@@ -23,6 +23,15 @@ impl Maximized {
         (self.0.swap(now, Ordering::SeqCst) != now).then_some(now)
     }
 
+    /// What a resize changed. A minimized window says it is not maximized,
+    /// though restoring it brings the maximized size back, so it says nothing.
+    fn resized(&self, minimized: bool, maximized: bool) -> Option<bool> {
+        if minimized {
+            return None;
+        }
+        self.changed(maximized)
+    }
+
     /// Records the window's actual state without emitting, so a window that
     /// started maximized still reports its next restore as a change.
     fn sync(&self, now: bool) {
@@ -37,9 +46,13 @@ fn acts(label: &str, mini: bool) -> bool {
 }
 
 fn emit_if_changed<R: Runtime>(app: &tauri::AppHandle<R>, state: &Maximized, now: bool) {
-    if let Some(now) = state.changed(now)
-        && let Err(error) = app.emit(MAXIMIZED_CHANGED, now)
-    {
+    if let Some(now) = state.changed(now) {
+        emit(app, now);
+    }
+}
+
+fn emit<R: Runtime>(app: &tauri::AppHandle<R>, maximized: bool) {
+    if let Err(error) = app.emit(MAXIMIZED_CHANGED, maximized) {
         tracing::warn!("could not say the window was maximized or restored: {error}");
     }
 }
@@ -52,11 +65,13 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     let Some(state) = window.app_handle().try_state::<Maximized>() else {
         return;
     };
-    emit_if_changed(
-        window.app_handle(),
-        &state,
+    let now = state.resized(
+        window.is_minimized().unwrap_or(false),
         window.is_maximized().unwrap_or(false),
     );
+    if let Some(now) = now {
+        emit(window.app_handle(), now);
+    }
 }
 
 #[tauri::command]
@@ -150,6 +165,16 @@ mod tests {
         state.sync(true);
         assert_eq!(state.changed(true), None);
         assert_eq!(state.changed(false), Some(false));
+    }
+
+    #[test]
+    fn minimizing_a_maximized_window_keeps_it_maximized_for_the_ui() {
+        let state = Maximized::default();
+        state.sync(true);
+        // Windows calls a minimized window not maximized.
+        assert_eq!(state.resized(true, false), None);
+        assert_eq!(state.resized(false, true), None);
+        assert_eq!(state.resized(false, false), Some(false));
     }
 
     #[test]

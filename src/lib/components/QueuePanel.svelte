@@ -15,7 +15,8 @@
   import { dropGap, isSamePlace } from '../reorder';
   import type { PlayerStore } from '../stores/player.svelte';
   import type { QueueStore } from '../stores/queue.svelte';
-  import { rowRange } from '../virtual';
+  import { positionsIn } from '../virtual';
+  import { virtualScroll } from '../virtualScroll.svelte';
   import RadioButton from './RadioButton.svelte';
   import QueuePanelHeader from './QueuePanelHeader.svelte';
   import { MenuState } from './ui/menu.svelte';
@@ -46,16 +47,17 @@
   const view = $derived(showing === 'history' && playedCount > 0 ? 'history' : 'next');
   const total = $derived(view === 'history' ? playedCount : upcoming);
 
-  let scrolled = $state.raw(0);
-  let viewport = $state.raw(0);
   let list = $state<HTMLOListElement>();
 
-  const range = $derived(
-    rowRange({ scrolled, viewport, rowHeight: ROW_HEIGHT, total, overscan: OVERSCAN }),
-  );
-  const positions = $derived(
-    Array.from({ length: range.end - range.start }, (_, at) => range.start + at),
-  );
+  const virtual = virtualScroll({
+    get total() {
+      return total;
+    },
+    rowHeight: ROW_HEIGHT,
+    overscan: OVERSCAN,
+  });
+  const range = $derived(virtual.range);
+  const positions = $derived(positionsIn(range));
   // One row more than is drawn: a heading depends on the row before it.
   const offset = $derived(Math.max(0, range.start - 1));
   const limit = $derived(range.end - offset);
@@ -83,22 +85,7 @@
   }
 
   /** Follows how much of the list is in view. */
-  const follow: Attachment<HTMLElement> = (scroller) => {
-    const measure = () => {
-      if (!list) return;
-      scrolled = scroller.getBoundingClientRect().top - list.getBoundingClientRect().top;
-      viewport = scroller.clientHeight;
-    };
-    scroller.addEventListener('scroll', measure, { passive: true });
-    // Also measures once as soon as it starts watching.
-    const resizes = new ResizeObserver(measure);
-    resizes.observe(scroller);
-
-    return () => {
-      scroller.removeEventListener('scroll', measure);
-      resizes.disconnect();
-    };
-  };
+  const follow: Attachment<HTMLElement> = (scroller) => virtual.follow(scroller, () => list);
 
   interface Drag {
     key: number;

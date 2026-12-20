@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use serde_json::json;
 
 use super::super::super::lock;
@@ -30,6 +32,54 @@ fn a_command_announces_the_new_state_once() {
     assert_eq!(*sink.states.borrow(), [lock(&handle.player).state()]);
     assert_eq!(sink.states.borrow()[0].revision, 1);
 }
+#[tokio::test]
+// Held on purpose: the command must not need it where it is first polled.
+#[expect(clippy::await_holding_lock)]
+async fn a_player_command_never_waits_for_the_player_on_the_thread_that_asked() {
+    let handle = handle();
+    play(&handle, &RecordingSink::default(), 0).unwrap();
+    // What a long write or mpv call would do.
+    let busy = lock(&handle.player);
+    let mut next = std::pin::pin!(off_thread(
+        &handle,
+        RecordingSink::default(),
+        |player, sink| player.next(sink),
+    ));
+
+    let first = std::future::poll_fn(|context| {
+        std::task::Poll::Ready(next.as_mut().poll(context).is_pending())
+    })
+    .await;
+    assert!(first, "the command waits elsewhere");
+    drop(busy);
+    next.await.unwrap();
+
+    let current = handle.current_track().expect("a song");
+    assert_eq!(current.id, FakeTracks::ids(3)[1]);
+}
+
+#[tokio::test]
+// Held on purpose: queueing must not need it where it is first polled.
+#[expect(clippy::await_holding_lock)]
+async fn queueing_never_waits_for_the_player_on_the_thread_that_asked() {
+    let handle = handle();
+    play(&handle, &RecordingSink::default(), 0).unwrap();
+    let playing = handle.current_track().expect("a song").id;
+    let library = LibraryHandle::available(Arc::new(memory().0), None);
+    let busy = lock(&handle.player);
+    let mut keep = std::pin::pin!(keep_for_queue(&handle, library, None, playing));
+
+    let first = std::future::poll_fn(|context| {
+        std::task::Poll::Ready(keep.as_mut().poll(context).is_pending())
+    })
+    .await;
+    assert!(first, "the player is read elsewhere");
+    drop(busy);
+
+    let (id, kept) = keep.await.unwrap();
+    assert_eq!(kept, Some((playing, id)), "the song that plays is queued");
+}
+
 #[test]
 fn a_no_op_stays_quiet() {
     let handle = handle();
@@ -425,6 +475,7 @@ fn player_payloads_serialize_for_the_ui() {
     let state = PlayerState {
         revision: 4,
         status: PlaybackStatus::Playing,
+        loading_stage: None,
         current: Some(NowPlaying {
             key: 2,
             track: track.clone(),
@@ -454,6 +505,7 @@ fn player_payloads_serialize_for_the_ui() {
         json!({
             "revision": 4,
             "status": "playing",
+            "loadingStage": null,
             "current": { "key": 2, "track": wire_track, "autoplay": false, "alone": false },
             "service": "spotify",
             "positionMs": 1_000,

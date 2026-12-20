@@ -329,11 +329,11 @@ impl Library {
                 |row| row.get(0),
             )?
             .collect::<Result<_, _>>()?;
-        let rows = ids
+        let ids: Vec<Uuid> = ids
             .iter()
             .filter_map(|id| Uuid::parse_str(id).ok())
-            .filter_map(|id| tracks::find_row(&conn, id).transpose())
-            .collect::<Result<_, _>>()?;
+            .collect();
+        let rows = tracks::list_rows(&conn, &ids)?;
         Ok(TrackSlice {
             total: count(&conn)?,
             offset,

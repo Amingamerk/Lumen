@@ -30,6 +30,7 @@ fn on_the_web(key: u32, queued: bool, media: Media, track: &Track, at: Duration)
             ..TrackRow::from(track)
         },
         recovery: Recovery::going_on(at, Duration::ZERO),
+        reached: None,
     }
 }
 

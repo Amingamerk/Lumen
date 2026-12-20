@@ -33,7 +33,8 @@ pub struct BecauseRow {
 /// The rows built from the library, with the radio answers kept for `logins`.
 fn home_rows(handle: &LibraryHandle, logins: &Logins) -> Result<HomeRecs, IpcError> {
     let library = handle.library()?;
-    let rows = recs::home_rows(library, logins)?;
+    let copy = handle.copy().current(library)?;
+    let rows = recs::home_rows(library, &copy, logins)?;
     let because = match rows.because {
         Some(because) => Some(BecauseRow {
             seed: because.seed,

@@ -1,6 +1,7 @@
 import { setFailure } from '../errors';
 import type {
   Bridge,
+  DiscoverView,
   HitPage,
   HomeRecs,
   HomeView,
@@ -19,6 +20,10 @@ export class CatalogStore {
   homeSource = $state.raw<SourceFilter>('all');
   /** Home's recommendation rows, as they were when this visit began. */
   recs = $state.raw<HomeRecs | null>(null);
+  /** The Discover page, as it was asked for on this visit. */
+  discover = $state.raw<DiscoverView | null>(null);
+  /** The source chip chosen on Discover. Rust filters the sections by it. */
+  discoverSource = $state.raw<SourceFilter>('all');
   search = $state.raw<SearchView | null>(null);
   /** What is typed in the search field during this visit. Rust remembers what was submitted. */
   typed = $state.raw<string | null>(null);
@@ -33,6 +38,7 @@ export class CatalogStore {
   readonly #bridge: Bridge;
   #homeAsks = 0;
   #recAsks = 0;
+  #discoverAsks = 0;
   #pageAsks = 0;
   #homeWatchers = 0;
   #homeDirty = false;
@@ -103,6 +109,32 @@ export class CatalogStore {
       (answer) => (found = answer),
     );
     if (ask === this.#recAsks) this.recs = found;
+  }
+
+  /**
+   * Asks for the Discover page, once for each visit and for each chip. No event asks again, so
+   * the cards stay where they are while the page is open.
+   */
+  openDiscover(): Promise<void> {
+    this.discover = null;
+    return this.#loadDiscover();
+  }
+
+  /** Discover's source chip. */
+  setDiscoverSource(source: SourceFilter): Promise<void> {
+    this.discoverSource = source;
+    return this.#loadDiscover();
+  }
+
+  #loadDiscover(): Promise<void> {
+    const ask = ++this.#discoverAsks;
+    const source = this.discoverSource === 'all' ? null : this.discoverSource;
+    return this.#ask(
+      () => this.#bridge.getDiscover(source),
+      (view) => {
+        if (ask === this.#discoverAsks) this.discover = view;
+      },
+    );
   }
 
   /**

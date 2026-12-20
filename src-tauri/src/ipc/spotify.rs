@@ -1,14 +1,11 @@
 //! The Spotify login window, the import commands and their event.
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
-use tauri::{
-    AppHandle, Emitter, Manager, Runtime, State, Url, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
-};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow};
 
 use super::library::{self, LibraryHandle};
+use super::login_window::{LoginWindow, Profile, Settled, Watched};
 use super::{IpcError, MAIN_WINDOW, lock, login_window, matching, playlists};
 use crate::catalog::TrackSlice;
 use crate::secrets::WindowsStore;
@@ -31,13 +28,15 @@ pub(super) const LOGIN_URL: &str =
     "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F";
 /// Cookies are read for this address.
 pub(super) const COOKIE_URL: &str = "https://open.spotify.com/";
+const LOGIN: LoginWindow = LoginWindow {
+    label: LOGIN_WINDOW,
+    title: "Log in to Spotify",
+    url: LOGIN_URL,
+    size: (520.0, 760.0),
+};
 /// Evaluated in the login page. The origin comes back with the values, so they
 /// are known to belong to it.
 const IDENTITY_SCRIPT: &str = "[location.origin, navigator.userAgent, navigator.languages]";
-/// How often the login window's cookie jar is read. Local, no network. Reading
-/// it closes the window before the heavy web player has loaded.
-const COOKIE_CHECK: Duration = Duration::from_secs(1);
-const LOGIN_TIMEOUT: Duration = Duration::from_secs(600);
 
 // Fixed texts: an error from the webview or the store is never passed on.
 const TIMED_OUT: &str = "the Spotify sign-in took too long";
@@ -128,7 +127,8 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
 pub async fn get_spotify_import(
     handle: State<'_, SpotifyHandle>,
 ) -> Result<ImportStatus, IpcError> {
-    Ok(handle.service()?.status())
+    let service = Arc::clone(handle.service()?);
+    super::blocking(move || Ok(service.status())).await
 }
 
 /// Goes on with an unfinished import, or opens the login window for a new one.
@@ -179,8 +179,7 @@ fn sign_in<R: Runtime>(
     let _opening = lock(&handle.opening);
     if let Some(window) = app.get_webview_window(LOGIN_WINDOW) {
         service.retarget_login(update);
-        window.unminimize()?;
-        return Ok(window.set_focus()?);
+        return Ok(login_window::focus(&window)?);
     }
     let attempt = if update {
         service.begin_update_login()
@@ -233,11 +232,8 @@ pub fn close_login<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 /// Spotify in an InPrivate window of its own: nothing of the login stays in the
 /// WebView2 profile.
 fn open_login<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    let url = Url::parse(LOGIN_URL).map_err(tauri::Error::InvalidUrl)?;
-    WebviewWindowBuilder::new(app, LOGIN_WINDOW, WebviewUrl::External(url))
-        .title("Log in to Spotify")
-        .inner_size(520.0, 760.0)
-        .incognito(true)
+    LOGIN
+        .builder(app, Profile::Private)?
         .on_navigation(login_window::allows_navigation)
         .build()?;
     Ok(())
@@ -247,28 +243,19 @@ fn open_login<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 /// starts the import or the update. Ends quietly when the user closes the
 /// window.
 async fn watch_login<R: Runtime>(app: AppHandle<R>, service: Arc<Service>, attempt: LoginAttempt) {
-    let started = Instant::now();
-    let session = loop {
-        tokio::time::sleep(COOKIE_CHECK).await;
-        let Some(window) = app.get_webview_window(LOGIN_WINDOW) else {
-            return;
-        };
-        if let Some(session) = look(window).await {
-            break Some(session);
-        }
-        if started.elapsed() > LOGIN_TIMEOUT {
-            break None;
-        }
+    let window = || app.get_webview_window(LOGIN_WINDOW);
+    let session = match login_window::watch(window, look).await {
+        Watched::Found(session) => Some(session),
+        Watched::TimedOut => None,
+        Watched::Closed => return,
     };
-    // Whether this attempt still owns the window: a replaced or cancelled one
-    // leaves it to the attempt that came after.
-    let (ours, stored) = match &session {
-        Some(session) => match service.complete_login(attempt, session) {
-            Ok(stored) => (stored, stored),
-            Err(_) => (service.fail_login(attempt, SAVE_FAILED), false),
-        },
-        None => (service.fail_login(attempt, TIMED_OUT), false),
-    };
+    let Settled { ours, stored } = login_window::settle(
+        session,
+        |session| service.complete_login(attempt, session),
+        |problem| service.fail_login(attempt, problem),
+        SAVE_FAILED,
+        TIMED_OUT,
+    );
     if ours {
         // If this fails, the user can still close the window by hand.
         let _ = close_login(&app);
@@ -305,6 +292,8 @@ fn page_identity_from(result: &str) -> Option<PageIdentity> {
 
 #[cfg(test)]
 mod tests {
+    use tauri::Url;
+
     use super::*;
 
     #[test]

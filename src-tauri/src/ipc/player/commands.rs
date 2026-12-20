@@ -13,9 +13,23 @@ use crate::audio::{Placement, PlayerError, PlayerState, QueueSlice};
 use crate::catalog::{SourceKind, Track};
 use crate::library::Library;
 
+/// Runs a command of `player` on a blocking thread, so that its lock, mpv and
+/// SQLite are never waited for on the window's thread. Such commands take turns
+/// in the order they came.
+async fn off_thread<S: EventSink + Send + 'static>(
+    player: &PlayerHandle,
+    sink: S,
+    act: impl FnOnce(&PlayerHandle, &S) -> Result<(), IpcError> + Send + 'static,
+) -> Result<(), IpcError> {
+    let _turn = player.turn.lock().await;
+    let player = player.clone();
+    blocking(move || act(&player, &sink)).await
+}
+
 #[tauri::command]
-pub fn get_player_state(player: State<'_, PlayerHandle>) -> PlayerState {
-    player.state()
+pub async fn get_player_state(player: State<'_, PlayerHandle>) -> Result<PlayerState, IpcError> {
+    let player = player.inner().clone();
+    blocking(move || Ok(player.state())).await
 }
 
 /// Plays a result of the Search, from `source` if the user picked one. Without
@@ -212,58 +226,70 @@ fn play_page_tracks(
 }
 
 #[tauri::command]
-pub fn toggle_play<R: Runtime>(
+pub async fn toggle_play<R: Runtime>(
     app: AppHandle<R>,
     player: State<'_, PlayerHandle>,
 ) -> Result<(), IpcError> {
-    if let Some((source, pending)) = player.toggle(&app)? {
-        resolve_in_background(&app, pending, source);
-    }
-    Ok(())
+    off_thread(&player, app, |player, app| {
+        if let Some((source, pending)) = player.toggle(app)? {
+            resolve_in_background(app, pending, source);
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Goes on with the current song from another of its sources.
 #[tauri::command]
-pub fn switch_source<R: Runtime>(
+pub async fn switch_source<R: Runtime>(
     app: AppHandle<R>,
     player: State<'_, PlayerHandle>,
     source: SourceKind,
 ) -> Result<(), IpcError> {
-    command(&player, &app, |p| p.switch_source(source))
+    off_thread(&player, app, move |player, app| {
+        command(player, app, |p| p.switch_source(source))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn next_track<R: Runtime>(
+pub async fn next_track<R: Runtime>(
     app: AppHandle<R>,
     player: State<'_, PlayerHandle>,
 ) -> Result<(), IpcError> {
-    player.next(&app)
+    off_thread(&player, app, |player, app| player.next(app)).await
 }
 
 #[tauri::command]
-pub fn previous_track<R: Runtime>(
+pub async fn previous_track<R: Runtime>(
     app: AppHandle<R>,
     player: State<'_, PlayerHandle>,
 ) -> Result<(), IpcError> {
-    player.previous(&app)
+    off_thread(&player, app, |player, app| player.previous(app)).await
 }
 
 #[tauri::command]
-pub fn seek<R: Runtime>(
+pub async fn seek<R: Runtime>(
     app: AppHandle<R>,
     player: State<'_, PlayerHandle>,
     position_ms: i64,
 ) -> Result<(), IpcError> {
-    player.seek(&app, position_ms)
+    off_thread(&player, app, move |player, app| {
+        player.seek(app, position_ms)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn seek_by<R: Runtime>(
+pub async fn seek_by<R: Runtime>(
     app: AppHandle<R>,
     player: State<'_, PlayerHandle>,
     delta_ms: i64,
 ) -> Result<(), IpcError> {
-    command(&player, &app, |p| Ok(p.seek_by(delta_ms)))
+    off_thread(&player, app, move |player, app| {
+        command(player, app, |p| Ok(p.seek_by(delta_ms)))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -350,13 +376,42 @@ pub async fn get_queue_history(
 }
 
 #[tauri::command]
-pub fn move_queue_entry<R: Runtime>(
+pub async fn move_queue_entry<R: Runtime>(
     app: AppHandle<R>,
     player: State<'_, PlayerHandle>,
     key: u32,
     before: Option<u32>,
 ) -> Result<(), IpcError> {
-    command(&player, &app, |p| p.move_queue_entry(key, before))
+    off_thread(&player, app, move |player, app| {
+        command(player, app, |p| p.move_queue_entry(key, before))
+    })
+    .await
+}
+
+/// Keeps the song to be queued in the library, and what plays now. The second
+/// is its id in the player and the one the library keeps it as. The player is
+/// read on a blocking thread, so its lock is never waited for on the caller's.
+async fn keep_for_queue(
+    player: &PlayerHandle,
+    library: LibraryHandle,
+    known: Option<Track>,
+    track_id: Uuid,
+) -> Result<(Uuid, Option<(Uuid, Uuid)>), IpcError> {
+    let player = player.clone();
+    blocking(move || {
+        let current = player.current_track();
+        let known = known.or_else(|| current.clone().filter(|track| track.id == track_id));
+        let track = find_track(&library, known, track_id)?;
+        let library = library.library()?;
+        // A stand-alone song that plays now becomes the first entry, under the
+        // id the library keeps it as.
+        let kept = match current {
+            Some(current) => Some((current.id, library.keep(&current)?)),
+            None => None,
+        };
+        Ok((library.keep(&track)?, kept))
+    })
+    .await
 }
 
 /// Adds a song to the Queue: one of the results on show, what plays now or one
@@ -373,51 +428,49 @@ pub async fn queue_track<R: Runtime>(
 ) -> Result<(), IpcError> {
     // The app's lock is released before the player's is taken.
     let known = lock(&state).acted_on(track_id);
-    let current = player.current_track();
-    let known = known.or_else(|| current.clone().filter(|track| track.id == track_id));
-    let handle = library.inner().clone();
-    let (id, kept) = blocking(move || {
-        let track = find_track(&handle, known, track_id)?;
-        let library = handle.library()?;
-        // A stand-alone song that plays now becomes the first entry, under the
-        // id the library keeps it as.
-        let kept = match current {
-            Some(current) => Some((current.id, library.keep(&current)?)),
-            None => None,
-        };
-        Ok((library.keep(&track)?, kept))
+    let (id, kept) = keep_for_queue(&player, library.inner().clone(), known, track_id).await?;
+    off_thread(&player, app, move |player, app| {
+        player.enqueue(app, id, placement, kept)
     })
-    .await?;
-    player.enqueue(&app, id, placement, kept)
+    .await
 }
 
 /// Plays an entry of the queue panel now: an upcoming one, with those before
 /// it passed over, or a played one again.
 #[tauri::command]
-pub fn jump_to_queue_entry<R: Runtime>(
+pub async fn jump_to_queue_entry<R: Runtime>(
     app: AppHandle<R>,
     player: State<'_, PlayerHandle>,
     key: u32,
 ) -> Result<(), IpcError> {
-    command(&player, &app, |p| p.jump_to_entry(key))
+    off_thread(&player, app, move |player, app| {
+        command(player, app, |p| p.jump_to_entry(key))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn remove_queue_entry<R: Runtime>(
+pub async fn remove_queue_entry<R: Runtime>(
     app: AppHandle<R>,
     player: State<'_, PlayerHandle>,
     key: u32,
 ) -> Result<(), IpcError> {
-    command(&player, &app, |p| p.remove_queue_entry(key).map(Some))
+    off_thread(&player, app, move |player, app| {
+        command(player, app, |p| p.remove_queue_entry(key).map(Some))
+    })
+    .await
 }
 
 /// Drops the upcoming entries. The current song keeps playing.
 #[tauri::command]
-pub fn clear_queue<R: Runtime>(
+pub async fn clear_queue<R: Runtime>(
     app: AppHandle<R>,
     player: State<'_, PlayerHandle>,
 ) -> Result<(), IpcError> {
-    command(&player, &app, |p| Ok(p.clear_queue()))
+    off_thread(&player, app, |player, app| {
+        command(player, app, |p| Ok(p.clear_queue()))
+    })
+    .await
 }
 
 #[cfg(test)]

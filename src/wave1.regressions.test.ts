@@ -207,7 +207,7 @@ describe('Wave 1 store & component regressions', () => {
     const playerRegion = within(screen.getByRole('region', { name: 'Player' }));
     const openBtn = await playerRegion.findByRole('button', { name: 'Now playing view' });
     await fireEvent.click(openBtn);
-    expect(screen.getByRole('dialog', { name: 'Now playing view' })).toBeTruthy();
+    expect(await screen.findByRole('dialog', { name: 'Now playing view' })).toBeTruthy();
 
     // Playback clears -> NowPlayingView auto-closes instead of stranding the user.
     bridge.emitPlayer(playerState({ revision: 2, current: null, status: 'idle' }));
