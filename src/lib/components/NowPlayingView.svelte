@@ -1,8 +1,9 @@
 <!--
   Docked Now Playing view above PlayerBar: large cover on the left, tabs on the
-  right: Up next (the Queue) and Related (radio tracks), no lyrics.
+  right: Up next (the Queue), Related (radio tracks), and Lyrics (synced LRCLIB).
 -->
 <script lang="ts">
+  import BroadcastIcon from 'phosphor-svelte/lib/BroadcastIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
   import { dialogFocus, releasePointerFocus } from '../focus';
   import { formatDuration } from '../format';
@@ -12,6 +13,7 @@
   import type { QueueStore } from '../stores/queue.svelte';
   import CoverArt from './CoverArt.svelte';
   import LikeButton from './LikeButton.svelte';
+  import LyricsPanel from './LyricsPanel.svelte';
   import RadioButton from './RadioButton.svelte';
 
   interface Props {
@@ -26,22 +28,25 @@
   /** How many upcoming rows the view lists. */
   const UP_NEXT_ROWS = 50;
 
-  type Tab = 'queue' | 'related';
+  type Tab = 'queue' | 'related' | 'lyrics';
   const TABS: { id: Tab; label: string }[] = [
     { id: 'queue', label: 'Up next' },
     { id: 'related', label: 'Related' },
+    { id: 'lyrics', label: 'Lyrics' },
   ];
 
   let activeTab = $state<Tab>('queue');
   let tabListEl = $state<HTMLElement>();
 
   const current = $derived(player.state?.current ?? null);
+  const canStartRadio = $derived(
+    current !== null && current.track.sources.length > 0 && !current.track.unplayable,
+  );
   const radio = useRadio();
   const queueRevision = $derived(player.state?.queueRevision);
   const queueItems = $derived(queue.upNext?.items ?? []);
   const relatedTracks = $derived(queueItems.filter((item) => item.autoplay));
   const shownItems = $derived(activeTab === 'queue' ? queueItems : relatedTracks);
-  const emptyText = $derived(activeTab === 'queue' ? 'Nothing up next' : 'No related tracks');
 
   // The view loads its own window: the panel may be closed, and its window is its own.
   $effect(() => {
@@ -143,8 +148,34 @@
       aria-labelledby="now-playing-tab-{activeTab}"
       tabindex="0"
     >
-      {#if shownItems.length === 0}
-        <p class="text-ink-faint">{emptyText}</p>
+      {#if activeTab === 'lyrics'}
+        <LyricsPanel {player} trackId={current?.track.id ?? null} />
+      {:else if shownItems.length === 0}
+        <div class="now-playing-empty-pane">
+          {#if activeTab === 'related'}
+            <p class="font-semibold text-ink">No related tracks</p>
+            <p class="text-ink-faint text-meta">
+              {canStartRadio
+                ? 'Related shows radio and autoplay picks for what is playing.'
+                : 'Play a song from YouTube Music, SoundCloud, or Spotify to get related tracks.'}
+            </p>
+            {#if canStartRadio && current && radio}
+              <button
+                type="button"
+                class="btn btn-primary btn-sm mt-2"
+                onclick={(event) => {
+                  releasePointerFocus(event);
+                  radio(current.track.id);
+                }}
+              >
+                <BroadcastIcon size={15} aria-hidden="true" />
+                <span>Start radio from {current.track.title}</span>
+              </button>
+            {/if}
+          {:else}
+            <p class="text-ink-faint">Nothing up next</p>
+          {/if}
+        </div>
       {:else}
         <ol class="now-playing-list">
           {#each shownItems as item (item.key)}
@@ -174,6 +205,9 @@
                     {artists}
                   </span>
                 </span>
+                {#if activeTab === 'queue' && item.autoplay}
+                  <span class="now-playing-row-tag">Radio</span>
+                {/if}
                 {#if item.track.durationMs > 0}
                   <span class="now-playing-row-time">
                     {formatDuration(item.track.durationMs)}
@@ -364,6 +398,27 @@
     align-items: center;
     justify-content: center;
     padding: 0;
+  }
+
+  .now-playing-empty-pane {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 24px;
+    text-align: center;
+  }
+
+  .now-playing-row-tag {
+    flex: none;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--color-raise);
+    color: var(--color-ink-faint);
+    font-size: 11px;
+    font-weight: 600;
   }
 
   .now-playing-row-time {

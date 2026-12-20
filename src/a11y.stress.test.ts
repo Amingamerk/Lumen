@@ -153,10 +153,12 @@ describe('a11y & focus stress', () => {
 
     const upNextTab = screen.getByRole('tab', { name: 'Up next' });
     const relatedTab = screen.getByRole('tab', { name: 'Related' });
+    const lyricsTab = screen.getByRole('tab', { name: 'Lyrics' });
 
     expect(upNextTab.getAttribute('aria-selected')).toBe('true');
     expect(upNextTab.getAttribute('tabindex')).toBe('0');
     expect(relatedTab.getAttribute('tabindex')).toBe('-1');
+    expect(lyricsTab.getAttribute('tabindex')).toBe('-1');
 
     upNextTab.focus();
     await fireEvent.keyDown(upNextTab, { key: 'ArrowRight' });
@@ -169,9 +171,10 @@ describe('a11y & focus stress', () => {
     expect(document.activeElement).toBe(upNextTab);
 
     await fireEvent.keyDown(upNextTab, { key: 'End' });
-    expect(relatedTab.getAttribute('aria-selected')).toBe('true');
+    expect(lyricsTab.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(lyricsTab);
 
-    await fireEvent.keyDown(relatedTab, { key: 'Home' });
+    await fireEvent.keyDown(lyricsTab, { key: 'Home' });
     expect(upNextTab.getAttribute('aria-selected')).toBe('true');
 
     view.unmount();

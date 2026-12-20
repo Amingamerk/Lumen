@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use super::{Engine, EngineError, Media};
+use super::{AudioDevice, Engine, EngineError, Media};
 
 pub struct RoutingEngine<L, W> {
     local: L,
@@ -83,6 +83,18 @@ impl<L: Engine, W: Engine> Engine for RoutingEngine<L, W> {
     fn set_volume(&mut self, volume: u8) {
         self.local.set_volume(volume);
         self.web.set_volume(volume);
+    }
+
+    fn set_loudness_normalization(&mut self, enabled: bool) {
+        self.local.set_loudness_normalization(enabled);
+    }
+
+    fn audio_devices(&self) -> Vec<AudioDevice> {
+        self.local.audio_devices()
+    }
+
+    fn set_audio_device(&mut self, name: &str) -> Result<(), EngineError> {
+        self.local.set_audio_device(name)
     }
 
     fn position(&self) -> Duration {
@@ -266,5 +278,29 @@ mod tests {
 
         assert!(rig.web.fake().keep);
         assert!(!rig.local.fake().keep);
+    }
+
+    #[test]
+    fn loudness_normalization_and_audio_devices_route_to_local_only() {
+        let mut rig = rig();
+        rig.local.fake().audio_devices = vec![
+            AudioDevice {
+                name: "auto".to_owned(),
+                description: "Autoselect device".to_owned(),
+            },
+            AudioDevice {
+                name: "wasapi/{1}".to_owned(),
+                description: "Speakers".to_owned(),
+            },
+        ];
+
+        rig.engine.set_loudness_normalization(true);
+        assert!(rig.local.fake().loudness_normalization);
+        assert!(!rig.web.fake().loudness_normalization);
+
+        assert_eq!(rig.engine.audio_devices().len(), 2);
+        rig.engine.set_audio_device("wasapi/{1}").unwrap();
+        assert_eq!(rig.local.fake().audio_device.as_deref(), Some("wasapi/{1}"));
+        assert_eq!(rig.web.fake().audio_device, None);
     }
 }

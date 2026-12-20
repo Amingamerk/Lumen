@@ -1,5 +1,14 @@
 import { describeError, setFailure } from '../errors';
-import type { Bridge, PlayerPosition, PlayerState, QueuePlacement, SourceKind } from '../ipc';
+import type {
+  Bridge,
+  PlayerPosition,
+  PlayerState,
+  QueuePlacement,
+  SleepTimerMode,
+  SleepTimerState,
+  SourceKind,
+  TrackLyrics,
+} from '../ipc';
 
 /** How long the player bar says that an ad was skipped. */
 const AD_NOTICE_MS = 6000;
@@ -31,6 +40,8 @@ export class PlayerStore {
   notice = $state.raw<Notice | null>(null);
   /** Rust has just left a Spotify song because of an ad: true for a few seconds. */
   adSkipped = $state.raw(false);
+  /** Rust-owned sleep timer state, mirrored via `sleep-timer-changed`. */
+  sleepTimer = $state.raw<SleepTimerState>({ kind: 'off' });
 
   readonly #bridge: Bridge;
   #adTimer: ReturnType<typeof setTimeout> | undefined;
@@ -54,7 +65,13 @@ export class PlayerStore {
       stops.push(await this.#bridge.onPlayerChanged((state) => this.#apply(state)));
       stops.push(await this.#bridge.onPlayerPosition((position) => this.#tick(position)));
       stops.push(await this.#bridge.onSpotifyAdSkipped(() => this.#sayAdSkipped()));
-      this.#apply(await this.#bridge.getPlayerState());
+      stops.push(await this.#bridge.onSleepTimerChanged((timer) => (this.sleepTimer = timer)));
+      const [state, timer] = await Promise.all([
+        this.#bridge.getPlayerState(),
+        this.#bridge.getSleepTimer(),
+      ]);
+      this.#apply(state);
+      this.sleepTimer = timer;
     } catch (error) {
       setFailure(this, error);
     }
@@ -150,6 +167,17 @@ export class PlayerStore {
 
   cycleRepeat() {
     return this.#send(() => this.#bridge.cycleRepeat());
+  }
+
+  setSleepTimer(mode: SleepTimerMode) {
+    return this.#send(async () => {
+      this.sleepTimer = await this.#bridge.setSleepTimer(mode);
+    });
+  }
+
+  /** Fetches parsed synced/plain lyrics for a track through Rust (SQLite cache + LRCLIB). */
+  getLyrics(trackId: string): Promise<TrackLyrics> {
+    return this.#bridge.getLyrics(trackId);
   }
 
   /**

@@ -4,6 +4,7 @@ import type { UpdateReport } from '../libraryUpdate';
 import { AboutStore } from './about.svelte';
 import { AccountStore } from './account.svelte';
 import { AppStore } from './app.svelte';
+import { AudioSettingsStore } from './audioSettings.svelte';
 import { BackupsStore } from './backups.svelte';
 import { CatalogStore } from './catalog.svelte';
 import { LibraryStore } from './library.svelte';
@@ -28,6 +29,7 @@ import { YoutubeImportStore } from './youtubeImport.svelte';
 export interface AppStores {
   about: AboutStore;
   store: AppStore;
+  audioSettings: AudioSettingsStore;
   catalog: CatalogStore;
   library: LibraryStore;
   player: PlayerStore;
@@ -55,6 +57,7 @@ export function createAppStores(bridge: Bridge, overrides: Partial<AppStores> = 
   return {
     about: overrides.about ?? new AboutStore(bridge),
     store: overrides.store ?? new AppStore(bridge),
+    audioSettings: overrides.audioSettings ?? new AudioSettingsStore(bridge),
     catalog: overrides.catalog ?? new CatalogStore(bridge),
     library: overrides.library ?? new LibraryStore(bridge),
     player: overrides.player ?? new PlayerStore(bridge),
@@ -82,6 +85,7 @@ export function createAppStores(bridge: Bridge, overrides: Partial<AppStores> = 
 export function failableStores(stores: AppStores): FailureState[] {
   return [
     stores.store,
+    stores.audioSettings,
     stores.catalog,
     stores.library,
     stores.player,
@@ -109,6 +113,7 @@ export function connectAppStores(stores: AppStores, updateReport: UpdateReport):
 
   const connections = [
     stores.store.connect(),
+    stores.audioSettings.connect(),
     stores.catalog.connect(),
     stores.library.connect(),
     stores.playlists.connect(),

@@ -142,6 +142,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
     if let Some(library) = library {
         handle.restore_modes(&library);
         handle.restore_volume(&library);
+        super::super::audio_settings::start(app, Some(&library), &handle);
         let sink = app.clone();
         let account = app.clone();
         let switch = app.clone();
@@ -157,7 +158,10 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
             Ok(None) => {}
             Err(error) => tracing::warn!("could not restore the saved queue: {error}"),
         }
+    } else {
+        super::super::audio_settings::start(app, None, &handle);
     }
+    super::super::sleep_timer::start(app);
     if let Some(path) = file {
         handle.play_file(path);
     }
@@ -218,6 +222,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
 
 /// Ends playback before the app exits, so mpv shuts down cleanly.
 pub fn stop<R: Runtime>(app: &AppHandle<R>) {
+    super::super::sleep_timer::stop(app);
     if let Some(handle) = app.try_state::<PlayerHandle>() {
         let (_, _, saved) = handle.saved_queue_snapshot();
         super::super::library::save_queue(app, saved);
@@ -319,14 +324,19 @@ fn relay_current(
     sink: &impl EventSink,
 ) -> Result<(), IpcError> {
     // The lock is released before the event goes out. The revision keeps order.
-    let heard = {
+    let (heard, sleep_ended) = {
         let mut player = lock(player);
-        current().then(|| player.on_engine_event(event)).flatten()
+        let heard = current().then(|| player.on_engine_event(event)).flatten();
+        let sleep_ended = player.take_sleep_ended();
+        (heard, sleep_ended)
     };
-    match heard {
-        Some(heard) => announce(&heard, sink),
-        None => Ok(()),
+    if let Some(heard) = heard {
+        announce(&heard, sink)?;
     }
+    if sleep_ended {
+        sink.sleep_timer_ended();
+    }
+    Ok(())
 }
 
 /// Sends what the engine found out.

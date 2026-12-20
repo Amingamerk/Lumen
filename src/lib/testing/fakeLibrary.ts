@@ -6,10 +6,12 @@ import type {
   LibraryArtist,
   LibrarySummary,
   LikesChanged,
+  ListeningStats,
   PlayList,
   PlaylistsChanged,
   PlaylistSummary,
   SourceKind,
+  StatsRange,
   TrackRow,
   TrackSlice,
 } from '../ipc';
@@ -30,6 +32,7 @@ export function createFakeLibrary(
 ) {
   const likesHandlers = new Set<(change: LikesChanged) => void>();
   const historyHandlers = new Set<(change: HistoryChanged) => void>();
+  const privateSessionHandlers = new Set<(enabled: boolean) => void>();
   const playlistHandlers = new Set<(change: PlaylistsChanged) => void>();
   let libraryRevision = 0;
 
@@ -97,8 +100,12 @@ export function createFakeLibrary(
     /** The colours Rust has taken from covers, by track id. Others have none yet. */
     artworkColors: {} as Record<string, string>,
     artworkColorAsks: [] as string[],
+    /** Session-only private listening mode flag. */
+    privateSession: false,
+    /** Canned listening stats by range for tests and preview. */
+    listeningStatsByRange: {} as Partial<Record<StatsRange, ListeningStats>>,
     get libraryListeners() {
-      return likesHandlers.size + historyHandlers.size;
+      return likesHandlers.size + historyHandlers.size + privateSessionHandlers.size;
     },
     get playlistListeners() {
       return playlistHandlers.size;
@@ -108,6 +115,10 @@ export function createFakeLibrary(
     },
     emitHistory(change: HistoryChanged) {
       for (const handler of historyHandlers) handler(change);
+    },
+    emitPrivateSession(enabled: boolean) {
+      part.privateSession = enabled;
+      for (const handler of privateSessionHandlers) handler(enabled);
     },
     emitPlaylists(change: PlaylistsChanged) {
       for (const handler of playlistHandlers) handler(change);
@@ -161,6 +172,40 @@ export function createFakeLibrary(
       ctx.calls.push('getRecentSlice');
       const rows = part.played;
       return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
+    },
+    async getListeningStats(range: StatsRange): Promise<ListeningStats> {
+      ctx.calls.push('getListeningStats');
+      return (
+        part.listeningStatsByRange[range] ?? {
+          range,
+          totalPlays: 0,
+          totalListenedMs: 0,
+          uniqueTracks: 0,
+          services: [
+            { source: 'youtube', plays: 0, listenedMs: 0 },
+            { source: 'soundcloud', plays: 0, listenedMs: 0 },
+            { source: 'spotify', plays: 0, listenedMs: 0 },
+          ],
+          topTracks: [],
+          topArtists: [],
+        }
+      );
+    },
+    async getPrivateSession(): Promise<boolean> {
+      ctx.calls.push('getPrivateSession');
+      return part.privateSession;
+    },
+    async setPrivateSession(enabled: boolean): Promise<boolean> {
+      await ctx.command('setPrivateSession', enabled);
+      part.emitPrivateSession(enabled);
+      return enabled;
+    },
+    async onPrivateSessionChanged(handler: (enabled: boolean) => void) {
+      ctx.calls.push('onPrivateSessionChanged');
+      privateSessionHandlers.add(handler);
+      return () => {
+        privateSessionHandlers.delete(handler);
+      };
     },
     playList: (list: PlayList, position: number, trackId: string, source?: SourceKind) =>
       ctx.command('playList', list, position, trackId, ...(source ? [source] : [])),

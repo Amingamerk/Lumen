@@ -44,6 +44,7 @@
   const {
     about,
     store,
+    audioSettings,
     catalog,
     library,
     player,
@@ -285,6 +286,8 @@
         onsubmit={search}
         inSettings={route?.view === 'settings'}
         onsettings={openSettings}
+        privateSession={library.privateSession}
+        onendprivate={() => void library.setPrivateSession(false)}
       />
     {/snippet}
 
@@ -367,7 +370,21 @@
     {:else if route?.view === 'settings'}
       {@const Settings = settingsPage.current}
       {#if Settings}
-        <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} {updates} {tray} {backups} {logs} {about} />
+        <Settings
+          {account}
+          {audioSettings}
+          {youtube}
+          {soundcloud}
+          {spotify}
+          {spotifyAccount}
+          {updates}
+          {tray}
+          {backups}
+          {logs}
+          {about}
+          privateSession={library.privateSession}
+          onprivatesession={(enabled) => library.setPrivateSession(enabled)}
+        />
       {/if}
     {:else if route?.view === 'playlist'}
       {@const id = route.id}
@@ -410,6 +427,7 @@
   <PlayerBar
     {player}
     {library}
+    {audioSettings}
     {queueOpen}
     {nowPlayingOpen}
     ontogglequeue={() => void store.toggleQueue()}

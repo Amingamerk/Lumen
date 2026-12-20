@@ -166,7 +166,11 @@ impl<E: Engine> Player<E> {
     /// current song's last seconds. Only while a queued song plays and nothing
     /// is asked for or held yet.
     fn next_to_hand(&self) -> Option<(Place, SourceRef, Duration)> {
-        if !self.playing || self.handover.asked.is_some() || self.handover.held.is_some() {
+        if !self.playing
+            || self.stop_after_track
+            || self.handover.asked.is_some()
+            || self.handover.held.is_some()
+        {
             return None;
         }
         let behind = self.direct.as_ref().filter(|d| d.queued)?.key;
@@ -190,6 +194,7 @@ impl<E: Engine> Player<E> {
     /// current song.
     fn still_next(&self, place: Place) -> bool {
         self.phase == Phase::Open
+            && !self.stop_after_track
             && self.direct.as_ref().map(|d| d.key) == Some(place.behind)
             && self.queue.revision() == place.revision
             && self.queue.coming(1).first().map(|e| e.key) == Some(place.entry)

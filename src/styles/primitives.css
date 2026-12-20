@@ -394,6 +394,30 @@
     opacity: 0.5;
   }
 
+  .setting-select {
+    flex: none;
+    max-width: 15rem;
+    min-width: 11rem;
+    height: 34px;
+    padding-inline: 10px 28px;
+    border: 1px solid var(--color-edge);
+    border-radius: var(--radius-card);
+    background: var(--color-raise);
+    color: var(--color-ink);
+    font-size: var(--text-meta);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .setting-select:hover:not(:disabled) {
+    background: var(--color-lit);
+  }
+
+  .setting-select:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+
   /* Service bars, account sections and gate notices */
   .service-bar {
     display: flex;
