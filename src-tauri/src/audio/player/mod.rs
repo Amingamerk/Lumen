@@ -8,8 +8,7 @@ use uuid::Uuid;
 
 use super::{
     AudioDevice, Engine, EngineError, EngineEvent, LoadingStage, Media, NowPlaying, PlaybackStatus,
-    PlayerEvent,
-    PlayerPosition, PlayerState, QueueItem, QueueSlice, Skipped,
+    PlayerEvent, PlayerPosition, PlayerState, QueueItem, QueueSlice, Skipped,
 };
 use crate::catalog::{MAX_SLICE, SourceKind, SourceRef, TrackRow};
 use crate::library::{EndReason, NoLog, PlayLog};

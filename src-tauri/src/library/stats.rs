@@ -152,19 +152,27 @@ impl Library {
             })?
             .collect::<Result<_, _>>()?
         };
-        let mut top_tracks = Vec::with_capacity(top_track_rows.len());
-        for (id_text, plays, listened) in top_track_rows {
-            let Ok(id) = Uuid::parse_str(&id_text) else {
-                continue;
-            };
-            if let Some(track) = tracks::find_row(&conn, id)? {
-                top_tracks.push(TopTrackStat {
+        let counted: Vec<(Uuid, i64, i64)> = top_track_rows
+            .into_iter()
+            .filter_map(|(id_text, plays, listened)| {
+                Uuid::parse_str(&id_text)
+                    .ok()
+                    .map(|id| (id, plays, listened))
+            })
+            .collect();
+        let ids: Vec<Uuid> = counted.iter().map(|(id, ..)| *id).collect();
+        let rows = tracks::find_rows(&conn, &ids)?;
+        let top_tracks: Vec<TopTrackStat> = counted
+            .into_iter()
+            .zip(rows)
+            .filter_map(|((_, plays, listened), track)| {
+                track.map(|track| TopTrackStat {
                     track,
                     plays: u64::try_from(plays).unwrap_or(0),
                     listened_ms: u64::try_from(listened).unwrap_or(0),
-                });
-            }
-        }
+                })
+            })
+            .collect();
 
         let top_artists: Vec<TopArtistStat> = {
             let mut stmt = conn.prepare_cached(
