@@ -40,6 +40,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             wanted: &wanted,
             song: false,
             several: false,
+            link: None,
         };
         let outcome = self.find(&mut turn, run, query).await;
         let mut inner = self.lock();

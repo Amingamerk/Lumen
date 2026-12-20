@@ -15,11 +15,11 @@ versions pinned in `scripts/pinned-binaries.json` and checks their SHA-256 hashe
   that its list of components and their sources is complete.
 - Lumen loads `libmpv-2.dll` dynamically, so it can be replaced with another compatible build.
 
-## yt-dlp 2026.11.23 (`yt-dlp.exe`)
+## yt-dlp 2026.11.23 (`yt-dlp/`, from `yt-dlp_win.zip`)
 
 - Source: https://github.com/yt-dlp/yt-dlp
-- Licence: the yt-dlp source is Unlicense, but the official `yt-dlp.exe` build bundles GPL
-  components, so the executable as a combined work is GPL-3.0-or-later.
+- Licence: the yt-dlp source is Unlicense, but the official Windows build bundles GPL
+  components, so the build as a combined work is GPL-3.0-or-later.
 - Lumen runs it as a separate process (sidecar) and does not link to it.
 
 ## Deno v2.9.8

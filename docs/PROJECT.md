@@ -197,7 +197,11 @@ ordinary user's client and stay quiet.
   name/version, language), taken from the same WebView2 build that did the login, and keep them stable.
   Keep yt-dlp updated, since it tracks current client versions.
 - **Conservative rate limits** per service, with exponential backoff and jitter. Honor `429` and `Retry-After`
-  immediately and pause the affected feature for a cool-down instead of retrying.
+  immediately and pause the affected feature for a cool-down instead of retrying. Each service's gate runs one
+  request at a time: 1 s apart, 5 s between `yt-dlp` runs. What the user waits for (a play, a search, a hit page)
+  goes ahead of queued background work (matching, imports, refills, resolving ahead); that changes only who is
+  next. One pair goes closer: SoundCloud's address request follows the song lookup that named it after 150 ms,
+  unless another request came between.
 - **Cache everything cacheable:** metadata, search results, artwork, Spotify -> YouTube matches, stream URLs
   with their expiry. Never ask twice for something already known.
 - **Resolve only what is needed:** the current track and the next 1-2. No resolving whole playlists up front.
@@ -354,6 +358,7 @@ Restoring is manual for now: close Lumen, then copy a backup over `library.db` i
 ### Resolving playback
 - YouTube / SoundCloud track -> resolver returns a direct stream URL with its **expiry time** -> hand to mpv.
 - Wait until the stream's `available_at` time, when yt-dlp reports one, before handing the URL to mpv.
+  Resolving ahead keeps the stream without waiting; the wait happens when the song is loaded or handed over.
 - Store each URL's expiry. A YouTube stream is also written to the library (`streams` table), bound to a
   digest of the login's cookies, so a replay after a restart starts no yt-dlp run. It is used again only with at
   least 10 minutes left, only for the same login, and only if it still points at `googlevideo.com`. A new login,
@@ -375,8 +380,8 @@ Restoring is manual for now: close Lumen, then copy a backup over `library.db` i
   arrives while paused after both attempts shows the error on resume instead of skipping; it can be retried. An
   expired URL is replaced before a resume or seek uses it. A debug build started with `--break-url` spoils the
   first stream.
-- Pre-resolving: while a queued song plays, the next two entries in play order are resolved, one at a time,
-  into the same stream cache; moving on to one of them then starts no run. "Next" follows shuffle and
+- Pre-resolving: once a queued song has played for 3 s (so quick skips cost no run), the next two entries in
+  play order are resolved, one at a time, into the same stream cache; moving on to one of them then starts no run. "Next" follows shuffle and
   repeat all; nothing is resolved ahead while one song repeats. A run is ended when its entry is no longer
   the one to resolve (queue edit, shuffle, skip), or when the current song needs a run of its own; a skip to
   the entry being resolved waits for that run and takes its failure as its own. A failed run is not repeated,
@@ -530,6 +535,10 @@ The 2026-12 redesign is specified in [design/redesign.md](design/redesign.md); w
 - Keyboard: Space play/pause, Ctrl+F search, Ctrl+Left/Right prev/next, Shift+Left/Right seek 5 s back or
   forward, Ctrl+Up/Down volume, Alt+Left/Right (or the mouse's side buttons) back and forward. Media keys work
   globally.
+- **Title bar**: the window is borderless. Caption buttons (minimize, maximize/restore, close) sit at its top
+  right and the top chrome drags it, a double press maximizing; Rust acts on both, so the webview has no window
+  permissions. Close behaves like the system's button, so close-to-tray applies. Windows 11 snap layouts do not
+  open from the maximize button; snapping by drag or Win+arrows works.
 - **Mini player**: the tray menu's **Mini player** entry shrinks the main window into a small always-on-top
   player without a title bar (cover, title and artists, previous/play/next, seek; a press on its background moves
   it), in the bottom-right corner of the screen. Its **Full window** button (or the tray entry, which then says
@@ -538,7 +547,7 @@ The 2026-12 redesign is specified in [design/redesign.md](design/redesign.md); w
 
 ## 6. Project structure
 
-The layout is summarized in [CLAUDE.md](../CLAUDE.md) under "Repo layout". Rust code lives in `src-tauri/src/` (`main.rs` entrypoint, `lib.rs` Tauri setup and command/protocol registration, `shell.rs` for safe Windows shell executable paths, `guard.rs` for keeping long-running loops and ticketed tasks safe across panics, `sync.rs` for poison-tolerant mutex locking, `state/` for navigation/pages/search/catalog state, `secrets.rs` for atomic two-slot Credential Manager storage via `keyring-core`, `startup.rs` for the message box shown when Lumen cannot start, `release/` for the daily check for a newer Lumen release, with its commands in `ipc/release.rs`), split into `ipc/`, `catalog/`, `audio/`, `queue/`, `sources/`, `resolver/`, `library/`, `matching/`, `recs/`, `art/`, `media/` and `logging/` (the log file). The Svelte 5 app lives in `src/` (`routes/`: `Home`, `Search`, `Library`, `Playlist`, `HitPage`, `Settings`; `styles/`: modular stylesheets imported by `app.css`; `lib/ipc/`: domain-split Tauri IPC interfaces and bindings; `lib/stores/`: state mirroring Rust events; `lib/components/`: `Sidebar`, `PlayerBar`, `NowPlayingView`, `MiniPlayer`, `TrackList`, `TrackTable`, `PlaylistCard`, `TrackCard`, `QueuePanel`, `ReviewMatches`, `SearchResults`, `ServiceImport`, `ItemGrid`, `VirtualRows`, `LibraryUpdates`, dialogs; `preview/`: the dev-only UI preview on sample data, `pnpm preview:ui`). Spikes live in `spikes/`, developer scripts in `scripts/`, and docs in `docs/` (the redesign spec in `docs/design/`). `catalog/` holds the domain
+The layout is summarized in [CLAUDE.md](../CLAUDE.md) under "Repo layout". Rust code lives in `src-tauri/src/` (`main.rs` entrypoint, `lib.rs` Tauri setup and command/protocol registration, `shell.rs` for safe Windows shell executable paths, `guard.rs` for keeping long-running loops and ticketed tasks safe across panics, `sync.rs` for poison-tolerant mutex locking, `state/` for navigation/pages/search/catalog state, `secrets.rs` for atomic two-slot Credential Manager storage via `keyring-core`, `startup.rs` for the message box shown when Lumen cannot start, `release/` for the daily check for a newer Lumen release, with its commands in `ipc/release.rs`), split into `ipc/`, `catalog/`, `audio/`, `queue/`, `sources/`, `resolver/`, `library/`, `matching/`, `recs/`, `art/`, `media/` and `logging/` (the log file). The Svelte 5 app lives in `src/` (`routes/`: `Home`, `Search`, `Library`, `Playlist`, `HitPage`, `Settings`; `styles/`: modular stylesheets imported by `app.css`; `lib/ipc/`: domain-split Tauri IPC interfaces and bindings; `lib/stores/`: state mirroring Rust events; `lib/components/`: `Sidebar`, `PlayerBar`, `NowPlayingView`, `MiniPlayer`, `TrackList`, `TrackTable`, `PlaylistCard`, `TrackCard`, `QueuePanel`, `ReviewMatches`, `SearchResults`, `ServiceImport`, `ItemGrid`, `VirtualRows`, `LibraryUpdates`, `WindowControls`, dialogs; `preview/`: the dev-only UI preview on sample data, `pnpm preview:ui`). Spikes live in `spikes/`, developer scripts in `scripts/`, and docs in `docs/` (the redesign spec in `docs/design/`). `catalog/` holds the domain
 shapes, the views built from them, search and Track slices; its static fixtures (sample playlists and albums,
 and a generated 5,000-Track playlist) are used by tests and, through `--list`, to fill a throwaway library. The
 app itself starts with an empty catalog. `library/` keeps Tracks, likes, history (`listening.rs`), Home data (`home.rs`), local playlists
@@ -660,7 +669,7 @@ a radio, and `home.rs` (with `taste/rows.rs`) builds Home's recommendation rows,
 `resolver/` holds the `Resolver` trait, the `SoundCloudResolver` (`soundcloud.rs`) and `YtDlpResolver`, which runs the bundled yt-dlp and
 Deno for one video at a time through that gate: the arguments (`args.rs`), the temporary cookie jar (`jar.rs`),
 the process tree (`process.rs`), reading the answer (`stream.rs`), the in-memory stream cache and the streams kept
-in the library (`kept.rs`, over `library/streams.rs`), and the daily yt-dlp update (`update/`: GitHub release check, checksum and swap-in, with its record on disk; three resolves in a row that fail because of the updated yt-dlp itself, not the network, a 403 or the session, give the bundled copy back and reject that release). `ipc/` connects these to the UI (`about.rs` reports locally known software versions and opens bundled third-party licences; `account.rs`, `home.rs`, `radio.rs`, `review.rs`, `search.rs`, `playback.rs`, `recovery.rs`, plus service and library modules), `queue/` handles queue state and shuffle/repeat modes (`modes.rs`), `media/` owns global media keys and SMTC identity (`identity.rs`, `smtc.rs`),
+in the library (`kept.rs`, over `library/streams.rs`), and the daily yt-dlp update (`update/`: GitHub release check, checksum, safe unzip and folder swap-in, with its record on disk; three resolves in a row that fail because of the updated yt-dlp itself, not the network, a 403 or the session, give the bundled copy back and reject that release). `ipc/` connects these to the UI (`about.rs` reports locally known software versions and opens bundled third-party licences; `account.rs`, `home.rs`, `radio.rs`, `review.rs`, `search.rs`, `playback.rs`, `recovery.rs`, plus service and library modules), `queue/` handles queue state and shuffle/repeat modes (`modes.rs`), `media/` owns global media keys and SMTC identity (`identity.rs`, `smtc.rs`),
 and `audio/` holds the engines (libmpv, and `route.rs` over it and the web player) and the player (`player/*`), including pre-resolve (`ahead.rs`), stream
 recovery, the fall back from the web player to a song's match (`player/web.rs`) and the user's change of source
 (`player/switch.rs`).
@@ -697,15 +706,15 @@ Each milestone ends with: it builds, it works in the real app, and RAM is within
 - Rust (stable) with the MSVC toolchain, Node 20+, pnpm, Tauri CLI, Tauri 2 prerequisites for Windows
   (WebView2 is built into Windows 11).
 - `libmpv` DLL (`libmpv-2.dll`) bundled next to the exe, with the Vulkan loader (`vulkan-1.dll`) it imports, since not every Windows machine has one (#317).
-- `yt-dlp.exe` and `deno.exe` as Tauri sidecars (`scripts/fetch-pinned-binaries.ps1`). Once a day Lumen fetches a newer yt-dlp from GitHub, checks its SHA-256 and that it runs, and uses it in place of the bundled copy, which stays as the fallback (switch in Settings, #270).
+- yt-dlp as its official unpacked build (`yt-dlp_win.zip`: a `yt-dlp/` folder with `yt-dlp.exe` and `_internal/`, which starts in about 0.2 s, while the single-file exe first unpacks itself for seconds on every run) as a Tauri resource, and `deno.exe` as a Tauri sidecar (`scripts/fetch-pinned-binaries.ps1`). Once a day Lumen fetches a newer yt-dlp zip from GitHub, checks its SHA-256, unpacks it and checks that it runs, and uses it in place of the bundled copy, which stays as the fallback (switch in Settings, #270).
 - Windows installer (#294): `pnpm tauri build` runs the release build and makes the NSIS setup exe,
   `src-tauri/target/release/bundle/nsis/Lumen_<version>_x64-setup.exe` (about 86 MB, no code signing, so SmartScreen warns).
   `pnpm tauri build --no-bundle` still builds just `lumen.exe`, which `scripts/milestone-check.ps1` and `scripts/ram-run.ps1` use.
-  The first bundle downloads NSIS and its helper DLL into the Tauri cache; it needs the sidecars from `scripts/fetch-pinned-binaries.ps1`.
-  - Installs for the current user only (no admin prompt) into `%LOCALAPPDATA%\Lumen`: `lumen.exe`, `libmpv-2.dll`, `vulkan-1.dll`, `yt-dlp.exe`, `deno.exe` side by side, which is where the app looks for them, plus `licenses\` (libmpv LGPL texts and source pointer, Vulkan loader, yt-dlp, Deno; the files in `src-tauri/licenses/`) and `uninstall.exe`.
+  The first bundle downloads NSIS and its helper DLL into the Tauri cache; it needs the binaries from `scripts/fetch-pinned-binaries.ps1`.
+  - Installs for the current user only (no admin prompt) into `%LOCALAPPDATA%\Lumen`: `lumen.exe`, `libmpv-2.dll`, `vulkan-1.dll`, `deno.exe` side by side and `yt-dlp\`, which is where the app looks for them, plus `licenses\` (libmpv LGPL texts and source pointer, Vulkan loader, yt-dlp, Deno; the files in `src-tauri/licenses/`) and `uninstall.exe`.
   - WebView2 is fetched with Microsoft's bootstrapper when it is missing.
   - The Start menu shortcut carries the AppUserModelID `dev.lumen.player`, the bundle `identifier`, which is the same string the app sets at startup (`ipc::media::identify`). That is what names the app "Lumen" in the Windows media overlay and on the lock screen (#123). Keep the two the same: the app reads the `identifier` from `tauri.conf.json`.
-  - The daily yt-dlp update writes only under `%LOCALAPPDATA%\dev.lumen.player\yt-dlp-update`, never into the install folder.
+  - The daily yt-dlp update writes only under `%LOCALAPPDATA%\dev.lumen.player\yt-dlp-update` (each version in its own `versions\<version>` folder), never into the install folder. The installer removes the single-file `yt-dlp.exe` that older versions installed.
   - The log is `%LOCALAPPDATA%\dev.lumen.player\logs\lumen.log`, with up to three older files beside it (`lumen.1.log` to `lumen.3.log`, 512 KiB each, the oldest removed). Written by a thread of its own through `tracing`; every line passes a scrubber that cuts web addresses to their host and hides cookies, tokens and signatures. Settings > About has "Open logs folder".
   - Uninstall removes the program folder and shortcut and keeps the library and settings in `%LOCALAPPDATA%\dev.lumen.player`; ticking "Delete the application data" removes that folder too. Credential Manager entries are not removed by either choice (Disconnect in Settings clears them).
 - Releases (#321): pushing a `v<version>` tag runs `.github/workflows/release.yml`, which checks that the tag

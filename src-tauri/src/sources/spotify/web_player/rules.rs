@@ -9,7 +9,7 @@ use super::{AdStep, StopReason};
 use crate::audio::EngineEvent;
 
 /// How long the page has to start a song by itself before play is pressed.
-const PRESS_AFTER: Duration = Duration::from_secs(4);
+const PRESS_AFTER: Duration = Duration::from_millis(1_500);
 /// How long the page must agree with Lumen before the press for it is spent.
 const AGREED: Duration = Duration::from_secs(2);
 /// How long a load may take to play.

@@ -84,7 +84,7 @@ lumen/
 │  └─ binaries/          libmpv, yt-dlp and Deno sidecars (not committed; fetched via scripts/fetch-pinned-binaries.ps1)
 ├─ src/                  Svelte 5 app
 │  ├─ styles/            modular stylesheets (`tokens`, `base`, `primitives`, `layout`, `media`, `tracks`, `motion`) imported by `app.css`
-│  ├─ lib/components/    AppShell, TopBar, MainFrame, Sidebar, PlayerBar, NowPlayingView, MiniPlayer, TrackList, TrackTable, PlaylistCard, TrackCard, QueuePanel, ReviewMatches, SearchResults, ServiceImport, ItemGrid, VirtualRows, LibraryUpdates, dialogs
+│  ├─ lib/components/    AppShell, TopBar, MainFrame, Sidebar, PlayerBar, NowPlayingView, MiniPlayer, TrackList, TrackTable, PlaylistCard, TrackCard, QueuePanel, ReviewMatches, SearchResults, ServiceImport, ItemGrid, VirtualRows, LibraryUpdates, WindowControls, dialogs
 │  ├─ lib/components/ui/ shared primitives: Button, IconButton, Chip, Card, Dialog, PageHero, Shelf, SongShelf, track row blocks, ContextMenu, Tooltip
 │  ├─ lib/ipc/           domain-split Tauri IPC interfaces and bindings (`navigation`, `catalog`, `player`, `library`, `accounts`, `imports`, `system`)
 │  ├─ lib/stores/        state mirrored from Rust events (`base`, `registry`, and domain stores)

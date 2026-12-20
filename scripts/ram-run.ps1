@@ -124,6 +124,27 @@ function New-SpotifyRows($Collected) {
     foreach ($k in $Collected.Keys) { New-SummaryRow $k $Collected[$k] (Get-SpotifyBudget $k) }
 }
 
+# Reads the Volume slider, sets it to 0 for -Action, and restores the previous value in finally
+# so a launch never leaves the app muted (even when -Action throws). Expects Get-Slider and Get-Range in scope.
+function Invoke-WithMutedVolume($App, [scriptblock]$Action, [int]$SettleMs = 300) {
+    $range = Get-Range (Get-Slider $App '^Volume$')
+    $saved = [double]$range.Current.Value
+    if ($saved -eq 0) {
+        return (& $Action)
+    }
+    $range.SetValue(0)
+    try {
+        & $Action
+    } finally {
+        try {
+            (Get-Range (Get-Slider $App '^Volume$')).SetValue($saved)
+            if ($SettleMs -gt 0) { Start-Sleep -Milliseconds $SettleMs }
+        } catch {
+            Write-Warning "could not restore volume: $($_.Exception.Message)"
+        }
+    }
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 # ---- Driver (needs a desktop, UI Automation and the release build) ----
@@ -158,70 +179,74 @@ function Invoke-Launch([int]$Run, [string]$Dir) {
         Nav '^The long haul'
         $m['5,000-row playlist open'] = (Measure-Once $app 30).TotalMB
 
-        (Get-Range (Get-Slider $app '^Volume$')).SetValue(0)
-        $found = Submit-Search $app $Query '^Play .+ by '
-        if (-not $found) { throw 'search was not sent' }
-        Start-Sleep 3
-        $names = @(Find-All $app 'Button' | ForEach-Object { $_.Current.Name })
-        $song = Select-Track $names -Run $Run
-        Log "$(@($names | Where-Object { $_ -match '^Play .+ by ' }).Count) results, picked one"
+        Invoke-WithMutedVolume $app {
+            $found = Submit-Search $app $Query '^Play .+ by '
+            if (-not $found) { throw 'search was not sent' }
+            Start-Sleep 3
+            $names = @(Find-All $app 'Button' | ForEach-Object { $_.Current.Name })
+            $song = Select-Track $names -Run $Run
+            Log "$(@($names | Where-Object { $_ -match '^Play .+ by ' }).Count) results, picked one"
 
-        # One resolve per launch.
-        $button = Find-Element $app "^$([regex]::Escape($song))$" 'Button'
-        $sample = Join-Path $Dir 'resolve.sample.json'
-        $sampler = Start-Sampler $app 35 $sample
-        Start-Sleep 4
-        $watch = [Diagnostics.Stopwatch]::StartNew()
-        Invoke-Element $button
-        Start-Sleep -Milliseconds 500
-        $seen = $false
-        while ($watch.Elapsed.TotalSeconds -lt 25) {
-            if ((Position) -gt 0) { $seen = $true; break }
-            Start-Sleep -Milliseconds 300
-        }
-        if (-not $seen) { throw 'the track did not start playing' }
-        Log "playing after $([math]::Round($watch.Elapsed.TotalSeconds, 1)) s (includes UIA polling)"
-        $sampler.WaitForExit()
-        $m['Search + resolve, sampled peak'] = (Read-Sample $sample).PeakMB
-        Start-Sleep 5
+            # One resolve per launch.
+            $button = Find-Element $app "^$([regex]::Escape($song))$" 'Button'
+            $sample = Join-Path $Dir 'resolve.sample.json'
+            $sampler = Start-Sampler $app 35 $sample
+            Start-Sleep 4
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            Invoke-Element $button
+            Start-Sleep -Milliseconds 500
+            $seen = $false
+            while ($watch.Elapsed.TotalSeconds -lt 25) {
+                if ((Position) -gt 0) { $seen = $true; break }
+                Start-Sleep -Milliseconds 300
+            }
+            if (-not $seen) { throw 'the track did not start playing' }
+            Log "playing after $([math]::Round($watch.Elapsed.TotalSeconds, 1)) s (includes UIA polling)"
+            $sampler.WaitForExit()
+            $m['Search + resolve, sampled peak'] = (Read-Sample $sample).PeakMB
+            Start-Sleep 5
 
-        Nav '^The long haul'
-        $p0 = Position
-        $m['Playing, 5,000-row playlist open'] = (Measure-Once $app 30).TotalMB
-        $sample = Join-Path $Dir 'steady.sample.json'
-        $sampler = Start-Sampler $app 30 $sample; $sampler.WaitForExit()
-        $m['Playing, sampled peak over 30 s'] = (Read-Sample $sample).PeakMB
-        if ((Position) -le $p0) { throw 'playback was not advancing' }
+            Nav '^The long haul'
+            $p0 = Position
+            $m['Playing, 5,000-row playlist open'] = (Measure-Once $app 30).TotalMB
+            $sample = Join-Path $Dir 'steady.sample.json'
+            $sampler = Start-Sampler $app 30 $sample; $sampler.WaitForExit()
+            $m['Playing, sampled peak over 30 s'] = (Read-Sample $sample).PeakMB
+            if ((Position) -le $p0) { throw 'playback was not advancing' }
 
-        [void][Win]::ShowWindow($app.Hwnd, 6); Start-Sleep 10
-        if (-not [Win]::IsIconic($app.Hwnd)) { throw 'window is not minimized' }
-        function CpuSeconds {
-            $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, CreationDate, KernelModeTime, UserModeTime)
-            . $script:Measure
-            $sum = 0.0
-            foreach ($p in Get-ProcessTree -Processes $all -RootId $app.Id) { $sum += ($p.KernelModeTime + $p.UserModeTime) / 1e7 }
-            $sum
-        }
-        $a = CpuSeconds; $clock = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep 60
-        $b = CpuSeconds; $el = $clock.Elapsed.TotalSeconds
-        $m['CPU while minimized and playing'] = [math]::Round(($b - $a) / $el / [Environment]::ProcessorCount * 100, 3)
-        [void][Win]::ShowWindow($app.Hwnd, 9); Start-Sleep 3
+            [void][Win]::ShowWindow($app.Hwnd, 6); Start-Sleep 10
+            try {
+                if (-not [Win]::IsIconic($app.Hwnd)) { throw 'window is not minimized' }
+                function CpuSeconds {
+                    $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, CreationDate, KernelModeTime, UserModeTime)
+                    . $script:Measure
+                    $sum = 0.0
+                    foreach ($p in Get-ProcessTree -Processes $all -RootId $app.Id) { $sum += ($p.KernelModeTime + $p.UserModeTime) / 1e7 }
+                    $sum
+                }
+                $a = CpuSeconds; $clock = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep 60
+                $b = CpuSeconds; $el = $clock.Elapsed.TotalSeconds
+                $m['CPU while minimized and playing'] = [math]::Round(($b - $a) / $el / [Environment]::ProcessorCount * 100, 3)
+            } finally {
+                [void][Win]::ShowWindow($app.Hwnd, 9); Start-Sleep 3
+            }
 
-        # A short song may already have ended; the seek bar is then switched off.
-        $slider = Get-Slider $app '^Seek$'
-        if ($slider.Current.IsEnabled) {
-            $seek = Get-Range $slider
-            $max = $seek.Current.Maximum
-            $seek.SetValue($max - ($max / 100))
+            # A short song may already have ended; the seek bar is then switched off.
+            $slider = Get-Slider $app '^Seek$'
+            if ($slider.Current.IsEnabled) {
+                $seek = Get-Range $slider
+                $max = $seek.Current.Maximum
+                $seek.SetValue($max - ($max / 100))
+            }
+            $deadline = (Get-Date).AddSeconds(200)
+            while ($true) {
+                if (@(Find-All $app 'Button' | ForEach-Object { $_.Current.Name }) -ccontains 'Play') { break }
+                if ((Get-Date) -gt $deadline) { throw 'the track did not end' }
+                Start-Sleep 2
+            }
+            Nav '^Home$'
+            $m['Idle after playback'] = (Measure-Once $app 30).TotalMB
         }
-        $deadline = (Get-Date).AddSeconds(200)
-        while ($true) {
-            if (@(Find-All $app 'Button' | ForEach-Object { $_.Current.Name }) -ccontains 'Play') { break }
-            if ((Get-Date) -gt $deadline) { throw 'the track did not end' }
-            Start-Sleep 2
-        }
-        Nav '^Home$'
-        $m['Idle after playback'] = (Measure-Once $app 30).TotalMB
     } finally {
         Stop-App $app
         Log "closed; leftover processes: $(@(Get-Process lumen, yt-dlp*, deno* -ErrorAction SilentlyContinue).Count)"
@@ -291,39 +316,40 @@ function Invoke-SpotifyLaunch([int]$Run, [string]$Dir, [string]$Gate) {
     try {
         Log "launched Spotify run $Run"
         Start-Sleep 10
-        (Get-Range (Get-Slider $app '^Volume$')).SetValue(0)
-        Nav "^$([regex]::Escape($script:SpotifyPlaylist)), playlist$"
-        $button = Find-Element $app "^$([regex]::Escape("Play $($song.Title) by $($song.Artists)"))$" 'Button'
-        $sample = Join-Path $Dir 'start.sample.json'
-        $sampler = Start-Sampler $app 30 $sample
-        Start-Sleep 4
-        Invoke-Element $button
-        $deadline = (Get-Date).AddSeconds(30)
-        while ((Position) -le 0) {
-            if ((Get-Date) -gt $deadline) { throw 'the Spotify song did not start playing' }
-            Start-Sleep -Milliseconds 300
-        }
-        Assert-FromSpotify
-        $sampler.WaitForExit()
-        $m['Spotify: start, sampled peak'] = (Get-Content $sample -Raw | ConvertFrom-Json).PeakMB
-        Nav '^The long haul'
-        $p0 = Position
-        $m['Spotify: playing, 5,000-row playlist open'] = (Measure-Once $app 30).TotalMB
-        $sample = Join-Path $Dir 'steady.sample.json'
-        $sampler = Start-Sampler $app 30 $sample; $sampler.WaitForExit()
-        $m['Spotify: playing, sampled peak over 30 s'] = (Get-Content $sample -Raw | ConvertFrom-Json).PeakMB
-        Assert-FromSpotify
-        if ((Position) -le $p0) { throw 'playback was not advancing' }
+        Invoke-WithMutedVolume $app {
+            Nav "^$([regex]::Escape($script:SpotifyPlaylist)), playlist$"
+            $button = Find-Element $app "^$([regex]::Escape("Play $($song.Title) by $($song.Artists)"))$" 'Button'
+            $sample = Join-Path $Dir 'start.sample.json'
+            $sampler = Start-Sampler $app 30 $sample
+            Start-Sleep 4
+            Invoke-Element $button
+            $deadline = (Get-Date).AddSeconds(30)
+            while ((Position) -le 0) {
+                if ((Get-Date) -gt $deadline) { throw 'the Spotify song did not start playing' }
+                Start-Sleep -Milliseconds 300
+            }
+            Assert-FromSpotify
+            $sampler.WaitForExit()
+            $m['Spotify: start, sampled peak'] = (Get-Content $sample -Raw | ConvertFrom-Json).PeakMB
+            Nav '^The long haul'
+            $p0 = Position
+            $m['Spotify: playing, 5,000-row playlist open'] = (Measure-Once $app 30).TotalMB
+            $sample = Join-Path $Dir 'steady.sample.json'
+            $sampler = Start-Sampler $app 30 $sample; $sampler.WaitForExit()
+            $m['Spotify: playing, sampled peak over 30 s'] = (Get-Content $sample -Raw | ConvertFrom-Json).PeakMB
+            Assert-FromSpotify
+            if ((Position) -le $p0) { throw 'playback was not advancing' }
 
-        $seek = Get-Range (Get-Slider $app '^Seek$')
-        $seek.SetValue($seek.Current.Maximum - 6000)
-        # Long enough for the whole song, should the seek do nothing.
-        $deadline = (Get-Date).AddSeconds(240)
-        while (@(Get-SpotifyWindow $app).Count) {
-            if ((Get-Date) -gt $deadline) { throw 'the Spotify player window did not close' }
-            Start-Sleep 2
+            $seek = Get-Range (Get-Slider $app '^Seek$')
+            $seek.SetValue($seek.Current.Maximum - 6000)
+            # Long enough for the whole song, should the seek do nothing.
+            $deadline = (Get-Date).AddSeconds(240)
+            while (@(Get-SpotifyWindow $app).Count) {
+                if ((Get-Date) -gt $deadline) { throw 'the Spotify player window did not close' }
+                Start-Sleep 2
+            }
+            $m['Spotify: after the window closed'] = (Measure-Once $app 30).TotalMB
         }
-        $m['Spotify: after the window closed'] = (Measure-Once $app 30).TotalMB
         $after = Read-GateHistory
     } finally {
         Stop-App $app

@@ -1387,3 +1387,24 @@ fn a_pick_that_fails_to_resolve_is_passed_over_for_another_pick() {
     assert!(state.current.as_ref().unwrap().autoplay);
     assert_eq!(state.status, PlaybackStatus::Loading);
 }
+
+#[test]
+fn nothing_is_resolved_ahead_until_a_song_has_played_for_the_delay() {
+    let clock = FakeClock::at(NOW_S * 1_000);
+    let mut player = Player::new(FakeEngine::default(), Box::new(Silent)).with_clock(clock.clone());
+    player.set_tracks(Box::new(FakeTracks::of(3)));
+    player.set_ahead_delay(AHEAD_DELAY);
+    player.play_list(FakeTracks::ids(3), 0).unwrap();
+    let fetch = player.due_fetch().unwrap();
+    player.finish_fetch(fetch.ticket, Ok(stream("v1"))).unwrap();
+    player.on_engine_event(EngineEvent::Loaded).unwrap();
+    let lookup = player.due_lookup().unwrap();
+    player.learn(lookup.run());
+
+    assert_eq!(player.due_ahead(), None);
+    assert_eq!(player.recovery_wake(), Some(AHEAD_DELAY));
+    clock.advance(AHEAD_DELAY - Duration::from_millis(1));
+    assert_eq!(player.due_ahead(), None, "asked too early");
+    clock.advance(Duration::from_millis(1));
+    assert_eq!(player.due_ahead().unwrap().source.id, "v2");
+}

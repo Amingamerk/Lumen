@@ -17,6 +17,8 @@
         "width": 1200,
         "height": 800,
         "visible": false,
+        "decorations": false,
+        "shadow": true,
         "minWidth": 880,
         "minHeight": 560,
         "theme": "Dark",
@@ -43,10 +45,11 @@
     "active": true,
     "targets": ["nsis"],
     "shortDescription": "Lightweight music player for YouTube Music, SoundCloud and Spotify",
-    "externalBin": ["binaries/yt-dlp", "binaries/deno"],
+    "externalBin": ["binaries/deno"],
     "resources": {
       "binaries/libmpv-2.dll": "libmpv-2.dll",
       "binaries/vulkan-1.dll": "vulkan-1.dll",
+      "binaries/yt-dlp/": "yt-dlp/",
       "licenses/*": "licenses/"
     },
     "icon": ["icons/icon.ico", "icons/icon.png"],
@@ -54,6 +57,7 @@
       "webviewInstallMode": { "type": "downloadBootstrapper" },
       "nsis": {
         "installMode": "currentUser",
+        "installerHooks": "./installer-hooks.nsh",
         "displayLanguageSelector": false
       }
     }

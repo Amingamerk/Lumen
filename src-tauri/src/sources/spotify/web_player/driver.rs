@@ -41,8 +41,10 @@ pub trait Page: Send {
     fn close(&mut self) -> impl Future<Output = ()> + Send;
 }
 
-/// How often the page is looked at while a song is loaded.
+/// How often the page is looked at while a song is loaded and playing.
 pub const LOOK_EVERY: Duration = Duration::from_millis(500);
+/// Until it has started, so that its start is soon seen.
+const LOOK_WHILE_STARTING: Duration = Duration::from_millis(200);
 /// And close to its end, where the page moves on to something of its own.
 const LOOK_NEAR_END: Duration = Duration::from_millis(150);
 
@@ -458,8 +460,11 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
     }
 
     fn interval(&self) -> Duration {
-        let near = self.playing.as_ref().is_some_and(|p| p.session.near_end());
-        if near { LOOK_NEAR_END } else { LOOK_EVERY }
+        match &self.playing {
+            Some(playing) if playing.session.near_end() => LOOK_NEAR_END,
+            Some(playing) if !playing.session.started() => LOOK_WHILE_STARTING,
+            _ => LOOK_EVERY,
+        }
     }
 }
 

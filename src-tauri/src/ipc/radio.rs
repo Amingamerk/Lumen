@@ -20,7 +20,7 @@ use crate::audio::RadioTicket;
 use crate::catalog::{SourceKind, SourceRef, Track};
 use crate::library::Library;
 use crate::recs;
-use crate::sources::youtube::{GateError, ServiceError};
+use crate::sources::youtube::{GateError, ServiceError, in_background, inherit};
 use crate::sources::{Source, SourceError};
 
 mod refill;
@@ -55,7 +55,8 @@ pub fn refill_after<R: Runtime>(
         grace: GRACE,
     };
     let sink = app.clone();
-    tauri::async_runtime::spawn(refill::watch(services, player, library, wake, sink));
+    let refills = refill::watch(services, player, library, wake, sink);
+    tauri::async_runtime::spawn(in_background(refills));
 }
 
 /// Start radio on the song `track_id`, from the results on show, what plays now
@@ -145,7 +146,8 @@ fn ask<S: Source + 'static>(
     reference: Option<SourceRef>,
     wanted: impl Fn() -> bool + Send + Sync + 'static,
 ) -> JoinHandle<Heard> {
-    tokio::spawn(async move {
+    // A refill's requests stay behind what the user waits for.
+    tokio::spawn(inherit(async move {
         let Some(reference) = reference else {
             return Heard::NotAsked;
         };
@@ -153,7 +155,7 @@ fn ask<S: Source + 'static>(
             Ok(songs) => Heard::Songs(songs),
             Err(error) => Heard::Failed(error),
         }
-    })
+    }))
 }
 
 /// Both answers. Once one has brought songs, the other has `grace` left.

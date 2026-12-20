@@ -167,7 +167,6 @@ fn turn_on<R: Runtime>(window: &WebviewWindow<R>, mini: &MiniPlayer) -> Result<(
     };
     mini.remember(normal);
 
-    try_to("drop the title bar", window.set_decorations(false));
     try_to(
         "drop the smallest size",
         window.set_min_size(None::<LogicalSize<f64>>),
@@ -220,7 +219,6 @@ fn turn_off<R: Runtime>(window: &WebviewWindow<R>, mini: &MiniPlayer) {
     }
     let normal = mini.normal();
     try_to("stop staying on top", window.set_always_on_top(false));
-    try_to("bring the title bar back", window.set_decorations(true));
     try_to("allow resizing", window.set_resizable(true));
     try_to("allow maximizing", window.set_maximizable(true));
     try_to(

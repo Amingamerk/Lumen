@@ -45,6 +45,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             wanted: &wanted,
             song: true,
             several: false,
+            link: None,
         };
         let outcome = self.audio(&mut turn, run, number).await;
         // The requests may have changed the gate or ended the session.
@@ -61,13 +62,25 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
         }
         let request = |session: &Session, client_id: &str| web::track(session, client_id, id);
         let parse = |body: &str| stream::candidates(body, id);
+        // The lookup and the first address after it are one sequence.
+        let chain = self.gate.chain();
+        let lead = Run {
+            link: Some(Link::Leads(chain)),
+            ..run
+        };
         let candidates = self
-            .signed(turn, run, &mut session, &request, &parse)
+            .signed(turn, lead, &mut session, &request, &parse)
             .await?;
         let candidates = candidates.map_err(Failure::Barred)?;
+        let mut follows = Some(Link::Follows(chain));
         for address in candidates {
             let request =
                 |session: &Session, client_id: &str| web::media(session, client_id, &address);
+            // Only the first: one asked after a refusal is spaced as usual.
+            let run = Run {
+                link: follows.take(),
+                ..run
+            };
             match self.ask(run, &session, &request, &stream::link).await {
                 // The sign-in and the id have just worked, so a refusal is
                 // about this address: the other form may still be had.

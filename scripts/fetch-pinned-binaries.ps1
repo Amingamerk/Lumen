@@ -4,7 +4,8 @@ Fetches the pinned libmpv, Vulkan loader, yt-dlp and Deno binaries into src-taur
 
 .DESCRIPTION
 Reads scripts/pinned-binaries.json, downloads each artifact that is missing, checks its SHA-256
-(also for files already present, such as a CI cache restore), unpacks deno.exe and the x64
+(also for files already present, such as a CI cache restore), unpacks yt-dlp into its own
+folder (yt-dlp/yt-dlp.exe and yt-dlp/_internal), unpacks deno.exe and the x64
 vulkan-1.dll (libmpv-2.dll imports it, and not every machine has one), extracts
 libmpv-2.dll with the tar.exe that ships with Windows and generates mpv.lib from the DLL exports.
 A second run downloads nothing. A hash mismatch deletes the bad file and every file derived from
@@ -26,7 +27,10 @@ $ErrorActionPreference = 'Stop'
 # Files produced from the artifacts; removed whenever an artifact fails its hash check.
 $script:DerivedFiles = @(
     'libmpv-2.dll', 'libmpv.dll.a', 'mpv.def', 'mpv.exp', 'mpv.lib', 'include',
-    'deno-x86_64-pc-windows-msvc.exe', 'deno-unpack', 'vulkan-1.dll', 'vulkan-unpack', '.pinned-hashes.json'
+    'deno-x86_64-pc-windows-msvc.exe', 'deno-unpack', 'vulkan-1.dll', 'vulkan-unpack', '.pinned-hashes.json',
+    'yt-dlp', 'yt-dlp-unpack',
+    # The onefile yt-dlp that was pinned before the unpacked build.
+    'yt-dlp-x86_64-pc-windows-msvc.exe'
 )
 
 function Get-Sha256([string]$Path) {
@@ -108,11 +112,27 @@ function Sync-PinnedArtifacts([string]$Manifest, [string]$Dir, [switch]$Verify) 
     }
     $names = @($artifacts | ForEach-Object { $_.name })
     if (-not $Verify) {
+        if ($names -contains 'yt-dlp') { Expand-PinnedYtDlp $Dir }
         if ($names -contains 'deno') { Expand-PinnedDeno $Dir }
         if ($names -contains 'libmpv') { Expand-PinnedLibmpv $Dir }
         if ($names -contains 'vulkan-loader') { Expand-PinnedVulkanLoader $Dir }
         Write-PinnedStamp $Dir $artifacts
     }
+}
+
+# Unpacked beside its final place and moved there whole, so the folder is never half there.
+function Expand-PinnedYtDlp([string]$Dir) {
+    $folder = Join-Path $Dir 'yt-dlp'
+    if (Test-Path -LiteralPath $folder) { return }
+    $unpack = Join-Path $Dir 'yt-dlp-unpack'
+    try {
+        if (Test-Path -LiteralPath $unpack) { Remove-Item -LiteralPath $unpack -Recurse -Force }
+        Expand-Archive -LiteralPath (Join-Path $Dir 'yt-dlp_win.zip') -DestinationPath $unpack -Force
+        foreach ($name in 'yt-dlp.exe', '_internal') {
+            if (-not (Test-Path -LiteralPath (Join-Path $unpack $name))) { throw "No $name in the yt-dlp archive." }
+        }
+        Move-Item -LiteralPath $unpack -Destination $folder
+    } finally { Remove-Item -LiteralPath $unpack -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
 function Expand-PinnedDeno([string]$Dir) {

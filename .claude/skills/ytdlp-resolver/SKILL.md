@@ -7,11 +7,11 @@ description: Implement or modify Lumen stream resolution in src-tauri/src/resolv
 
 Reference for `src-tauri/src/resolver/` and sidecar binaries. Full specs live in `docs/PROJECT.md` (sections 2, 3, 3c, and 4) and `spikes/2-audio/FINDINGS.md`.
 
-## Sidecar bundling (Tauri `externalBin`)
+## Sidecar bundling
 
-- Sidecar binaries live under `src-tauri/binaries/` (gitignored, never committed) with Tauri's target-triple suffix:
-  - `src-tauri/binaries/yt-dlp-x86_64-pc-windows-msvc.exe`
-  - `src-tauri/binaries/deno-x86_64-pc-windows-msvc.exe`
+- Sidecar binaries live under `src-tauri/binaries/` (gitignored, never committed):
+  - `src-tauri/binaries/yt-dlp/yt-dlp.exe` with its `_internal/` folder (unpacked build, Tauri `resources`)
+  - `src-tauri/binaries/deno-x86_64-pc-windows-msvc.exe` (Tauri `externalBin`, target-triple suffix)
 - Ensure bundled Deno is discoverable by `yt-dlp` (same directory / PATH). Without a JS runtime, `yt-dlp` only warns and still exits 0 with missing formats.
 
 ## Invocation and JSON fields

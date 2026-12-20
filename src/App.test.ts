@@ -170,3 +170,12 @@ describe('app shell', () => {
     await waitFor(() => expect(bridge.listeners + bridge.playlistListeners).toBe(0));
   });
 });
+
+describe('window controls', () => {
+  it('are on the normal window and not on the mini player', async () => {
+    const { bridge } = await openApp();
+    expect(screen.getByRole('button', { name: 'Minimize' })).toBeTruthy();
+    bridge.emitMiniPlayer(true);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Minimize' })).toBeNull());
+  });
+});

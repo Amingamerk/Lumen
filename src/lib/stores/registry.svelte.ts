@@ -9,6 +9,7 @@ import { CatalogStore } from './catalog.svelte';
 import { LibraryStore } from './library.svelte';
 import { LogsStore } from './logs.svelte';
 import { MiniPlayerStore } from './miniPlayer.svelte';
+import { WindowControlsStore } from './windowControls.svelte';
 import { PanelsStore } from './panels.svelte';
 import { PlayerStore } from './player.svelte';
 import { PlaylistsStore } from './playlists.svelte';
@@ -46,6 +47,7 @@ export interface AppStores {
   release: ReleaseStore;
   panels: PanelsStore;
   mini: MiniPlayerStore;
+  windowControls: WindowControlsStore;
 }
 
 /** Creates the canonical set of application stores wired to `bridge`, with optional overrides. */
@@ -72,6 +74,7 @@ export function createAppStores(bridge: Bridge, overrides: Partial<AppStores> = 
     release: overrides.release ?? new ReleaseStore(bridge),
     panels: overrides.panels ?? new PanelsStore(bridge),
     mini: overrides.mini ?? new MiniPlayerStore(bridge),
+    windowControls: overrides.windowControls ?? new WindowControlsStore(bridge),
   };
 }
 
@@ -94,6 +97,7 @@ export function failableStores(stores: AppStores): FailureState[] {
     stores.release,
     stores.panels,
     stores.mini,
+    stores.windowControls,
   ];
 }
 
@@ -119,6 +123,7 @@ export function connectAppStores(stores: AppStores, updateReport: UpdateReport):
     stores.release.connect(),
     stores.panels.connect(),
     stores.mini.connect(),
+    stores.windowControls.connect(),
     stores.backups.connect({
       say: (message) => stores.player.say(message),
       warn: (message) => stores.player.warn(message),

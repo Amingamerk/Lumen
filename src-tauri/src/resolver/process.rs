@@ -14,7 +14,7 @@ use tokio::sync::{OwnedRwLockWriteGuard, RwLock};
 
 use super::ResolveError;
 use super::args::ENVIRONMENT;
-use super::update::{Binaries, FALLBACK_AFTER, retire};
+use super::update::{Binaries, FALLBACK_AFTER, retire, update_dir_of};
 
 const TIMEOUT: Duration = Duration::from_secs(90);
 /// `--version` answers at once; a copy that does not is not used.
@@ -78,8 +78,9 @@ struct Running {
 }
 
 impl Sidecars {
-    /// Beside the app, where a build puts them. A development build also looks
-    /// in the source tree, under Tauri's target-triple names.
+    /// Beside the app, where a build puts them: yt-dlp unpacked in its own
+    /// folder, Deno as one file. A development build also looks in the source
+    /// tree, where Deno has Tauri's target-triple name.
     pub fn bundled() -> Self {
         let mut places = Vec::new();
         if let Some(dir) = std::env::current_exe()
@@ -104,7 +105,24 @@ impl Sidecars {
         let preferred = self.running().preferred.clone();
         preferred
             .filter(|path| path.is_file())
-            .or_else(|| self.find("yt-dlp"))
+            .or_else(|| self.bundled_ytdlp())
+    }
+
+    fn bundled_ytdlp(&self) -> Option<PathBuf> {
+        self.places
+            .iter()
+            .map(|(dir, _)| dir.join("yt-dlp").join("yt-dlp.exe"))
+            .find(|path| path.is_file())
+    }
+
+    /// Stops running `program` in place of the bundled copy, unless a swap has
+    /// put another one there since.
+    fn give_up(&self, program: &Path) {
+        let mut running = self.running();
+        if running.preferred.as_deref() == Some(program) {
+            running.preferred = None;
+            running.broken = 0;
+        }
     }
 
     /// Makes whoever needs the chosen yt-dlp wait until the guard is dropped.
@@ -217,14 +235,14 @@ impl YtDlp for Sidecars {
     async fn run(&self, args: Vec<OsString>) -> Result<ProcessOutput, ResolveError> {
         self.chosen().await;
         let program = self.program().ok_or(ResolveError::MissingYtDlp)?;
-        let preferred = self.running().preferred.as_ref() == Some(&program);
+        let updated = self.bundled_ytdlp().as_ref() != Some(&program);
         match self.execute(&program, args.clone(), TIMEOUT, true).await {
-            // Nothing was sent: the updated copy did not start. The bundled one
-            // takes over from now on.
-            Err(ResolveError::Spawn) if preferred => {
-                self.prefer(None);
-                let bundled = self.find("yt-dlp").ok_or(ResolveError::MissingYtDlp)?;
-                self.execute(&bundled, args, TIMEOUT, true).await
+            // Nothing was sent: the updated copy did not start, or a swap has
+            // just removed it. The bundled copy, or the new one, takes over.
+            Err(ResolveError::Spawn) if updated => {
+                self.give_up(&program);
+                let other = self.program().ok_or(ResolveError::MissingYtDlp)?;
+                self.execute(&other, args, TIMEOUT, true).await
             }
             outcome => outcome,
         }
@@ -251,7 +269,7 @@ impl YtDlp for Sidecars {
         // its new file; the next start runs the bundled copy too.
         running.preferred = None;
         running.broken = 0;
-        if let Some(dir) = updated.parent() {
+        if let Some(dir) = update_dir_of(&updated) {
             retire(dir);
         }
     }
@@ -275,20 +293,24 @@ impl Binaries for Sidecars {
         output.success.then(|| version.trim().to_owned())
     }
 
-    fn swap_in(&self, staged: &Path, target: &Path) -> std::io::Result<bool> {
-        // Held across the move, so no run can start before it is done.
+    fn swap_in(
+        &self,
+        program: &Path,
+        swap: impl FnOnce() -> std::io::Result<()>,
+    ) -> std::io::Result<bool> {
+        // Held across the swap, so no run can start before it is done.
         let mut running = self.running();
         if running.closed || !running.pids.is_empty() {
             return Ok(false);
         }
-        match std::fs::rename(staged, target) {
+        match swap() {
             Ok(()) => {
-                running.preferred = Some(target.to_owned());
+                running.preferred = Some(program.to_owned());
                 running.broken = 0;
                 Ok(true)
             }
-            // A killed run leaves the list just before its tree is gone, so
-            // the old file can still be in use: busy, tried again later.
+            // A file can still be in use, by a killed run whose tree is not
+            // gone yet or a virus scan of the new files: tried again later.
             Err(error) if in_use(&error) => Ok(false),
             Err(error) => Err(error),
         }
@@ -442,6 +464,12 @@ mod tests {
         }
     }
 
+    /// A copy of `cmd` as the bundled yt-dlp of the app in `dir`.
+    fn bundle_cmd(dir: &Path) {
+        std::fs::create_dir_all(bundled_in(dir).parent().unwrap()).unwrap();
+        std::fs::copy(cmd(), bundled_in(dir)).unwrap();
+    }
+
     /// Waits for `what` itself, up to a bound no loaded machine outruns.
     async fn wait_until(what: &str, condition: impl Fn() -> bool) {
         let started = Instant::now();
@@ -454,12 +482,29 @@ mod tests {
         panic!("{what} did not happen within {PATIENCE:?}");
     }
 
+    /// The yt-dlp a build puts beside the app in `dir`.
+    fn bundled_in(dir: &Path) -> PathBuf {
+        dir.join("yt-dlp").join("yt-dlp.exe")
+    }
+
+    #[test]
+    fn the_bundled_ytdlp_is_the_unpacked_folder_beside_the_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = bundled_in(dir.path());
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(&program, "").unwrap();
+        // A onefile copy left by an older version is not run.
+        std::fs::write(dir.path().join("yt-dlp.exe"), "").unwrap();
+
+        assert_eq!(sidecars_in(dir.path()).program(), Some(program));
+    }
+
     #[tokio::test]
     async fn a_run_waits_for_the_earlier_update_to_be_taken_up() {
         let dir = tempfile::tempdir().unwrap();
         let updated = dir.path().join("updated.exe");
         std::fs::copy(cmd(), &updated).unwrap();
-        std::fs::copy(cmd(), dir.path().join("yt-dlp.exe")).unwrap();
+        bundle_cmd(dir.path());
         let sidecars = sidecars_in(dir.path());
         let hold = sidecars.hold();
         let mut run = std::pin::pin!(sidecars.run(args(&["/c", "exit 0"])));
@@ -480,7 +525,7 @@ mod tests {
     #[tokio::test]
     async fn nothing_waits_when_no_update_is_being_taken_up() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::copy(cmd(), dir.path().join("yt-dlp.exe")).unwrap();
+        bundle_cmd(dir.path());
         let sidecars = sidecars_in(dir.path());
 
         let run = sidecars.run(args(&["/c", "exit 0"]));
@@ -502,12 +547,13 @@ mod tests {
             tokio::spawn(async move { running.execute(&cmd(), script, TIMEOUT, false).await });
         wait_until("the run to start", || ready.exists()).await;
 
-        assert!(!sidecars.swap_in(&staged, &target).unwrap());
+        let swap = || std::fs::rename(&staged, &target);
+        assert!(!sidecars.swap_in(&target, swap).unwrap());
         assert_eq!(std::fs::read(&target).unwrap(), b"old");
         assert_eq!(sidecars.program(), None);
 
         run.await.unwrap().unwrap();
-        assert!(sidecars.swap_in(&staged, &target).unwrap());
+        assert!(sidecars.swap_in(&target, swap).unwrap());
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
         assert!(!staged.exists());
         assert_eq!(sidecars.program(), Some(target));
@@ -530,20 +576,22 @@ mod tests {
             .open(&target)
             .unwrap();
 
-        assert!(!sidecars.swap_in(&staged, &target).unwrap());
+        let swap = || std::fs::rename(&staged, &target);
+        assert!(!sidecars.swap_in(&target, swap).unwrap());
         assert!(staged.exists());
 
         drop(held);
-        assert!(sidecars.swap_in(&staged, &target).unwrap());
+        assert!(sidecars.swap_in(&target, swap).unwrap());
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
     }
 
     #[test]
     fn the_preferred_copy_is_run_while_it_is_there() {
         let dir = tempfile::tempdir().unwrap();
-        let bundled = dir.path().join("yt-dlp.exe");
+        let bundled = bundled_in(dir.path());
         let updated = dir.path().join("update").join("yt-dlp.exe");
         std::fs::create_dir_all(updated.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(bundled.parent().unwrap()).unwrap();
         std::fs::write(&bundled, "").unwrap();
         std::fs::write(dir.path().join("deno.exe"), "").unwrap();
         let sidecars = sidecars_in(dir.path());
@@ -563,7 +611,7 @@ mod tests {
     #[tokio::test]
     async fn a_preferred_copy_that_does_not_start_falls_back_to_the_bundled_one() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::copy(cmd(), dir.path().join("yt-dlp.exe")).unwrap();
+        bundle_cmd(dir.path());
         let updated = dir.path().join("updated.exe");
         std::fs::write(&updated, "not a program").unwrap();
         let sidecars = sidecars_in(dir.path());
@@ -573,21 +621,41 @@ mod tests {
 
         assert!(output.success);
         assert!(output.stdout.starts_with(b"ran"));
-        assert_eq!(sidecars.program(), Some(dir.path().join("yt-dlp.exe")));
+        assert_eq!(sidecars.program(), Some(bundled_in(dir.path())));
+    }
+
+    /// A swap can put a new copy in place while a run is starting the old one.
+    #[test]
+    fn giving_up_a_copy_keeps_the_one_swapped_in_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("old.exe"), dir.path().join("new.exe"));
+        std::fs::write(&new, "").unwrap();
+        let sidecars = sidecars_in(dir.path());
+        sidecars.prefer(Some(new.clone()));
+
+        sidecars.give_up(&old);
+        assert_eq!(sidecars.program(), Some(new.clone()));
+        sidecars.give_up(&new);
+        assert_eq!(sidecars.program(), None);
     }
 
     /// An updated copy in `dir/yt-dlp-update`, kept in the record as `version`.
     fn updated_in(dir: &Path, sidecars: &Sidecars) -> PathBuf {
         let folder = dir.join("yt-dlp-update");
         std::fs::create_dir_all(&folder).unwrap();
-        let updated = folder.join("yt-dlp.exe");
+        let updated = folder
+            .join("versions")
+            .join("2026.12.01")
+            .join("yt-dlp.exe");
+        std::fs::create_dir_all(updated.parent().unwrap()).unwrap();
         std::fs::write(&updated, "updated").unwrap();
         std::fs::write(
             folder.join("update.json"),
             r#"{"installed":{"version":"2026.12.01","sha256":"ab"}}"#,
         )
         .unwrap();
-        std::fs::write(dir.join("yt-dlp.exe"), "bundled").unwrap();
+        std::fs::create_dir_all(bundled_in(dir).parent().unwrap()).unwrap();
+        std::fs::write(bundled_in(dir), "bundled").unwrap();
         sidecars.prefer(Some(updated.clone()));
         updated
     }
@@ -604,8 +672,8 @@ mod tests {
         }
         sidecars.report(Some(&updated), Health::Broke);
 
-        assert_eq!(sidecars.program(), Some(dir.path().join("yt-dlp.exe")));
-        assert!(!updated.exists());
+        assert_eq!(sidecars.program(), Some(bundled_in(dir.path())));
+        assert!(!updated.parent().unwrap().exists());
         let record = std::fs::read_to_string(dir.path().join("yt-dlp-update/update.json")).unwrap();
         assert!(!record.contains("\"sha256\""), "{record}");
         assert!(record.contains("2026.12.01"), "{record}");
@@ -616,7 +684,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sidecars = sidecars_in(dir.path());
         let updated = updated_in(dir.path(), &sidecars);
-        let bundled = dir.path().join("yt-dlp.exe");
+        let bundled = bundled_in(dir.path());
 
         for _ in 0..10 {
             sidecars.report(Some(&bundled), Health::Broke);
@@ -632,7 +700,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sidecars = sidecars_in(dir.path());
         let updated = updated_in(dir.path(), &sidecars);
-        let bundled = dir.path().join("yt-dlp.exe");
+        let bundled = bundled_in(dir.path());
 
         for _ in 0..10 {
             sidecars.report(Some(&updated), Health::Broke);
@@ -667,7 +735,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sidecars = sidecars_in(dir.path());
         let updated = updated_in(dir.path(), &sidecars);
-        let bundled = dir.path().join("yt-dlp.exe");
+        let bundled = bundled_in(dir.path());
         sidecars.prefer(None);
 
         for _ in 0..10 {
@@ -726,7 +794,8 @@ mod tests {
                 ..Sidecars::default()
             };
             assert_eq!(sidecars.deno(), Err(ResolveError::MissingYtDlp));
-            let ytdlp = dir.path().join(format!("yt-dlp{suffix}"));
+            let ytdlp = bundled_in(dir.path());
+            std::fs::create_dir_all(ytdlp.parent().unwrap()).unwrap();
             std::fs::write(&ytdlp, "").unwrap();
             assert_eq!(sidecars.deno(), Err(ResolveError::MissingDeno));
             let deno = dir.path().join(format!("deno{suffix}"));

@@ -12,6 +12,7 @@
   import Toast from './lib/components/Toast.svelte';
   import TopBar from './lib/components/TopBar.svelte';
   import UpdateNotice from './lib/components/UpdateNotice.svelte';
+  import WindowControls from './lib/components/WindowControls.svelte';
   import { gateCause, provideDismissals } from './lib/dismissed.svelte';
   import { shortcutFor } from './lib/shortcuts';
   import Home from './routes/Home.svelte';
@@ -58,6 +59,7 @@
     release,
     panels,
     mini,
+    windowControls,
   } = stores;
 
   // With it, songs still waiting for a match can be played.
@@ -426,6 +428,8 @@
       onclose={() => playlists.stopChoosing()}
     />
   {/if}
+
+  <WindowControls controls={windowControls} />
 {/if}
 
 <!-- A new notice is a new element, so it is announced again. The mini player shows it too. -->

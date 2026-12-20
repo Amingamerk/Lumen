@@ -16,7 +16,7 @@ use crate::sources::spotify::{
     CREDENTIAL_SERVICE, ImportState, ImportStatus, LIST_CREDENTIAL_SERVICE, LoginAttempt,
     PageIdentity, Session, Spotify, session_cookie,
 };
-use crate::sources::youtube::{HttpTransport, SystemClock};
+use crate::sources::youtube::{HttpTransport, SystemClock, in_background};
 
 /// Sent on every step of an import. Mirrored in `src/lib/ipc.ts`.
 pub const SPOTIFY_IMPORT_CHANGED: &str = "spotify-import-changed";
@@ -141,7 +141,7 @@ pub async fn import_from_spotify<R: Runtime>(
     if !service.needs_login() {
         // The user asking is what ends a pause.
         service.resume();
-        tauri::async_runtime::spawn(async move { service.run().await });
+        tauri::async_runtime::spawn(in_background(async move { service.run().await }));
         matching::go_on(&app);
         return Ok(());
     }
@@ -161,7 +161,7 @@ pub async fn update_from_spotify<R: Runtime>(
         close_login(&app)?;
         // The user asking is what ends a pause.
         service.resume();
-        tauri::async_runtime::spawn(async move { service.update().await });
+        tauri::async_runtime::spawn(in_background(async move { service.update().await }));
         matching::go_on(&app);
         return Ok(());
     }

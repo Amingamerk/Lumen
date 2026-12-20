@@ -10,7 +10,7 @@ use super::{IpcError, MAIN_WINDOW, playlists};
 use crate::catalog::TrackSlice;
 use crate::secrets::WindowsStore;
 use crate::sources::ImportStatus;
-use crate::sources::youtube::{HttpTransport, Import, SystemClock};
+use crate::sources::youtube::{HttpTransport, Import, SystemClock, in_background};
 
 /// Sent on every step of an import. Mirrored in `src/lib/ipc.ts`.
 pub const YOUTUBE_IMPORT_CHANGED: &str = "youtube-import-changed";
@@ -65,7 +65,7 @@ pub async fn get_youtube_import(
 #[tauri::command]
 pub async fn import_from_youtube(handle: State<'_, YoutubeImportHandle>) -> Result<(), IpcError> {
     let import = Arc::clone(handle.import()?);
-    tauri::async_runtime::spawn(async move { import.run().await });
+    tauri::async_runtime::spawn(in_background(async move { import.run().await }));
     Ok(())
 }
 
@@ -73,7 +73,7 @@ pub async fn import_from_youtube(handle: State<'_, YoutubeImportHandle>) -> Resu
 #[tauri::command]
 pub async fn update_from_youtube(handle: State<'_, YoutubeImportHandle>) -> Result<(), IpcError> {
     let import = Arc::clone(handle.import()?);
-    tauri::async_runtime::spawn(async move { import.update().await });
+    tauri::async_runtime::spawn(in_background(async move { import.update().await }));
     Ok(())
 }
 

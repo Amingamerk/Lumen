@@ -19,7 +19,10 @@ pub use account::{Account, AccountStatus, Generation, LoginAttempt};
 pub use cookies::Cookie;
 // The gate and the network seam serve Spotify and SoundCloud too, each with a
 // state file of its own.
-pub use gate::{Gate, GateClock, GateError, GateView, Kind, PauseReason, SystemClock, Verdict};
+pub use gate::{
+    Gate, GateClock, GateError, GateView, Kind, Lane, Link, PauseReason, SystemClock, Verdict,
+    in_background, inherit,
+};
 pub use http::HttpTransport;
 pub use import::Import;
 pub use search::{Cache as SearchCache, Parsed, SongHit, key as search_key};
@@ -35,7 +38,7 @@ pub const CREDENTIAL_SERVICE: &str = "lumen-youtube-music";
 /// The stand-ins other modules' tests build a service from.
 #[cfg(test)]
 pub(crate) mod testing {
-    pub(crate) use super::gate::{FakeClock, TempDir};
+    pub(crate) use super::gate::{FOLLOW_GAP, FakeClock, TempDir};
     pub(crate) use super::search::song_reply;
     pub use super::session::fake::{cookie, music_page, signed_in_cookies};
     pub(crate) use super::transport::fake::FakeTransport;
