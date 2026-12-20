@@ -86,22 +86,23 @@ async fn an_update_with_no_changes_sends_the_likes_page_and_the_list() {
 }
 
 #[tokio::test]
-async fn only_new_and_changed_playlists_are_read() {
+async fn only_new_playlists_are_read() {
     let f = Fixture::new();
     f.imported().await;
     let sent = f.transport.sent();
     f.likes(&[1, 2, 3], None);
+    // Nine has a new song at SoundCloud, which only pulling it brings.
     f.marked(&[(8, "Eight", 1), (9, "Nine renamed", 2), (10, "Ten", 1)]);
-    f.playlist(9, 2, &[1]);
     f.playlist(10, 3, &[]);
 
     f.import.update().await;
 
     assert_eq!(f.state(), ImportState::Done);
-    assert_eq!(f.transport.sent(), sent + 4);
-    assert_eq!(f.entries("soundcloud-9"), ["Song 2", "Song 1"]);
+    assert_eq!(f.transport.sent(), sent + 3);
+    assert_eq!(f.entries("soundcloud-9"), ["Song 2"]);
     assert_eq!(f.entries("soundcloud-10"), ["Song 3"]);
     assert_eq!(f.entries("soundcloud-8"), ["Song 1"]);
+    // Nine's new name came with the list, and ten is new.
     assert_eq!(
         f.changes(),
         Some(UpdateChanges {

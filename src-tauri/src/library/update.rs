@@ -1,6 +1,7 @@
 //! What an update of an import reads and writes: which liked songs the last
-//! import listed, new ones put on top of them, and which imported playlists
-//! have changed on their service.
+//! import listed, new ones put on top of them, and which listed playlists are
+//! new. A playlist already imported is not read by an update: pulling its new
+//! songs is its own request.
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use uuid::Uuid;
@@ -38,11 +39,9 @@ pub struct PlaylistContent {
 /// What an update has to do about a listed playlist.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Listed {
-    /// New, or its songs may have changed: it has to be read. With what the
-    /// local copy holds now, if there is one.
+    /// New here: it has to be read.
     Read {
         playlist: String,
-        before: Option<PlaylistContent>,
     },
     /// Its songs are as they were; its name or cover was written anew.
     Refreshed {
@@ -50,6 +49,17 @@ pub enum Listed {
         renamed: bool,
     },
     Unchanged,
+}
+
+/// An imported playlist as the local copy has it, to read it at its service.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedPlaylist {
+    pub kind: SourceKind,
+    /// The id the service knows it by.
+    pub remote_id: String,
+    pub name: String,
+    pub cover_url: Option<String>,
+    pub marker: Option<String>,
 }
 
 /// An imported playlist as its service knows it. The one place that says what
@@ -225,13 +235,12 @@ impl Library {
         self.has_playlist(&key.local_id())
     }
 
-    /// Compares a listed playlist with the local copy, and writes a new name and
-    /// cover of one whose songs have not changed; a name the user chose stays.
-    /// A playlist the user deleted is never read again. A service that says nothing
-    /// that changes with them has the playlist read again. One that could not be
-    /// read is left alone, with or without a local copy, until it is listed
-    /// otherwise than it was then, or, where the service says nothing, for a
-    /// week.
+    /// Compares a listed playlist with the local copy. One that is not here yet
+    /// has to be read; one that is here is never read again by an update, and
+    /// only takes a new name and cover from the list (a name the user chose
+    /// stays). A playlist the user deleted is never read again. One that could
+    /// not be read and is not here is left alone until it is listed otherwise
+    /// than it was then, or, where the service says nothing, for a week.
     pub fn see_listed_playlist(
         &self,
         kind: SourceKind,
@@ -254,40 +263,32 @@ impl Library {
         if ignored {
             return Ok(Listed::Unchanged);
         }
-        let local: Option<(String, Option<String>, Option<String>, bool)> = conn
+        let local: Option<(String, Option<String>, bool)> = conn
             .query_row(
-                "SELECT name, cover_url, marker, locally_renamed FROM playlists WHERE id = ?1",
+                "SELECT name, cover_url, locally_renamed FROM playlists WHERE id = ?1",
                 [&id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
-        let left_out: Option<(Option<String>, i64)> = conn
-            .query_row(
-                "SELECT marker, left_at FROM left_out_playlists WHERE playlist_id = ?1",
-                [&id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let unchanged = match &left_out {
-            Some((marker, left_at)) => {
+        let Some((name, cover_url, renamed_here)) = local else {
+            let left_out: Option<(Option<String>, i64)> = conn
+                .query_row(
+                    "SELECT marker, left_at FROM left_out_playlists WHERE playlist_id = ?1",
+                    [&id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let waits = left_out.is_some_and(|(marker, left_at)| {
                 // Either way from now, so a clock that was set back does not
                 // hold it for longer.
-                let waited = sql_int(self.now_ms()).abs_diff(*left_at);
+                let waited = sql_int(self.now_ms()).abs_diff(left_at);
                 marker.as_deref() == listed.marker && (marker.is_some() || waited < RETRY_AFTER_MS)
-            }
-            None => local.as_ref().is_some_and(|(_, _, marker, _)| {
-                listed.marker.is_some() && marker.as_deref() == listed.marker
-            }),
-        };
-        if !unchanged {
-            let before = content(&conn, &id)?;
-            return Ok(Listed::Read {
-                playlist: id,
-                before,
             });
-        }
-        let Some((name, cover_url, _, renamed_here)) = local else {
-            return Ok(Listed::Unchanged);
+            return Ok(if waits {
+                Listed::Unchanged
+            } else {
+                Listed::Read { playlist: id }
+            });
         };
         let new_name = if renamed_here { &name } else { listed.name };
         if *new_name == name && cover_url.as_deref() == listed.cover_url {
@@ -301,6 +302,27 @@ impl Library {
             renamed: *new_name != name,
             playlist: id,
         })
+    }
+
+    /// The imported playlist `id` as the local copy has it. `None` for one of
+    /// the user's own, and an error for one that is not here.
+    pub fn imported_playlist(&self, id: &str) -> Result<Option<ImportedPlaylist>, LibraryError> {
+        let conn = self.conn();
+        let Some((kind, remote_id, name)) = super::playlists::origin(&conn, id)? else {
+            return Ok(None);
+        };
+        let (cover_url, marker) = conn.query_row(
+            "SELECT cover_url, marker FROM playlists WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok(Some(ImportedPlaylist {
+            kind,
+            remote_id,
+            name,
+            cover_url,
+            marker,
+        }))
     }
 
     /// What the local playlist holds, if it is there.
@@ -357,6 +379,79 @@ mod tests {
         };
         let seen = library.see_listed_playlist(SourceKind::Spotify, listed);
         matches!(seen.unwrap(), Listed::Read { .. })
+    }
+
+    fn import_playlist(library: &Library, marker: Option<&str>) {
+        let playlist = SpotifyPlaylist {
+            spotify_id: "p".to_owned(),
+            name: "P".to_owned(),
+            cover_url: None,
+            marker: marker.map(str::to_owned),
+        };
+        let import = SpotifyImport {
+            run: 1,
+            next_offset: 0,
+            total: None,
+            liked_done: true,
+            list_offset: 0,
+            list_done: true,
+            found: 0,
+            finished: true,
+        };
+        library.queue_spotify_update(&[playlist], import).unwrap();
+        let queued = library.next_spotify_playlist().unwrap().unwrap();
+        library
+            .store_spotify_entries(&queued, &[], true, import)
+            .unwrap();
+    }
+
+    fn see(library: &Library, name: &str, cover: Option<&str>, marker: Option<&str>) -> Listed {
+        let listed = ListedPlaylist {
+            service_id: "p",
+            name,
+            cover_url: cover,
+            marker,
+        };
+        library
+            .see_listed_playlist(SourceKind::Spotify, listed)
+            .unwrap()
+    }
+
+    #[test]
+    fn an_update_reads_only_a_playlist_that_is_not_imported_yet() {
+        let (library, _) = memory();
+        assert!(matches!(
+            see(&library, "P", None, Some("a")),
+            Listed::Read { .. }
+        ));
+
+        import_playlist(&library, Some("a"));
+
+        // Whatever the service says changed, the playlist is not read again.
+        for marker in [Some("a"), Some("b"), None] {
+            assert!(
+                !matches!(see(&library, "P", None, marker), Listed::Read { .. }),
+                "{marker:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_imported_playlist_takes_a_new_name_and_cover_without_being_read() {
+        let (library, _) = memory();
+        import_playlist(&library, Some("a"));
+
+        let seen = see(&library, "P renamed", Some("https://i.example/c.jpg"), None);
+
+        assert!(
+            matches!(seen, Listed::Refreshed { renamed: true, .. }),
+            "{seen:?}"
+        );
+        assert_eq!(library.playlist("spotify-p").unwrap().name, "P renamed");
+        assert!(matches!(
+            see(&library, "P renamed", Some("https://i.example/c.jpg"), None),
+            Listed::Unchanged
+        ));
     }
 
     #[test]

@@ -16,6 +16,8 @@ export function createFakeSystem(ctx: FakeContext) {
     availableUpdate: null as AvailableUpdate | null,
     /** What `getYtdlpAutoUpdate` answers. */
     ytdlpAutoUpdate: true,
+    /** What `getAutoUpdateLibrary` answers. */
+    autoUpdateLibrary: true,
     aboutInfo: {
       lumenVersion: '1.0.0',
       ytdlpVersion: '2026.11.23',
@@ -112,6 +114,15 @@ export function createFakeSystem(ctx: FakeContext) {
     async setYtdlpAutoUpdate(enabled: boolean): Promise<boolean> {
       await ctx.command('setYtdlpAutoUpdate', enabled);
       part.ytdlpAutoUpdate = enabled;
+      return enabled;
+    },
+    async getAutoUpdateLibrary(): Promise<boolean> {
+      ctx.calls.push('getAutoUpdateLibrary');
+      return part.autoUpdateLibrary;
+    },
+    async setAutoUpdateLibrary(enabled: boolean): Promise<boolean> {
+      await ctx.command('setAutoUpdateLibrary', enabled);
+      part.autoUpdateLibrary = enabled;
       return enabled;
     },
     openLogsFolder: () => ctx.command('openLogsFolder'),

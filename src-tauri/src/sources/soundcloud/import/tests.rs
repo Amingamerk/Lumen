@@ -8,6 +8,7 @@ use crate::sources::soundcloud::testing::{CLIENT_ID, Service, connected, ok, sta
 use crate::sources::youtube::testing::{FakeClock, FakeTransport, TempDir};
 use crate::sources::youtube::{GateView, PauseReason, Response};
 
+mod pull;
 mod update;
 
 const NOW: u64 = 1_700_000_000_000;

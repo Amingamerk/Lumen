@@ -21,6 +21,8 @@ const TICK_MS = 250;
 /** Earlier than this into a song, Previous goes to the song before. */
 const RESTART_MS = 3_000;
 const REPEATS: RepeatMode[] = ['off', 'all', 'one'];
+/** How long a pull of new songs seems to take. */
+const PULL_MS = 900;
 
 export function previewBridge() {
   const bridge = fakeBridge();
@@ -43,6 +45,13 @@ export function previewBridge() {
     { id: 'big-list', name: 'Everything (5,000 songs)', entries: bigList },
     { id: 'imported-mix', name: 'Weekly finds', entries: imported, importedFrom: 'spotify' },
   ];
+  // Reading an imported playlist at its service takes a moment; two songs come.
+  const pullPlaylistUpdates = bridge.pullPlaylistUpdates;
+  bridge.pullPlaylistUpdates = async (id) => {
+    const answer = await pullPlaylistUpdates(id);
+    await new Promise((done) => setTimeout(done, PULL_MS));
+    return answer;
+  };
   const library = [...nightShift, ...morningRun, ...imported];
   for (const row of [...library, ...bigList]) bridge.rowsById.set(row.id, row);
   bridge.likedIds = library.filter((_, at) => at % 3 === 0).map((row) => row.id);

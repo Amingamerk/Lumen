@@ -79,7 +79,7 @@ fn count_entries(conn: &Connection, id: &str) -> Result<usize, LibraryError> {
 
 /// The service and the id there of an imported playlist, with its name here.
 /// `None` for a playlist of the user's own.
-fn origin(
+pub(super) fn origin(
     conn: &Connection,
     id: &str,
 ) -> Result<Option<(SourceKind, String, String)>, LibraryError> {
@@ -645,6 +645,13 @@ impl Library {
         )?;
         tx.commit()?;
         Ok(true)
+    }
+
+    /// How many entries the playlist holds.
+    pub fn playlist_entry_count(&self, id: &str) -> Result<usize, LibraryError> {
+        let conn = self.conn();
+        require(&conn, id)?;
+        count_entries(&conn, id)
     }
 
     /// Every Track of the playlist by id, in its order, repeats included.

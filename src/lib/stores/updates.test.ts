@@ -47,4 +47,32 @@ describe('updates store', () => {
 
     expect(updates.ytdlpAutoUpdate).toBe(false);
   });
+
+  it('shows whether the library updates itself in the background, on until turned off', async () => {
+    const bridge = fakeBridge();
+    const updates = new UpdatesStore(bridge);
+    expect(updates.libraryAutoUpdate).toBeNull();
+
+    await updates.connect();
+    expect(bridge.calls).toContain('getAutoUpdateLibrary');
+    expect(updates.libraryAutoUpdate).toBe(true);
+
+    await updates.setLibraryAutoUpdate(false);
+
+    expect(bridge.commands).toEqual([['setAutoUpdateLibrary', false]]);
+    expect(updates.libraryAutoUpdate).toBe(false);
+    expect(updates.ytdlpAutoUpdate).toBe(true);
+  });
+
+  it('keeps the library switch as it was when Rust refuses the change', async () => {
+    const bridge = fakeBridge();
+    const updates = new UpdatesStore(bridge);
+    await updates.connect();
+    bridge.failCommands = 'the library is not open';
+
+    await updates.setLibraryAutoUpdate(false);
+
+    expect(updates.libraryAutoUpdate).toBe(true);
+    expect(updates.error).toBe('the library is not open');
+  });
 });

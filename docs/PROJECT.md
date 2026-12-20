@@ -232,8 +232,11 @@ ordinary user's client and stay quiet.
   account lets nothing through. Nothing is retried.
 - **Spotify import is paced.** Fetch pages slowly, once, and cache. Re-import only on request.
 - **Updating an import asks for less.** For each service an update reads liked songs only down to the known ones and
-  only the new or changed playlists, through the same session, gate, pacing and 429 handling as the import. It runs only
-  on request, never on a timer.
+  only the playlists that are new here (those already imported are never read again by an update, and nothing is ever
+  removed), through the same session, gate, pacing and 429 handling as the import. A playlist's own new songs come
+  only from the user's **Pull new songs**. An update also runs in the background (Settings switch, on by default):
+  20 s after start, then every 3 hours, one service at a time, never opening a login window and skipping a service
+  that is cooling down, paused, expired or busy.
 - **YouTube Music import is paced.** It starts only on request and reads one `browse` page at a time through the
   YouTube Music gate, with a further 1-2 s (random) between pages, so a search or a song can go in between. A `429`,
   a refused session or a failed request stops it, and nothing is retried until the user asks.
@@ -600,14 +603,15 @@ tell the UI is `sources/import.rs`.
 Each of the three imports has an **update** (`update.rs` in `sources/youtube/import/`, `sources/soundcloud/import/`
 and `sources/spotify/service/`). It reads the liked songs from the newest until a page ends in songs the last import
 listed, holds them in memory and writes them on top of that service's list in one step (`library/update.rs`). It then
-reads the whole list of playlists and puts the new and changed ones in the import's own queue, so they are read,
-retried, cancelled and resumed as in an import. What changes with a playlist's songs is kept with it
-(`playlists.marker`): Spotify's `revisionId` (else its count of songs, where the list gives one), SoundCloud's
-`track_count` and `last_modified`, or the YouTube Music line under the name when it counts songs (in a language listed
-in `youtube/import/pages.rs`); without one the playlist is read again, as is each playlist on the first update after an
-import made before markers were kept. A playlist that could not be read is kept with what its listing then said
-(`left_out_playlists`) and is asked for again only once that differs, after 7 days where the listing said nothing, or
-by a full import. SoundCloud and YouTube Music name the account, and an update refuses another one before it writes
+reads the whole list of playlists and puts only the playlists that are not imported yet (and not ignored) in the import's
+own queue, so they are read, retried, cancelled and resumed as in an import; for one already imported only a new name
+and cover from the list are written. `pull_playlist_updates` (`ipc/playlists.rs`) is the one way an imported
+playlist is read again: each service's `pull_playlist` queues just that playlist as a one-playlist update and merges
+it through the same additive write (`library/playlists.rs`), so removed entries, a chosen name and hidden stay as they
+are. A playlist that could not be read is kept with what its listing then said (`left_out_playlists`) and is asked for
+again only once that differs, after 7 days where the listing said nothing, or by a full import. The background update
+is `ipc/auto_update.rs` (the setting `auto_update_library`, and the schedule) over `sources/background.rs` (a round
+that updates each ready service in turn). SoundCloud and YouTube Music name the account, and an update refuses another one before it writes
 anything. Spotify's replies do not: there the read of the liked songs has to end in three the last import listed, within
 five pages; where fewer than three can be read, its playlists have to tell, and where it left too few of both, the
 update goes on. The Spotify sign-in is not forgotten while an update runs.

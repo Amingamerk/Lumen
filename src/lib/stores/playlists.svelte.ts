@@ -5,6 +5,7 @@ import type {
   IgnoredPlaylist,
   PlaylistsChanged,
   PlaylistSummary,
+  PullPlaylistResult,
   TrackRow,
 } from '../ipc';
 import { TrackWindow } from './trackWindow.svelte';
@@ -118,6 +119,22 @@ export class PlaylistsStore {
 
   removeEntry(id: string, position: number, trackId: string): Promise<boolean> {
     return this.#send(() => this.#bridge.removeFromPlaylist(id, position, trackId));
+  }
+
+  /**
+   * Reads an imported playlist again at its service and adds only the songs it
+   * lacks. What Rust did, or `null` if it could not; the reason is on `error`.
+   * The list and the page follow Rust's event.
+   */
+  async pull(id: string): Promise<PullPlaylistResult | null> {
+    try {
+      const result = await this.#bridge.pullPlaylistUpdates(id);
+      this.error = null;
+      return result;
+    } catch (error) {
+      setFailure(this, error);
+      return null;
+    }
   }
 
   /** Moves the entry at `from` to the place `to`. */

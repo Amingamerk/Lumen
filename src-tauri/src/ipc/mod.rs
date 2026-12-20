@@ -8,6 +8,7 @@ pub mod about;
 pub mod account;
 pub mod art;
 pub mod audio_settings;
+pub mod auto_update;
 pub mod backups;
 #[cfg(debug_assertions)]
 mod break_url;
@@ -102,6 +103,9 @@ pub enum IpcError {
     SleepTimer(String),
     #[error(transparent)]
     Lyrics(#[from] crate::lyrics::LyricsError),
+    /// Why a pull of an imported playlist's new songs gave nothing: a fixed text.
+    #[error("{0}")]
+    Pull(String),
 }
 
 /// The webview receives the message as a plain string.

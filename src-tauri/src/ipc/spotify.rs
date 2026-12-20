@@ -191,6 +191,25 @@ fn sign_in<R: Runtime>(
     Ok(())
 }
 
+/// Opens the login window, or shows the one already open, for a pull of the
+/// playlist `local` that follows the sign-in.
+pub(super) fn sign_in_to_pull<R: Runtime>(
+    app: AppHandle<R>,
+    handle: &SpotifyHandle,
+    service: Arc<Service>,
+    local: &str,
+) -> Result<(), IpcError> {
+    let _opening = lock(&handle.opening);
+    if let Some(window) = app.get_webview_window(LOGIN_WINDOW) {
+        service.retarget_pull_login(local);
+        return Ok(login_window::focus(&window)?);
+    }
+    let attempt = service.begin_pull_login(local);
+    open_login(&app)?;
+    tauri::async_runtime::spawn(watch_login(app, service, attempt));
+    Ok(())
+}
+
 /// Gives up on the import and forgets the sign-in.
 #[tauri::command]
 pub async fn cancel_spotify_import<R: Runtime>(
@@ -263,7 +282,10 @@ async fn watch_login<R: Runtime>(app: AppHandle<R>, service: Arc<Service>, attem
     if stored {
         // A new sign-in is what an expired one waited for.
         matching::go_on(&app);
-        if service.updating() {
+        if let Some(local) = service.take_pull_target() {
+            // How it ended is shown as the import state.
+            let _ = in_background(service.pull_playlist(&local)).await;
+        } else if service.updating() {
             service.update().await;
         } else {
             service.run().await;

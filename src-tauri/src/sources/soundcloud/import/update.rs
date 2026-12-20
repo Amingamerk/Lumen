@@ -4,9 +4,13 @@
 
 use super::{Import, MAX_PAGES, unsaved, why};
 use crate::catalog::SourceKind;
-use crate::library::{LibraryError, SoundcloudImport, SoundcloudPlaylist, SoundcloudSong};
+use crate::library::{
+    ImportedPlaylist, LibraryError, SoundcloudImport, SoundcloudPlaylist, SoundcloudSong,
+};
 use crate::secrets::SecretStore;
-use crate::sources::import::{ACCOUNT_PAGES, NO_IMPORT, NewLikes, OTHER_ACCOUNT, sort_listed};
+use crate::sources::import::{
+    ACCOUNT_PAGES, NO_IMPORT, NewLikes, OTHER_ACCOUNT, UNFINISHED_IMPORT, sort_listed,
+};
 use crate::sources::soundcloud::StreamFault;
 use crate::sources::soundcloud::service::{Got, Want};
 use crate::sources::youtube::{GateClock, Transport};
@@ -35,24 +39,7 @@ where
         let wanted = || self.lock().generation == generation;
         let (login, user) = self.account.account(wanted).await.map_err(why)?;
         let recorded = last.is_some();
-        let last = match last {
-            Some(last) => last,
-            None => SoundcloudImport {
-                run: self
-                    .library
-                    .latest_likes_run(kind)
-                    .map_err(|e| unsaved(&e))?
-                    .unwrap_or(1),
-                user_id: user,
-                next_page: None,
-                pages: 0,
-                read: 0,
-                liked_done: true,
-                list_done: true,
-                found: 0,
-                finished: true,
-            },
-        };
+        let last = self.baseline(last, user)?;
         if user != last.user_id {
             return Err(OTHER_ACCOUNT.to_owned());
         }
@@ -96,6 +83,65 @@ where
         })?;
         self.lock().update.queued = true;
         self.read_queue(generation, login, import).await
+    }
+
+    /// Reads the imported playlist again and adds the songs it has not seen: the
+    /// likes and the list of playlists are not asked for.
+    pub(super) async fn pull(
+        &self,
+        generation: u64,
+        local: &str,
+        playlist: &ImportedPlaylist,
+    ) -> Result<(), String> {
+        let last = self.library.soundcloud_import().map_err(|e| unsaved(&e))?;
+        if last.as_ref().is_some_and(|last| !last.finished) {
+            return Err(UNFINISHED_IMPORT.to_owned());
+        }
+        let wanted = || self.lock().generation == generation;
+        let (login, user) = self.account.account(wanted).await.map_err(why)?;
+        let last = self.baseline(last, user)?;
+        if user != last.user_id {
+            return Err(OTHER_ACCOUNT.to_owned());
+        }
+        let queued = SoundcloudPlaylist {
+            soundcloud_id: playlist.remote_id.clone(),
+            name: playlist.name.clone(),
+            cover_url: playlist.cover_url.clone(),
+            marker: playlist.marker.clone(),
+        };
+        self.lock().update.watch(&self.library, local);
+        let import = self.keep(generation, |library| {
+            library.queue_soundcloud_update(&[queued], &last)
+        })?;
+        self.lock().update.queued = true;
+        self.read_queue(generation, login, import).await
+    }
+
+    /// The finished import an update or a pull goes on from: the last one, or,
+    /// where none is recorded, one made up from the likes held.
+    fn baseline(
+        &self,
+        last: Option<SoundcloudImport>,
+        user: u64,
+    ) -> Result<SoundcloudImport, String> {
+        if let Some(last) = last {
+            return Ok(last);
+        }
+        let run = self
+            .library
+            .latest_likes_run(SourceKind::SoundCloud)
+            .map_err(|e| unsaved(&e))?;
+        Ok(SoundcloudImport {
+            run: run.unwrap_or(1),
+            user_id: user,
+            next_page: None,
+            pages: 0,
+            read: 0,
+            liked_done: true,
+            list_done: true,
+            found: 0,
+            finished: true,
+        })
     }
 
     /// Whether there is anything of an import to bring up to date.

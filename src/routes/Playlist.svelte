@@ -2,6 +2,7 @@
 <script lang="ts">
   import { SOURCE_NAMES } from '../lib/sources';
   import MusicNotesIcon from 'phosphor-svelte/lib/MusicNotesIcon';
+  import ArrowsClockwiseIcon from 'phosphor-svelte/lib/ArrowsClockwiseIcon';
   import DotsThreeIcon from 'phosphor-svelte/lib/DotsThreeIcon';
   import EyeSlashIcon from 'phosphor-svelte/lib/EyeSlashIcon';
   import PencilSimpleIcon from 'phosphor-svelte/lib/PencilSimpleIcon';
@@ -36,9 +37,11 @@
     shuffle: boolean;
     onshuffle: () => void;
     onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
+    /** Tells the user something short, as a notice over the app. */
+    onsay: (message: string) => void;
   }
 
-  let { playlists, library, id, matched, shuffle, onshuffle, onqueue }: Props = $props();
+  let { playlists, library, id, matched, shuffle, onshuffle, onqueue, onsay }: Props = $props();
 
   const playlist = $derived(playlists.find(id));
   const headerTint = new HeaderTint((trackId) => library.artworkColor(trackId));
@@ -90,6 +93,29 @@
     event.preventDefault();
     if (name.trim()) void playlists.rename(id, name);
     renaming = false;
+  }
+
+  let pulling = $state(false);
+
+  /** Reads the playlist at its service and adds what is new; nothing is taken out. */
+  async function pull() {
+    if (pulling) return;
+    pulling = true;
+    try {
+      const result = await playlists.pull(id);
+      if (result === null) return;
+      if (result.signingIn) {
+        onsay('Sign in to Spotify in the window that opened; the new songs are added after');
+      } else {
+        onsay(
+          result.added === 0
+            ? 'Already up to date'
+            : `Added ${countLabel(result.added, 'new song', 'new songs')}`,
+        );
+      }
+    } finally {
+      pulling = false;
+    }
   }
 
   const menu = new MenuState();
@@ -175,6 +201,14 @@
           <IconButton label="Shuffle" size="lg" aria-pressed={shuffle} onclick={onshuffle}>
             <ShuffleIcon size={28} aria-hidden="true" />
           </IconButton>
+        </Tooltip>
+      {/if}
+      {#if playlist.importedFrom}
+        <Tooltip label="Add songs {SOURCE_NAMES[playlist.importedFrom]} has added since">
+          <Button variant="ghost" disabled={pulling} onclick={() => void pull()}>
+            <ArrowsClockwiseIcon size={18} aria-hidden="true" />
+            {pulling ? 'Pulling…' : 'Pull new songs'}
+          </Button>
         </Tooltip>
       {/if}
       <Tooltip label="More">

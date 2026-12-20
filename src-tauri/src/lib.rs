@@ -133,6 +133,8 @@ fn build_and_run(
                 // After the account and the library, which it uses.
                 ipc::youtube_import::start(app.handle());
                 ipc::matching::start(app.handle());
+                // After every service it asks, and long after the window shows.
+                ipc::auto_update::start(app.handle(), list);
                 app.manage(ipc::review::ReviewHandle::default());
                 ipc::playback::start(app.handle())?;
                 // After the resolver, whose yt-dlp it keeps current.
@@ -230,6 +232,7 @@ fn build_and_run(
             ipc::playlists::remove_from_playlist,
             ipc::playlists::move_playlist_entry,
             ipc::playlists::set_playlist_hidden,
+            ipc::playlists::pull_playlist_updates,
             ipc::playlists::get_hidden_playlists,
             ipc::playlists::get_ignored_playlists,
             ipc::playlists::unignore_playlist,
@@ -244,6 +247,8 @@ fn build_and_run(
             ipc::youtube_import::update_from_youtube,
             ipc::youtube_import::cancel_youtube_import,
             ipc::youtube_import::get_youtube_slice,
+            ipc::auto_update::get_auto_update_library,
+            ipc::auto_update::set_auto_update_library,
             ipc::ytdlp_update::get_ytdlp_auto_update,
             ipc::ytdlp_update::set_ytdlp_auto_update,
             ipc::tray::get_close_to_tray,

@@ -245,6 +245,22 @@ describe('Settings', () => {
     ]);
   });
 
+  it('turns the background library update off and on, and shows it on by default', async () => {
+    const { bridge, updates } = open();
+    const section = screen.getByRole('region', { name: 'Library updates' });
+    const toggle = within(section).getByRole('switch', {
+      name: 'Update library in the background',
+    });
+    await waitFor(() => expect(updates.libraryAutoUpdate).toBe(true));
+    expect((toggle as HTMLInputElement).checked).toBe(true);
+
+    await fireEvent.click(toggle);
+
+    expect(bridge.commands).toContainEqual(['setAutoUpdateLibrary', false]);
+    expect(updates.libraryAutoUpdate).toBe(false);
+    expect((toggle as HTMLInputElement).checked).toBe(false);
+  });
+
   it('turns keeping Lumen in the tray off and on under Playback', async () => {
     const { bridge, tray } = open();
     const playback = screen.getByRole('region', { name: 'Playback' });

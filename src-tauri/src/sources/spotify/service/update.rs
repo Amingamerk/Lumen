@@ -8,10 +8,10 @@ use super::import::{Got, Want, last_page};
 use super::transport::Failure;
 use super::{ImportState, Spotify, unreadable, unreadable_session};
 use crate::catalog::{SourceKind, Track};
-use crate::library::{LibraryError, SpotifyImport, SpotifyPlaylist};
+use crate::library::{ImportedPlaylist, LibraryError, SpotifyImport, SpotifyPlaylist};
 use crate::secrets::SecretStore;
 use crate::sources::import::{
-    ACCOUNT_PAGES, KNOWN_TAIL, NO_IMPORT, NewLikes, OTHER_ACCOUNT, sort_listed,
+    ACCOUNT_PAGES, KNOWN_TAIL, NO_IMPORT, NewLikes, OTHER_ACCOUNT, UNFINISHED_IMPORT, sort_listed,
 };
 use crate::sources::spotify::Session;
 use crate::sources::spotify::web::token_flow::Tokens;
@@ -51,6 +51,89 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             Ok(()) => return,
             Err(end) => end,
         };
+        self.stopped_by(generation, end);
+    }
+
+    /// Reads one imported playlist again and adds the songs it has not seen:
+    /// the liked songs and the list of playlists are not asked for.
+    pub(super) async fn pull_one(
+        &self,
+        generation: u64,
+        tokens: &mut Tokens,
+        local: &str,
+        playlist: &ImportedPlaylist,
+    ) {
+        if let Err(end) = self.queue_one(generation, tokens, local, playlist).await {
+            self.stopped_by(generation, end);
+        }
+    }
+
+    async fn queue_one(
+        &self,
+        generation: u64,
+        tokens: &mut Tokens,
+        local: &str,
+        playlist: &ImportedPlaylist,
+    ) -> Result<(), End> {
+        let last = self.library.spotify_import()?;
+        if last.is_some_and(|last| !last.finished) {
+            return Err(End::Failed(UNFINISHED_IMPORT));
+        }
+        let last = self.finished_import(last)?;
+        match self.session() {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                self.show(generation, ImportState::Expired);
+                return Err(End::Said);
+            }
+            Err(error) => {
+                self.show(generation, unreadable_session(&error));
+                return Err(End::Said);
+            }
+        }
+        let queued = SpotifyPlaylist {
+            spotify_id: playlist.remote_id.clone(),
+            name: playlist.name.clone(),
+            cover_url: playlist.cover_url.clone(),
+            marker: playlist.marker.clone(),
+        };
+        {
+            let mut inner = self.lock();
+            if inner.generation != generation {
+                return Err(End::Said);
+            }
+            inner.update.watch(&self.library, local);
+            self.library.queue_spotify_update(&[queued], last)?;
+            inner.update.queued = true;
+            self.change(&mut inner, ImportState::Importing);
+        }
+        self.import(generation, tokens).await;
+        Ok(())
+    }
+
+    /// The finished import an update or a pull goes on from: the last one, or,
+    /// where none is recorded, one made up from the liked songs held.
+    fn finished_import(&self, last: Option<SpotifyImport>) -> Result<SpotifyImport, LibraryError> {
+        if let Some(last) = last {
+            return Ok(last);
+        }
+        Ok(SpotifyImport {
+            run: self
+                .library
+                .latest_likes_run(SourceKind::Spotify)?
+                .unwrap_or(1),
+            next_offset: 0,
+            total: None,
+            liked_done: true,
+            list_offset: 0,
+            list_done: true,
+            found: 0,
+            finished: true,
+        })
+    }
+
+    /// Says why a run goes no further, unless it was given up.
+    fn stopped_by(&self, generation: u64, end: End) {
         let state = match end {
             End::Said => return,
             End::Failed(message) => ImportState::Stopped {
@@ -76,19 +159,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             return Err(End::Failed(NO_IMPORT));
         }
         let recorded = last.is_some();
-        let last = match last {
-            Some(last) => last,
-            None => SpotifyImport {
-                run: self.library.latest_likes_run(kind)?.unwrap_or(1),
-                next_offset: 0,
-                total: None,
-                liked_done: true,
-                list_offset: 0,
-                list_done: true,
-                found: 0,
-                finished: true,
-            },
-        };
+        let last = self.finished_import(last)?;
         let likes_run = self.library.likes_run(kind, last.run)?;
         let session = match self.session() {
             Ok(Some(session)) => session,

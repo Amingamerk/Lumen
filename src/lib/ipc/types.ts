@@ -28,6 +28,17 @@ export interface PlaylistSummary {
 }
 
 /** An imported playlist that was deleted, so no update brings it back. */
+/** What pulling the new songs of one imported playlist did. */
+export interface PullPlaylistResult {
+  /** How many songs were new here and added at its end. */
+  added: number;
+  /**
+   * Spotify has to be signed in again first: its login window is open, and the
+   * playlist is pulled once the user is in.
+   */
+  signingIn: boolean;
+}
+
 export interface IgnoredPlaylist {
   kind: SourceKind;
   /** The id the service knows it by. */

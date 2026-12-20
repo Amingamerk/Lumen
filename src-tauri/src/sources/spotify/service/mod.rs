@@ -12,7 +12,9 @@ use super::web::token_flow::Tokens;
 use crate::catalog::SourceKind;
 use crate::library::{Library, LibraryError};
 use crate::secrets::{ChunkedSecret, SecretError, SecretStore};
-use crate::sources::import::UpdateRun;
+use crate::sources::import::{
+    BUSY, Mode, NOT_IMPORTED_HERE, PullRefused, UNFINISHED_IMPORT, UpdateRun, pullable,
+};
 use crate::sources::youtube::{Gate, GateClock, GateView, Transport};
 
 mod import;
@@ -26,6 +28,9 @@ pub use lookup::LookupError;
 /// Said when Credential Manager does not answer. That is not the same as being
 /// signed out: the session is left where it is.
 const UNREADABLE_SESSION: &str = "Lumen could not read the Spotify sign-in";
+/// Said when a pull needs a sign-in and there is none.
+const SIGN_IN_NEEDED: &str = "Spotify needs a new sign-in";
+const LIBRARY_UNREADABLE: &str = "Lumen could not read its library";
 
 /// Where the import stands. The wire shape is mirrored in `src/lib/ipc.ts`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -129,6 +134,8 @@ struct Inner {
     /// kept meanwhile: an update has nothing queued yet to say it needs it.
     updating: bool,
     update: UpdateRun,
+    /// The playlist to pull once the login that is open is complete.
+    pull_target: Option<String>,
     /// How many runs have ended, and the generation of the latest one.
     ended: u64,
     ended_generation: u64,
@@ -176,6 +183,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                 update_attempt: None,
                 updating: false,
                 update: UpdateRun::default(),
+                pull_target: None,
                 ended: 0,
                 ended_generation: 0,
                 revision: 0,
@@ -194,6 +202,15 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
 
     pub fn status(&self) -> ImportStatus {
         self.snapshot(&self.lock())
+    }
+
+    /// Whether an update may start by itself: something is imported, nothing
+    /// runs, and a stored sign-in that works is not cooling down or paused.
+    /// Spotify forgets its sign-in when no work is left, so this is mostly false.
+    pub fn can_update_quietly(&self) -> bool {
+        self.status().updatable
+            && matches!(self.session(), Ok(Some(_)))
+            && matches!(self.gate.view(), GateView::Ready)
     }
 
     /// Ends a pause. Sends nothing and keeps a running cool-down.
@@ -224,16 +241,63 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     /// when going on needs the user. A call made while a run of the same login
     /// was going ends with it: how that run ended is the user's to answer.
     pub async fn run(&self) {
-        self.go(false).await;
+        self.go(Mode::Import).await;
     }
 
     /// Brings the library in step with what has changed since the last import,
     /// if it is the same account's, and goes on as [`Self::run`] does.
     pub async fn update(&self) {
-        self.go(true).await;
+        self.go(Mode::Update).await;
     }
 
-    async fn go(&self, update: bool) {
+    /// Reads the playlist `local` that was imported from Spotify again, with the
+    /// stored sign-in and the same paced requests as an update, and adds the
+    /// songs it does not hold. Nothing is ever taken out. The error is the text
+    /// to show; where there is no sign-in it says so, and the caller can ask for
+    /// one with [`Self::begin_pull_login`].
+    pub async fn pull_playlist(&self, local: &str) -> Result<(), String> {
+        let playlist =
+            pullable(&self.library, SourceKind::Spotify, local).map_err(
+                |refused| match refused {
+                    PullRefused::NotImported => NOT_IMPORTED_HERE.to_owned(),
+                    PullRefused::Library(error) => {
+                        tracing::warn!("could not read the Spotify import: {error}");
+                        LIBRARY_UNREADABLE.to_owned()
+                    }
+                },
+            )?;
+        match self.pending() {
+            Ok(None) => {}
+            Ok(Some(_)) => return Err(UNFINISHED_IMPORT.to_owned()),
+            Err(_) => return Err(LIBRARY_UNREADABLE.to_owned()),
+        }
+        match self.session() {
+            Ok(Some(_)) => {}
+            Ok(None) => return Err(SIGN_IN_NEEDED.to_owned()),
+            Err(error) => {
+                tracing::warn!("could not read the Spotify session: {error}");
+                return Err(UNREADABLE_SESSION.to_owned());
+            }
+        }
+        let under_way = matches!(
+            self.lock().state,
+            ImportState::Importing | ImportState::CoolingDown { .. }
+        );
+        if under_way {
+            return Err(BUSY.to_owned());
+        }
+        self.go(Mode::Pull(local.to_owned(), playlist)).await;
+        match self.lock().state.clone() {
+            ImportState::Done => Ok(()),
+            ImportState::Stopped { message } => Err(message),
+            ImportState::Expired => Err(SIGN_IN_NEEDED.to_owned()),
+            ImportState::Paused => Err("Spotify has paused Lumen for now".to_owned()),
+            _ => Err(BUSY.to_owned()),
+        }
+    }
+
+    async fn go(&self, mode: Mode) {
+        let update = mode.is_update();
         let ended_before = {
             let mut inner = self.lock();
             // Before the turn is waited for: matching may look meanwhile.
@@ -258,10 +322,10 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             inner.generation
         };
         let tokens = turn.tokens(generation);
-        if update {
-            self.bring_up_to_date(generation, tokens).await;
-        } else {
-            self.import(generation, tokens).await;
+        match &mode {
+            Mode::Import => self.import(generation, tokens).await,
+            Mode::Update => self.bring_up_to_date(generation, tokens).await,
+            Mode::Pull(local, playlist) => self.pull_one(generation, tokens, local, playlist).await,
         }
         let mut inner = self.lock();
         // After a run that failed, the next request starts the flow over.

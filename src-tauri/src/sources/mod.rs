@@ -5,6 +5,7 @@ use std::future::Future;
 
 use crate::catalog::{Hit, Results, SearchKind, SourceRef, Track};
 
+pub mod background;
 mod headers;
 mod import;
 pub mod soundcloud;

@@ -398,6 +398,7 @@
         shuffle={player.state?.shuffle ?? false}
         onshuffle={() => void player.toggleShuffle()}
         onqueue={queueTrack}
+        onsay={(message) => player.say(message)}
       />
     {:else if route?.view === 'hit'}
       {@const id = route.id}

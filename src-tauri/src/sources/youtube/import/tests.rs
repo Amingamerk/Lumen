@@ -11,6 +11,7 @@ use crate::sources::youtube::testing::{
 };
 use crate::sources::youtube::{Account, Cookie, GateView, Response, Session};
 
+mod pull;
 mod update;
 
 const NOW: u64 = 1_700_000_000_000;

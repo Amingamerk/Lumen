@@ -159,4 +159,25 @@ describe('PlaylistsStore', () => {
 
     expect(bridge.playlistListeners).toBe(0);
   });
+
+  it('pulls new songs for a playlist and says how many came', async () => {
+    const { bridge, playlists } = setUp();
+    bridge.pullAdded = 3;
+    await playlists.connect();
+
+    expect(await playlists.pull('night-shift')).toEqual({ added: 3, signingIn: false });
+
+    expect(bridge.commands).toEqual([['pullPlaylistUpdates', 'night-shift']]);
+    expect(playlists.error).toBeNull();
+  });
+
+  it('says nothing came and why when a pull fails', async () => {
+    const { bridge, playlists } = setUp();
+    await playlists.connect();
+    bridge.failCommands = 'Spotify needs a new sign-in';
+
+    expect(await playlists.pull('night-shift')).toBeNull();
+
+    expect(playlists.error).toBe('Spotify needs a new sign-in');
+  });
 });

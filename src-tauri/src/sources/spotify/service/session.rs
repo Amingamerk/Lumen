@@ -23,7 +23,28 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     pub fn begin_login(&self) -> LoginAttempt {
         let mut inner = self.lock();
         inner.attempt += 1;
+        inner.pull_target = None;
         LoginAttempt(inner.attempt)
+    }
+
+    /// Like [`Self::begin_update_login`], for a sign-in that is to be followed by
+    /// a pull of the playlist `local`, which [`Self::take_pull_target`] gives.
+    pub fn begin_pull_login(&self, local: &str) -> LoginAttempt {
+        let attempt = self.begin_update_login();
+        self.lock().pull_target = Some(local.to_owned());
+        attempt
+    }
+
+    /// Makes the login that is open the one for a pull of `local`.
+    pub fn retarget_pull_login(&self, local: &str) {
+        let mut inner = self.lock();
+        inner.update_attempt = Some(inner.attempt);
+        inner.pull_target = Some(local.to_owned());
+    }
+
+    /// The playlist to pull now that the login is complete, once.
+    pub fn take_pull_target(&self) -> Option<String> {
+        self.lock().pull_target.take()
     }
 
     /// Like [`Self::begin_login`], for a sign-in an update asked for.
@@ -38,6 +59,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     pub fn retarget_login(&self, update: bool) {
         let mut inner = self.lock();
         inner.update_attempt = update.then_some(inner.attempt);
+        inner.pull_target = None;
     }
 
     /// Whether an update is to run or running.
