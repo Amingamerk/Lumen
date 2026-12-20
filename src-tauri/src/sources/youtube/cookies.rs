@@ -1,8 +1,8 @@
 //! The youtube.com cookies of a session. Their values are secrets: they never
 //! appear in `Debug` output.
 
+use cookie::Cookie as WebCookie;
 use serde::{Deserialize, Serialize};
-use tauri::webview::Cookie as WebCookie;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Cookie {
@@ -82,8 +82,8 @@ impl From<&WebCookie<'_>> for Cookie {
 
 #[cfg(test)]
 mod tests {
-    use tauri::webview::cookie::Expiration;
-    use tauri::webview::cookie::time::OffsetDateTime;
+    use cookie::Expiration;
+    use cookie::time::OffsetDateTime;
 
     use super::*;
 

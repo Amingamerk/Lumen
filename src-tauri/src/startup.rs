@@ -67,15 +67,13 @@ impl Stages {
     }
 }
 
-/// The failure behind `error`: the stage that was marked, or else a guess from
-/// where Tauri stopped.
-pub fn classify(error: &tauri::Error, stages: &Stages) -> Failure {
-    if let Some(failure) = stages.failed() {
-        return failure;
-    }
-    match error {
-        tauri::Error::Setup(_) | tauri::Error::Anyhow(_) => Failure::Unexpected,
-        _ => Failure::Window,
+/// The failure behind a start that stopped: the stage that was marked, or else a
+/// guess from where it stopped, `in_setup` or at the window.
+pub fn classify(stages: &Stages, in_setup: bool) -> Failure {
+    match stages.failed() {
+        Some(failure) => failure,
+        None if in_setup => Failure::Unexpected,
+        None => Failure::Window,
     }
 }
 
@@ -158,30 +156,26 @@ mod tests {
     #[test]
     fn a_marked_stage_names_the_failure() {
         let stages = Stages::default();
-        let error = tauri::Error::Setup(Box::<dyn std::error::Error>::from("boom").into());
 
         let result: Result<(), &str> = stages.mark(Failure::Player, Err("boom"));
 
         assert!(result.is_err());
-        assert_eq!(classify(&error, &stages), Failure::Player);
+        assert_eq!(classify(&stages, true), Failure::Player);
     }
 
     #[test]
     fn a_stage_that_worked_is_not_noted() {
         let stages = Stages::default();
-        let error = tauri::Error::Setup(Box::<dyn std::error::Error>::from("boom").into());
 
         let result: Result<u8, &str> = stages.mark(Failure::Player, Ok(1));
 
         assert_eq!(result, Ok(1));
-        assert_eq!(classify(&error, &stages), Failure::Unexpected);
+        assert_eq!(classify(&stages, true), Failure::Unexpected);
     }
 
     #[test]
     fn an_error_outside_the_setup_is_a_window_failure() {
-        let error = tauri::Error::WindowLabelAlreadyExists("main".into());
-
-        assert_eq!(classify(&error, &Stages::default()), Failure::Window);
+        assert_eq!(classify(&Stages::default(), false), Failure::Window);
     }
 
     #[test]

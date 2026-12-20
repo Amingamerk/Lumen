@@ -2,7 +2,6 @@
 //! events.
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use tauri::webview::NewWindowResponse;
 use tauri::{
@@ -11,6 +10,7 @@ use tauri::{
 };
 
 use super::library::{self, LibraryHandle};
+use super::login_window::{LoginWindow, Profile, Settled, Watched};
 use super::{IpcError, MAIN_WINDOW, lock, login_window, playlists, search};
 use crate::catalog::TrackSlice;
 use crate::secrets::WindowsStore;
@@ -33,6 +33,13 @@ const GATE_FILE: &str = "soundcloud-gate.json";
 /// shows cannot call into Rust.
 const LOGIN_WINDOW: &str = "soundcloud-login";
 const LOGIN_URL: &str = "https://soundcloud.com/signin";
+const LOGIN: LoginWindow = LoginWindow {
+    label: LOGIN_WINDOW,
+    title: "Log in to SoundCloud",
+    url: LOGIN_URL,
+    // soundcloud.com scrolls sideways below about 1000 px.
+    size: (1040.0, 760.0),
+};
 /// The provider's sign-in popup (Google, Apple, Facebook). No capability may
 /// name it either. There is at most one, and only while the login window is open.
 const POPUP_WINDOW: &str = "soundcloud-login-popup";
@@ -45,10 +52,6 @@ const SECURE_COOKIE_URL: &str = "https://secure.soundcloud.com/";
 /// Evaluated in the login page. The origin comes back with the values, so they
 /// are known to belong to it.
 const IDENTITY_SCRIPT: &str = "[location.origin, navigator.userAgent, navigator.languages]";
-/// How often the login window's cookie jar is read. Local, no network. Reading
-/// it closes the window soon after the sign-in.
-const COOKIE_CHECK: Duration = Duration::from_secs(1);
-const LOGIN_TIMEOUT: Duration = Duration::from_secs(600);
 
 // Fixed texts: an error from the webview or the store is never passed on.
 const TIMED_OUT: &str = "The SoundCloud sign-in took too long";
@@ -158,8 +161,7 @@ pub async fn connect_soundcloud<R: Runtime>(
 ) -> Result<(), IpcError> {
     let _opening = lock(&handle.opening);
     if let Some(window) = app.get_webview_window(LOGIN_WINDOW) {
-        window.unminimize()?;
-        return Ok(window.set_focus()?);
+        return Ok(login_window::focus(&window)?);
     }
     let attempt = handle.service.begin_login();
     open_login(&app)?;
@@ -309,13 +311,9 @@ fn open_popup<R: Runtime>(
         .title(POPUP_TITLE)
         .incognito(true)
         .on_navigation(login_window::allows_navigation)
-        .on_new_window(|_, _| refuse_new_window())
+        .on_new_window(|_, _| login_window::refuse_new_window())
         .build()
         .ok()
-}
-
-fn refuse_new_window<R: Runtime>() -> NewWindowResponse<R> {
-    NewWindowResponse::Deny
 }
 
 /// Whether a login window event means the window is gone, and the popup with it.
@@ -343,13 +341,9 @@ fn answer_popup<R: Runtime>(
 /// SoundCloud in an InPrivate window of its own: nothing of the login stays in
 /// the WebView2 profile, so Credential Manager holds the only copy.
 fn open_login<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    let url = Url::parse(LOGIN_URL).map_err(tauri::Error::InvalidUrl)?;
     let opener = app.clone();
-    let login = WebviewWindowBuilder::new(app, LOGIN_WINDOW, WebviewUrl::External(url))
-        .title("Log in to SoundCloud")
-        // soundcloud.com scrolls sideways below about 1000 px.
-        .inner_size(1040.0, 760.0)
-        .incognito(true)
+    let login = LOGIN
+        .builder(app, Profile::Private)?
         .on_navigation(login_window::allows_navigation)
         .on_new_window(move |url, features| answer_popup(&opener, &url, features))
         .build()?;
@@ -371,30 +365,23 @@ fn open_login<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 /// Waits for the token cookie, stores the session, destroys the window and
 /// checks the session. Ends quietly when the user closes the window.
 async fn watch_login<R: Runtime>(app: AppHandle<R>, service: Arc<Client>, attempt: LoginAttempt) {
-    let started = Instant::now();
-    let session = loop {
-        tokio::time::sleep(COOKIE_CHECK).await;
-        let Some(window) = app.get_webview_window(LOGIN_WINDOW) else {
+    let window = || app.get_webview_window(LOGIN_WINDOW);
+    let session = match login_window::watch(window, look).await {
+        Watched::Found(session) => Some(session),
+        Watched::TimedOut => None,
+        Watched::Closed => {
             // The user closed the login window: its popup goes with it.
             let _ = login_window::close(&app, POPUP_WINDOW);
             return;
-        };
-        if let Some(session) = look(window).await {
-            break Some(session);
-        }
-        if started.elapsed() > LOGIN_TIMEOUT {
-            break None;
         }
     };
-    // Whether this attempt still owns the window: a replaced or cancelled one
-    // leaves it to the attempt that came after.
-    let (ours, stored) = match &session {
-        Some(session) => match service.complete_login(attempt, session) {
-            Ok(stored) => (stored, stored),
-            Err(_) => (service.fail_login(attempt, SAVE_FAILED), false),
-        },
-        None => (service.fail_login(attempt, TIMED_OUT), false),
-    };
+    let Settled { ours, stored } = login_window::settle(
+        session,
+        |session| service.complete_login(attempt, session),
+        |problem| service.fail_login(attempt, problem),
+        SAVE_FAILED,
+        TIMED_OUT,
+    );
     if ours {
         // If this fails, the user can still close the window by hand.
         let _ = close_login(&app);
@@ -528,7 +515,7 @@ mod tests {
     fn the_popup_opens_no_window_of_its_own() {
         // Never dropped: dropping a Tauri type links the menu library, which the
         // test binary cannot load. A refusal holds nothing, so nothing leaks.
-        let response = ManuallyDrop::new(refuse_new_window::<tauri::Wry>());
+        let response = ManuallyDrop::new(login_window::refuse_new_window::<tauri::Wry>());
 
         assert!(matches!(*response, NewWindowResponse::Deny));
     }

@@ -4,11 +4,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::webview::PageLoadEvent;
-use tauri::{
-    AppHandle, Emitter, Manager, Runtime, State, Url, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
-};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State, Url, WebviewWindow};
 
+use super::login_window::{LoginWindow, Profile};
 use super::youtube::Service;
 use super::{IpcError, MAIN_WINDOW, lock, login_window, playback, search};
 use crate::secrets::SecretError;
@@ -23,6 +21,12 @@ pub const SIGN_IN_FAILED: &str = "sign-in-failed";
 /// The login window's label. No capability may name it, so the remote pages it
 /// shows cannot call into Rust.
 const LOGIN_WINDOW: &str = "youtube-login";
+const LOGIN: LoginWindow = LoginWindow {
+    label: LOGIN_WINDOW,
+    title: "Sign in to YouTube Music",
+    url: ORIGIN,
+    size: (1000.0, 760.0),
+};
 /// Evaluated in the login page. The origin comes back with the values, so they
 /// are known to belong to it.
 const IDENTITY_SCRIPT: &str = "[location.origin, navigator.userAgent, navigator.language]";
@@ -81,8 +85,7 @@ pub async fn sign_in<R: Runtime>(
 ) -> Result<(), IpcError> {
     let _opening = lock(&handle.opening);
     if let Some(window) = app.get_webview_window(LOGIN_WINDOW) {
-        window.unminimize()?;
-        return Ok(window.set_focus()?);
+        return Ok(login_window::focus(&window)?);
     }
     let attempt = handle.youtube.account().begin_login();
     open_login(&app, attempt)?;
@@ -125,11 +128,8 @@ pub fn announce<R: Runtime>(app: &AppHandle<R>, status: AccountStatus) {
 /// YouTube Music in an InPrivate window of its own: nothing of the login stays
 /// in the WebView2 profile, and no live page keeps rotating the captured cookies.
 fn open_login<R: Runtime>(app: &AppHandle<R>, attempt: LoginAttempt) -> tauri::Result<()> {
-    let url = Url::parse(ORIGIN).map_err(tauri::Error::InvalidUrl)?;
-    WebviewWindowBuilder::new(app, LOGIN_WINDOW, WebviewUrl::External(url))
-        .title("Sign in to YouTube Music")
-        .inner_size(1000.0, 760.0)
-        .incognito(true)
+    LOGIN
+        .builder(app, Profile::Private)?
         .on_page_load(move |window, load| {
             if matches!(load.event(), PageLoadEvent::Finished) && is_music_page(load.url()) {
                 let app = window.app_handle().clone();

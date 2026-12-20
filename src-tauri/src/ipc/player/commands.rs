@@ -388,6 +388,32 @@ pub async fn move_queue_entry<R: Runtime>(
     .await
 }
 
+/// Keeps the song to be queued in the library, and what plays now. The second
+/// is its id in the player and the one the library keeps it as. The player is
+/// read on a blocking thread, so its lock is never waited for on the caller's.
+async fn keep_for_queue(
+    player: &PlayerHandle,
+    library: LibraryHandle,
+    known: Option<Track>,
+    track_id: Uuid,
+) -> Result<(Uuid, Option<(Uuid, Uuid)>), IpcError> {
+    let player = player.clone();
+    blocking(move || {
+        let current = player.current_track();
+        let known = known.or_else(|| current.clone().filter(|track| track.id == track_id));
+        let track = find_track(&library, known, track_id)?;
+        let library = library.library()?;
+        // A stand-alone song that plays now becomes the first entry, under the
+        // id the library keeps it as.
+        let kept = match current {
+            Some(current) => Some((current.id, library.keep(&current)?)),
+            None => None,
+        };
+        Ok((library.keep(&track)?, kept))
+    })
+    .await
+}
+
 /// Adds a song to the Queue: one of the results on show, what plays now or one
 /// the library holds. The song is kept in the library first,
 /// so the Queue finds it by id, and nothing is asked of any service.
@@ -402,21 +428,7 @@ pub async fn queue_track<R: Runtime>(
 ) -> Result<(), IpcError> {
     // The app's lock is released before the player's is taken.
     let known = lock(&state).acted_on(track_id);
-    let current = player.current_track();
-    let known = known.or_else(|| current.clone().filter(|track| track.id == track_id));
-    let handle = library.inner().clone();
-    let (id, kept) = blocking(move || {
-        let track = find_track(&handle, known, track_id)?;
-        let library = handle.library()?;
-        // A stand-alone song that plays now becomes the first entry, under the
-        // id the library keeps it as.
-        let kept = match current {
-            Some(current) => Some((current.id, library.keep(&current)?)),
-            None => None,
-        };
-        Ok((library.keep(&track)?, kept))
-    })
-    .await?;
+    let (id, kept) = keep_for_queue(&player, library.inner().clone(), known, track_id).await?;
     off_thread(&player, app, move |player, app| {
         player.enqueue(app, id, placement, kept)
     })

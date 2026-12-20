@@ -19,10 +19,12 @@ describe('lazy', () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
-  it('tries again after a load that failed', async () => {
+  it('logs a load that failed and tries again', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const failure = new Error('no chunk');
     const load = vi
       .fn<() => Promise<{ default: string }>>()
-      .mockRejectedValueOnce(new Error('no chunk'))
+      .mockRejectedValueOnce(failure)
       .mockResolvedValue({ default: 'component' });
     const page = lazy(load);
 
@@ -32,5 +34,7 @@ describe('lazy', () => {
     await settled();
 
     expect(page.current).toBe('component');
+    expect(logged).toHaveBeenCalledExactlyOnceWith(expect.any(String), failure);
+    logged.mockRestore();
   });
 });

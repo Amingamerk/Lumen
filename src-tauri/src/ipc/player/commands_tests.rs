@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use serde_json::json;
 
 use super::super::super::lock;
@@ -54,6 +56,28 @@ async fn a_player_command_never_waits_for_the_player_on_the_thread_that_asked() 
 
     let current = handle.current_track().expect("a song");
     assert_eq!(current.id, FakeTracks::ids(3)[1]);
+}
+
+#[tokio::test]
+// Held on purpose: queueing must not need it where it is first polled.
+#[expect(clippy::await_holding_lock)]
+async fn queueing_never_waits_for_the_player_on_the_thread_that_asked() {
+    let handle = handle();
+    play(&handle, &RecordingSink::default(), 0).unwrap();
+    let playing = handle.current_track().expect("a song").id;
+    let library = LibraryHandle::available(Arc::new(memory().0), None);
+    let busy = lock(&handle.player);
+    let mut keep = std::pin::pin!(keep_for_queue(&handle, library, None, playing));
+
+    let first = std::future::poll_fn(|context| {
+        std::task::Poll::Ready(keep.as_mut().poll(context).is_pending())
+    })
+    .await;
+    assert!(first, "the player is read elsewhere");
+    drop(busy);
+
+    let (id, kept) = keep.await.unwrap();
+    assert_eq!(kept, Some((playing, id)), "the song that plays is queued");
 }
 
 #[test]

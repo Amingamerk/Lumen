@@ -14,7 +14,8 @@
   import { useRadio } from '../radio';
   import { playableSources, SOURCE_NAMES } from '../sources';
   import type { TrackList } from '../stores/trackWindow.svelte';
-  import { rowRange } from '../virtual';
+  import { positionsIn } from '../virtual';
+  import { virtualScroll } from '../virtualScroll.svelte';
   import CoverArt from './CoverArt.svelte';
   import ChromeIcon from './ui/ChromeIcon.svelte';
   import LikeButton from './LikeButton.svelte';
@@ -78,21 +79,20 @@
   const ROW_HEIGHT = 56;
   const OVERSCAN = 8;
 
-  let scrolled = $state.raw(0);
-  let viewport = $state.raw(0);
   /** Whether the column names have reached the top, with rows passing under them. */
   let stuck = $state.raw(false);
   let head = $state<HTMLElement>();
 
   const total = $derived(tracks.total ?? 0);
-  const range = $derived(
-    compact
-      ? { start: 0, end: total }
-      : rowRange({ scrolled, viewport, rowHeight: ROW_HEIGHT, total, overscan: OVERSCAN }),
-  );
-  const positions = $derived(
-    Array.from({ length: range.end - range.start }, (_, at) => range.start + at),
-  );
+  const virtual = virtualScroll({
+    get total() {
+      return total;
+    },
+    rowHeight: ROW_HEIGHT,
+    overscan: OVERSCAN,
+  });
+  const range = $derived(compact ? { start: 0, end: total } : virtual.range);
+  const positions = $derived(positionsIn(range));
 
   // The "Date added" column appears once a row says when it was added, and resets when the list changes.
   let datesSeen = $state.raw(false);
@@ -123,30 +123,16 @@
     if (!scroller) return;
 
     let stickyTop = 0;
-    const readStickyTop = () => {
-      stickyTop = head ? parseFloat(getComputedStyle(head).top) || 0 : 0;
-    };
-    const measure = () => {
-      const { top } = scroller.getBoundingClientRect();
-      scrolled = top - list.getBoundingClientRect().top;
-      viewport = scroller.clientHeight;
+    return virtual.follow(scroller, () => list, {
+      resized: () => {
+        stickyTop = head ? parseFloat(getComputedStyle(head).top) || 0 : 0;
+      },
       // The column names stick below the top bar, as far down as their `top` says.
-      stuck = head !== undefined && head.getBoundingClientRect().top - top < stickyTop + 1;
-    };
-    const onResize = () => {
-      readStickyTop();
-      measure();
-    };
-    readStickyTop();
-    scroller.addEventListener('scroll', measure, { passive: true });
-    // Also measures once as soon as it starts watching.
-    const resizes = new ResizeObserver(onResize);
-    resizes.observe(scroller);
-
-    return () => {
-      scroller.removeEventListener('scroll', measure);
-      resizes.disconnect();
-    };
+      measured: () => {
+        const { top } = scroller.getBoundingClientRect();
+        stuck = head !== undefined && head.getBoundingClientRect().top - top < stickyTop + 1;
+      },
+    });
   };
 </script>
 
