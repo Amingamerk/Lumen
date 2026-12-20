@@ -2,11 +2,13 @@
   import BroadcastIcon from 'phosphor-svelte/lib/BroadcastIcon';
   import CompassIcon from 'phosphor-svelte/lib/CompassIcon';
   import { onMount } from 'svelte';
+  import { releasePointerFocus } from '../lib/focus';
   import CoverArt from '../lib/components/CoverArt.svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';
   import PlaylistCard from '../lib/components/PlaylistCard.svelte';
   import TrackCard from '../lib/components/TrackCard.svelte';
-  import Card from '../lib/components/ui/Card.svelte';
+  import ContextMenu from '../lib/components/ui/ContextMenu.svelte';
+  import { MenuState } from '../lib/components/ui/menu.svelte';
   import Chip from '../lib/components/ui/Chip.svelte';
   import Shelf from '../lib/components/ui/Shelf.svelte';
   import SongShelf, { type ShelfSong } from '../lib/components/ui/SongShelf.svelte';
@@ -32,6 +34,7 @@
   onMount(() => void catalog.openDiscover());
 
   const startRadio = useRadio();
+  const seedMenu = new MenuState();
   const CHIPS: { value: SourceFilter; label: string }[] = [
     { value: 'all', label: 'All' },
     { value: 'youtube', label: SOURCE_NAMES.youtube },
@@ -80,8 +83,8 @@
   {/each}
 {/snippet}
 
-<div class="page home">
-  {#if !(bare && !source)}
+<div class="page home discover-page">
+  {#if found && !(bare && !source)}
     <fieldset class="home-chips">
       <legend class="sr-only">Source</legend>
       {#each CHIPS as { value, label } (value)}
@@ -109,34 +112,56 @@
     {/if}
 
     {#if found.recentSeeds.length}
-      <Shelf title="Start a mix from what you played">
-        {#each found.recentSeeds as track (track.id)}
-          {@const artists = track.artists.join(', ')}
-          {@const start = () => startRadio?.(track.id)}
-          <li class="min-w-0">
-            <Card
-              title={track.title}
-              label="Start a mix from {track.title}, {artists}"
-              onplay={start}
-              items={[{ label: 'Start radio', Icon: BroadcastIcon, onselect: start }]}
-            >
-              {#snippet cover()}
-                <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} size={300} />
-              {/snippet}
-              {#snippet subtitle()}
-                <BroadcastIcon size={14} class="shrink-0" aria-hidden="true" />
-                <span class="min-w-0 truncate">{artists}</span>
-              {/snippet}
-            </Card>
-          </li>
-        {/each}
-      </Shelf>
+      <section class="shelf" aria-labelledby="discover-seeds-title">
+        <div class="shelf-head">
+          <h2 id="discover-seeds-title" class="shelf-title">Start a mix from what you played</h2>
+        </div>
+        <ul class="seed-tiles">
+          {#each found.recentSeeds as track (track.id)}
+            {@const artists = track.artists.join(', ')}
+            {@const start = () => startRadio?.(track.id)}
+            <li class="min-w-0">
+              <button
+                type="button"
+                class="seed-tile"
+                title={track.title}
+                aria-label={artists
+                  ? `Start a mix from ${track.title}, ${artists}`
+                  : `Start a mix from ${track.title}`}
+                onclick={(event) => {
+                  releasePointerFocus(event);
+                  start();
+                }}
+                {...seedMenu.handler(track.title, [
+                  { label: 'Start radio', Icon: BroadcastIcon, onselect: start },
+                ])}
+              >
+                <span class="seed-art">
+                  <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} />
+                </span>
+                <span class="seed-text">
+                  <span class="seed-title">{track.title}</span>
+                  <span class="seed-artist">{artists}</span>
+                </span>
+                <BroadcastIcon size={18} class="seed-icon" aria-hidden="true" />
+              </button>
+            </li>
+          {/each}
+        </ul>
+      </section>
     {/if}
 
     {#each found.because as row (row.seed + row.tracks[0]?.id)}
-      <Shelf title="Because you played {row.seed}">
-        {@render trackCards(row.tracks)}
-      </Shelf>
+      <SongShelf
+        title="Because you played {row.seed}"
+        songs={songs(row.tracks)}
+        {playing}
+        {library}
+        {onqueue}
+        onadd={(track) => playlists.choose({ trackId: track.id, title: track.title })}
+        onplay={(_, position, chosenSource) => play(row.tracks, position, chosenSource)}
+        onplayall={() => play(row.tracks, 0)}
+      />
     {/each}
 
     {#if found.forYou.length}
@@ -169,3 +194,6 @@
     {/if}
   {/if}
 </div>
+{#if seedMenu.open}
+  <ContextMenu {...seedMenu.open} onclose={() => seedMenu.close()} />
+{/if}
