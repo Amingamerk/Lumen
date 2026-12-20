@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { PlayList } from './player';
-import type { PlaylistSummary, SourceKind, TrackSlice } from './types';
+import type { IgnoredPlaylist, PlaylistSummary, SourceKind, TrackSlice } from './types';
 
 /** An artist of the songs kept. Mirrors src-tauri/src/library/artists.rs. */
 export interface LibraryArtist {
@@ -82,6 +82,16 @@ export interface LibraryBridge {
   addToPlaylist(id: string, trackId: string): Promise<void>;
   /** Takes out the entry at `position`, if it still holds the song. */
   removeFromPlaylist(id: string, position: number, trackId: string): Promise<void>;
+  /** Moves the entry at `from` to the place `to`, if it still holds the song. */
+  movePlaylistEntry(id: string, from: number, to: number, trackId: string): Promise<void>;
+  /** Hides a playlist from the sidebar, Library, Home and Discover, or shows it again. */
+  setPlaylistHidden(id: string, hidden: boolean): Promise<void>;
+  /** The playlists that are hidden. */
+  getHiddenPlaylists(): Promise<PlaylistSummary[]>;
+  /** The imported playlists that were deleted and so are skipped by updates. */
+  getIgnoredPlaylists(): Promise<IgnoredPlaylist[]>;
+  /** Lets the next update import a deleted playlist again. */
+  unignorePlaylist(kind: SourceKind, remoteId: string): Promise<void>;
   onPlaylistsChanged(handler: (change: PlaylistsChanged) => void): Promise<() => void>;
   /**
    * The dominant colour of a track's cover as `#rrggbb`, by the id its picture
@@ -120,6 +130,12 @@ export const libraryBridge: LibraryBridge = {
   addToPlaylist: (id, trackId) => invoke('add_to_playlist', { id, trackId }),
   removeFromPlaylist: (id, position, trackId) =>
     invoke('remove_from_playlist', { id, position, trackId }),
+  movePlaylistEntry: (id, from, to, trackId) =>
+    invoke('move_playlist_entry', { id, from, to, trackId }),
+  setPlaylistHidden: (id, hidden) => invoke('set_playlist_hidden', { id, hidden }),
+  getHiddenPlaylists: () => invoke<PlaylistSummary[]>('get_hidden_playlists'),
+  getIgnoredPlaylists: () => invoke<IgnoredPlaylist[]>('get_ignored_playlists'),
+  unignorePlaylist: (kind, remoteId) => invoke('unignore_playlist', { kind, remoteId }),
   onPlaylistsChanged: (handler) =>
     listen<PlaylistsChanged>(PLAYLISTS_CHANGED, (event) => handler(event.payload)),
 };

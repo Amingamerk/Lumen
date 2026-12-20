@@ -620,8 +620,11 @@ player's requests and replies (`web.rs`, `totp.rs`, `page.rs`, `playlists.rs`, a
 metadata) and the paced import (`service.rs`, with `service/lookup.rs` for one song's lookup), which reads the
 liked songs, then the list of playlists, then each playlist. `library/spotify.rs` keeps the imported list, the
 progress and the songs of the playlist being read; its last page writes the local playlist
-(`library/playlists.rs`) in one step, in place on a re-import. An imported playlist is read-only in Lumen: it can
-be deleted, not renamed or changed. One removed on Spotify stays here. A playlist Spotify will not show (403, gone
+(`library/playlists.rs`) in one step, in place on a re-import. An imported playlist is the user's to change in Lumen
+(rename, add, remove, reorder, hide), and nothing is sent back to the service. A re-import only adds the songs it has
+not seen: it never removes or reorders songs, never overwrites a name the user chose, and never un-hides a playlist.
+Deleting an imported playlist records it in `ignored_playlists`, so no update brings it back until Settings restores it.
+One removed on Spotify stays here. A playlist Spotify will not show (403, gone
 or of an unknown kind) is passed over, and one whose page fails three times is too; its local copy stays. A reply
 or an item of an unknown shape writes nothing. `ipc/spotify.rs` owns the login window, the commands and the
 progress event. The separate playback account (ADR 0004) is `playback.rs`: the free-account check, its own

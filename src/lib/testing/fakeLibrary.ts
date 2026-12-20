@@ -3,6 +3,7 @@ import type {
   DiscoverView,
   HomeRecs,
   HomeView,
+  IgnoredPlaylist,
   LibraryArtist,
   LibrarySummary,
   LikesChanged,
@@ -22,6 +23,9 @@ export interface FakePlaylist {
   name: string;
   entries: TrackRow[];
   importedFrom?: PlaylistSummary['importedFrom'];
+  hidden?: boolean;
+  /** The id the service knows an imported playlist by. */
+  remoteId?: string;
 }
 
 export function createFakeLibrary(
@@ -47,7 +51,8 @@ export function createFakeLibrary(
     };
   }
 
-  const summaries = (): PlaylistSummary[] => part.lists.map(summaryOf);
+  const summaries = (): PlaylistSummary[] =>
+    part.lists.filter((list) => !list.hidden).map(summaryOf);
 
   function listOf(id: string): FakePlaylist {
     const found = part.lists.find((list) => list.id === id);
@@ -78,6 +83,8 @@ export function createFakeLibrary(
     ] as FakePlaylist[],
     /** The source of every `getHome`, in order. */
     homeSources: [] as (SourceKind | null)[],
+    /** The deleted imported playlists updates skip, the latest first. */
+    ignored: [] as IgnoredPlaylist[],
     /** The playlists played, the latest first. */
     playedLists: [] as string[],
     libraryArtists: [] as LibraryArtist[],
@@ -259,7 +266,13 @@ export function createFakeLibrary(
     },
     async deletePlaylist(id: string) {
       await ctx.command('deletePlaylist', id);
-      listOf(id);
+      const gone = listOf(id);
+      if (gone.importedFrom) {
+        part.ignored = [
+          { kind: gone.importedFrom, remoteId: gone.remoteId ?? gone.id, name: gone.name, ignoredAt: 1 },
+          ...part.ignored,
+        ];
+      }
       part.lists = part.lists.filter((list) => list.id !== id);
       announcePlaylists(id);
       hooks.onPlaylistDeleted(id);
@@ -276,6 +289,35 @@ export function createFakeLibrary(
       if (list.entries[position]?.id !== trackId) return;
       list.entries.splice(position, 1);
       announcePlaylists(id);
+    },
+    async movePlaylistEntry(id: string, from: number, to: number, trackId: string) {
+      await ctx.command('movePlaylistEntry', id, from, to, trackId);
+      const list = listOf(id);
+      if (from === to || to < 0 || to >= list.entries.length) return;
+      if (list.entries[from]?.id !== trackId) return;
+      const [entry] = list.entries.splice(from, 1);
+      list.entries.splice(to, 0, entry);
+      announcePlaylists(id);
+    },
+    async setPlaylistHidden(id: string, hidden: boolean) {
+      await ctx.command('setPlaylistHidden', id, hidden);
+      listOf(id).hidden = hidden;
+      announcePlaylists(id);
+      if (hidden) hooks.onPlaylistDeleted(id);
+    },
+    async getHiddenPlaylists(): Promise<PlaylistSummary[]> {
+      ctx.calls.push('getHiddenPlaylists');
+      return part.lists.filter((list) => list.hidden).map(summaryOf);
+    },
+    async getIgnoredPlaylists(): Promise<IgnoredPlaylist[]> {
+      ctx.calls.push('getIgnoredPlaylists');
+      return [...part.ignored];
+    },
+    async unignorePlaylist(kind: SourceKind, remoteId: string) {
+      await ctx.command('unignorePlaylist', kind, remoteId);
+      part.ignored = part.ignored.filter(
+        (one) => !(one.kind === kind && one.remoteId === remoteId),
+      );
     },
     async onPlaylistsChanged(handler: (change: PlaylistsChanged) => void) {
       ctx.calls.push('onPlaylistsChanged');

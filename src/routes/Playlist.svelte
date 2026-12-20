@@ -3,6 +3,7 @@
   import { SOURCE_NAMES } from '../lib/sources';
   import MusicNotesIcon from 'phosphor-svelte/lib/MusicNotesIcon';
   import DotsThreeIcon from 'phosphor-svelte/lib/DotsThreeIcon';
+  import EyeSlashIcon from 'phosphor-svelte/lib/EyeSlashIcon';
   import PencilSimpleIcon from 'phosphor-svelte/lib/PencilSimpleIcon';
   import PlayIcon from 'phosphor-svelte/lib/PlayIcon';
   import ShuffleIcon from 'phosphor-svelte/lib/ShuffleIcon';
@@ -93,13 +94,12 @@
 
   const menu = new MenuState();
 
-  /** An imported playlist is its service's: here it can only be deleted. */
+  /** Every playlist is the user's to change here, imported ones too. */
   function openMenu(event: MouseEvent) {
     if (!playlist) return;
     const items: MenuItem[] = [
-      ...(playlist.importedFrom
-        ? []
-        : [{ label: 'Rename', Icon: PencilSimpleIcon, onselect: () => void startRenaming() }]),
+      { label: 'Rename', Icon: PencilSimpleIcon, onselect: () => void startRenaming() },
+      { label: 'Hide playlist', Icon: EyeSlashIcon, onselect: () => void playlists.setHidden(id, true) },
       { label: 'Delete playlist', Icon: TrashIcon, onselect: () => (confirming = true) },
     ];
     menu.show(event, playlist.name, items);
@@ -189,7 +189,11 @@
       </Tooltip>
       {#if confirming}
         <div class="flex flex-wrap items-center gap-2">
-          <span class="text-ink-soft">Delete this playlist?</span>
+          <span class="text-ink-soft">
+            Delete this playlist?{#if playlist.importedFrom}
+              Updates from {SOURCE_NAMES[playlist.importedFrom]} will skip it until you restore it in
+              Settings.{/if}
+          </span>
           <Button
             aria-label="Delete the playlist {playlist.name}"
             onclick={() => void playlists.remove(id)}
@@ -213,7 +217,8 @@
 
     {#if playlist.trackCount === 0 && playlist.importedFrom}
       <EmptyState Icon={MusicNotesIcon} title="No songs here">
-        It had no songs Lumen can import. Change it on {SOURCE_NAMES[playlist.importedFrom]} and import again.
+        It had no songs Lumen can import. Press the plus on a song in the search results or your
+        library to put one here.
       </EmptyState>
     {:else if playlist.trackCount === 0}
       <EmptyState Icon={MusicNotesIcon} title="No songs here yet">
@@ -230,9 +235,8 @@
           onlike={(trackId) => void library.toggle(trackId)}
           {onqueue}
           onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
-          onremove={playlist.importedFrom
-            ? undefined
-            : (position, row) => void playlists.removeEntry(id, position, row.id)}
+          onremove={(position, row) => void playlists.removeEntry(id, position, row.id)}
+          onmove={(position, row, to) => void playlists.moveEntry(id, position, to, row.id)}
         />
       </section>
     {/if}

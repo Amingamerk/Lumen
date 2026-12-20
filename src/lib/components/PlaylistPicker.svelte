@@ -19,9 +19,6 @@
 
   let { title, playlists, onchoose, oncreate, onclose }: Props = $props();
 
-  /** An imported playlist is Spotify's: no song can be added to it here. */
-  const mine = $derived(playlists?.filter((playlist) => !playlist.importedFrom));
-
   let name = $state('');
 
   function submit(event: SubmitEvent) {
@@ -31,9 +28,9 @@
 </script>
 
 <Dialog title={`Add “${title}” to a playlist`} initial="button, input" {onclose}>
-  {#if mine?.length}
+  {#if playlists?.length}
     <ul class="picker-list scroller">
-      {#each mine as playlist (playlist.id)}
+      {#each playlists as playlist (playlist.id)}
         <li>
           <button
             type="button"
@@ -53,7 +50,7 @@
     </ul>
   {:else if playlists}
     <p class="text-ink-soft text-[15px]">
-      You have no playlists of your own yet. Make the first one here.
+      You have no playlists yet. Make the first one here.
     </p>
   {/if}
 

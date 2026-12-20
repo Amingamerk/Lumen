@@ -88,6 +88,9 @@ mod tests {
                  ALTER TABLE playlists DROP COLUMN youtube_id;
                  ALTER TABLE playlists DROP COLUMN marker;
                  DROP TABLE left_out_playlists;
+                 DROP TABLE removed_playlist_entries; DROP TABLE ignored_playlists;
+                 ALTER TABLE playlists DROP COLUMN hidden;
+                 ALTER TABLE playlists DROP COLUMN locally_renamed;
                  PRAGMA user_version = 3;",
             )
             .unwrap();

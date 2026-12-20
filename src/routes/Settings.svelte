@@ -10,6 +10,8 @@
   import type { AccountStore } from '../lib/stores/account.svelte';
   import type { BackupsStore } from '../lib/stores/backups.svelte';
   import type { LogsStore } from '../lib/stores/logs.svelte';
+  import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
+  import { SOURCE_NAMES } from '../lib/sources';
   import type { SoundcloudStore } from '../lib/stores/soundcloud.svelte';
   import type { SpotifyStore } from '../lib/stores/spotify.svelte';
   import type { SpotifyPlaybackStore } from '../lib/stores/spotifyPlayback.svelte';
@@ -28,10 +30,22 @@
     tray: TrayStore;
     backups: BackupsStore;
     logs: LogsStore;
+    playlists: PlaylistsStore;
   }
 
-  let { about, account, youtube, soundcloud, spotify, spotifyAccount, updates, tray, backups, logs }: Props =
-    $props();
+  let {
+    about,
+    account,
+    youtube,
+    soundcloud,
+    spotify,
+    spotifyAccount,
+    updates,
+    tray,
+    backups,
+    logs,
+    playlists,
+  }: Props = $props();
 
   const uid = $props.id();
   const spotifyImportId = `${uid}-spotify-import`;
@@ -39,6 +53,8 @@
   const trayId = `${uid}-tray`;
   const logsId = `${uid}-logs`;
   const diagnosticsId = `${uid}-diagnostics`;
+  const hiddenId = `${uid}-hidden`;
+  const ignoredId = `${uid}-ignored`;
   let disconnectAllAsking = $state(false);
   let disconnectAllBusy = $state(false);
   let disconnectAllError = $state<string | null>(null);
@@ -79,6 +95,7 @@
     void updates.connect();
     void tray.connect();
     void about.connect();
+    void playlists.loadManaged();
     return () => about.dispose();
   });
 </script>
@@ -263,6 +280,73 @@
     </div>
   </section>
 
+  <section class="mt-9" aria-labelledby="settings-playlists">
+    <h2 id="settings-playlists" class="shelf-title mb-2">Playlists</h2>
+    <div class="settings-accounts">
+      <p class="text-ink-faint text-sm">
+        Playlists you hide or delete stay that way when Lumen updates your library. Everything here
+        stays inside Lumen: nothing changes on Spotify, SoundCloud or YouTube Music.
+      </p>
+      <div>
+        <h3 id="{hiddenId}-title" class="text-ink-soft font-semibold">Hidden playlists</h3>
+        {#if playlists.hidden?.length}
+          <ul class="restore-list" aria-labelledby="{hiddenId}-title">
+            {#each playlists.hidden as playlist (playlist.id)}
+              <li class="setting">
+                <span class="min-w-0 truncate" title={playlist.name}>{playlist.name}</span>
+                <button
+                  type="button"
+                  class="chip flex-none"
+                  aria-label="Show {playlist.name} again"
+                  onclick={(event) => {
+                    releasePointerFocus(event);
+                    void playlists.setHidden(playlist.id, false);
+                  }}
+                >
+                  Unhide
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {:else if playlists.hidden}
+          <p class="text-ink-faint mt-1 text-sm">No playlists are hidden.</p>
+        {/if}
+      </div>
+      <div>
+        <h3 id="{ignoredId}-title" class="text-ink-soft font-semibold">Deleted imported playlists</h3>
+        {#if playlists.ignored?.length}
+          <ul class="restore-list" aria-labelledby="{ignoredId}-title">
+            {#each playlists.ignored as item (`${item.kind}-${item.remoteId}`)}
+              <li class="setting">
+                <span class="min-w-0 truncate" title={item.name}>
+                  {item.name}
+                  <span class="text-ink-faint text-sm">· {SOURCE_NAMES[item.kind]}</span>
+                </span>
+                <button
+                  type="button"
+                  class="chip flex-none"
+                  aria-label="Import {item.name} again"
+                  onclick={(event) => {
+                    releasePointerFocus(event);
+                    void playlists.restoreIgnored(item);
+                  }}
+                >
+                  Restore
+                </button>
+              </li>
+            {/each}
+          </ul>
+          <p class="text-ink-faint mt-1 text-sm">
+            A restored playlist comes back the next time you update your library.
+          </p>
+        {:else if playlists.ignored}
+          <p class="text-ink-faint mt-1 text-sm">No imported playlists were deleted.</p>
+        {/if}
+      </div>
+      {#if playlists.error}<p class="text-sm" role="alert">{playlists.error}</p>{/if}
+    </div>
+  </section>
+
   <section class="mt-9" aria-labelledby="settings-about">
     <h2 id="settings-about" class="shelf-title mb-2">About</h2>
     {#if about.info}
@@ -363,6 +447,10 @@
 
   .setting + .setting {
     border-top: 1px solid var(--color-edge);
+  }
+
+  .restore-list {
+    max-width: 40rem;
   }
 
   .setting-actions {

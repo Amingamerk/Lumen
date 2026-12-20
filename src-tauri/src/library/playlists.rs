@@ -26,9 +26,22 @@ pub struct PlaylistSummary {
     /// What the playlist's cover is asked for under: the id of its own picture,
     /// else of the first of its songs that has one.
     pub cover_track: Option<Uuid>,
-    /// The service it was imported from. Such a playlist is read-only here,
-    /// apart from deleting it.
+    /// The service it was imported from. Here it is edited like any other
+    /// playlist, and nothing is sent back to the service.
     pub imported_from: Option<SourceKind>,
+}
+
+/// An imported playlist the user deleted, so no update brings it back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IgnoredPlaylist {
+    pub kind: SourceKind,
+    /// The id the service knows it by.
+    pub remote_id: String,
+    /// The name it had when it was deleted.
+    pub name: String,
+    /// When it was deleted, in Unix milliseconds.
+    pub ignored_at: u64,
 }
 
 /// A name as it is kept: trimmed, and never empty.
@@ -64,23 +77,48 @@ fn count_entries(conn: &Connection, id: &str) -> Result<usize, LibraryError> {
     Ok(usize::try_from(count).unwrap_or(0))
 }
 
-/// The playlist is there and the user may change it. An imported one is its
-/// service's: only an import writes it.
-fn editable(conn: &Connection, id: &str) -> Result<(), LibraryError> {
-    let imported: Option<bool> = conn
+/// The service and the id there of an imported playlist, with its name here.
+/// `None` for a playlist of the user's own.
+fn origin(
+    conn: &Connection,
+    id: &str,
+) -> Result<Option<(SourceKind, String, String)>, LibraryError> {
+    let found = conn
         .query_row(
-            "SELECT spotify_id IS NOT NULL OR soundcloud_id IS NOT NULL
-                OR youtube_id IS NOT NULL
+            "SELECT CASE WHEN spotify_id IS NOT NULL THEN 'spotify'
+                         WHEN soundcloud_id IS NOT NULL THEN 'soundcloud'
+                         WHEN youtube_id IS NOT NULL THEN 'youtube' END,
+                    COALESCE(spotify_id, soundcloud_id, youtube_id), name
              FROM playlists WHERE id = ?1",
             [id],
-            |row| row.get(0),
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
         )
         .optional()?;
-    match imported {
-        Some(false) => Ok(()),
-        Some(true) => Err(LibraryError::ReadOnly),
-        None => Err(LibraryError::NoPlaylist { id: id.to_owned() }),
-    }
+    let Some((kind, remote_id, name)) = found else {
+        return Err(LibraryError::NoPlaylist { id: id.to_owned() });
+    };
+    Ok(kind
+        .and_then(|kind| tracks::kind_of(&kind))
+        .zip(remote_id)
+        .map(|(kind, remote_id)| (kind, remote_id, name)))
+}
+
+/// Whether the user deleted the playlist `remote_id` of `kind`.
+fn is_ignored(conn: &Connection, kind: SourceKind, remote_id: &str) -> Result<bool, LibraryError> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM ignored_playlists WHERE kind = ?1 AND remote_id = ?2",
+            params![tracks::kind_name(kind), remote_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
 }
 
 /// Puts the Track at the end of the playlist and gives its position.
@@ -117,10 +155,15 @@ pub(super) fn cover_url(conn: &Connection, cover: Uuid) -> Result<Option<String>
     Ok(url.flatten())
 }
 
-/// Makes the local copy of the playlist `listed` by `kind`, or writes it again
-/// in place, with the songs staged for it in their order. `staging` is the
+/// Makes the local copy of the playlist `listed` by `kind`, or brings it up to
+/// date in place, with the songs staged for it in their order. `staging` is the
 /// `FROM` and `WHERE` that pick those songs, with the service's id as `?2`.
 /// Gives the local id.
+///
+/// Only adds: a song the playlist already holds stays where it is, and one the
+/// user took out stays out. The songs it has not seen go after the others. A
+/// name the user gave it, and whether it is hidden, are kept. A playlist the
+/// user deleted is not written at all.
 pub(super) fn replace_playlist(
     tx: &Transaction<'_>,
     kind: SourceKind,
@@ -137,12 +180,17 @@ pub(super) fn replace_playlist(
         remote_id: listed.service_id,
     }
     .local_id();
+    if is_ignored(tx, kind, listed.service_id)? {
+        return Ok(id);
+    }
     tx.execute(
         &format!(
             "INSERT INTO playlists (id, name, {column}, cover_id, cover_url, marker)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(id) DO UPDATE SET
-                name = excluded.name, cover_id = excluded.cover_id,
+                name = CASE WHEN playlists.locally_renamed = 1
+                            THEN playlists.name ELSE excluded.name END,
+                cover_id = excluded.cover_id,
                 cover_url = excluded.cover_url, marker = excluded.marker"
         ),
         params![
@@ -159,15 +207,18 @@ pub(super) fn replace_playlist(
         "DELETE FROM left_out_playlists WHERE playlist_id = ?1",
         [&id],
     )?;
-    tx.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [&id])?;
+    let held = count_entries(tx, &id)?;
     // Left out items leave gaps in the staged places; entries have none.
     tx.execute(
         &format!(
             "INSERT INTO playlist_entries (playlist_id, position, track_id)
-             SELECT ?1, ROW_NUMBER() OVER (ORDER BY position) - 1, track_id
-             {staging}"
+             SELECT ?1, ?3 + ROW_NUMBER() OVER (ORDER BY position) - 1, track_id
+             {staging}
+               AND track_id NOT IN (SELECT track_id FROM playlist_entries WHERE playlist_id = ?1)
+               AND track_id NOT IN
+                   (SELECT track_id FROM removed_playlist_entries WHERE playlist_id = ?1)"
         ),
-        params![id, listed.service_id],
+        params![id, listed.service_id, super::sql_int(held)],
     )?;
     Ok(id)
 }
@@ -272,19 +323,36 @@ impl Library {
     pub fn rename_playlist(&self, id: &str, name: &str) -> Result<PlaylistSummary, LibraryError> {
         let name = clean(name)?;
         let conn = self.conn();
-        editable(&conn, id)?;
+        require(&conn, id)?;
+        // A name chosen here is kept when a service lists the playlist again.
         conn.execute(
-            "UPDATE playlists SET name = ?2 WHERE id = ?1",
+            "UPDATE playlists SET name = ?2, locally_renamed = 1 WHERE id = ?1",
             params![id, name],
         )?;
         summary(&conn, id)
     }
 
     /// Removes the playlist and its entries. The Tracks, likes and history stay.
+    /// An imported playlist is also remembered as ignored, so no update brings
+    /// it back.
     pub fn delete_playlist(&self, id: &str) -> Result<(), LibraryError> {
-        let conn = self.conn();
+        let now = super::sql_int(self.now_ms());
+        let mut conn = self.conn();
         require(&conn, id)?;
-        conn.execute("DELETE FROM playlists WHERE id = ?1", [id])?;
+        let tx = conn.transaction()?;
+        if let Some((kind, remote_id, name)) = origin(&tx, id)? {
+            tx.execute(
+                "INSERT OR REPLACE INTO ignored_playlists (kind, remote_id, name, ignored_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![tracks::kind_name(kind), remote_id, name, now],
+            )?;
+        }
+        tx.execute("DELETE FROM playlists WHERE id = ?1", [id])?;
+        tx.execute(
+            "DELETE FROM left_out_playlists WHERE playlist_id = ?1",
+            [id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -292,12 +360,84 @@ impl Library {
         exists(&self.conn(), id)
     }
 
-    /// Every playlist, in the order they were made.
+    /// Every playlist that is not hidden, in the order they were made.
     pub fn playlists(&self) -> Result<Vec<PlaylistSummary>, LibraryError> {
+        let conn = self.conn();
+        let mut ask = conn.prepare(&format!(
+            "{SUMMARY} WHERE p.hidden = 0 GROUP BY p.id ORDER BY p.rowid"
+        ))?;
+        let all = ask.query_map([], summary_of)?.collect::<Result<_, _>>()?;
+        Ok(all)
+    }
+
+    /// Every playlist, the hidden ones too, in the order they were made.
+    pub fn playlists_including_hidden(&self) -> Result<Vec<PlaylistSummary>, LibraryError> {
         let conn = self.conn();
         let mut ask = conn.prepare(&format!("{SUMMARY} GROUP BY p.id ORDER BY p.rowid"))?;
         let all = ask.query_map([], summary_of)?.collect::<Result<_, _>>()?;
         Ok(all)
+    }
+
+    /// The hidden playlists, in the order they were made.
+    pub fn hidden_playlists(&self) -> Result<Vec<PlaylistSummary>, LibraryError> {
+        let conn = self.conn();
+        let mut ask = conn.prepare(&format!(
+            "{SUMMARY} WHERE p.hidden = 1 GROUP BY p.id ORDER BY p.rowid"
+        ))?;
+        let all = ask.query_map([], summary_of)?.collect::<Result<_, _>>()?;
+        Ok(all)
+    }
+
+    /// Hides the playlist from the sidebar, the Library, Home and Discover, or
+    /// shows it again. Updates leave the choice as it is.
+    pub fn set_playlist_hidden(&self, id: &str, hidden: bool) -> Result<(), LibraryError> {
+        let conn = self.conn();
+        let changed = conn.execute(
+            "UPDATE playlists SET hidden = ?2 WHERE id = ?1",
+            params![id, hidden],
+        )?;
+        if changed == 0 {
+            return Err(LibraryError::NoPlaylist { id: id.to_owned() });
+        }
+        Ok(())
+    }
+
+    /// The imported playlists the user deleted, the latest first.
+    pub fn ignored_playlists(&self) -> Result<Vec<IgnoredPlaylist>, LibraryError> {
+        let conn = self.conn();
+        let mut ask = conn.prepare(
+            "SELECT kind, remote_id, name, ignored_at FROM ignored_playlists
+             ORDER BY ignored_at DESC, rowid DESC",
+        )?;
+        let rows: Vec<(String, String, String, i64)> = ask
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(kind, remote_id, name, at)| {
+                Some(IgnoredPlaylist {
+                    kind: tracks::kind_of(&kind)?,
+                    remote_id,
+                    name,
+                    ignored_at: u64::try_from(at).unwrap_or(0),
+                })
+            })
+            .collect())
+    }
+
+    /// Lets updates import the playlist again. Whether it was ignored.
+    pub fn unignore_playlist(
+        &self,
+        kind: SourceKind,
+        remote_id: &str,
+    ) -> Result<bool, LibraryError> {
+        let removed = self.conn().execute(
+            "DELETE FROM ignored_playlists WHERE kind = ?1 AND remote_id = ?2",
+            params![tracks::kind_name(kind), remote_id],
+        )?;
+        Ok(removed > 0)
     }
 
     /// Records that `id` was played now, so Home can offer recently played
@@ -322,7 +462,7 @@ impl Library {
         match source {
             None => {
                 let mut ask = conn.prepare_cached(&format!(
-                    "{SUMMARY} GROUP BY p.id ORDER BY p.rowid LIMIT ?1"
+                    "{SUMMARY} WHERE p.hidden = 0 GROUP BY p.id ORDER BY p.rowid LIMIT ?1"
                 ))?;
                 let found = ask
                     .query_map([super::sql_int(limit)], summary_of)?
@@ -331,7 +471,8 @@ impl Library {
             }
             Some(kind) => {
                 let mut ask = conn.prepare_cached(&format!(
-                    "{SUMMARY} WHERE {PLAYLIST_HAS_SOURCE} GROUP BY p.id ORDER BY p.rowid LIMIT ?2"
+                    "{SUMMARY} WHERE p.hidden = 0 AND {PLAYLIST_HAS_SOURCE}
+                     GROUP BY p.id ORDER BY p.rowid LIMIT ?2"
                 ))?;
                 let found = ask
                     .query_map(
@@ -369,7 +510,7 @@ impl Library {
         match source {
             None => {
                 let mut ask = conn.prepare_cached(&format!(
-                    "{SUMMARY} WHERE p.played_at IS NOT NULL
+                    "{SUMMARY} WHERE p.hidden = 0 AND p.played_at IS NOT NULL
                      GROUP BY p.id ORDER BY p.played_at DESC, p.rowid DESC LIMIT ?1"
                 ))?;
                 let found = ask
@@ -379,7 +520,8 @@ impl Library {
             }
             Some(kind) => {
                 let mut ask = conn.prepare_cached(&format!(
-                    "{SUMMARY} WHERE p.played_at IS NOT NULL AND {PLAYLIST_HAS_SOURCE}
+                    "{SUMMARY} WHERE p.hidden = 0 AND p.played_at IS NOT NULL
+                     AND {PLAYLIST_HAS_SOURCE}
                      GROUP BY p.id ORDER BY p.played_at DESC, p.rowid DESC LIMIT ?2"
                 ))?;
                 let found = ask
@@ -403,10 +545,15 @@ impl Library {
     pub fn add_to_playlist(&self, id: &str, track: &Track) -> Result<usize, LibraryError> {
         let now = self.now_ms();
         let mut conn = self.conn();
-        editable(&conn, id)?;
+        require(&conn, id)?;
         let tx = conn.transaction()?;
         matches::skip_lookup_unless_imported(&tx, tracks::ensure(&tx, track)?)?;
         let position = append(&tx, id, track, Some(now))?;
+        // A song put back is wanted again: updates may add it too.
+        tx.execute(
+            "DELETE FROM removed_playlist_entries WHERE playlist_id = ?1 AND track_id = ?2",
+            params![id, track.id.to_string()],
+        )?;
         tx.commit()?;
         Ok(position)
     }
@@ -421,7 +568,7 @@ impl Library {
         track_id: Uuid,
     ) -> Result<bool, LibraryError> {
         let mut conn = self.conn();
-        editable(&conn, id)?;
+        require(&conn, id)?;
         let tx = conn.transaction()?;
         let at = super::sql_int(position);
         let removed = tx.execute(
@@ -435,9 +582,69 @@ impl Library {
                  WHERE playlist_id = ?1 AND position > ?2",
                 params![id, at],
             )?;
+            // From an imported playlist, the last of a song is remembered as
+            // taken out, so an update does not put it back.
+            if origin(&tx, id)?.is_some() {
+                tx.execute(
+                    "INSERT OR IGNORE INTO removed_playlist_entries (playlist_id, track_id)
+                     SELECT ?1, ?2 WHERE NOT EXISTS (
+                        SELECT 1 FROM playlist_entries WHERE playlist_id = ?1 AND track_id = ?2)",
+                    params![id, track_id.to_string()],
+                )?;
+            }
         }
         tx.commit()?;
         Ok(removed > 0)
+    }
+
+    /// Moves the entry at `from`, if it still holds `track_id`, to the place
+    /// `to`; the entries between make room. Whether anything moved: not when the
+    /// list has moved on, `to` is no place of it, or the entry is already there.
+    pub fn move_playlist_entry(
+        &self,
+        id: &str,
+        from: usize,
+        to: usize,
+        track_id: Uuid,
+    ) -> Result<bool, LibraryError> {
+        let mut conn = self.conn();
+        require(&conn, id)?;
+        let tx = conn.transaction()?;
+        let held = super::sql_int(count_entries(&tx, id)?);
+        let (from, to) = (super::sql_int(from), super::sql_int(to));
+        if from == to || to >= held {
+            return Ok(false);
+        }
+        let entry: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM playlist_entries
+                 WHERE playlist_id = ?1 AND position = ?2 AND track_id = ?3",
+                params![id, from, track_id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(entry) = entry else {
+            return Ok(false);
+        };
+        if from < to {
+            tx.execute(
+                "UPDATE playlist_entries SET position = position - 1
+                 WHERE playlist_id = ?1 AND position > ?2 AND position <= ?3",
+                params![id, from, to],
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE playlist_entries SET position = position + 1
+                 WHERE playlist_id = ?1 AND position >= ?3 AND position < ?2",
+                params![id, from, to],
+            )?;
+        }
+        tx.execute(
+            "UPDATE playlist_entries SET position = ?2 WHERE id = ?1",
+            params![entry, to],
+        )?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Every Track of the playlist by id, in its order, repeats included.
@@ -508,7 +715,8 @@ mod tests {
     use std::time::Duration;
 
     use crate::library::testing::{START_MS, library_at, memory, reopen, song};
-    use crate::library::{EndReason, LibraryError, SpotifyPlaylist};
+    use crate::library::update::ListedPlaylist;
+    use crate::library::{EndReason, LibraryError, Listed, SpotifyPlaylist};
 
     #[test]
     fn a_playlist_row_says_when_its_song_was_added() {
@@ -543,38 +751,260 @@ mod tests {
         assert_eq!(summary[0].cover_track, Some(drawn.id));
     }
 
-    #[test]
-    fn an_imported_playlist_can_only_be_deleted() {
-        let (library, _) = memory();
-        let import = library.begin_spotify_import().unwrap();
-        let from = SpotifyPlaylist {
+    use crate::catalog::{SourceKind, Track};
+    use crate::library::{Library, SpotifyImport};
+
+    fn spotify(name: &str) -> SpotifyPlaylist {
+        SpotifyPlaylist {
             marker: None,
             spotify_id: "abc".to_owned(),
-            name: "Theirs".to_owned(),
+            name: name.to_owned(),
             cover_url: None,
-        };
-        library.store_spotify_list(&[(0, from)], import).unwrap();
-        let queued = library.next_spotify_playlist().unwrap().unwrap();
-        let (_, id) = library
-            .store_spotify_entries(&queued, &[(0, song(1))], true, import)
-            .unwrap();
-        let id = id.expect("written");
-
-        for refused in [
-            library.rename_playlist(&id, "Mine").map(drop),
-            library.add_to_playlist(&id, &song(2)).map(drop),
-            library.remove_from_playlist(&id, 0, song(1).id).map(drop),
-        ] {
-            assert!(
-                matches!(refused, Err(LibraryError::ReadOnly)),
-                "{refused:?}"
-            );
         }
+    }
+
+    const FINISHED: SpotifyImport = SpotifyImport {
+        run: 1,
+        next_offset: 0,
+        total: None,
+        liked_done: true,
+        list_offset: 0,
+        list_done: true,
+        found: 0,
+        finished: true,
+    };
+
+    /// Reads the Spotify playlist "abc" as it is listed now, holding the songs
+    /// `songs`, the way an update does. Its local id, unless the playlist is
+    /// ignored and so is not read at all.
+    fn read_spotify(library: &Library, name: &str, songs: &[u128]) -> Option<String> {
+        library
+            .queue_spotify_update(&[spotify(name)], FINISHED)
+            .unwrap();
+        let queued = library.next_spotify_playlist().unwrap()?;
+        let songs: Vec<(usize, Track)> = songs.iter().map(|n| song(*n)).enumerate().collect();
+        let (_, id) = library
+            .store_spotify_entries(&queued, &songs, true, FINISHED)
+            .unwrap();
+        id
+    }
+
+    fn songs_of(library: &Library, id: &str) -> Vec<String> {
+        let slice = library.playlist_slice(id, 0, 50).unwrap();
+        slice.tracks.into_iter().map(|row| row.title).collect()
+    }
+
+    #[test]
+    fn an_imported_playlist_can_be_changed_here() {
+        let (library, _) = memory();
+        let id = read_spotify(&library, "Theirs", &[1, 2, 3]).expect("written");
+
+        library.rename_playlist(&id, "Mine").unwrap();
+        library.add_to_playlist(&id, &song(9)).unwrap();
+        assert!(library.remove_from_playlist(&id, 0, song(1).id).unwrap());
+        assert!(library.move_playlist_entry(&id, 1, 0, song(3).id).unwrap());
+
         let kept = library.playlist(&id).unwrap();
-        assert_eq!((kept.name.as_str(), kept.track_count), ("Theirs", 1));
+        assert_eq!((kept.name.as_str(), kept.track_count), ("Mine", 3));
+        assert_eq!(songs_of(&library, &id), ["Song 3", "Song 2", "Song 9"]);
+    }
+
+    #[test]
+    fn an_entry_moves_to_a_new_place_and_the_others_make_room() {
+        let (library, _) = memory();
+        let playlist = library.create_playlist("Order").unwrap();
+        for n in 1..=4 {
+            library.add_to_playlist(&playlist.id, &song(n)).unwrap();
+        }
+        let id = &playlist.id;
+
+        assert!(library.move_playlist_entry(id, 0, 2, song(1).id).unwrap());
+        assert_eq!(
+            songs_of(&library, id),
+            ["Song 2", "Song 3", "Song 1", "Song 4"]
+        );
+        assert!(library.move_playlist_entry(id, 3, 1, song(4).id).unwrap());
+        assert_eq!(
+            songs_of(&library, id),
+            ["Song 2", "Song 4", "Song 3", "Song 1"]
+        );
+
+        // Nothing moves for a stale song, a place that is not there, or no move.
+        assert!(!library.move_playlist_entry(id, 0, 1, song(9).id).unwrap());
+        assert!(!library.move_playlist_entry(id, 0, 4, song(2).id).unwrap());
+        assert!(!library.move_playlist_entry(id, 9, 0, song(2).id).unwrap());
+        assert!(!library.move_playlist_entry(id, 1, 1, song(4).id).unwrap());
+        assert_eq!(
+            songs_of(&library, id),
+            ["Song 2", "Song 4", "Song 3", "Song 1"]
+        );
+    }
+
+    #[test]
+    fn an_update_never_removes_songs_and_only_appends_new_ones() {
+        let (library, _) = memory();
+        let id = read_spotify(&library, "Theirs", &[1, 2, 3]).expect("written");
+        library.add_to_playlist(&id, &song(9)).unwrap();
+        library.move_playlist_entry(&id, 2, 0, song(3).id).unwrap();
+
+        // Spotify dropped song 1, reordered the rest and has a new song 4.
+        read_spotify(&library, "Theirs", &[4, 3, 2]).unwrap();
+
+        assert_eq!(
+            songs_of(&library, &id),
+            ["Song 3", "Song 1", "Song 2", "Song 9", "Song 4"]
+        );
+        assert_eq!(library.playlist(&id).unwrap().track_count, 5);
+    }
+
+    #[test]
+    fn a_song_taken_out_stays_out_until_it_is_added_again() {
+        let (library, _) = memory();
+        let id = read_spotify(&library, "Theirs", &[1, 2]).expect("written");
+        assert!(library.remove_from_playlist(&id, 0, song(1).id).unwrap());
+
+        read_spotify(&library, "Theirs", &[1, 2, 3]).unwrap();
+        assert_eq!(songs_of(&library, &id), ["Song 2", "Song 3"]);
+
+        library.add_to_playlist(&id, &song(1)).unwrap();
+        library.remove_from_playlist(&id, 2, song(1).id).unwrap();
+        library.add_to_playlist(&id, &song(1)).unwrap();
+        read_spotify(&library, "Theirs", &[1, 2, 3, 4]).unwrap();
+        assert_eq!(
+            songs_of(&library, &id),
+            ["Song 2", "Song 3", "Song 1", "Song 4"]
+        );
+    }
+
+    #[test]
+    fn a_name_the_user_chose_is_kept_by_updates() {
+        let (library, _) = memory();
+        let id = read_spotify(&library, "Theirs", &[1]).expect("written");
+        read_spotify(&library, "Theirs, renamed there", &[1]).unwrap();
+        assert_eq!(library.playlist(&id).unwrap().name, "Theirs, renamed there");
+
+        library.rename_playlist(&id, "Mine").unwrap();
+        read_spotify(&library, "Renamed again there", &[1, 2]).unwrap();
+
+        assert_eq!(library.playlist(&id).unwrap().name, "Mine");
+        // An update that finds the songs unchanged leaves it too.
+        let listed = ListedPlaylist {
+            service_id: "abc",
+            name: "Third name",
+            cover_url: Some("https://i.example/c.jpg"),
+            marker: Some("m"),
+        };
+        library.execute_for_test("UPDATE playlists SET marker = 'm' WHERE id = 'spotify-abc'");
+        let seen = library
+            .see_listed_playlist(SourceKind::Spotify, listed)
+            .unwrap();
+        assert!(
+            matches!(seen, Listed::Refreshed { renamed: false, .. }),
+            "{seen:?}"
+        );
+        assert_eq!(library.playlist(&id).unwrap().name, "Mine");
+    }
+
+    #[test]
+    fn a_hidden_playlist_leaves_every_list_and_stays_hidden_through_updates() {
+        let (library, _) = memory();
+        let id = read_spotify(&library, "Theirs", &[1]).expect("written");
+        library.create_playlist("Own").unwrap();
+        library.mark_playlist_played(&id).unwrap();
+
+        library.set_playlist_hidden(&id, true).unwrap();
+
+        let names = |lists: Vec<super::PlaylistSummary>| -> Vec<String> {
+            lists.into_iter().map(|list| list.name).collect()
+        };
+        assert_eq!(names(library.playlists().unwrap()), ["Own"]);
+        assert_eq!(names(library.playlists_for(None, 10).unwrap()), ["Own"]);
+        let spotify_only = library
+            .playlists_for(Some(SourceKind::Spotify), 10)
+            .unwrap();
+        assert!(spotify_only.is_empty());
+        assert!(library.played_playlists_for(None, 10).unwrap().is_empty());
+        assert_eq!(names(library.hidden_playlists().unwrap()), ["Theirs"]);
+        assert_eq!(library.playlists_including_hidden().unwrap().len(), 2);
+
+        read_spotify(&library, "Theirs", &[1, 2]).unwrap();
+        assert_eq!(names(library.hidden_playlists().unwrap()), ["Theirs"]);
+        assert_eq!(library.playlist(&id).unwrap().track_count, 2);
+
+        library.set_playlist_hidden(&id, false).unwrap();
+        assert_eq!(library.playlists().unwrap().len(), 2);
+        assert!(library.hidden_playlists().unwrap().is_empty());
+        assert!(matches!(
+            library.set_playlist_hidden("nope", true),
+            Err(LibraryError::NoPlaylist { .. })
+        ));
+    }
+
+    #[test]
+    fn deleting_an_imported_playlist_ignores_it_until_it_is_restored() {
+        let (library, clock) = memory();
+        let id = read_spotify(&library, "Theirs", &[1, 2]).expect("written");
+        library.rename_playlist(&id, "Mine").unwrap();
+        clock.advance(Duration::from_secs(5));
 
         library.delete_playlist(&id).unwrap();
+
         assert!(!library.has_playlist(&id).unwrap());
+        let ignored = library.ignored_playlists().unwrap();
+        assert_eq!(ignored.len(), 1);
+        assert_eq!(
+            (ignored[0].kind, ignored[0].remote_id.as_str()),
+            (SourceKind::Spotify, "abc")
+        );
+        assert_eq!(ignored[0].name, "Mine");
+        assert_eq!(ignored[0].ignored_at, START_MS + 5_000);
+
+        // No update reads it, queues it or writes it.
+        assert_eq!(read_spotify(&library, "Theirs", &[1, 2]), None);
+        assert!(!library.has_playlist(&id).unwrap());
+        let listed = ListedPlaylist {
+            service_id: "abc",
+            name: "Theirs",
+            cover_url: None,
+            marker: None,
+        };
+        assert!(matches!(
+            library
+                .see_listed_playlist(SourceKind::Spotify, listed)
+                .unwrap(),
+            Listed::Unchanged
+        ));
+        let import = library.begin_spotify_import().unwrap();
+        library
+            .store_spotify_list(&[(0, spotify("Theirs"))], import)
+            .unwrap();
+        assert!(library.next_spotify_playlist().unwrap().is_none());
+
+        // Restored, the next update brings it back.
+        assert!(
+            library
+                .unignore_playlist(SourceKind::Spotify, "abc")
+                .unwrap()
+        );
+        assert!(
+            !library
+                .unignore_playlist(SourceKind::Spotify, "abc")
+                .unwrap()
+        );
+        assert!(library.ignored_playlists().unwrap().is_empty());
+        let back = read_spotify(&library, "Theirs", &[1, 2]).expect("written again");
+        assert_eq!(back, id);
+        assert_eq!(library.playlist(&id).unwrap().name, "Theirs");
+    }
+
+    #[test]
+    fn deleting_a_playlist_of_your_own_ignores_nothing() {
+        let (library, _) = memory();
+        let own = library.create_playlist("Own").unwrap();
+
+        library.delete_playlist(&own.id).unwrap();
+
+        assert!(library.ignored_playlists().unwrap().is_empty());
     }
 
     #[test]

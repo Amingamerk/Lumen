@@ -185,7 +185,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         if shared.len() >= ACCOUNT_PLAYLISTS {
             return Ok(true);
         }
-        let playlists = self.library.playlists()?;
+        let playlists = self.library.playlists_including_hidden()?;
         let imported = playlists
             .iter()
             .filter(|one| one.imported_from == Some(SourceKind::Spotify));

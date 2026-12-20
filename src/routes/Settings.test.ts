@@ -4,6 +4,7 @@ import { fakeBridge, serviceStatus, soundcloudStatus, spotifyImport, spotifyPlay
 import { AccountStore } from '../lib/stores/account.svelte';
 import { AboutStore } from '../lib/stores/about.svelte';
 import { LogsStore } from '../lib/stores/logs.svelte';
+import { PlaylistsStore } from '../lib/stores/playlists.svelte';
 import { SoundcloudStore } from '../lib/stores/soundcloud.svelte';
 import { SpotifyStore } from '../lib/stores/spotify.svelte';
 import { SpotifyPlaybackStore } from '../lib/stores/spotifyPlayback.svelte';
@@ -34,9 +35,10 @@ function open(bridge = fakeBridge()) {
   void backups.connect({ say: (m) => said.push(m), warn: (m) => said.push(`warn: ${m}`) });
   const logs = new LogsStore(bridge);
   const about = new AboutStore(bridge);
-  render(Settings, { account, youtube, soundcloud, spotify, spotifyAccount, updates, tray, backups, logs, about });
+  const playlists = new PlaylistsStore(bridge);
+  render(Settings, { account, youtube, soundcloud, spotify, spotifyAccount, updates, tray, backups, logs, about, playlists });
   const accounts = screen.getByRole('region', { name: 'Accounts' });
-  return { bridge, accounts, account, soundcloud, spotifyAccount, updates, tray, said, logs };
+  return { bridge, accounts, account, soundcloud, spotifyAccount, updates, tray, said, logs, playlists };
 }
 
 describe('Settings', () => {
@@ -78,6 +80,25 @@ describe('Settings', () => {
       const region = screen.getByRole('region', { name });
       expect(within(region).getByRole('heading', { level: 2, name })).toBeTruthy();
     }
+  });
+
+  it('lists hidden and deleted imported playlists, each with a way back', async () => {
+    const bridge = fakeBridge();
+    bridge.lists[0].hidden = true;
+    bridge.ignored = [{ kind: 'spotify', remoteId: 'abc', name: 'Road trip', ignoredAt: 5 }];
+    open(bridge);
+
+    const unhide = await screen.findByRole('button', { name: 'Show Night shift again' });
+    expect((await screen.findByText('Road trip')).textContent).toContain('Road trip');
+    await fireEvent.click(unhide);
+    await fireEvent.click(screen.getByRole('button', { name: 'Import Road trip again' }));
+
+    expect(bridge.commands).toEqual([
+      ['setPlaylistHidden', 'night-shift', false],
+      ['unignorePlaylist', 'spotify', 'abc'],
+    ]);
+    expect(await screen.findByText('No playlists are hidden.')).toBeTruthy();
+    expect(await screen.findByText('No imported playlists were deleted.')).toBeTruthy();
   });
 
   it('shows every service connection under Accounts', () => {

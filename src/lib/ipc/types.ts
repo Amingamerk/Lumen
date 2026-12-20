@@ -21,10 +21,21 @@ export interface PlaylistSummary {
   /** What the cover is asked for under: the playlist's own picture, else a song's. */
   coverTrack: string | null;
   /**
-   * The service it was imported from. Such a playlist is read-only here, apart
-   * from deleting it.
+   * The service it was imported from. Here it is edited like any playlist, and
+   * nothing is sent back to the service.
    */
   importedFrom: SourceKind | null;
+}
+
+/** An imported playlist that was deleted, so no update brings it back. */
+export interface IgnoredPlaylist {
+  kind: SourceKind;
+  /** The id the service knows it by. */
+  remoteId: string;
+  /** The name it had when it was deleted. */
+  name: string;
+  /** When it was deleted, in Unix milliseconds. */
+  ignoredAt: number;
 }
 
 /** Why a service will not stream a song: `refused` covers DRM and the rest. */

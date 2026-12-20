@@ -8,6 +8,7 @@
   import BooksIcon from 'phosphor-svelte/lib/BooksIcon';
   import CheckIcon from 'phosphor-svelte/lib/CheckIcon';
   import CompassIcon from 'phosphor-svelte/lib/CompassIcon';
+  import EyeSlashIcon from 'phosphor-svelte/lib/EyeSlashIcon';
   import HeartIcon from 'phosphor-svelte/lib/HeartIcon';
   import HouseIcon from 'phosphor-svelte/lib/HouseIcon';
   import { tick, untrack } from 'svelte';
@@ -55,6 +56,8 @@
     onartist: (name: string) => void;
     /** Opens the Library tab that holds a list of liked songs. */
     onliked: (part: LibraryPart) => void;
+    /** Hides a playlist. Without it, the playlists have no menu. */
+    onhide?: (playlistId: string) => void;
   }
 
   let {
@@ -69,6 +72,7 @@
     onwantartists,
     onartist,
     onliked,
+    onhide,
   }: Props = $props();
 
   const destinations = [
@@ -89,6 +93,7 @@
   let filtering = $state(false);
   let typed = $state('');
   const sortMenu = new MenuState();
+  const itemMenu = new MenuState();
 
   /** The rail has no filters, so it shows the lists unfiltered. */
   const shownKind = $derived(collapsed ? null : kind);
@@ -388,6 +393,15 @@
               draggable="false"
               title={item.name}
               aria-label={itemLabel(item)}
+              {...item.kind === 'playlists' && onhide
+                ? itemMenu.handler(item.name, [
+                    {
+                      label: 'Hide playlist',
+                      Icon: EyeSlashIcon,
+                      onselect: () => onhide(item.id),
+                    },
+                  ])
+                : {}}
               aria-current={item.kind === 'playlists' &&
               route?.view === 'playlist' &&
               route.id === item.id
@@ -412,6 +426,10 @@
     {/if}
   </div>
 </nav>
+
+{#if itemMenu.open}
+  <ContextMenu {...itemMenu.open} onclose={() => itemMenu.close()} />
+{/if}
 
 {#if sortMenu.open}
   <ContextMenu {...sortMenu.open} onclose={() => sortMenu.close()} />

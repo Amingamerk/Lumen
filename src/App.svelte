@@ -268,6 +268,7 @@
       search();
     }}
     onliked={showLibrary}
+    onhide={(playlistId) => void playlists.setHidden(playlistId, true)}
   />
 {/snippet}
 
@@ -367,7 +368,7 @@
     {:else if route?.view === 'settings'}
       {@const Settings = settingsPage.current}
       {#if Settings}
-        <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} {updates} {tray} {backups} {logs} {about} />
+        <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} {updates} {tray} {backups} {logs} {about} {playlists} />
       {/if}
     {:else if route?.view === 'playlist'}
       {@const id = route.id}

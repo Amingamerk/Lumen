@@ -100,7 +100,11 @@ async fn a_re_import_updates_a_playlist_in_place() {
     assert_eq!(second.len(), 1);
     assert_eq!(second[0].id, first[0].id);
     assert_eq!(second[0].name, "Road trip 2");
-    assert_eq!(f.songs_of(&second[0]), ["Song 1", "Song 3", "Song 4"]);
+    // An update only adds: Song 2 is no longer on Spotify but stays here.
+    assert_eq!(
+        f.songs_of(&second[0]),
+        ["Song 1", "Song 2", "Song 3", "Song 4"]
+    );
 }
 
 #[tokio::test]
@@ -164,7 +168,10 @@ async fn a_broken_off_re_import_leaves_the_old_list_and_goes_on_after_a_restart(
     again.run().await;
 
     assert_eq!(again.status().state, ImportState::Done);
-    assert_eq!(f.songs_of(&f.playlists()[0]), ["Song 3", "Song 4"]);
+    assert_eq!(
+        f.songs_of(&f.playlists()[0]),
+        ["Song 1", "Song 2", "Song 3", "Song 4"]
+    );
     assert_eq!(f.offsets().last(), Some(&1));
 }
 
@@ -307,7 +314,10 @@ async fn a_forbidden_playlist_is_passed_over_and_keeps_its_copy() {
     f.spotify.run().await;
 
     assert_eq!(f.state(), ImportState::Done);
-    assert_eq!(f.all_songs(), [["Song 1"], ["Song 3"]]);
+    assert_eq!(
+        f.all_songs(),
+        vec![vec!["Song 1"], vec!["Song 2", "Song 3"]]
+    );
     assert!(f.spotify.status().sign_in_kept);
 }
 
@@ -361,7 +371,11 @@ async fn a_playlist_spotify_cannot_show_is_passed_over() {
         f.spotify.run().await;
 
         assert_eq!(f.state(), ImportState::Done, "{kind}");
-        assert_eq!(f.all_songs(), [["Song 1"], ["Song 3"]], "{kind}");
+        assert_eq!(
+            f.all_songs(),
+            vec![vec!["Song 1"], vec!["Song 2", "Song 3"]],
+            "{kind}"
+        );
     }
 }
 
@@ -385,7 +399,10 @@ async fn a_playlist_that_keeps_failing_is_given_up_after_three_tries() {
     f.ok(contents(1, &[3]));
     f.spotify.run().await;
     assert_eq!(f.state(), ImportState::Done);
-    assert_eq!(f.all_songs(), [["Song 1"], ["Song 3"]]);
+    assert_eq!(
+        f.all_songs(),
+        vec![vec!["Song 1"], vec!["Song 2", "Song 3"]]
+    );
 }
 
 #[tokio::test]
@@ -537,5 +554,8 @@ async fn a_playlist_page_refused_once_is_asked_again_with_new_tokens() {
     f.spotify.run().await;
 
     assert_eq!(f.state(), ImportState::Done);
-    assert_eq!(f.all_songs(), [["Song 1"], ["Song 3"]]);
+    assert_eq!(
+        f.all_songs(),
+        vec![vec!["Song 1"], vec!["Song 2", "Song 3"]]
+    );
 }
