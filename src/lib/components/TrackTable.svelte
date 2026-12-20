@@ -4,7 +4,6 @@
 -->
 <script lang="ts">
   import type { Attachment } from 'svelte/attachments';
-  import ClockIcon from 'phosphor-svelte/lib/ClockIcon';
   import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
   import { releasePointerFocus } from '../focus';
@@ -17,6 +16,7 @@
   import type { TrackList } from '../stores/trackWindow.svelte';
   import { rowRange } from '../virtual';
   import CoverArt from './CoverArt.svelte';
+  import ChromeIcon from './ui/ChromeIcon.svelte';
   import LikeButton from './LikeButton.svelte';
   import QueueButtons from './QueueButtons.svelte';
   import RadioButton from './RadioButton.svelte';
@@ -168,7 +168,7 @@
         {#if showDate}<span class="track-date" role="columnheader">Date added</span>{/if}
         <span class="track-source" role="columnheader"><span class="sr-only">Source</span></span>
         <span class="track-end" role="columnheader">
-          <ClockIcon size={16} aria-hidden="true" />
+          <ChromeIcon name="clock" />
           <span class="sr-only">Duration</span>
         </span>
       </div>
