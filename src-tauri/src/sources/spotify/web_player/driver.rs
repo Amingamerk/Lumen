@@ -351,6 +351,9 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
             self.muted = None;
             self.silence().await;
         }
+        if self.live_generation() == Some(generation) {
+            (self.emit)(generation, EngineEvent::Opening);
+        }
     }
 
     /// Lets go of the song. The window stays for one that comes next, on an

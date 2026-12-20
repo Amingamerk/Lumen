@@ -495,6 +495,7 @@ impl<E: Engine> Player<E> {
                     .is_some_and(|track| self.tracks.web_only(track)),
                 row,
                 recovery: Recovery::going_on(at, Duration::ZERO),
+                reached: None,
             });
             self.phase = Phase::Loading;
             self.set_playing(true);

@@ -283,6 +283,7 @@ impl Rig {
         std::mem::take(&mut *events)
             .into_iter()
             .map(|(_, event)| event)
+            .filter(|event| *event != EngineEvent::Opening)
             .collect()
     }
 
@@ -348,6 +349,16 @@ async fn a_pause_mutes_at_once() {
     rig.settle().await;
 
     assert!(rig.muted());
+}
+
+#[tokio::test]
+async fn an_open_page_is_told_before_the_song_is_heard() {
+    let mut rig = rig();
+
+    rig.load(ID).await;
+
+    let told = rig.events.lock().unwrap().clone();
+    assert!(matches!(told[..], [(_, EngineEvent::Opening)]), "{told:?}");
 }
 
 #[tokio::test]
@@ -1090,7 +1101,13 @@ async fn it_runs_on_its_own_until_the_engine_is_gone() {
     engine.load(&spotify(ID), Duration::ZERO).unwrap();
     engine.set_playing(true);
     tokio::time::timeout(Duration::from_secs(5), async {
-        while events.lock().unwrap().is_empty() {
+        let looked = |events: &Events| {
+            let events = events.lock().unwrap();
+            events
+                .iter()
+                .any(|(_, event)| *event != EngineEvent::Opening)
+        };
+        while !looked(&events) {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
@@ -1286,10 +1303,13 @@ async fn a_step_that_panics_is_caught_and_the_loop_goes_on(call: &'static str) {
 
     commands.send(load_of(0, ID)).unwrap();
     until(|| failures(&events) == 1).await;
-    assert_eq!(
-        events.lock().unwrap().first(),
-        Some(&(0, EngineEvent::Failed))
-    );
+    let first_outcome = events
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(_, event)| *event != EngineEvent::Opening)
+        .copied();
+    assert_eq!(first_outcome, Some((0, EngineEvent::Failed)));
     assert!(
         !page.0.lock().unwrap().open,
         "the window went with the song"

@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use tauri::{AppHandle, Manager, Runtime};
+use tokio::sync::oneshot;
 
 use super::account::AccountHandle;
 #[cfg(debug_assertions)]
@@ -119,9 +120,17 @@ async fn resolve_for(
     };
     let give_up = || finish(Err(super::recovery::TASK_PANICKED.to_owned()));
     let task = async {
-        let outcome = resolver
-            .resolve(source, || pending.wanted())
-            .await
+        let (tell, told) = oneshot::channel();
+        let resolve = resolver.resolve_telling(source, || pending.wanted(), tell);
+        let report = async {
+            if let Ok(ready_at_ms) = told.await
+                && let Some(state) = pending.waits(ready_at_ms)
+            {
+                let _ = sink.player_changed(&state);
+            }
+        };
+        let (outcome, ()) = tokio::join!(resolve, report);
+        let outcome = outcome
             .map(|stream| stream.media())
             .map_err(|error| error.to_string());
         finish(outcome.map(loaded));
@@ -134,7 +143,7 @@ mod tests {
 
     use super::super::tests::RecordingSink;
     use super::*;
-    use crate::audio::{FakeEngine, PlaybackStatus};
+    use crate::audio::{FakeEngine, LoadingStage, PlaybackStatus};
     use crate::resolver::{ResolveError, StreamInfo};
 
     /// Falls over instead of resolving.
@@ -152,6 +161,66 @@ mod tests {
         fn forget(&self, _: &SourceRef) {}
 
         fn forget_all(&self) {}
+    }
+
+    /// Waits for its URL to work, and says so.
+    struct Waits;
+
+    impl Resolver for Waits {
+        async fn resolve(
+            &self,
+            _: &SourceRef,
+            _: impl Fn() -> bool + Send + Sync,
+        ) -> Result<StreamInfo, ResolveError> {
+            unreachable!("the song that is shown is asked for by telling")
+        }
+
+        async fn resolve_telling(
+            &self,
+            _: &SourceRef,
+            _: impl Fn() -> bool + Send + Sync,
+            waiting: oneshot::Sender<u64>,
+        ) -> Result<StreamInfo, ResolveError> {
+            let _ = waiting.send(7_000);
+            // The wait itself.
+            tokio::task::yield_now().await;
+            Err(ResolveError::Failed)
+        }
+
+        fn forget(&self, _: &SourceRef) {}
+
+        fn forget_all(&self) {}
+    }
+
+    #[tokio::test]
+    async fn each_stage_of_a_resolve_is_announced() {
+        let player = PlayerHandle::with_tracks(
+            Box::new(FakeEngine::default()),
+            Box::new(crate::audio::FakeTracks::of(0)),
+        );
+        let sink = RecordingSink::default();
+        let source = SourceRef::youtube("dQw4w9WgXcQ");
+        let press = player.claim_press();
+        let row = TrackRow::untagged("Paper".to_owned());
+        let pending = player.begin_stream(&sink, press, source.clone(), row);
+        let pending = pending.unwrap().unwrap();
+
+        resolve_for(&pending, &Waits, &source, &sink, |media| media).await;
+
+        let stages: Vec<_> = sink
+            .states
+            .borrow()
+            .iter()
+            .map(|s| s.loading_stage)
+            .collect();
+        assert_eq!(
+            stages,
+            [
+                Some(LoadingStage::Resolving),
+                Some(LoadingStage::Waiting { ready_at_ms: 7_000 }),
+                None,
+            ]
+        );
     }
 
     #[tokio::test]

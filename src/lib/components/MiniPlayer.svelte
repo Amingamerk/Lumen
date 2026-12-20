@@ -10,12 +10,14 @@
   import PlayIcon from 'phosphor-svelte/lib/PlayIcon';
   import SkipBackIcon from 'phosphor-svelte/lib/SkipBackIcon';
   import SkipForwardIcon from 'phosphor-svelte/lib/SkipForwardIcon';
+  import { stageWords } from '../loading';
   import type { PlaybackStatus } from '../ipc';
   import type { MiniPlayerStore } from '../stores/miniPlayer.svelte';
   import type { PlayerStore } from '../stores/player.svelte';
   import CoverArt from './CoverArt.svelte';
   import SeekBar from './SeekBar.svelte';
   import IconButton from './ui/IconButton.svelte';
+  import LoadingRing from './ui/LoadingRing.svelte';
 
   interface Props {
     player: PlayerStore;
@@ -68,7 +70,7 @@
       {@const artists = track.artists.join(', ')}
       <p class="truncate font-semibold" title={track.title}>{track.title}</p>
       <p class="text-ink-faint truncate text-[12px]" title={artists} role="status">
-        {mini.error ?? WORDS[status] ?? artists}
+        {mini.error ?? stageWords(status, player.state?.loadingStage) ?? WORDS[status] ?? artists}
       </p>
     {:else}
       <p class="text-ink-soft truncate">Nothing is playing</p>
@@ -90,18 +92,20 @@
     >
       <SkipBackIcon size={18} weight="fill" aria-hidden="true" />
     </IconButton>
-    <IconButton
-      label={playing ? 'Pause' : 'Play'}
-      variant="accent"
-      disabled={idle}
-      onclick={() => void player.togglePlay()}
-    >
-      {#if playing}
-        <PauseIcon size={16} weight="fill" aria-hidden="true" />
-      {:else}
-        <PlayIcon size={16} weight="fill" aria-hidden="true" />
-      {/if}
-    </IconButton>
+    <LoadingRing {status} stage={player.state?.loadingStage} entry={current?.key}>
+      <IconButton
+        label={playing ? 'Pause' : 'Play'}
+        variant="accent"
+        disabled={idle}
+        onclick={() => void player.togglePlay()}
+      >
+        {#if playing}
+          <PauseIcon size={16} weight="fill" aria-hidden="true" />
+        {:else}
+          <PlayIcon size={16} weight="fill" aria-hidden="true" />
+        {/if}
+      </IconButton>
+    </LoadingRing>
     <IconButton
       label="Next"
       size="sm"
@@ -181,6 +185,11 @@
     display: flex;
     align-items: center;
     gap: 2px;
+  }
+
+  /* Room for the ring, clear of the buttons beside it. */
+  .mini-controls :global(.loading-ring) {
+    margin-inline: 4px;
   }
 
   .mini-leave {

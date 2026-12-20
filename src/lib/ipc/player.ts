@@ -13,6 +13,13 @@ export type PlaybackStatus =
   | 'ended'
   | 'error';
 
+/** How far a song has come while it is not heard yet. */
+export type LoadingStage =
+  | { stage: 'resolving' }
+  /** The stream's URL does not work before this Unix time. */
+  | { stage: 'waiting'; readyAtMs: number }
+  | { stage: 'opening' };
+
 /** The current Queue entry. */
 export interface NowPlaying {
   key: number;
@@ -30,6 +37,8 @@ export type RepeatMode = 'off' | 'all' | 'one';
 export interface PlayerState {
   revision: number;
   status: PlaybackStatus;
+  /** Set while loading or reconnecting only. */
+  loadingStage?: LoadingStage | null;
   current: NowPlaying | null;
   /** The service whose audio is loaded: none while it loads, or for a file. */
   service: SourceKind | null;

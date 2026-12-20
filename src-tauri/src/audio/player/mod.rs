@@ -7,7 +7,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use super::{
-    Engine, EngineError, EngineEvent, Media, NowPlaying, PlaybackStatus, PlayerEvent,
+    Engine, EngineError, EngineEvent, LoadingStage, Media, NowPlaying, PlaybackStatus, PlayerEvent,
     PlayerPosition, PlayerState, QueueItem, QueueSlice, Skipped,
 };
 use crate::catalog::{MAX_SLICE, SourceKind, SourceRef, TrackRow};
@@ -29,6 +29,7 @@ mod radio;
 mod recovery;
 mod refill;
 mod session;
+mod stage;
 mod switch;
 mod web;
 
@@ -115,6 +116,8 @@ struct Direct {
     web: bool,
     row: TrackRow,
     recovery: Recovery,
+    /// The furthest stage told of the load under way, past resolving.
+    reached: Option<LoadingStage>,
 }
 
 pub struct Player<E: Engine> {
@@ -281,6 +284,7 @@ impl<E: Engine> Player<E> {
         let Some(media) = direct.media.clone() else {
             return;
         };
+        direct.reached = None;
         // Where it goes on from if it never opens.
         direct.recovery.resume_at = start;
         // Other media takes the place of what was to come, too. A Spotify song

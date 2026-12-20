@@ -154,6 +154,7 @@ impl<E: Engine> Player<E> {
             web: self.tracks.web_only(&track),
             row: TrackRow::from(&track),
             recovery: Recovery::default(),
+            reached: None,
         });
         self.phase = Phase::Loading;
         self.set_playing(true);

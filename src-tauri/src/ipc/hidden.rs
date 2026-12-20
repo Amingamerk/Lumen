@@ -109,6 +109,7 @@ mod tests {
         Some(PlayerState {
             revision: 1,
             status: PlaybackStatus::Idle,
+            loading_stage: None,
             current: None,
             service: None,
             position_ms: 0,

@@ -425,6 +425,7 @@ fn player_payloads_serialize_for_the_ui() {
     let state = PlayerState {
         revision: 4,
         status: PlaybackStatus::Playing,
+        loading_stage: None,
         current: Some(NowPlaying {
             key: 2,
             track: track.clone(),
@@ -454,6 +455,7 @@ fn player_payloads_serialize_for_the_ui() {
         json!({
             "revision": 4,
             "status": "playing",
+            "loadingStage": null,
             "current": { "key": 2, "track": wire_track, "autoplay": false, "alone": false },
             "service": "spotify",
             "positionMs": 1_000,

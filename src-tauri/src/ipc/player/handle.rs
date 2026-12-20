@@ -250,6 +250,11 @@ impl Pending {
         lock(&self.player).awaits(self.key)
     }
 
+    /// The change a wait for the stream's URL makes, if it is still wanted.
+    pub fn waits(&self, ready_at_ms: u64) -> Option<PlayerState> {
+        lock(&self.player).stream_waits(self.key, ready_at_ms)
+    }
+
     /// The change the outcome made, if it was still wanted.
     pub fn finish(&self, outcome: Result<Media, String>) -> Option<PlayerState> {
         lock(&self.player).finish_stream(self.key, outcome)

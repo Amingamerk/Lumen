@@ -229,6 +229,7 @@ mod tests {
         PlayerState {
             revision,
             status: PlaybackStatus::Playing,
+            loading_stage: None,
             current: Some(NowPlaying {
                 key: 1,
                 track: TrackRow {
