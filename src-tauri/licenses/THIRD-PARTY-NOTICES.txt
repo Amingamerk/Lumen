@@ -24,10 +24,10 @@ Vulkan loader (vulkan-1.dll)
   libmpv-2.dll needs it to load; Lumen plays audio only and draws nothing
   with it.
 
-yt-dlp (yt-dlp.exe)
+yt-dlp (yt-dlp\ folder, from yt-dlp_win.zip)
   Licence: the yt-dlp source is under The Unlicense (public domain), text:
-  yt-dlp-LICENSE.txt. The official yt-dlp.exe bundled here also contains GPL
-  components, so the executable as a combined work is GPL v3 or later, text:
+  yt-dlp-LICENSE.txt. The official Windows build bundled here also contains
+  GPL components, so the build as a combined work is GPL v3 or later, text:
   COPYING.GPLv3.txt in this folder.
   Lumen runs it as a separate sidecar process and does not link to it.
   Source: https://github.com/yt-dlp/yt-dlp

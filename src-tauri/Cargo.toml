@@ -65,6 +65,8 @@ windows-native-keyring-store = "1"
 # Empties the media overlay, which `souvlaki` cannot, and names the app there;
 # the version `souvlaki` uses.
 windows = { version = "0.62", features = ["Media", "System_Profile", "Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# Unpacks a yt-dlp update; only the compression its archives use.
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 # A clock the tests can pause, so a timer needs no real wait.

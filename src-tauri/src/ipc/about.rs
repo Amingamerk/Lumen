@@ -112,6 +112,15 @@ mod tests {
         write_test_record(dir, installed, rejected);
     }
 
+    /// The program of an updated copy of 2099.1.1 in `data`, holding `bytes`.
+    fn updated_program(data: &Path, bytes: &[u8]) -> std::path::PathBuf {
+        let folder = data.join("versions").join("2099.1.1");
+        std::fs::create_dir_all(&folder).unwrap();
+        let program = folder.join("yt-dlp.exe");
+        std::fs::write(&program, bytes).unwrap();
+        program
+    }
+
     #[test]
     fn about_reports_the_bundled_version_when_no_update_is_installed() {
         let data = tempfile::tempdir().unwrap();
@@ -128,8 +137,7 @@ mod tests {
     #[test]
     fn about_reports_a_valid_updated_copy() {
         let data = tempfile::tempdir().unwrap();
-        let program = data.path().join("yt-dlp.exe");
-        std::fs::write(&program, b"fake updated yt-dlp").unwrap();
+        let program = updated_program(data.path(), b"fake updated yt-dlp");
         write_record(
             data.path(),
             Some(("2099.1.1", &sha256_for_test(&program))),
@@ -146,8 +154,7 @@ mod tests {
     #[test]
     fn about_reports_the_bundled_copy_when_the_updated_file_checksum_differs() {
         let data = tempfile::tempdir().unwrap();
-        let program = data.path().join("yt-dlp.exe");
-        std::fs::write(&program, b"changed updated yt-dlp").unwrap();
+        updated_program(data.path(), b"changed updated yt-dlp");
         write_record(data.path(), Some(("2099.1.1", &"0".repeat(64))), None);
 
         let info = make_info("1.2.3".to_owned(), Some(data.path()), None, true);

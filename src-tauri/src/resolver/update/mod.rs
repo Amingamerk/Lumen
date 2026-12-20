@@ -6,27 +6,34 @@
 
 mod github;
 mod record;
+mod unpack;
 
 #[cfg(test)]
 mod tests;
 
 use std::future::Future;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub use github::GitHub;
-use record::{Installed, Record, checksum_for, is_newer, sha256_of};
+use record::{Installed, Record, checksum_for, is_newer, parse_version, sha256_of};
 pub use record::{bundled_deno_version, bundled_version};
 
 use crate::sources::youtube::GateClock;
 
-/// The updated copy, in the update folder.
+/// The folder in the update folder that holds each updated version's own.
+const VERSIONS: &str = "versions";
+/// The program in a version's folder.
 const PROGRAM: &str = "yt-dlp.exe";
 /// The download before it is checked.
-const STAGED: &str = "yt-dlp.exe.part";
+const STAGED: &str = "yt-dlp_win.zip.part";
 const RECORD: &str = "update.json";
+/// What earlier Lumen versions kept in the update folder: the onefile copy and
+/// its download.
+const ONEFILE: [&str; 2] = ["yt-dlp.exe", "yt-dlp.exe.part"];
 /// The asset names of a yt-dlp release.
-pub const EXE_ASSET: &str = "yt-dlp.exe";
+pub const ZIP_ASSET: &str = "yt-dlp_win.zip";
 pub const SUMS_ASSET: &str = "SHA2-256SUMS";
 /// How often a ready update looks for a moment with no resolve, and how many
 /// times before it gives up until the next check.
@@ -44,13 +51,46 @@ pub struct InstalledVersion {
     pub rejected: bool,
 }
 
-/// The release `take_up` will select only when it is newer and its file still
-/// matches the checksum recorded when it was installed.
-fn selected_update(record: &Record, program: &Path, bundled: &str) -> Option<Installed> {
-    record.installed.clone().filter(|installed| {
-        is_newer(&installed.version, bundled)
-            && sha256_of(program).is_ok_and(|hash| hash == installed.sha256)
-    })
+/// The folder of `version` in the update folder `dir`. `None` if it is not a
+/// version, so a changed record cannot name another folder.
+fn version_dir(dir: &Path, version: &str) -> Option<PathBuf> {
+    parse_version(version)?;
+    Some(dir.join(VERSIONS).join(version))
+}
+
+/// The update folder of an updated copy's `program`.
+pub fn update_dir_of(program: &Path) -> Option<&Path> {
+    // <update folder>/versions/<version>/yt-dlp.exe
+    program.ancestors().nth(3)
+}
+
+/// The release `take_up` will select, and its program, only when it is newer
+/// and the program still matches the checksum recorded when it was installed.
+fn selected_update(record: &Record, dir: &Path, bundled: &str) -> Option<(Installed, PathBuf)> {
+    let installed = record.installed.as_ref()?;
+    if !is_newer(&installed.version, bundled) {
+        return None;
+    }
+    let program = version_dir(dir, &installed.version)?.join(PROGRAM);
+    sha256_of(&program)
+        .is_ok_and(|hash| hash == installed.sha256)
+        .then(|| (installed.clone(), program))
+}
+
+/// Removes what no run needs: every version folder but `keep`, and the onefile
+/// copy. What cannot be removed now goes at a later start.
+fn sweep(dir: &Path, keep: Option<&Path>) {
+    for name in ONEFILE {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
+    let Ok(entries) = std::fs::read_dir(dir.join(VERSIONS)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if Some(entry.path().as_path()) != keep {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// Reads the updater's record using the same integrity check as `take_up`, but
@@ -69,10 +109,10 @@ pub fn version_in_use(
     };
     let record = Record::load(&dir.join(RECORD));
     let installed = resolver_prefers_updated
-        .then(|| selected_update(&record, &dir.join(PROGRAM), bundled))
+        .then(|| selected_update(&record, dir, bundled))
         .flatten();
     match installed {
-        Some(installed) => InstalledVersion {
+        Some((installed, _)) => InstalledVersion {
             version: installed.version,
             updated: true,
             rejected: false,
@@ -112,17 +152,21 @@ pub(crate) fn sha256_for_test(path: &Path) -> String {
 
 /// Gives up the updated copy in `dir` for good: its release is kept as
 /// rejected, so the next start runs the bundled copy and only a newer release
-/// is installed. The file goes first, so that even if the record cannot be
+/// is installed. The program goes first, so that even if the record cannot be
 /// saved, the next start finds a copy that does not match it and cleans up in
-/// [`Updater::take_up`]. Nothing is retried within the session; a failure is
-/// shown in a development build, as a fixed text.
+/// [`Updater::take_up`], as it does with files still in use now. Nothing is
+/// retried within the session; a failure is shown in a development build, as a
+/// fixed text.
 pub fn retire(dir: &Path) {
     let path = dir.join(RECORD);
     let mut record = Record::load(&path);
     let Some(installed) = record.installed.take() else {
         return;
     };
-    let removed = std::fs::remove_file(dir.join(PROGRAM));
+    let folder = version_dir(dir, &installed.version);
+    let removed = folder
+        .as_ref()
+        .map(|folder| std::fs::remove_file(folder.join(PROGRAM)));
     if record
         .rejected
         .as_deref()
@@ -131,7 +175,10 @@ pub fn retire(dir: &Path) {
         record.rejected = Some(installed.version);
     }
     let saved = record.save(&path);
-    if removed.is_err() || saved.is_err() {
+    if let Some(folder) = folder {
+        let _ = std::fs::remove_dir_all(folder);
+    }
+    if matches!(removed, Some(Err(_))) || saved.is_err() {
         tracing::warn!("yt-dlp update: the updated copy could not be fully retired");
     }
 }
@@ -140,7 +187,7 @@ pub fn retire(dir: &Path) {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Release {
     pub version: String,
-    pub exe_url: String,
+    pub zip_url: String,
     pub sums_url: String,
 }
 
@@ -181,9 +228,10 @@ pub trait ReleaseSource: Send + Sync {
 pub trait Binaries: Send + Sync {
     /// The version `program --version` prints, or `None` if it does not run.
     fn version_of(&self, program: &Path) -> impl Future<Output = Option<String>> + Send;
-    /// Moves `staged` over `target` and runs `target` from then on, unless a
-    /// resolve is running. Whether it did.
-    fn swap_in(&self, staged: &Path, target: &Path) -> std::io::Result<bool>;
+    /// Puts a checked copy in place with `swap` and runs `program` from then
+    /// on, unless a resolve is running. Whether it did. No run starts while
+    /// `swap` does.
+    fn swap_in(&self, program: &Path, swap: impl FnOnce() -> io::Result<()>) -> io::Result<bool>;
     /// Runs `program` from now on; `None` is the bundled copy.
     fn prefer(&self, program: Option<PathBuf>);
 }
@@ -193,8 +241,8 @@ impl<B: Binaries> Binaries for &B {
         (**self).version_of(program)
     }
 
-    fn swap_in(&self, staged: &Path, target: &Path) -> std::io::Result<bool> {
-        (**self).swap_in(staged, target)
+    fn swap_in(&self, program: &Path, swap: impl FnOnce() -> io::Result<()>) -> io::Result<bool> {
+        (**self).swap_in(program, swap)
     }
 
     fn prefer(&self, program: Option<PathBuf>) {
@@ -235,10 +283,6 @@ impl<S: ReleaseSource, B: Binaries, C: GateClock> Updater<S, B, C> {
         }
     }
 
-    fn program(&self) -> PathBuf {
-        self.dir.join(PROGRAM)
-    }
-
     fn staged(&self) -> PathBuf {
         self.dir.join(STAGED)
     }
@@ -248,19 +292,20 @@ impl<S: ReleaseSource, B: Binaries, C: GateClock> Updater<S, B, C> {
     }
 
     /// At start: runs an earlier update if it is whole and newer than the
-    /// bundled copy, and removes it otherwise. Sends nothing. The version used.
+    /// bundled copy, and removes it otherwise, along with what an earlier swap
+    /// left behind. Sends nothing. The version used.
     pub fn take_up(&self) -> Option<String> {
         let _ = std::fs::remove_file(self.staged());
         let path = self.record_path();
         let mut record = Record::load(&path);
-        let program = self.program();
-        if let Some(installed) = selected_update(&record, &program, &self.bundled) {
+        if let Some((installed, program)) = selected_update(&record, &self.dir, &self.bundled) {
+            sweep(&self.dir, program.parent());
             self.binaries.prefer(Some(program));
             return Some(installed.version);
         }
         self.binaries.prefer(None);
+        sweep(&self.dir, None);
         if record.installed.is_some() {
-            let _ = std::fs::remove_file(&program);
             record.installed = None;
             let _ = record.save(&path);
         }
@@ -289,7 +334,9 @@ impl<S: ReleaseSource, B: Binaries, C: GateClock> Updater<S, B, C> {
         if record.save(&path).is_err() {
             return Outcome::Failed(UpdateError::Disk);
         }
-        let outcome = self.update(&mut record, &enabled).await;
+        let outcome = self
+            .update(&mut record, loaded_rejection.as_deref(), &enabled)
+            .await;
         match &outcome {
             Outcome::Failed(UpdateError::RateLimited { retry_after }) => {
                 // `failed` already counted this check once.
@@ -311,14 +358,22 @@ impl<S: ReleaseSource, B: Binaries, C: GateClock> Updater<S, B, C> {
         outcome
     }
 
-    async fn update(&self, record: &mut Record, enabled: &impl Fn() -> bool) -> Outcome {
+    async fn update(
+        &self,
+        record: &mut Record,
+        loaded_rejection: Option<&str>,
+        enabled: &impl Fn() -> bool,
+    ) -> Outcome {
         let release = match self.source.latest().await {
             Ok(release) => release,
             Err(error) => return Outcome::Failed(error),
         };
-        let program = self.program();
         let mut current = match &record.installed {
-            Some(installed) if program.is_file() && is_newer(&installed.version, &self.bundled) => {
+            Some(installed)
+                if is_newer(&installed.version, &self.bundled)
+                    && version_dir(&self.dir, &installed.version)
+                        .is_some_and(|folder| folder.join(PROGRAM).is_file()) =>
+            {
                 installed.version.clone()
             }
             _ => self.bundled.clone(),
@@ -332,70 +387,122 @@ impl<S: ReleaseSource, B: Binaries, C: GateClock> Updater<S, B, C> {
         if !is_newer(&release.version, &current) {
             return Outcome::UpToDate;
         }
-        let staged = self.staged();
-        let installed = match self.fetch(&release, &staged).await {
-            Ok(installed) => installed,
-            Err(error) => {
-                let _ = std::fs::remove_file(&staged);
-                return Outcome::Failed(error);
-            }
+        let Some(folder) = version_dir(&self.dir, &release.version) else {
+            return Outcome::Failed(UpdateError::Unexpected);
         };
-        if !enabled() {
+        let unpacked = folder.with_file_name(format!("{}.part", release.version));
+        let staged = self.staged();
+        let outcome = match self.fetch(&release, &staged, &unpacked).await {
+            Ok(_) if !enabled() => Outcome::Off,
+            Ok(installed) => match self
+                .swap(record, loaded_rejection, &installed, &unpacked, &folder)
+                .await
+            {
+                Ok(()) => Outcome::Updated(installed.version),
+                Err(error) => Outcome::Failed(error),
+            },
+            Err(error) => Outcome::Failed(error),
+        };
+        // Gone already after a swap.
+        let _ = std::fs::remove_dir_all(&unpacked);
+        // A checked download is kept for the next check, which reuses it.
+        if outcome != Outcome::Failed(UpdateError::Busy) {
             let _ = std::fs::remove_file(&staged);
-            return Outcome::Off;
         }
-        match self.swap(&staged, &program).await {
-            Ok(()) => {
-                let version = installed.version.clone();
-                record.installed = Some(installed);
-                record.rejected = None;
-                Outcome::Updated(version)
-            }
-            // A checked copy kept for the next check, which reuses it.
-            Err(UpdateError::Busy) => Outcome::Failed(UpdateError::Busy),
-            Err(error) => {
-                let _ = std::fs::remove_file(&staged);
-                Outcome::Failed(error)
-            }
-        }
+        outcome
     }
 
-    /// Downloads the release to `staged` and checks it. A copy kept from a
-    /// check whose swap stayed busy is used again if it matches.
-    async fn fetch(&self, release: &Release, staged: &Path) -> Result<Installed, UpdateError> {
+    /// Downloads the release to `staged`, checks it, unpacks it into `unpacked`
+    /// and checks that it runs. A download kept from a check whose swap stayed
+    /// busy is used again if it matches.
+    async fn fetch(
+        &self,
+        release: &Release,
+        staged: &Path,
+        unpacked: &Path,
+    ) -> Result<Installed, UpdateError> {
         let sums = self.source.text(&release.sums_url).await?;
-        let expected = checksum_for(&sums, EXE_ASSET).ok_or(UpdateError::Unexpected)?;
+        let expected = checksum_for(&sums, ZIP_ASSET).ok_or(UpdateError::Unexpected)?;
         let kept = sha256_of(staged).is_ok_and(|hash| hash == expected);
         if !kept {
             let _ = std::fs::remove_file(staged);
-            self.source.download(&release.exe_url, staged).await?;
+            self.source.download(&release.zip_url, staged).await?;
         }
         let actual = sha256_of(staged).map_err(|_| UpdateError::Disk)?;
         if actual != expected {
             return Err(UpdateError::Checksum);
         }
-        let ran = self.binaries.version_of(staged).await;
+        let _ = std::fs::remove_dir_all(unpacked);
+        let (archive, into) = (staged.to_owned(), unpacked.to_owned());
+        tokio::task::spawn_blocking(move || unpack::unpack(&archive, &into))
+            .await
+            .map_err(|_| UpdateError::Disk)??;
+        let program = unpacked.join(PROGRAM);
+        let ran = self.binaries.version_of(&program).await;
         if ran.as_deref() != Some(release.version.as_str()) {
             return Err(UpdateError::Broken);
         }
         Ok(Installed {
             version: release.version.clone(),
-            sha256: actual,
+            sha256: sha256_of(&program).map_err(|_| UpdateError::Disk)?,
         })
     }
 
     /// Swaps the checked copy in at a moment with no resolve.
-    async fn swap(&self, staged: &Path, program: &Path) -> Result<(), UpdateError> {
+    async fn swap(
+        &self,
+        record: &mut Record,
+        loaded_rejection: Option<&str>,
+        installed: &Installed,
+        unpacked: &Path,
+        folder: &Path,
+    ) -> Result<(), UpdateError> {
+        let program = folder.join(PROGRAM);
         for attempt in 0..SWAP_TRIES {
             if attempt > 0 {
                 self.clock.sleep(SWAP_EVERY).await;
             }
-            match self.binaries.swap_in(staged, program) {
+            let swapped = self.binaries.swap_in(&program, || {
+                self.put_in_place(record, loaded_rejection, installed, unpacked, folder)
+            });
+            match swapped {
                 Ok(true) => return Ok(()),
                 Ok(false) => {}
                 Err(_) => return Err(UpdateError::Disk),
             }
         }
         Err(UpdateError::Busy)
+    }
+
+    /// Renames `unpacked` to `folder`, saves the record that names it and
+    /// removes the older copies. Nothing is left changed if it fails.
+    fn put_in_place(
+        &self,
+        record: &mut Record,
+        loaded_rejection: Option<&str>,
+        installed: &Installed,
+        unpacked: &Path,
+        folder: &Path,
+    ) -> io::Result<()> {
+        // A folder of this version left from before is not in use: the release
+        // is newer than the copy that runs.
+        if folder.exists() {
+            std::fs::remove_dir_all(folder)?;
+        }
+        std::fs::rename(unpacked, folder)?;
+        let path = self.record_path();
+        let mut next = record.clone();
+        next.installed = Some(installed.clone());
+        next.rejected = None;
+        next.succeeded();
+        // A copy may have been retired while this check ran.
+        next.adopt_rejection(loaded_rejection, Record::load(&path).rejected);
+        if let Err(error) = next.save(&path) {
+            let _ = std::fs::rename(folder, unpacked);
+            return Err(error);
+        }
+        *record = next;
+        sweep(&self.dir, Some(folder));
+        Ok(())
     }
 }
