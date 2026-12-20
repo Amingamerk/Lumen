@@ -25,8 +25,9 @@ A playlist is an ordered list of Tracks that someone put together; an album is a
 **Collection** is the word for either one: both are shown as cards. Sample playlists and albums exist as test and `--list` fixtures; live albums, artists and playlists also open from Search on the hit page (`HitPage`). What the user sees in their library are **local playlists**: made, renamed and deleted by the user,
 stored in the library, listed in the sidebar and in the Library view, and opened on the playlist route.
 An **imported playlist** is a local playlist copied from Spotify, SoundCloud or YouTube Music, marked as such, with that
-service's name, cover and order. A re-import writes it again in place. It is read-only: it can be deleted, but not renamed, and its
-songs cannot be added to or removed. One removed on the service stays.
+service's name, cover and order. The user may rename it, add, remove and reorder its songs, hide it, or delete it, all
+inside Lumen only. A re-import only appends songs it has not seen and keeps a name the user chose and the hidden choice.
+A deleted imported playlist is **ignored**: updates skip it until Settings restores it. One removed on the service stays.
 
 A playlist holds **entries**, each a place in the list that points to a Track. The same Track added twice is two
 entries, and removing one moves the later ones up. Deleting a playlist removes its entries and nothing else: the

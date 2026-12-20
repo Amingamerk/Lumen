@@ -6,6 +6,7 @@ import { AboutStore } from '../lib/stores/about.svelte';
 import { AudioSettingsStore } from '../lib/stores/audioSettings.svelte';
 import { LibraryStore } from '../lib/stores/library.svelte';
 import { LogsStore } from '../lib/stores/logs.svelte';
+import { PlaylistsStore } from '../lib/stores/playlists.svelte';
 import { SoundcloudStore } from '../lib/stores/soundcloud.svelte';
 import { SpotifyStore } from '../lib/stores/spotify.svelte';
 import { SpotifyPlaybackStore } from '../lib/stores/spotifyPlayback.svelte';
@@ -41,6 +42,7 @@ function open(bridge = fakeBridge()) {
   audioSettings.audioDevice = 'auto';
   audioSettings.audioDevices = bridge.audioDevices;
   const library = new LibraryStore(bridge);
+  const playlists = new PlaylistsStore(bridge);
   render(Settings, {
     account,
     audioSettings,
@@ -53,6 +55,7 @@ function open(bridge = fakeBridge()) {
     backups,
     logs,
     about,
+    playlists,
     get privateSession() {
       return library.privateSession;
     },
@@ -71,6 +74,7 @@ function open(bridge = fakeBridge()) {
     tray,
     said,
     logs,
+    playlists,
   };
 }
 
@@ -113,6 +117,25 @@ describe('Settings', () => {
       const region = screen.getByRole('region', { name });
       expect(within(region).getByRole('heading', { level: 2, name })).toBeTruthy();
     }
+  });
+
+  it('lists hidden and deleted imported playlists, each with a way back', async () => {
+    const bridge = fakeBridge();
+    bridge.lists[0].hidden = true;
+    bridge.ignored = [{ kind: 'spotify', remoteId: 'abc', name: 'Road trip', ignoredAt: 5 }];
+    open(bridge);
+
+    const unhide = await screen.findByRole('button', { name: 'Show Night shift again' });
+    expect((await screen.findByText('Road trip')).textContent).toContain('Road trip');
+    await fireEvent.click(unhide);
+    await fireEvent.click(screen.getByRole('button', { name: 'Import Road trip again' }));
+
+    expect(bridge.commands).toEqual([
+      ['setPlaylistHidden', 'night-shift', false],
+      ['unignorePlaylist', 'spotify', 'abc'],
+    ]);
+    expect(await screen.findByText('No playlists are hidden.')).toBeTruthy();
+    expect(await screen.findByText('No imported playlists were deleted.')).toBeTruthy();
   });
 
   it('shows every service connection under Accounts', () => {

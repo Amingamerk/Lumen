@@ -181,6 +181,18 @@ describe('a playlist page', () => {
     expect(await sidebar().findByText('No playlists yet')).toBeTruthy();
   });
 
+  it('moves a song up or down from its row menu', async () => {
+    const bridge = await openNightShift();
+    const first = await main().findByRole('row', { name: /Track 1/ });
+
+    await fireEvent.contextMenu(first);
+    expect(screen.queryByRole('menuitem', { name: 'Move up' })).toBeNull();
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Move down' }));
+
+    expect(bridge.commands).toEqual([['movePlaylistEntry', 'night-shift', 0, 1, 'n1']]);
+    await waitFor(() => expect(bridge.lists[0].entries.map((row) => row.id)).toEqual(['n2', 'n1']));
+  });
+
   it('says so when its playlist is gone', async () => {
     const bridge = await openNightShift();
 
@@ -188,5 +200,96 @@ describe('a playlist page', () => {
     bridge.emitPlaylists({ revision: 30, playlists: [], changed: 'night-shift' });
 
     expect(await main().findByRole('heading', { name: 'This playlist is gone' })).toBeTruthy();
+  });
+});
+
+describe('an imported playlist', () => {
+  async function openImported(bridge = fakeBridge()) {
+    bridge.lists[0].importedFrom = 'spotify';
+    bridge.lists[0].remoteId = 'abc';
+    render(App, { props: appStores(bridge) });
+    await fireEvent.click(await sidebar().findByRole('link', { name: /^night shift, playlist from Spotify$/i }));
+    await waitFor(() => expect(pageTitle()).toBe('Night shift'));
+    return bridge;
+  }
+
+  it('is renamed and its songs removed like any playlist', async () => {
+    const bridge = await openImported();
+
+    await fireEvent.click(
+      await main().findByRole('button', { name: 'Remove Track 1 from this playlist' }),
+    );
+    await chooseMore('Rename');
+    const box = main().getByRole<HTMLInputElement>('textbox', { name: 'Playlist name' });
+    await fireEvent.input(box, { target: { value: 'Mine' } });
+    await fireEvent.submit(box.closest('form') as HTMLFormElement);
+
+    await waitFor(() => expect(pageTitle()).toBe('Mine'));
+    expect(bridge.commands).toEqual([
+      ['removeFromPlaylist', 'night-shift', 0, 'n1'],
+      ['renamePlaylist', 'night-shift', 'Mine'],
+    ]);
+  });
+
+  it('can be picked for a song', async () => {
+    const bridge = await openImported();
+
+    await fireEvent.click(await main().findByRole('button', { name: /^Add Track 1 to a playlist$/ }));
+    await fireEvent.click(
+      await within(await screen.findByRole('dialog')).findByRole('button', { name: /^Night shift/ }),
+    );
+
+    expect(bridge.commands).toEqual([['addToPlaylist', 'night-shift', 'n1']]);
+  });
+
+  it('is hidden from the page menu, leaves the sidebar and comes back from Settings', async () => {
+    const bridge = await openImported();
+
+    await chooseMore('Hide playlist');
+
+    await waitFor(() => expect(pageTitle()).toBe('Library'));
+    expect(bridge.commands).toEqual([['setPlaylistHidden', 'night-shift', true]]);
+    expect(sidebar().queryByRole('link', { name: /^night shift/i })).toBeNull();
+    expect(await sidebar().findByText('No playlists yet')).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Show Night shift again' }, { timeout: 5000 }));
+
+    await waitFor(() =>
+      expect(sidebar().getByRole('link', { name: /^night shift, playlist from Spotify$/i })).toBeTruthy(),
+    );
+    expect(bridge.commands.at(-1)).toEqual(['setPlaylistHidden', 'night-shift', false]);
+    expect(await screen.findByText('No playlists are hidden.')).toBeTruthy();
+  });
+
+  it('is hidden from the sidebar menu', async () => {
+    const bridge = await openImported();
+
+    await fireEvent.contextMenu(
+      sidebar().getByRole('link', { name: /^night shift, playlist from Spotify$/i }),
+    );
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Hide playlist' }));
+
+    await waitFor(() => expect(bridge.commands).toEqual([['setPlaylistHidden', 'night-shift', true]]));
+    await waitFor(() => expect(sidebar().queryByRole('link', { name: /^night shift/i })).toBeNull());
+  });
+
+  it('says deleting it keeps updates from bringing it back, and Settings can restore it', async () => {
+    const bridge = await openImported();
+
+    await chooseMore('Delete playlist');
+    expect(main().getByText(/Updates from Spotify will skip it/)).toBeTruthy();
+    await fireEvent.click(main().getByRole('button', { name: /^Delete the playlist/ }));
+    await waitFor(() => expect(pageTitle()).toBe('Library'));
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    const restore = await screen.findByRole('button', { name: 'Import Night shift again' }, { timeout: 5000 });
+    await fireEvent.click(restore);
+
+    expect(bridge.commands).toEqual([
+      ['deletePlaylist', 'night-shift'],
+      ['unignorePlaylist', 'spotify', 'abc'],
+    ]);
+    expect(await screen.findByText('No imported playlists were deleted.')).toBeTruthy();
   });
 });

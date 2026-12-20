@@ -366,6 +366,28 @@ const STEPS: &[&str] = &[
     ) STRICT;
     CREATE INDEX IF NOT EXISTS history_by_started ON history (started_at DESC);
     ",
+    // 25: Local care of playlists, imported ones too. `hidden` keeps a playlist
+    // out of the sidebar and the lists; `locally_renamed` stops an update from
+    // writing a service's name over the user's. A deleted imported playlist is
+    // remembered in `ignored_playlists` so no update brings it back, and a song
+    // the user took out of an imported playlist in `removed_playlist_entries`
+    // so no update puts it back.
+    "
+    ALTER TABLE playlists ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE playlists ADD COLUMN locally_renamed INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE ignored_playlists (
+        kind TEXT NOT NULL,
+        remote_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        ignored_at INTEGER NOT NULL,
+        PRIMARY KEY (kind, remote_id)
+    ) STRICT;
+    CREATE TABLE removed_playlist_entries (
+        playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+        track_id TEXT NOT NULL,
+        PRIMARY KEY (playlist_id, track_id)
+    ) STRICT;
+    ",
 ];
 
 /// The version a fresh database ends at.
@@ -655,5 +677,27 @@ mod tests {
             )
             .unwrap();
         assert_eq!(status, "found");
+    }
+
+    #[test]
+    fn a_version_24_library_keeps_its_playlists_shown_and_gains_hiding_and_ignoring() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        make_at(&conn, 24);
+        conn.execute_batch(
+            "INSERT INTO playlists (id, name, spotify_id) VALUES ('p', 'Mix', '9');",
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+
+        let kept: (String, i64, i64, i64) = conn
+            .query_row(
+                "SELECT name, hidden, locally_renamed, (SELECT COUNT(*) FROM ignored_playlists)
+                 FROM playlists",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(kept, ("Mix".to_owned(), 0, 0, 0));
     }
 }

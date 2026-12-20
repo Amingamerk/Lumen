@@ -8,8 +8,9 @@ use super::blocking;
 use super::library::{LibraryHandle, find_track};
 use super::player::PlayerHandle;
 use super::{EventSink, IpcError, SharedState, lock};
+use crate::catalog::SourceKind;
 use crate::catalog::{Track, TrackSlice};
-use crate::library::PlaylistSummary;
+use crate::library::{IgnoredPlaylist, PlaylistSummary};
 use crate::state::Route;
 
 /// Event sent after a playlist is made, renamed, removed or changed. Mirrored
@@ -113,6 +114,44 @@ fn remove_and_notify(
     if handle
         .library()?
         .remove_from_playlist(id, position, track_id)?
+    {
+        announce(handle, id, sink)?;
+    }
+    Ok(())
+}
+
+/// Hides a playlist, or shows it again. A playlist hidden while its page is open
+/// leaves that page for the Library.
+fn hide_and_notify(
+    handle: &LibraryHandle,
+    state: &SharedState,
+    id: &str,
+    hidden: bool,
+    sink: &impl EventSink,
+) -> Result<(), IpcError> {
+    handle.library()?.set_playlist_hidden(id, hidden)?;
+    announce(handle, id, sink)?;
+    if hidden {
+        let left = lock(state).leave_playlist(id);
+        if let Some(navigation) = left {
+            sink.navigation_changed(&navigation)?;
+        }
+    }
+    Ok(())
+}
+
+/// A move the list has moved on from changes nothing and says nothing.
+fn move_and_notify(
+    handle: &LibraryHandle,
+    id: &str,
+    from: usize,
+    to: usize,
+    track_id: Uuid,
+    sink: &impl EventSink,
+) -> Result<(), IpcError> {
+    if handle
+        .library()?
+        .move_playlist_entry(id, from, to, track_id)?
     {
         announce(handle, id, sink)?;
     }
@@ -227,6 +266,71 @@ pub async fn remove_from_playlist<R: Runtime>(
     blocking(move || remove_and_notify(&handle, &id, position, track_id, &app)).await
 }
 
+/// Moves the entry at `from` to the place `to`, if it still holds `track_id`.
+#[tauri::command]
+pub async fn move_playlist_entry<R: Runtime>(
+    app: AppHandle<R>,
+    library: State<'_, LibraryHandle>,
+    id: String,
+    from: usize,
+    to: usize,
+    track_id: Uuid,
+) -> Result<(), IpcError> {
+    let handle = library.inner().clone();
+    blocking(move || move_and_notify(&handle, &id, from, to, track_id, &app)).await
+}
+
+/// Hides a playlist from the sidebar, the Library, Home and Discover, or shows
+/// it again.
+#[tauri::command]
+pub async fn set_playlist_hidden<R: Runtime>(
+    app: AppHandle<R>,
+    library: State<'_, LibraryHandle>,
+    id: String,
+    hidden: bool,
+) -> Result<(), IpcError> {
+    let handle = library.inner().clone();
+    blocking(move || {
+        let state = app.state::<SharedState>();
+        hide_and_notify(&handle, &state, &id, hidden, &app)
+    })
+    .await
+}
+
+/// The playlists the user hid, for Settings to restore.
+#[tauri::command]
+pub async fn get_hidden_playlists(
+    library: State<'_, LibraryHandle>,
+) -> Result<Vec<PlaylistSummary>, IpcError> {
+    let handle = library.inner().clone();
+    blocking(move || Ok(handle.library()?.hidden_playlists()?)).await
+}
+
+/// The imported playlists the user deleted, for Settings to restore.
+#[tauri::command]
+pub async fn get_ignored_playlists(
+    library: State<'_, LibraryHandle>,
+) -> Result<Vec<IgnoredPlaylist>, IpcError> {
+    let handle = library.inner().clone();
+    blocking(move || Ok(handle.library()?.ignored_playlists()?)).await
+}
+
+/// Lets updates import a deleted playlist again. It comes back with the next
+/// update of its service.
+#[tauri::command]
+pub async fn unignore_playlist(
+    library: State<'_, LibraryHandle>,
+    kind: SourceKind,
+    remote_id: String,
+) -> Result<(), IpcError> {
+    let handle = library.inner().clone();
+    blocking(move || {
+        handle.library()?.unignore_playlist(kind, &remote_id)?;
+        Ok(())
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -273,6 +377,46 @@ mod tests {
         assert_eq!(names(&events[0]), [("Night shift", 0)]);
         assert_eq!(names(&events[2]), [("Night shift", 2)]);
         assert_eq!(names(&events[4]), [("Late", 1)]);
+    }
+
+    #[test]
+    fn hiding_the_open_playlist_moves_to_the_library_and_showing_it_does_not() {
+        let handle = handle();
+        let sink = RecordingSink::default();
+        let state = SharedState::default();
+        let made = create_and_notify(&handle, "Mix", &sink).unwrap();
+        open_and_notify(&handle, &state, &made.id, &sink).unwrap();
+
+        hide_and_notify(&handle, &state, &made.id, true, &sink).unwrap();
+
+        let navigations = sink.navigations.borrow();
+        assert_eq!(navigations.len(), 2);
+        assert_eq!(navigations[1].route, Route::Library);
+        drop(navigations);
+        assert!(sink.playlists.borrow().last().unwrap().playlists.is_empty());
+        hide_and_notify(&handle, &state, &made.id, false, &sink).unwrap();
+        assert_eq!(sink.navigations.borrow().len(), 2);
+        assert_eq!(sink.playlists.borrow().last().unwrap().playlists.len(), 1);
+    }
+
+    #[test]
+    fn a_move_says_so_and_one_the_list_moved_on_from_says_nothing() {
+        let handle = handle();
+        let sink = RecordingSink::default();
+        let made = create_and_notify(&handle, "Mix", &sink).unwrap();
+        add_and_notify(&handle, &made.id, &song(1), &sink).unwrap();
+        add_and_notify(&handle, &made.id, &song(2), &sink).unwrap();
+
+        move_and_notify(&handle, &made.id, 0, 1, song(1).id, &sink).unwrap();
+        move_and_notify(&handle, &made.id, 0, 1, song(1).id, &sink).unwrap();
+
+        assert_eq!(sink.playlists.borrow().len(), 4);
+        let slice = handle
+            .library()
+            .unwrap()
+            .playlist_slice(&made.id, 0, 5)
+            .unwrap();
+        assert_eq!(slice.tracks[0].id, song(2).id);
     }
 
     #[test]

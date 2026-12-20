@@ -226,7 +226,8 @@ impl Library {
     }
 
     /// Compares a listed playlist with the local copy, and writes a new name and
-    /// cover of one whose songs have not changed. A service that says nothing
+    /// cover of one whose songs have not changed; a name the user chose stays.
+    /// A playlist the user deleted is never read again. A service that says nothing
     /// that changes with them has the playlist read again. One that could not be
     /// read is left alone, with or without a local copy, until it is listed
     /// otherwise than it was then, or, where the service says nothing, for a
@@ -242,11 +243,22 @@ impl Library {
         }
         .local_id();
         let conn = self.conn();
-        let local: Option<(String, Option<String>, Option<String>)> = conn
+        let ignored = conn
             .query_row(
-                "SELECT name, cover_url, marker FROM playlists WHERE id = ?1",
+                "SELECT 1 FROM ignored_playlists WHERE kind = ?1 AND remote_id = ?2",
+                params![tracks::kind_name(kind), listed.service_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if ignored {
+            return Ok(Listed::Unchanged);
+        }
+        let local: Option<(String, Option<String>, Option<String>, bool)> = conn
+            .query_row(
+                "SELECT name, cover_url, marker, locally_renamed FROM playlists WHERE id = ?1",
                 [&id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
         let left_out: Option<(Option<String>, i64)> = conn
@@ -263,7 +275,7 @@ impl Library {
                 let waited = sql_int(self.now_ms()).abs_diff(*left_at);
                 marker.as_deref() == listed.marker && (marker.is_some() || waited < RETRY_AFTER_MS)
             }
-            None => local.as_ref().is_some_and(|(_, _, marker)| {
+            None => local.as_ref().is_some_and(|(_, _, marker, _)| {
                 listed.marker.is_some() && marker.as_deref() == listed.marker
             }),
         };
@@ -274,23 +286,19 @@ impl Library {
                 before,
             });
         }
-        let Some((name, cover_url, _)) = local else {
+        let Some((name, cover_url, _, renamed_here)) = local else {
             return Ok(Listed::Unchanged);
         };
-        if name == listed.name && cover_url.as_deref() == listed.cover_url {
+        let new_name = if renamed_here { &name } else { listed.name };
+        if *new_name == name && cover_url.as_deref() == listed.cover_url {
             return Ok(Listed::Unchanged);
         }
         conn.execute(
             "UPDATE playlists SET name = ?2, cover_url = ?3, cover_id = ?4 WHERE id = ?1",
-            params![
-                id,
-                listed.name,
-                listed.cover_url,
-                cover_id(listed.cover_url)
-            ],
+            params![id, new_name, listed.cover_url, cover_id(listed.cover_url)],
         )?;
         Ok(Listed::Refreshed {
-            renamed: name != listed.name,
+            renamed: *new_name != name,
             playlist: id,
         })
     }

@@ -443,8 +443,11 @@ impl Library {
     }
 }
 
+/// Queues a playlist to read, unless the user deleted it.
 const QUEUE: &str = "INSERT OR IGNORE INTO soundcloud_queue
-    (soundcloud_id, ordinal, name, cover_url, marker) VALUES (?1, ?2, ?3, ?4, ?5)";
+    (soundcloud_id, ordinal, name, cover_url, marker)
+    SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (
+        SELECT 1 FROM ignored_playlists WHERE kind = 'soundcloud' AND remote_id = ?1)";
 
 /// A negative `limit` is no limit.
 fn liked_ids(conn: &Connection, limit: i64, offset: i64) -> Result<Vec<Uuid>, LibraryError> {

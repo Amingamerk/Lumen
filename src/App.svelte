@@ -269,6 +269,7 @@
       search();
     }}
     onliked={showLibrary}
+    onhide={(playlistId) => void playlists.setHidden(playlistId, true)}
   />
 {/snippet}
 
@@ -382,6 +383,7 @@
           {backups}
           {logs}
           {about}
+          {playlists}
           privateSession={library.privateSession}
           onprivatesession={(enabled) => library.setPrivateSession(enabled)}
         />

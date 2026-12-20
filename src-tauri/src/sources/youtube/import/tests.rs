@@ -328,7 +328,8 @@ async fn a_second_import_adds_nothing_twice_and_updates_playlists_in_place() {
     f.import.run().await;
 
     assert_eq!(f.liked(), ["songVideo04", "songVideo01", "songVideo02"]);
-    assert_eq!(f.entries("youtube-PL9"), ["songVideo03"]);
+    // An update only adds: the songs it holds stay.
+    assert_eq!(f.entries("youtube-PL9"), ["songVideo01", "songVideo03"]);
     assert_eq!(f.library.playlists().unwrap().len(), 1);
     assert_eq!(f.state(), ImportState::Done);
 }
