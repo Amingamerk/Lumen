@@ -47,7 +47,7 @@
   }
 </script>
 
-<div class="topbar-row">
+<div class="topbar-row" data-titlebar>
   <div class="flex gap-2">
     <Tooltip label="Back (Alt+Left)">
       <IconButton label="Go back" variant="raised" aria-disabled={!canGoBack} onclick={onback}>

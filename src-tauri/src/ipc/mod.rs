@@ -35,6 +35,7 @@ pub mod spotify_player;
 pub mod spotify_search;
 mod switch;
 pub mod tray;
+pub mod window_controls;
 pub mod window_state;
 pub mod youtube;
 pub mod youtube_import;

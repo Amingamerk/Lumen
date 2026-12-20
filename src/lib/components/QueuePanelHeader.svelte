@@ -17,7 +17,7 @@
   const current = $derived(player.state?.current ?? null);
 </script>
 
-<div class="flex items-center justify-between gap-3">
+<div class="flex items-center justify-between gap-3" data-titlebar>
   <h2 class="shelf-title">Queue</h2>
   <button
     type="button"

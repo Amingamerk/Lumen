@@ -1,6 +1,9 @@
 @layer base {
   :root {
     --topbar-height: 64px;
+    /* The window's caption buttons, three of them side by side. */
+    --caption-height: 32px;
+    --caption-width: 46px;
     --player-height: 92px;
     /* The side padding of a page; headers and column names bleed across it. */
     --page-pad: 24px;
@@ -12,6 +15,7 @@
     --z-toast: 50;
     --z-skip: 60;
     --z-popover: 70;
+    --z-window: 65;
   }
 
   html {
