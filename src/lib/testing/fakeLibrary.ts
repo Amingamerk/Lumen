@@ -1,5 +1,6 @@
 import type {
   HistoryChanged,
+  DiscoverView,
   HomeRecs,
   HomeView,
   LibraryArtist,
@@ -82,6 +83,17 @@ export function createFakeLibrary(
     libraryArtists: [] as LibraryArtist[],
     /** What `getHomeRecs` answers. */
     homeRecs: { because: null, more: [], rediscover: [] } as HomeRecs,
+    /** What `getDiscover` answers, before its source filter. */
+    discover: {
+      source: null,
+      recentSeeds: [],
+      because: [],
+      forYou: [],
+      playlists: [],
+      rediscover: [],
+    } as DiscoverView,
+    /** The source of every `getDiscover`, in order. */
+    discoverSources: [] as (SourceKind | null)[],
     /** The colours Rust has taken from covers, by track id. Others have none yet. */
     artworkColors: {} as Record<string, string>,
     artworkColorAsks: [] as string[],
@@ -197,6 +209,28 @@ export function createFakeLibrary(
     async getHomeRecs(): Promise<HomeRecs> {
       ctx.catalogCall('getHomeRecs');
       return part.homeRecs;
+    },
+    async getDiscover(source: SourceKind | null): Promise<DiscoverView> {
+      ctx.catalogCall('getDiscover');
+      part.discoverSources.push(source);
+      const has = (row: TrackRow) => !source || row.sources.some((tag) => tag.source === source);
+      const found = part.discover;
+      return {
+        source,
+        recentSeeds: found.recentSeeds.filter(has),
+        because: found.because
+          .map(({ seed, tracks }) => ({ seed, tracks: tracks.filter(has) }))
+          .filter(({ tracks }) => tracks.length),
+        forYou: found.forYou.filter(has),
+        playlists: found.playlists.filter(
+          (list) =>
+            !source ||
+            (list.importedFrom
+              ? list.importedFrom === source
+              : listOf(list.id).entries.some(has)),
+        ),
+        rediscover: found.rediscover.filter(has),
+      };
     },
     async getPlaylists(): Promise<PlaylistsChanged> {
       ctx.calls.push('getPlaylists');

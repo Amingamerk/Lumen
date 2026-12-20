@@ -152,6 +152,7 @@ fn build_and_run(
             ipc::navigate,
             ipc::get_home,
             ipc::home::get_home_recs,
+            ipc::discover::get_discover,
             ipc::get_search,
             ipc::search::submit_search,
             ipc::search::get_hit_page,

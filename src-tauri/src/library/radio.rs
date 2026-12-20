@@ -1,6 +1,8 @@
 //! The radios the services have answered, kept for a day. A row belongs to one
 //! service's login and is useless to another.
 
+use std::collections::HashMap;
+
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -118,6 +120,35 @@ impl Library {
         // A row that cannot be read is asked for again.
         let kept: Option<Vec<Kept>> = songs.and_then(|songs| serde_json::from_str(&songs).ok());
         Ok(kept.map(|kept| kept.into_iter().map(|song| song.track(kind)).collect()))
+    }
+
+    /// Every radio kept for the `login` of `kind` that is less than a day old,
+    /// by the id of its seed. One that cannot be read is left out.
+    pub fn radios(
+        &self,
+        kind: SourceKind,
+        login: &str,
+    ) -> Result<HashMap<String, Vec<Track>>, LibraryError> {
+        let conn = self.conn();
+        let mut ask = conn.prepare_cached(
+            "SELECT seed, songs FROM radios WHERE kind = ?1 AND login = ?2 AND expires_at > ?3",
+        )?;
+        let rows = ask.query_map(
+            params![
+                tracks::kind_name(kind),
+                login,
+                sql_int(self.clock.wall_ms())
+            ],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )?;
+        let mut found = HashMap::new();
+        for row in rows {
+            let (seed, songs) = row?;
+            if let Ok(kept) = serde_json::from_str::<Vec<Kept>>(&songs) {
+                found.insert(seed, kept.into_iter().map(|s| s.track(kind)).collect());
+            }
+        }
+        Ok(found)
     }
 
     /// Drops every kept radio of the service `kind`.

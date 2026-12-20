@@ -58,6 +58,17 @@ impl Snapshot {
         taken: &HashSet<Uuid>,
         limit: usize,
     ) -> Vec<Uuid> {
+        let waiting = self.more_ranked(weights, now_ms, taken);
+        self.spaced(weights, Vec::new(), waiting, limit)
+    }
+
+    /// The songs of [`Self::more_row`] before the limit by artist.
+    pub(in crate::recs) fn more_ranked(
+        &self,
+        weights: &Weights,
+        now_ms: u64,
+        taken: &HashSet<Uuid>,
+    ) -> Vec<Uuid> {
         let artists = self.liked_artists(weights);
         let theirs: HashSet<usize> = self
             .free(taken)
@@ -67,7 +78,7 @@ impl Snapshot {
         let lately = self.lately(weights, &[]);
         let held: HashSet<usize> = lately.iter().copied().collect();
         let fresh: Vec<usize> = theirs.difference(&held).copied().collect();
-        let waiting = if fresh.is_empty() {
+        if fresh.is_empty() {
             lately
                 .into_iter()
                 .filter(|place| theirs.contains(place))
@@ -75,8 +86,7 @@ impl Snapshot {
                 .collect()
         } else {
             self.ranked(weights, now_ms, fresh)
-        };
-        self.spaced(weights, Vec::new(), waiting, limit)
+        }
     }
 
     /// Liked and often-played songs not played for the days a song rests in,
@@ -87,6 +97,17 @@ impl Snapshot {
         now_ms: u64,
         taken: &HashSet<Uuid>,
         limit: usize,
+    ) -> Vec<Uuid> {
+        let waiting = self.rediscover_ranked(weights, now_ms, taken);
+        self.spaced(weights, Vec::new(), waiting, limit)
+    }
+
+    /// The songs of [`Self::rediscover_row`] before the limit by artist.
+    pub(in crate::recs) fn rediscover_ranked(
+        &self,
+        weights: &Weights,
+        now_ms: u64,
+        taken: &HashSet<Uuid>,
     ) -> Vec<Uuid> {
         let day_ms = (HOUR_MS * u64::from(DAY_HOURS)) as f64;
         let rested = |last: u64| now_ms.saturating_sub(last) as f64 / day_ms >= weights.rest_days;
@@ -99,8 +120,44 @@ impl Snapshot {
                     && signals.last_played_ms.is_none_or(rested)
             })
             .collect();
-        let waiting = self.ranked(weights, now_ms, places);
+        self.ranked(weights, now_ms, places)
+    }
+
+    /// Up to `limit` of the `waiting` songs, in their order and never a third
+    /// in a row by one artist.
+    pub(in crate::recs) fn spaced_row(
+        &self,
+        weights: &Weights,
+        waiting: Vec<Uuid>,
+        limit: usize,
+    ) -> Vec<Uuid> {
         self.spaced(weights, Vec::new(), waiting, limit)
+    }
+
+    /// The score of the song `id` belongs to, with something on top for each of
+    /// its artists that is among the `liked`.
+    pub(in crate::recs) fn taste_of(
+        &self,
+        weights: &Weights,
+        now_ms: u64,
+        liked: &[u32],
+        id: Uuid,
+    ) -> f64 {
+        let Some(entry) = self.tracks.get(&id) else {
+            return 0.0;
+        };
+        let theirs = entry.artists.iter().filter(|a| liked.contains(a)).count();
+        let score = self.songs[entry.song].signals.score(weights, now_ms);
+        score + weights.liked_artist * theirs as f64
+    }
+
+    /// The share of the Tracks `ids` that has one of the `liked` artists on it.
+    pub(in crate::recs) fn liked_share(&self, liked: &[u32], ids: &[Uuid]) -> f64 {
+        if ids.is_empty() {
+            return 0.0;
+        }
+        let theirs = ids.iter().filter(|&&id| self.is_by(id, liked)).count();
+        theirs as f64 / ids.len() as f64
     }
 
     /// The songs that can be played and have no Track in `taken`, each with the
@@ -119,7 +176,7 @@ impl Snapshot {
 
     /// The artists on a liked song, and those whose songs have been finished
     /// often.
-    fn liked_artists(&self, weights: &Weights) -> Vec<u32> {
+    pub(in crate::recs) fn liked_artists(&self, weights: &Weights) -> Vec<u32> {
         // Copies of a song count its plays once for each of its artists.
         let credits: HashSet<(u32, usize)> = self
             .tracks

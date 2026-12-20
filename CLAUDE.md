@@ -88,7 +88,7 @@ lumen/
 │  ├─ lib/components/ui/ shared primitives: Button, IconButton, Chip, Card, Dialog, PageHero, Shelf, SongShelf, track row blocks, ContextMenu, Tooltip
 │  ├─ lib/ipc/           domain-split Tauri IPC interfaces and bindings (`navigation`, `catalog`, `player`, `library`, `accounts`, `imports`, `system`)
 │  ├─ lib/stores/        state mirrored from Rust events (`base`, `registry`, and domain stores)
-│  ├─ routes/            Home, Search, Library, Playlist, HitPage, Settings
+│  ├─ routes/            Home, Discover, Search, Library, Playlist, HitPage, Settings
 │  └─ preview/           UI preview in a normal browser on sample data (`pnpm preview:ui`, dev only)
 ├─ spikes/               Milestone 0 and #79 spike records
 ├─ scripts/              binary fetcher, RAM measurement (ram-run, measure-ram), milestone checks

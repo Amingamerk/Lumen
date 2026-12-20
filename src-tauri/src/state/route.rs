@@ -6,6 +6,8 @@ use uuid::Uuid;
 #[serde(tag = "view", rename_all = "lowercase")]
 pub enum Route {
     Home,
+    /// The page of mixes, picks and playlists to try.
+    Discover,
     Search,
     Library,
     /// The settings page.
@@ -82,6 +84,7 @@ mod tests {
     fn routes_serialize_with_a_view_tag() {
         let cases = [
             (Route::Home, json!({ "view": "home" })),
+            (Route::Discover, json!({ "view": "discover" })),
             (Route::Search, json!({ "view": "search" })),
             (Route::Library, json!({ "view": "library" })),
             (Route::Settings, json!({ "view": "settings" })),

@@ -60,6 +60,13 @@ the artists' songs. Pressing a card queues its row and plays from that card.
 - **Rediscover**: songs that are liked or have at least 3 heard plays and were not played in the last 30 days (one
   never played in Lumen counts), the highest score first. The 30 days stand in for the last-50 rule here.
 
+### Discover
+The page under Home. Rust builds it from the library and the kept **Radio** answers once for each visit and for each
+source chip, and sends no request to any service for it. Its sections, each hidden when empty: songs played lately,
+each starting a **Radio** on a press; up to two **Because you played X** rows; up to 12 picks from liked songs' kept
+radios and liked artists; up to 8 playlists, ranked by liked artists and by how long they have rested; and
+**Rediscover**, holding what the picks left. No song is in two of the last three kinds of song rows.
+
 ### Search
 A query plus a source chip (`All`, `YouTube`, `SoundCloud` or `Spotify`) and a type chip (`All`, `Songs`, `Albums`, `Artists`
 or `Playlists`). Rust does the searching and remembers the last query and chips.

@@ -15,6 +15,7 @@
   import WindowControls from './lib/components/WindowControls.svelte';
   import { gateCause, provideDismissals } from './lib/dismissed.svelte';
   import { shortcutFor } from './lib/shortcuts';
+  import Discover from './routes/Discover.svelte';
   import Home from './routes/Home.svelte';
   import Library from './routes/Library.svelte';
   import Playlist from './routes/Playlist.svelte';
@@ -312,6 +313,15 @@
         onopen={openPlaylist}
         onqueue={queueTrack}
         onshowall={showLibrary}
+      />
+    {:else if route?.view === 'discover'}
+      <Discover
+        {catalog}
+        {library}
+        {playlists}
+        playing={player.state?.current?.track.id ?? null}
+        onopen={openPlaylist}
+        onqueue={queueTrack}
       />
     {:else if route?.view === 'search'}
       <Search
