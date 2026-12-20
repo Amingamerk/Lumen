@@ -369,10 +369,8 @@ impl Library {
     /// Up to `limit` imported liked songs from `offset`, in the same order.
     pub fn youtube_slice(&self, offset: usize, limit: usize) -> Result<TrackSlice, LibraryError> {
         let conn = self.conn();
-        let rows = liked_ids(&conn, sql_int(limit.min(MAX_SLICE)), sql_int(offset))?
-            .into_iter()
-            .filter_map(|id| tracks::find_row(&conn, id).transpose())
-            .collect::<Result<_, _>>()?;
+        let ids = liked_ids(&conn, sql_int(limit.min(MAX_SLICE)), sql_int(offset))?;
+        let rows = tracks::list_rows(&conn, &ids)?;
         Ok(TrackSlice {
             total: count(&conn)?,
             offset,

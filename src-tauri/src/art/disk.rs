@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError, RwLock};
 
 use super::{Size, lock};
 
@@ -14,6 +14,10 @@ pub struct Disk {
     dir: PathBuf,
     cap: u64,
     state: Mutex<State>,
+    /// Shared while a picture is put in place, held alone while evicted ones
+    /// are deleted, so that a new picture is never deleted for the old one of
+    /// its name. Reads do not take it. Taken before `state`, never after.
+    files: RwLock<()>,
 }
 
 #[derive(Default)]
@@ -115,6 +119,7 @@ impl Disk {
             dir,
             cap,
             state: Mutex::new(state),
+            files: RwLock::new(()),
         };
         disk.evict(None);
         Ok(disk)
@@ -147,9 +152,10 @@ impl Disk {
     /// Keeps a picture, then drops the oldest ones until the cap holds.
     pub fn write(&self, key: &str, size: Size, bytes: &[u8]) -> io::Result<()> {
         let name = file_name(key, size);
-        put(&self.dir, &name, bytes)?;
         let len = bytes.len() as u64;
         {
+            let _placing = self.files.read().unwrap_or_else(PoisonError::into_inner);
+            put(&self.dir, &name, bytes)?;
             let mut state = lock(&self.state);
             state.clock += 1;
             let used = state.clock;
@@ -187,7 +193,28 @@ impl Disk {
 
     /// Drops the longest unused files, never `keep`, until the cap holds.
     fn evict(&self, keep: Option<&str>) {
+        self.evict_with(keep, |path| {
+            // A file that cannot be removed is forgotten anyway; the next
+            // start counts it again.
+            let _ = fs::remove_file(path);
+        });
+    }
+
+    /// [`Self::evict`], deleting with `remove`, which is called without the
+    /// lock that reads take.
+    fn evict_with(&self, keep: Option<&str>, remove: impl FnMut(&Path)) {
+        if lock(&self.state).total <= self.cap {
+            return;
+        }
+        let _alone = self.files.write().unwrap_or_else(PoisonError::into_inner);
+        let victims = self.take_victims(keep);
+        victims.iter().map(PathBuf::as_path).for_each(remove);
+    }
+
+    /// Forgets the files that have to go, and says where they are.
+    fn take_victims(&self, keep: Option<&str>) -> Vec<PathBuf> {
         let mut state = lock(&self.state);
+        let mut victims = Vec::new();
         while state.total > self.cap {
             let oldest = state
                 .files
@@ -199,19 +226,61 @@ impl Disk {
             if let Some(entry) = state.files.remove(&name) {
                 state.total -= entry.len;
             }
-            // A file that cannot be removed is forgotten anyway; the next start
-            // counts it again.
-            let _ = fs::remove_file(self.dir.join(&name));
+            victims.push(self.dir.join(&name));
             if let Some(key) = name.strip_suffix(&format!("-{}.{EXTENSION}", Size::Small.name())) {
-                let _ = fs::remove_file(self.dir.join(color_name(key)));
+                victims.push(self.dir.join(color_name(key)));
             }
         }
+        victims
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cache_is_not_locked_while_evicted_files_are_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut disk = Disk::open(dir.path().to_path_buf(), 1_024).unwrap();
+        disk.write("old", Size::Large, b"old picture").unwrap();
+        disk.write("new", Size::Large, b"new picture").unwrap();
+        disk.cap = 11;
+        let mut deleted = Vec::new();
+
+        disk.evict_with(None, |path| {
+            assert!(disk.state.try_lock().is_ok(), "a read would have to wait");
+            deleted.push(path.to_path_buf());
+        });
+
+        assert_eq!(deleted, [disk.path("old", Size::Large)]);
+        assert!(disk.read("old", Size::Large).is_none());
+    }
+
+    #[test]
+    fn a_picture_written_while_others_are_evicted_stays_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        // Room for four pictures, so writers keep evicting each other's.
+        let disk = Disk::open(dir.path().to_path_buf(), 32).unwrap();
+        std::thread::scope(|scope| {
+            for writer in 0..8 {
+                let disk = &disk;
+                scope.spawn(move || {
+                    for round in 0..50 {
+                        let key = format!("key{}", (writer + round) % 6);
+                        disk.write(&key, Size::Large, b"8 bytes!").unwrap();
+                    }
+                });
+            }
+        });
+
+        let state = lock(&disk.state);
+        assert!(state.total <= 32);
+        for name in state.files.keys() {
+            assert!(disk.dir.join(name).exists(), "{name} is counted but gone");
+        }
+        assert_eq!(fs::read_dir(&disk.dir).unwrap().count(), state.files.len());
+    }
 
     #[test]
     fn writers_of_one_color_at_once_do_not_trip_over_each_other() {

@@ -463,22 +463,22 @@ impl Library {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?
             .collect::<Result<_, _>>()?;
-        let rows = entries
+        let (ids, added_at): (Vec<Uuid>, Vec<Option<i64>>) = entries
             .iter()
             .filter_map(|(track, added_at)| {
                 Uuid::parse_str(track).ok().map(|uuid| (uuid, *added_at))
             })
-            .filter_map(|(track, added_at)| {
-                tracks::find_row(&conn, track)
-                    .map(|found| {
-                        found.map(|mut row| {
-                            row.added_at = added_at.and_then(|ts| u64::try_from(ts).ok());
-                            row
-                        })
-                    })
-                    .transpose()
+            .unzip();
+        let rows = tracks::find_rows(&conn, &ids)?
+            .into_iter()
+            .zip(added_at)
+            .filter_map(|(found, added_at)| {
+                found.map(|mut row| {
+                    row.added_at = added_at.and_then(|ts| u64::try_from(ts).ok());
+                    row
+                })
             })
-            .collect::<Result<_, _>>()?;
+            .collect();
         Ok(TrackSlice {
             total: count_entries(&conn, id)?,
             offset,

@@ -73,9 +73,7 @@ impl Library {
     /// is left out.
     pub fn track_rows(&self, ids: &[Uuid]) -> Result<Vec<TrackRow>, LibraryError> {
         let conn = self.conn();
-        ids.iter()
-            .filter_map(|&id| tracks::find_row(&conn, id).transpose())
-            .collect()
+        tracks::list_rows(&conn, ids)
     }
 
     pub fn home(&self, source: Option<SourceKind>) -> Result<HomeView, LibraryError> {
@@ -123,10 +121,11 @@ impl Library {
                 |row| row.get(0),
             )?
             .collect::<Result<_, _>>()?;
-        ids.iter()
+        let ids: Vec<Uuid> = ids
+            .iter()
             .filter_map(|id| Uuid::parse_str(id).ok())
-            .filter_map(|id| tracks::find_row(&conn, id).transpose())
-            .collect()
+            .collect();
+        tracks::list_rows(&conn, &ids)
     }
 
     fn liked_for(
@@ -150,10 +149,11 @@ impl Library {
                 |row| row.get(0),
             )?
             .collect::<Result<_, _>>()?;
-        ids.iter()
+        let ids: Vec<Uuid> = ids
+            .iter()
             .filter_map(|id| Uuid::parse_str(id).ok())
-            .filter_map(|id| tracks::find_row(&conn, id).transpose())
-            .collect()
+            .collect();
+        tracks::list_rows(&conn, &ids)
     }
 }
 

@@ -97,20 +97,20 @@ impl Library {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?
             .collect::<Result<_, _>>()?;
-        let rows = entries
+        let (ids, liked_at): (Vec<Uuid>, Vec<i64>) = entries
             .iter()
             .filter_map(|(id, liked_at)| Uuid::parse_str(id).ok().map(|uuid| (uuid, *liked_at)))
-            .filter_map(|(id, liked_at)| {
-                tracks::find_row(&conn, id)
-                    .map(|found| {
-                        found.map(|mut row| {
-                            row.added_at = u64::try_from(liked_at).ok();
-                            row
-                        })
-                    })
-                    .transpose()
+            .unzip();
+        let rows = tracks::find_rows(&conn, &ids)?
+            .into_iter()
+            .zip(liked_at)
+            .filter_map(|(found, liked_at)| {
+                found.map(|mut row| {
+                    row.added_at = u64::try_from(liked_at).ok();
+                    row
+                })
             })
-            .collect::<Result<_, _>>()?;
+            .collect();
         Ok(TrackSlice {
             total: count_likes(&conn)?,
             offset,
