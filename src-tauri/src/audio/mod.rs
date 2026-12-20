@@ -27,8 +27,8 @@ pub use mpv::{Heard, MpvEngine, MpvEvents, MpvShutdown};
 #[cfg(test)]
 pub(crate) use player::SNAPSHOTS;
 pub use player::{
-    DEFAULT_VOLUME, Fetch, Lookup, MatchRequest, NoStream, Placement, Player, PlayerError,
-    RadioContext, RadioTicket, Refill, RefillTicket, TrackLookup,
+    AHEAD_DELAY, DEFAULT_VOLUME, Fetch, Lookup, MatchRequest, NoStream, Placement, Player,
+    PlayerError, RadioContext, RadioTicket, Refill, RefillTicket, TrackLookup,
 };
 pub use route::RoutingEngine;
 #[cfg(test)]

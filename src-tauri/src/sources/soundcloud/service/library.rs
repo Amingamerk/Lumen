@@ -45,6 +45,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             wanted: &wanted,
             song: false,
             several: false,
+            link: None,
         };
         let mut profile = self.session_of(generation)?.profile;
         if profile.is_none() {
@@ -78,6 +79,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             wanted: &wanted,
             song: matches!(want, Want::Playlist(_)),
             several: matches!(want, Want::Songs(songs) if songs.len() > 1),
+            link: None,
         };
         let outcome = self.reply_to(&mut turn, run, want).await;
         // The requests may have changed the gate or ended the session.

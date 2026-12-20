@@ -197,7 +197,11 @@ ordinary user's client and stay quiet.
   name/version, language), taken from the same WebView2 build that did the login, and keep them stable.
   Keep yt-dlp updated, since it tracks current client versions.
 - **Conservative rate limits** per service, with exponential backoff and jitter. Honor `429` and `Retry-After`
-  immediately and pause the affected feature for a cool-down instead of retrying.
+  immediately and pause the affected feature for a cool-down instead of retrying. Each service's gate runs one
+  request at a time: 1 s apart, 5 s between `yt-dlp` runs. What the user waits for (a play, a search, a hit page)
+  goes ahead of queued background work (matching, imports, refills, resolving ahead); that changes only who is
+  next. One pair goes closer: SoundCloud's address request follows the song lookup that named it after 150 ms,
+  unless another request came between.
 - **Cache everything cacheable:** metadata, search results, artwork, Spotify -> YouTube matches, stream URLs
   with their expiry. Never ask twice for something already known.
 - **Resolve only what is needed:** the current track and the next 1-2. No resolving whole playlists up front.
@@ -354,6 +358,7 @@ Restoring is manual for now: close Lumen, then copy a backup over `library.db` i
 ### Resolving playback
 - YouTube / SoundCloud track -> resolver returns a direct stream URL with its **expiry time** -> hand to mpv.
 - Wait until the stream's `available_at` time, when yt-dlp reports one, before handing the URL to mpv.
+  Resolving ahead keeps the stream without waiting; the wait happens when the song is loaded or handed over.
 - Store each URL's expiry. A YouTube stream is also written to the library (`streams` table), bound to a
   digest of the login's cookies, so a replay after a restart starts no yt-dlp run. It is used again only with at
   least 10 minutes left, only for the same login, and only if it still points at `googlevideo.com`. A new login,
@@ -375,8 +380,8 @@ Restoring is manual for now: close Lumen, then copy a backup over `library.db` i
   arrives while paused after both attempts shows the error on resume instead of skipping; it can be retried. An
   expired URL is replaced before a resume or seek uses it. A debug build started with `--break-url` spoils the
   first stream.
-- Pre-resolving: while a queued song plays, the next two entries in play order are resolved, one at a time,
-  into the same stream cache; moving on to one of them then starts no run. "Next" follows shuffle and
+- Pre-resolving: once a queued song has played for 3 s (so quick skips cost no run), the next two entries in
+  play order are resolved, one at a time, into the same stream cache; moving on to one of them then starts no run. "Next" follows shuffle and
   repeat all; nothing is resolved ahead while one song repeats. A run is ended when its entry is no longer
   the one to resolve (queue edit, shuffle, skip), or when the current song needs a run of its own; a skip to
   the entry being resolved waits for that run and takes its failure as its own. A failed run is not repeated,

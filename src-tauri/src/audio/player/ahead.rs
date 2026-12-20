@@ -6,12 +6,17 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::time::Duration;
 
 use super::*;
 use crate::resolver::reuse_ms;
 
 /// How many entries after the current one are resolved ahead.
 const AHEAD: usize = 2;
+
+/// How long a song plays before anything is resolved ahead in the app, so that
+/// songs skipped in quick succession cost no run.
+pub const AHEAD_DELAY: Duration = Duration::from_secs(3);
 
 /// What became of an entry that was asked for ahead.
 #[derive(Debug, Clone, Copy)]
@@ -105,6 +110,11 @@ pub(super) struct Ahead {
     /// The key of the song during which a resolve failed: no more are asked
     /// for while it is current.
     failed_during: Option<u32>,
+    /// How long a song plays before this begins.
+    delay: Duration,
+    /// The key of the song that plays, and when it was first seen to, in
+    /// monotonic time.
+    since: Option<(u32, Duration)>,
 }
 
 impl Ahead {
@@ -300,8 +310,30 @@ impl<E: Engine> Player<E> {
         self.ahead.looking
     }
 
+    /// Has a song play for `delay` before anything is resolved ahead.
+    pub fn set_ahead_delay(&mut self, delay: Duration) {
+        self.ahead.delay = delay;
+    }
+
+    /// Whether the current song waits for the resolve ahead in progress.
+    pub fn awaited_ahead(&self) -> bool {
+        self.resolving_current()
+    }
+
+    /// How long until [`Self::due_ahead`] may ask, if it is the delay alone
+    /// that holds it back.
+    pub(super) fn ahead_wait(&self) -> Option<Duration> {
+        let direct = self.direct.as_ref().filter(|direct| direct.queued)?;
+        if self.ahead.running.is_some() || !self.playing || self.phase != Phase::Open {
+            return None;
+        }
+        let (key, since) = self.ahead.since?;
+        let left = (since + self.ahead.delay).saturating_sub(self.clock.monotonic());
+        (key == direct.key && !left.is_zero()).then_some(left)
+    }
+
     /// The next entry to resolve ahead, if one is due: only while a queued song
-    /// plays, and only one at a time.
+    /// plays, once it has for the delay, and only one at a time.
     pub fn due_ahead(&mut self) -> Option<Fetch> {
         let direct = self.direct.as_ref().filter(|direct| direct.queued)?;
         if self.ahead.running.is_some()
@@ -309,6 +341,15 @@ impl<E: Engine> Player<E> {
             || self.phase != Phase::Open
             || self.ahead.failed_during == Some(direct.key)
         {
+            return None;
+        }
+        let now = self.clock.monotonic();
+        let since = match self.ahead.since {
+            Some((key, since)) if key == direct.key => since,
+            _ => now,
+        };
+        self.ahead.since = Some((direct.key, since));
+        if now < since + self.ahead.delay {
             return None;
         }
         let now_ms = self.clock.wall_ms();

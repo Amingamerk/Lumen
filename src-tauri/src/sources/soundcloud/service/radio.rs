@@ -50,6 +50,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             wanted: &wanted,
             song: true,
             several: false,
+            link: None,
         };
         let outcome = self.ask_related(&mut turn, run, number).await;
         // An answer that was paid for is kept, wanted or not.

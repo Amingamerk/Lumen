@@ -18,7 +18,7 @@ use crate::sources::soundcloud::{
     CREDENTIAL_SERVICE, Import, ImportStatus, LIST_CREDENTIAL_SERVICE, LoginAttempt, PageIdentity,
     Session, SoundCloud, Status, refresh_token_cookie, token_cookie,
 };
-use crate::sources::youtube::{Cookie, HttpTransport, SystemClock};
+use crate::sources::youtube::{Cookie, HttpTransport, SystemClock, in_background};
 use crate::state::Service;
 
 /// Sent on every change of the account or its gate. Mirrored in `src/lib/ipc.ts`.
@@ -216,7 +216,7 @@ pub async fn get_soundcloud_import(
 #[tauri::command]
 pub async fn import_from_soundcloud(handle: State<'_, SoundCloudHandle>) -> Result<(), IpcError> {
     let import = Arc::clone(handle.import()?);
-    tauri::async_runtime::spawn(async move { import.run().await });
+    tauri::async_runtime::spawn(in_background(async move { import.run().await }));
     Ok(())
 }
 
@@ -224,7 +224,7 @@ pub async fn import_from_soundcloud(handle: State<'_, SoundCloudHandle>) -> Resu
 #[tauri::command]
 pub async fn update_from_soundcloud(handle: State<'_, SoundCloudHandle>) -> Result<(), IpcError> {
     let import = Arc::clone(handle.import()?);
-    tauri::async_runtime::spawn(async move { import.update().await });
+    tauri::async_runtime::spawn(in_background(async move { import.update().await }));
     Ok(())
 }
 

@@ -235,9 +235,9 @@ impl<E: Engine> Player<E> {
         Some(self.commit())
     }
 
-    /// How long until [`Self::check_stall`], [`Self::due_fetch`] or
-    /// [`Self::due_next`] has something to do, if time alone will bring that
-    /// about.
+    /// How long until [`Self::check_stall`], [`Self::due_fetch`],
+    /// [`Self::due_next`] or [`Self::due_ahead`] has something to do, if time
+    /// alone will bring that about.
     pub fn recovery_wake(&self) -> Option<Duration> {
         let fetch = self
             .planned()
@@ -246,7 +246,8 @@ impl<E: Engine> Player<E> {
         let deadline = fetch.into_iter().chain(self.stall_deadline()).min();
         let now = self.clock.monotonic();
         let wait = deadline.map(|at| at.saturating_sub(now));
-        wait.into_iter().chain(self.next_wait()).min()
+        let others = [self.next_wait(), self.ahead_wait()];
+        wait.into_iter().chain(others.into_iter().flatten()).min()
     }
 
     /// Whose stream has just used up both attempts. Said once.

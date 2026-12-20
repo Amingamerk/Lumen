@@ -14,7 +14,7 @@ use super::super::{EventSink, IpcError, lock, radio, recovery, spotify_player};
 use super::AppPlayer;
 use super::handle::{LibraryTracks, PlayerHandle};
 use crate::audio::{
-    EngineEvent, Heard, MpvEngine, MpvEvents, MpvShutdown, PlayerEvent, RoutingEngine,
+    AHEAD_DELAY, EngineEvent, Heard, MpvEngine, MpvEvents, MpvShutdown, PlayerEvent, RoutingEngine,
 };
 use crate::guard;
 use crate::library::{Library, QueueSnapshot};
@@ -171,6 +171,8 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
     if let Some(library) = refill_library {
         radio::refill_after(app, handle.clone(), library, refill);
     }
+    // Songs skipped in quick succession cost no resolve.
+    lock(&player).set_ahead_delay(AHEAD_DELAY);
     app.manage(handle.clone());
     if let Some(state) = restored {
         app.player_changed(&state)?;

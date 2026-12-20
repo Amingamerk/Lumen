@@ -92,6 +92,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             wanted: &|| true,
             song: false,
             several: false,
+            link: None,
         };
         let refresh_token = session.refresh_token.as_deref().ok_or(Failure::Refused)?;
         let claims = session.jwt_claims();
@@ -190,7 +191,11 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
             same && (run.wanted)()
         };
         let work = || async {
-            let jitter = random_wait(self.clock.jitter(), JITTER_MS);
+            // One that follows its lead goes at once: the lead has waited.
+            let jitter = match run.link {
+                Some(Link::Follows(_)) => Duration::ZERO,
+                _ => random_wait(self.clock.jitter(), JITTER_MS),
+            };
             if !jitter.is_zero() {
                 self.clock.sleep(jitter).await;
             }
@@ -218,7 +223,11 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> SoundCloud<S, T, C> {
                 Ok(reply) => judge(reply),
             }
         };
-        match self.gate.run(Kind::Api, current, work).await {
+        match self
+            .gate
+            .run_linked(Kind::Api, run.link, current, work)
+            .await
+        {
             Ok(sent) => sent,
             Err(GateError::Superseded) => Err(Failure::Superseded),
             Err(refused) => Err(Failure::Gate(refused)),

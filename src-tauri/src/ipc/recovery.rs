@@ -22,7 +22,7 @@ use crate::guard;
 use crate::resolver::{ResolveError, Resolver};
 use crate::secrets::SecretStore;
 use crate::sources::soundcloud::SoundCloud;
-use crate::sources::youtube::{GateClock, GateView, Transport, Verdict, YouTube};
+use crate::sources::youtube::{GateClock, GateView, Lane, Transport, Verdict, YouTube};
 
 /// What the watcher does next.
 #[derive(Debug)]
@@ -129,7 +129,7 @@ async fn look_after<S, T, G, Ss, St, Sg>(
     let mut changes = soundcloud.watch();
     // The resolve ahead runs in here, one at a time, so that it can be dropped,
     // which ends its run.
-    let mut ahead: Option<(u32, Work<Option<PlayerState>>)> = None;
+    let mut ahead: Option<(u32, Lane, Work<Option<PlayerState>>)> = None;
     let mut looking: Option<Work<()>> = None;
     let mut handing: Option<Work<()>> = None;
     let logins = || (youtube.account().generation(), soundcloud.generation());
@@ -145,13 +145,20 @@ async fn look_after<S, T, G, Ss, St, Sg>(
             let next = step(player, services, resolver, sink);
             ahead = ahead
                 .take()
-                .filter(|(ticket, _)| lock(player).awaits_ahead(*ticket));
+                .filter(|(ticket, ..)| lock(player).awaits_ahead(*ticket));
+            // The song may have moved on to what is being resolved ahead.
+            if let Some((_, lane, _)) = &ahead
+                && lock(player).awaited_ahead()
+            {
+                lane.promote();
+            }
             match next {
                 Next::Fetch(request) => start(request),
                 Next::Ahead(request) => {
                     let ticket = request.ticket;
-                    let run = resolve_ahead(player, resolver, request);
-                    ahead = Some((ticket, Box::pin(run)));
+                    let lane = Lane::background();
+                    let run = lane.clone().hold(resolve_ahead(player, resolver, request));
+                    ahead = Some((ticket, lane, Box::pin(run)));
                 }
                 Next::HandOver(request) => {
                     handing = Some(Box::pin(hand_over(player, resolver, request)));
@@ -171,7 +178,7 @@ async fn look_after<S, T, G, Ss, St, Sg>(
                         }
                     }
                     () = tokio::time::sleep(wait.unwrap_or_default()), if wait.is_some() => {}
-                    state = finished(ahead.as_mut().map(|(_, run)| run)), if ahead.is_some() => {
+                    state = finished(ahead.as_mut().map(|(.., run)| run)), if ahead.is_some() => {
                         ahead = None;
                         announce(state, sink);
                     }
@@ -322,7 +329,8 @@ async fn resolve_ahead(
     request: Fetch,
 ) -> Option<PlayerState> {
     let wanted = || lock(player).may_run_ahead(request.ticket);
-    let outcome = resolver.resolve(&request.source, wanted).await;
+    // Loading it waits until its URL works; resolving it need not.
+    let outcome = resolver.prepare(&request.source, wanted).await;
     let outcome = outcome.map(|stream| stream.expires_at).map_err(no_stream);
     lock(player).finish_ahead(request.ticket, outcome)
 }

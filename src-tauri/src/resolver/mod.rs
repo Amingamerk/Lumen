@@ -165,6 +165,17 @@ pub trait Resolver: Send + Sync {
         wanted: impl Fn() -> bool + Send + Sync,
     ) -> impl Future<Output = Result<StreamInfo, ResolveError>> + Send;
 
+    /// As [`Self::resolve`], for a song before its turn: the stream may come
+    /// back before its URL works, so it is not to be loaded. Whoever loads it
+    /// asks [`Self::resolve`], which waits.
+    fn prepare(
+        &self,
+        reference: &SourceRef,
+        wanted: impl Fn() -> bool + Send + Sync,
+    ) -> impl Future<Output = Result<StreamInfo, ResolveError>> + Send {
+        self.resolve(reference, wanted)
+    }
+
     /// Drops the stream of `reference`, so it is resolved afresh next time.
     fn forget(&self, reference: &SourceRef);
 
@@ -201,6 +212,19 @@ impl<Y: Resolver, S: Resolver> Resolver for ByService<Y, S> {
             SourceKind::SoundCloud => self.soundcloud.resolve(reference, wanted).await,
             SourceKind::YouTube | SourceKind::Spotify => {
                 self.youtube.resolve(reference, wanted).await
+            }
+        }
+    }
+
+    async fn prepare(
+        &self,
+        reference: &SourceRef,
+        wanted: impl Fn() -> bool + Send + Sync,
+    ) -> Result<StreamInfo, ResolveError> {
+        match reference.kind {
+            SourceKind::SoundCloud => self.soundcloud.prepare(reference, wanted).await,
+            SourceKind::YouTube | SourceKind::Spotify => {
+                self.youtube.prepare(reference, wanted).await
             }
         }
     }
@@ -442,39 +466,19 @@ where
         reference: &SourceRef,
         wanted: impl Fn() -> bool + Send + Sync,
     ) -> Result<StreamInfo, ResolveError> {
-        let video = video_of(reference)?;
-        let url = watch_url(video).ok_or(ResolveError::BadVideo)?;
-        let (generation, login) = self.youtube.ready_login()?;
-        let stream = match self.cached(generation, &login, video).await {
-            Some(stream) => stream,
-            None => {
-                // Looked up first, so a missing sidecar costs nothing.
-                let deno = self.ytdlp.deno()?;
-                let (url, deno) = (&url, &deno);
-                self.youtube
-                    .through_gate(Kind::YtDlp, &wanted, |lease| async move {
-                        let login = lease.session.login_id();
-                        // It may have been resolved while this run waited.
-                        if let Some(stream) = self.cached(lease.generation, &login, video).await {
-                            return (Verdict::Neutral, Ok(stream));
-                        }
-                        let outcome = self.run(&lease.session, url, deno).await;
-                        match &outcome {
-                            // An answer that was paid for is kept, wanted or not.
-                            Ok(stream) => {
-                                self.keep(lease.generation, &login, video, stream).await;
-                                (Verdict::Success, outcome)
-                            }
-                            Err(error) => (error.verdict(), outcome),
-                        }
-                    })
-                    .await??
-            }
-        };
+        let (generation, stream) = self.obtain(reference, &wanted).await?;
         self.wait_for(&stream).await?;
-        if self.youtube.ready()? != generation {
-            return Err(ResolveError::AccountChanged);
-        }
+        self.still_signed_in(generation)?;
+        Ok(stream)
+    }
+
+    async fn prepare(
+        &self,
+        reference: &SourceRef,
+        wanted: impl Fn() -> bool + Send + Sync,
+    ) -> Result<StreamInfo, ResolveError> {
+        let (generation, stream) = self.obtain(reference, &wanted).await?;
+        self.still_signed_in(generation)?;
         Ok(stream)
     }
 
@@ -493,6 +497,61 @@ where
         if let Some(kept) = &self.kept {
             kept.clear();
         }
+    }
+}
+
+impl<Y, C, S, T, G> YtDlpResolver<Y, C, S, T, G>
+where
+    Y: YtDlp,
+    C: GateClock,
+    S: SecretStore + Send + Sync,
+    T: Transport,
+    G: GateClock,
+{
+    /// The kept or newly resolved stream of `reference`, whether or not its URL
+    /// works yet, and the session it belongs to.
+    async fn obtain(
+        &self,
+        reference: &SourceRef,
+        wanted: &(impl Fn() -> bool + Send + Sync),
+    ) -> Result<(Generation, StreamInfo), ResolveError> {
+        let video = video_of(reference)?;
+        let url = watch_url(video).ok_or(ResolveError::BadVideo)?;
+        let (generation, login) = self.youtube.ready_login()?;
+        let stream = match self.cached(generation, &login, video).await {
+            Some(stream) => stream,
+            None => {
+                // Looked up first, so a missing sidecar costs nothing.
+                let deno = self.ytdlp.deno()?;
+                let (url, deno) = (&url, &deno);
+                self.youtube
+                    .through_gate(Kind::YtDlp, wanted, |lease| async move {
+                        let login = lease.session.login_id();
+                        // It may have been resolved while this run waited.
+                        if let Some(stream) = self.cached(lease.generation, &login, video).await {
+                            return (Verdict::Neutral, Ok(stream));
+                        }
+                        let outcome = self.run(&lease.session, url, deno).await;
+                        match &outcome {
+                            // An answer that was paid for is kept, wanted or not.
+                            Ok(stream) => {
+                                self.keep(lease.generation, &login, video, stream).await;
+                                (Verdict::Success, outcome)
+                            }
+                            Err(error) => (error.verdict(), outcome),
+                        }
+                    })
+                    .await??
+            }
+        };
+        Ok((generation, stream))
+    }
+
+    fn still_signed_in(&self, generation: Generation) -> Result<(), ResolveError> {
+        if self.youtube.ready()? != generation {
+            return Err(ResolveError::AccountChanged);
+        }
+        Ok(())
     }
 }
 
