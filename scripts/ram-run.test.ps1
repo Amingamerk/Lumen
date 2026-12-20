@@ -159,6 +159,86 @@ Test-Case 'every launch quits when its window closes, so Stop-App sees it exit' 
     Assert-Equal '--list --keep-list --quit-on-close' ($seen.args -join ' ') 'with arguments'
 }
 
+function New-MockVolumeRange([double]$Initial) {
+    $r = [pscustomobject]@{
+        Current = [pscustomobject]@{ Value = $Initial }
+        Calls   = [System.Collections.ArrayList]::new()
+    }
+    $r | Add-Member -MemberType ScriptMethod -Name SetValue -Value {
+        param([double]$v)
+        [void]$this.Calls.Add($v)
+        $this.Current.Value = $v
+    }
+    $r
+}
+
+Test-Case 'muted run sets volume to 0 during the action and restores it after' {
+    $range = New-MockVolumeRange 75
+    function Get-Slider($App, [string]$Pattern) {
+        Assert-Equal '^Volume$' $Pattern 'slider pattern'
+        [pscustomobject]@{ Name = 'Volume' }
+    }
+    function Get-Range($Element) { $range }
+
+    $seen = @{}
+    $result = Invoke-WithMutedVolume ([pscustomobject]@{ Id = 1 }) {
+        $seen.during = $range.Current.Value
+        'done'
+    } -SettleMs 0
+
+    Assert-Equal 0 $seen.during 'volume during action'
+    Assert-Equal 75 $range.Current.Value 'volume after action'
+    Assert-Equal @(0, 75) @($range.Calls) 'SetValue sequence'
+    Assert-Equal 'done' $result 'action result'
+}
+
+Test-Case 'muted run restores volume even when the action throws' {
+    $range = New-MockVolumeRange 60
+    function Get-Slider($App, [string]$Pattern) { [pscustomobject]@{ Name = 'Volume' } }
+    function Get-Range($Element) { $range }
+
+    Assert-Throws {
+        Invoke-WithMutedVolume ([pscustomobject]@{ Id = 1 }) { throw 'playback failed' } -SettleMs 0
+    } 'playback failed'
+
+    Assert-Equal 60 $range.Current.Value 'restored volume'
+    Assert-Equal @(0, 60) @($range.Calls) 'SetValue sequence'
+}
+
+Test-Case 'muted run leaves the slider alone when volume is already 0' {
+    $range = New-MockVolumeRange 0
+    function Get-Slider($App, [string]$Pattern) { [pscustomobject]@{ Name = 'Volume' } }
+    function Get-Range($Element) { $range }
+
+    $result = Invoke-WithMutedVolume ([pscustomobject]@{ Id = 1 }) { 'ok' } -SettleMs 0
+
+    Assert-Equal 0 $range.Calls.Count 'SetValue call count'
+    Assert-Equal 0 $range.Current.Value 'volume stays 0'
+    Assert-Equal 'ok' $result 'action result'
+}
+
+Test-Case 'muted run warns instead of masking the action error when restore fails' {
+    $range = New-MockVolumeRange 50
+    $lookups = [ref]0
+    function Get-Slider($App, [string]$Pattern) {
+        $lookups.Value++
+        if ($lookups.Value -gt 1) { throw 'window already closed' }
+        [pscustomobject]@{ Name = 'Volume' }
+    }
+    function Get-Range($Element) { $range }
+
+    $warnings = [System.Collections.ArrayList]::new()
+    function Write-Warning([string]$Message) { [void]$warnings.Add($Message) }
+
+    Assert-Throws {
+        Invoke-WithMutedVolume ([pscustomobject]@{ Id = 1 }) { throw 'play failed' } -SettleMs 0
+    } 'play failed'
+
+    Assert-Equal @(0) @($range.Calls) 'muted before error'
+    Assert-Equal 1 $warnings.Count 'warning emitted'
+    if ($warnings[0] -notmatch 'window already closed') { throw "unexpected warning: $($warnings[0])" }
+}
+
 Write-Host "$script:passed passed, $script:failed failed"
 if ($script:failed -gt 0) { exit 1 }
 exit 0
