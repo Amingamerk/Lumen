@@ -203,15 +203,15 @@ describe('PlayerBar', () => {
     expect(ontogglenowplaying).toHaveBeenCalledTimes(1);
   });
 
-  it('puts like beside the song, and radio, queue and volume at the right end', () => {
+  it('puts like and radio beside the song, and queue, playback tools and volume at the right end', () => {
     const { button, slider } = open(playerState());
-    const radio = button('Start radio from Harbor Lights');
     const order = [
       button('Like Harbor Lights'),
+      button('Start radio from Harbor Lights'),
       button('Shuffle'),
       slider('Seek'),
-      radio,
       button('Queue'),
+      button('Playback tools'),
       slider('Volume'),
     ];
 
@@ -229,42 +229,47 @@ describe('PlayerBar', () => {
     expect(bridge.commands).toEqual([['startRadio', tracks()[0].id]]);
   });
 
-  it('opens the sleep timer menu, sets presets, shows active state, and turns off', async () => {
-    const { bridge, player, button } = open(playerState());
-    const trigger = button('Sleep timer');
-    expect(trigger.getAttribute('aria-pressed')).toBe('false');
+  it('manages the sleep timer via playback tools and shows a pill only while active', async () => {
+    const { bridge, player, bar, button } = open(playerState());
+    expect(bar().queryByRole('button', { name: /^Sleep timer/ })).toBeNull();
 
-    await fireEvent.click(trigger);
-    const menu = screen.getByRole('menu', { name: 'Sleep timer' });
-    await fireEvent.click(within(menu).getByRole('menuitem', { name: '30 minutes' }));
+    await fireEvent.click(button('Playback tools'));
+    const tools = screen.getByRole('menu', { name: 'Playback tools' });
+    await fireEvent.click(within(tools).getByRole('menuitem', { name: 'Sleep timer' }));
+
+    const sleepMenu = screen.getByRole('menu', { name: 'Sleep timer' });
+    await fireEvent.click(within(sleepMenu).getByRole('menuitem', { name: '30 minutes' }));
     expect(bridge.commands).toEqual([['setSleepTimer', { kind: 'duration', minutes: 30 }]]);
     await waitFor(() => expect(player.sleepTimer.kind).toBe('until'));
 
-    // End of track preset
-    const activeTrigger = screen.getByRole('button', { name: /^Sleep timer: until / });
-    expect(activeTrigger.getAttribute('aria-pressed')).toBe('true');
-    await fireEvent.click(activeTrigger);
+    // Active sleep timer pill appears on the bar and opens the sleep timer menu directly.
+    const pill = bar().getByRole('button', { name: /^Sleep timer: until / });
+    await fireEvent.click(pill);
     await fireEvent.click(screen.getByRole('menuitem', { name: 'End of current track' }));
     expect(bridge.commands.at(-1)).toEqual(['setSleepTimer', { kind: 'endOfTrack' }]);
 
-    await waitFor(() => expect(button('Sleep timer: end of track').getAttribute('aria-pressed')).toBe('true'));
+    await waitFor(() => expect(bar().getByRole('button', { name: 'Sleep timer: end of track' })).toBeTruthy());
     await fireEvent.click(button('Sleep timer: end of track'));
     await fireEvent.click(screen.getByRole('menuitem', { name: 'Turn off' }));
     expect(bridge.commands.at(-1)).toEqual(['setSleepTimer', { kind: 'off' }]);
+    await waitFor(() => expect(bar().queryByRole('button', { name: /^Sleep timer/ })).toBeNull());
   });
 
-  it('lists and switches audio output devices from the player bar menu', async () => {
+  it('switches audio output devices and toggles loudness normalization from playback tools', async () => {
     const { bridge, button } = open(playerState(), false, { withAudioSettings: true });
-    const trigger = button('Audio output: Autoselect device');
-    expect(trigger.getAttribute('aria-pressed')).toBe('false');
 
-    await fireEvent.click(trigger);
-    const menu = await screen.findByRole('menu', { name: 'Audio output device' });
-    await fireEvent.click(within(menu).getByRole('menuitem', { name: 'Headphones (USB DAC)' }));
+    await fireEvent.click(button('Playback tools'));
+    const tools = screen.getByRole('menu', { name: 'Playback tools' });
+    await fireEvent.click(within(tools).getByRole('menuitem', { name: 'Audio output: Autoselect device' }));
 
+    const devices = await screen.findByRole('menu', { name: 'Audio output device' });
+    await fireEvent.click(within(devices).getByRole('menuitem', { name: 'Headphones (USB DAC)' }));
     expect(bridge.commands).toEqual([['setAudioDevice', 'wasapi/{headphones}']]);
-    await waitFor(() =>
-      expect(button('Audio output: Headphones (USB DAC)').getAttribute('aria-pressed')).toBe('true'),
-    );
+
+    await fireEvent.click(button('Playback tools'));
+    const toolsAgain = screen.getByRole('menu', { name: 'Playback tools' });
+    expect(within(toolsAgain).getByRole('menuitem', { name: 'Audio output: Headphones (USB DAC)' })).toBeTruthy();
+    await fireEvent.click(within(toolsAgain).getByRole('menuitem', { name: 'Loudness normalization' }));
+    expect(bridge.commands.at(-1)).toEqual(['setLoudnessNormalization', true]);
   });
 });
