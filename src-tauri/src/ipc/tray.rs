@@ -269,14 +269,30 @@ fn run<R: Runtime>(app: &AppHandle<R>, action: MenuAction) {
             Ok(())
         }
         MenuAction::MiniPlayer => super::mini::toggle(app).map(|_| ()),
-        MenuAction::TogglePlay => super::player::toggle_play(app.clone(), app.state()),
-        MenuAction::Next => super::player::next_track(app.clone(), app.state()),
-        MenuAction::Previous => super::player::previous_track(app.clone(), app.state()),
+        // The menu's thread is the window's: these run off it.
+        MenuAction::TogglePlay | MenuAction::Next | MenuAction::Previous => {
+            tauri::async_runtime::spawn(transport(app.clone(), action));
+            Ok(())
+        }
         MenuAction::Quit => {
             super::window_state::flush_main(app);
             app.exit(0);
             Ok(())
         }
+    };
+    if let Err(error) = result {
+        tracing::warn!("tray {}: {error}", action.id());
+    }
+}
+
+/// The player commands of the menu.
+async fn transport<R: Runtime>(app: AppHandle<R>, action: MenuAction) {
+    let (handle, player) = (app.clone(), app.state());
+    let result = match action {
+        MenuAction::TogglePlay => super::player::toggle_play(handle, player).await,
+        MenuAction::Next => super::player::next_track(handle, player).await,
+        MenuAction::Previous => super::player::previous_track(handle, player).await,
+        _ => return,
     };
     if let Err(error) = result {
         tracing::warn!("tray {}: {error}", action.id());

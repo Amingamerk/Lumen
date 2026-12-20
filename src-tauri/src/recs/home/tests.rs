@@ -8,6 +8,7 @@ use super::*;
 use crate::catalog::{SourceKind, SourceRef, Track};
 use crate::library::testing::{mark_soundcloud, memory, song as base};
 use crate::library::{EndReason, Library, Match, MatchScores};
+use crate::recs::SharedCopy;
 use crate::sources::youtube::testing::FakeClock;
 
 const DAY: Duration = Duration::from_secs(24 * 3_600);
@@ -64,6 +65,12 @@ fn sorted(songs: &[Uuid]) -> Vec<u128> {
     let mut songs = numbers(songs);
     songs.sort_unstable();
     songs
+}
+
+/// The rows over the library as it stands.
+fn rows(library: &Library, logins: &Logins) -> Result<HomeRecs, LibraryError> {
+    let copy = SharedCopy::default().current(library)?;
+    super::rows(library, &copy, logins)
 }
 
 struct Shelf {

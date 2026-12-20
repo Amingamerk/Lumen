@@ -37,7 +37,8 @@ fn discover_view(
     source: Option<SourceKind>,
 ) -> Result<DiscoverView, IpcError> {
     let library = handle.library()?;
-    let found = recs::discover_rows(library, logins, source)?;
+    let copy = handle.copy().current(library)?;
+    let found = recs::discover_rows(library, &copy, logins, source)?;
     let mut because = Vec::new();
     for row in found.because {
         because.push(BecauseRow {
@@ -45,18 +46,12 @@ fn discover_view(
             tracks: library.track_rows(&row.songs)?,
         });
     }
-    let every = library.playlists()?;
-    let playlists = found
-        .playlists
-        .iter()
-        .filter_map(|id| every.iter().find(|list| list.id == *id).cloned())
-        .collect();
     Ok(DiscoverView {
         source,
         recent_seeds: library.track_rows(&found.recent_seeds)?,
         because,
         for_you: library.track_rows(&found.for_you)?,
-        playlists,
+        playlists: found.playlists,
         rediscover: library.track_rows(&found.rediscover)?,
     })
 }

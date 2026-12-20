@@ -8,6 +8,7 @@ use tokio::sync::Notify;
 use tokio::time::{self, Instant as TokioInstant, MissedTickBehavior};
 
 use super::super::account::AccountHandle;
+use super::super::library::LibraryHandle;
 use super::super::playback::AppResolver;
 use super::super::soundcloud::SoundCloudHandle;
 use super::super::{EventSink, IpcError, lock, radio, recovery, spotify_player};
@@ -18,7 +19,7 @@ use crate::audio::{
 };
 use crate::guard;
 use crate::library::{Library, QueueSnapshot};
-use crate::recs::{LibraryRecommender, NoPicks, Recommender};
+use crate::recs::{LibraryRecommender, NoPicks, Recommender, SharedCopy};
 
 /// How long [`AudioThread::stop`] waits for mpv to shut down.
 const STOP_PATIENCE: Duration = Duration::from_secs(2);
@@ -60,11 +61,11 @@ impl AudioThread {
 
 /// What autoplay picks from: the library, if it can be read. Playback goes on
 /// without picks when it cannot.
-fn recommender(library: Option<&Arc<Library>>) -> Box<dyn Recommender> {
+fn recommender(library: Option<&Arc<Library>>, copy: SharedCopy) -> Box<dyn Recommender> {
     let Some(library) = library else {
         return Box::new(NoPicks);
     };
-    match LibraryRecommender::start(Arc::clone(library)) {
+    match LibraryRecommender::start(Arc::clone(library), copy) {
         Ok(recommender) => Box::new(recommender),
         Err(error) => {
             tracing::warn!("autoplay is off: {error}");
@@ -125,9 +126,13 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
     // Spotify songs go to Spotify's web player, everything else to libmpv.
     let (web, driving) = spotify_player::engine(app);
     let library = super::super::library::open_shared(app);
+    let copy = app
+        .try_state::<LibraryHandle>()
+        .map(|handle| handle.copy().clone())
+        .unwrap_or_default();
     let handle = PlayerHandle::with_recommender(
         Box::new(RoutingEngine::new(mpv, web)),
-        recommender(library.as_ref()),
+        recommender(library.as_ref(), copy),
     );
     if let Some(writer) = super::super::library::play_log(app) {
         handle.log_to(Box::new(writer));

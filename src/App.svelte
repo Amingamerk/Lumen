@@ -5,22 +5,19 @@
   import MainFrame from './lib/components/MainFrame.svelte';
   import PlayerBar from './lib/components/PlayerBar.svelte';
   import MiniPlayer from './lib/components/MiniPlayer.svelte';
-  import PlaylistPicker from './lib/components/PlaylistPicker.svelte';
   import QueuePanel from './lib/components/QueuePanel.svelte';
-  import NowPlayingView from './lib/components/NowPlayingView.svelte';
   import Sidebar from './lib/components/Sidebar.svelte';
   import Toast from './lib/components/Toast.svelte';
   import TopBar from './lib/components/TopBar.svelte';
   import UpdateNotice from './lib/components/UpdateNotice.svelte';
   import WindowControls from './lib/components/WindowControls.svelte';
   import { gateCause, provideDismissals } from './lib/dismissed.svelte';
+  import { lazy } from './lib/lazy.svelte';
   import { shortcutFor } from './lib/shortcuts';
   import Discover from './routes/Discover.svelte';
   import Home from './routes/Home.svelte';
   import Library from './routes/Library.svelte';
   import Playlist from './routes/Playlist.svelte';
-  import HitPage from './routes/HitPage.svelte';
-  import Settings from './routes/Settings.svelte';
   import Search from './routes/Search.svelte';
   import type { AppProps } from './lib/appActions';
   import { createAppActions } from './lib/appActions';
@@ -35,6 +32,12 @@
   import { provideNowPlaying } from './lib/nowPlaying';
   import { provideRadio } from './lib/radio';
   import { tauriBridge } from './lib/ipc';
+
+  // Rarely opened, so not part of the first load.
+  const settingsPage = lazy(() => import('./routes/Settings.svelte'));
+  const hitPage = lazy(() => import('./routes/HitPage.svelte'));
+  const nowPlayingView = lazy(() => import('./lib/components/NowPlayingView.svelte'));
+  const playlistPicker = lazy(() => import('./lib/components/PlaylistPicker.svelte'));
 
   let props: AppProps = $props();
   const stores = untrack(() => createAppStores(tauriBridge, props));
@@ -362,7 +365,10 @@
           onsettings={openSettings}
         />
     {:else if route?.view === 'settings'}
-      <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} {updates} {tray} {backups} {logs} {about} />
+      {@const Settings = settingsPage.current}
+      {#if Settings}
+        <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} {updates} {tray} {backups} {logs} {about} />
+      {/if}
     {:else if route?.view === 'playlist'}
       {@const id = route.id}
       <Playlist
@@ -376,19 +382,22 @@
       />
     {:else if route?.view === 'hit'}
       {@const id = route.id}
-      <HitPage
-        {catalog}
-        {library}
-        {playlists}
-        {id}
-        shuffle={player.state?.shuffle ?? false}
-        onshuffle={() => void player.toggleShuffle()}
-        onplay={(position, trackId, source, album) =>
-          void player.playHitPage(id, position, trackId, source, album)}
-        onqueue={queueTrack}
-        onback={() => void store.navigate({ view: 'search' })}
-        onsettings={openSettings}
-      />
+      {@const HitPage = hitPage.current}
+      {#if HitPage}
+        <HitPage
+          {catalog}
+          {library}
+          {playlists}
+          {id}
+          shuffle={player.state?.shuffle ?? false}
+          onshuffle={() => void player.toggleShuffle()}
+          onplay={(position, trackId, source, album) =>
+            void player.playHitPage(id, position, trackId, source, album)}
+          onqueue={queueTrack}
+          onback={() => void store.navigate({ view: 'search' })}
+          onsettings={openSettings}
+        />
+      {/if}
     {/if}
   </MainFrame>
 {/snippet}
@@ -413,12 +422,10 @@
   <MiniPlayer {player} {mini} />
 {:else}
   {#if nowPlayingOpen}
-    <NowPlayingView
-      {player}
-      {queue}
-      {library}
-      onclose={() => (nowPlayingOpen = false)}
-    />
+    {@const NowPlayingView = nowPlayingView.current}
+    {#if NowPlayingView}
+      <NowPlayingView {player} {queue} {library} onclose={() => (nowPlayingOpen = false)} />
+    {/if}
   {/if}
 
   <AppShell
@@ -430,13 +437,16 @@
   />
 
   {#if playlists.picking}
-    <PlaylistPicker
-      title={playlists.picking.title}
-      playlists={playlists.playlists}
-      onchoose={(playlistId) => void addTo(playlistId)}
-      oncreate={(name) => void createAndAdd(name)}
-      onclose={() => playlists.stopChoosing()}
-    />
+    {@const PlaylistPicker = playlistPicker.current}
+    {#if PlaylistPicker}
+      <PlaylistPicker
+        title={playlists.picking.title}
+        playlists={playlists.playlists}
+        onchoose={(playlistId) => void addTo(playlistId)}
+        oncreate={(name) => void createAndAdd(name)}
+        onclose={() => playlists.stopChoosing()}
+      />
+    {/if}
   {/if}
 
   <WindowControls controls={windowControls} />

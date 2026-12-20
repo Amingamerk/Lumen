@@ -34,6 +34,8 @@ pub struct PlayerHandle {
     pub(super) player: Arc<Mutex<AppPlayer>>,
     /// Held while shuffle and repeat are written.
     saving: Arc<Mutex<()>>,
+    /// Held by the transport command that runs, so they keep their order.
+    pub(super) turn: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl PlayerHandle {
@@ -45,6 +47,7 @@ impl PlayerHandle {
         Self {
             player,
             saving: Arc::default(),
+            turn: Arc::default(),
         }
     }
 
@@ -73,7 +76,7 @@ impl PlayerHandle {
         tracks: Box<dyn TrackLookup>,
         clock: crate::sources::youtube::testing::FakeClock,
     ) -> Self {
-        let recommender = LibraryRecommender::new(library);
+        let recommender = LibraryRecommender::new(library, crate::recs::SharedCopy::default());
         recommender.refresh();
         let engine = Box::new(crate::audio::FakeEngine::default());
         let handle = Self::with_recommender(engine, Box::new(recommender));

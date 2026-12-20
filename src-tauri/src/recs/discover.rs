@@ -7,11 +7,12 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use super::Logins;
+use super::copy::LibraryCopy;
 use super::home::Because;
 use super::radio::{Offered, add_offers, keep_offered};
 use super::taste::{Snapshot, WEIGHTS};
 use crate::catalog::{SourceKind, Track};
-use crate::library::{HOME_CARDS, Library, LibraryError, LibrarySong, Listening};
+use crate::library::{HOME_CARDS, Library, LibraryError, LibrarySong, Listening, PlaylistSummary};
 
 /// The most rows of "Because you played X".
 const BECAUSE_ROWS: usize = 2;
@@ -28,8 +29,8 @@ pub struct DiscoverRecs {
     pub because: Vec<Because>,
     /// Picks from what the user likes.
     pub for_you: Vec<Uuid>,
-    /// Playlist ids, the best fit first.
-    pub playlists: Vec<String>,
+    /// The best fit first.
+    pub playlists: Vec<PlaylistSummary>,
     pub rediscover: Vec<Uuid>,
 }
 
@@ -131,34 +132,45 @@ impl<'a> Shown<'a> {
     }
 }
 
-/// The sections as they stand now, narrowed to `source` when given, with the
+/// The sections over `copy`, narrowed to `source` when given, with the
 /// radio answers kept for `logins`. No song is in two of "Because you played
 /// X", the picks and "Rediscover". The radio songs shown are kept in the
 /// library, so that they can be played.
 pub fn rows(
     library: &Library,
+    copy: &LibraryCopy,
     logins: &Logins,
     source: Option<SourceKind>,
 ) -> Result<DiscoverRecs, LibraryError> {
-    let listening = library.listening()?;
-    let own = Snapshot::new(&WEIGHTS, &listening);
+    let LibraryCopy {
+        listening,
+        snapshot: own,
+        ..
+    } = copy;
     let radios = Radios::read(library, logins)?;
     let heard = own.heard_lately(&WEIGHTS, &listening.plays);
-    let (seeds, picks) = offers(&listening, &own, &radios, &heard);
+    let (seeds, picks) = offers(listening, own, &radios, &heard);
 
-    let mut beside = listening.clone();
     let mut all = picks.clone();
     for (_, offered) in &seeds {
         all.youtube.extend_from_slice(&offered.youtube);
         all.soundcloud.extend_from_slice(&offered.soundcloud);
     }
-    let held = add_offers(&mut beside, &all);
-    let snapshot = Snapshot::new(&WEIGHTS, &beside);
-    let shown = Shown::new(&snapshot, &beside.songs, source);
-    let now_ms = library.now_ms();
-    let keep = |songs: &mut Vec<Uuid>| {
-        keep_offered(library, &snapshot, &beside.songs[..held], &all, songs)
+    // With nothing offered, the copy's own Snapshot serves.
+    let with_offers = (!all.youtube.is_empty() || !all.soundcloud.is_empty()).then(|| {
+        let mut beside = listening.clone();
+        let held = add_offers(&mut beside, &all);
+        let snapshot = Snapshot::new(&WEIGHTS, &beside);
+        (beside, held, snapshot)
+    });
+    let (beside, held, snapshot) = match &with_offers {
+        Some((beside, held, snapshot)) => (beside, *held, snapshot),
+        None => (listening, listening.songs.len(), own),
     };
+    let shown = Shown::new(snapshot, &beside.songs, source);
+    let now_ms = library.now_ms();
+    let keep =
+        |songs: &mut Vec<Uuid>| keep_offered(library, snapshot, &beside.songs[..held], &all, songs);
     // The songs a section has taken, and their Tracks.
     let mut taken = HashSet::new();
     let mut taken_ids = HashSet::new();
@@ -231,7 +243,7 @@ pub fn rows(
         recent_seeds,
         because,
         for_you,
-        playlists: playlists(library, &snapshot, &liked, source, now_ms)?,
+        playlists: playlists(library, snapshot, &liked, source, now_ms)?,
         rediscover,
     })
 }
@@ -278,7 +290,7 @@ fn playlists(
     liked: &[u32],
     source: Option<SourceKind>,
     now_ms: u64,
-) -> Result<Vec<String>, LibraryError> {
+) -> Result<Vec<PlaylistSummary>, LibraryError> {
     let played = library.playlists_played_at()?;
     let mut scored = Vec::new();
     for list in library.playlists_for(source, usize::MAX)? {
@@ -292,14 +304,14 @@ fn playlists(
         });
         let score =
             WEIGHTS.playlist_artists * snapshot.liked_share(liked, &songs) + WEIGHTS.rested * rest;
-        scored.push((score, list.id));
+        scored.push((score, list));
     }
     // Stable: of equals, the playlists' own order.
     scored.sort_by(|a, b| b.0.total_cmp(&a.0));
     Ok(scored
         .into_iter()
         .take(HOME_CARDS)
-        .map(|(_, id)| id)
+        .map(|(_, list)| list)
         .collect())
 }
 
