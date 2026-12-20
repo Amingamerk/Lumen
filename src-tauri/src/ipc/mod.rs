@@ -18,6 +18,7 @@ pub mod hidden;
 pub mod home;
 pub mod library;
 mod login_window;
+pub mod lyrics;
 pub mod matching;
 pub mod media;
 pub mod mini;
@@ -25,6 +26,7 @@ pub mod panels;
 pub mod playback;
 pub mod player;
 pub mod playlists;
+pub mod private_session;
 pub mod radio;
 mod recovery;
 pub mod release;
@@ -98,6 +100,8 @@ pub enum IpcError {
     AudioDevice(String),
     #[error("{0}")]
     SleepTimer(String),
+    #[error(transparent)]
+    Lyrics(#[from] crate::lyrics::LyricsError),
 }
 
 /// The webview receives the message as a plain string.

@@ -30,6 +30,8 @@
     tray: TrayStore;
     backups: BackupsStore;
     logs: LogsStore;
+    privateSession?: boolean;
+    onprivatesession?: (enabled: boolean) => void | Promise<void>;
   }
 
   let {
@@ -44,12 +46,15 @@
     tray,
     backups,
     logs,
+    privateSession = false,
+    onprivatesession,
   }: Props = $props();
 
   const uid = $props.id();
   const spotifyImportId = `${uid}-spotify-import`;
   const loudnessId = `${uid}-loudness`;
   const audioDeviceId = `${uid}-audio-device`;
+  const privateSessionId = `${uid}-private-session`;
   const ytdlpId = `${uid}-ytdlp`;
   const trayId = `${uid}-tray`;
   const logsId = `${uid}-logs`;
@@ -266,6 +271,31 @@
           <option value={device.name}>{device.description}</option>
         {/each}
       </select>
+    </div>
+    <div class="setting">
+      <div>
+        <label for="{privateSessionId}-switch" class="setting-label font-semibold">
+          Private session
+        </label>
+        <p id="{privateSessionId}-detail" class="text-ink-faint mt-1 text-sm">
+          Pause play history recording for this session so background or sleep listening does not
+          affect recommendations or stats. Resets when Lumen restarts.
+        </p>
+      </div>
+      <input
+        id="{privateSessionId}-switch"
+        type="checkbox"
+        role="switch"
+        class="setting-switch"
+        aria-describedby="{privateSessionId}-detail"
+        checked={privateSession}
+        disabled={!onprivatesession}
+        onchange={async (event) => {
+          const toggle = event.currentTarget;
+          await onprivatesession?.(toggle.checked);
+          toggle.checked = privateSession;
+        }}
+      />
     </div>
     <div class="setting">
       <div>

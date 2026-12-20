@@ -1,6 +1,6 @@
 <!--
   Docked Now Playing view above PlayerBar: large cover on the left, tabs on the
-  right: Up next (the Queue) and Related (radio tracks), no lyrics.
+  right: Up next (the Queue), Related (radio tracks), and Lyrics (synced LRCLIB).
 -->
 <script lang="ts">
   import XIcon from 'phosphor-svelte/lib/XIcon';
@@ -12,6 +12,7 @@
   import type { QueueStore } from '../stores/queue.svelte';
   import CoverArt from './CoverArt.svelte';
   import LikeButton from './LikeButton.svelte';
+  import LyricsPanel from './LyricsPanel.svelte';
   import RadioButton from './RadioButton.svelte';
 
   interface Props {
@@ -26,10 +27,11 @@
   /** How many upcoming rows the view lists. */
   const UP_NEXT_ROWS = 50;
 
-  type Tab = 'queue' | 'related';
+  type Tab = 'queue' | 'related' | 'lyrics';
   const TABS: { id: Tab; label: string }[] = [
     { id: 'queue', label: 'Up next' },
     { id: 'related', label: 'Related' },
+    { id: 'lyrics', label: 'Lyrics' },
   ];
 
   let activeTab = $state<Tab>('queue');
@@ -143,7 +145,9 @@
       aria-labelledby="now-playing-tab-{activeTab}"
       tabindex="0"
     >
-      {#if shownItems.length === 0}
+      {#if activeTab === 'lyrics'}
+        <LyricsPanel {player} trackId={current?.track.id ?? null} />
+      {:else if shownItems.length === 0}
         <p class="text-ink-faint">{emptyText}</p>
       {:else}
         <ol class="now-playing-list">

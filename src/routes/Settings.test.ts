@@ -4,6 +4,7 @@ import { fakeBridge, serviceStatus, soundcloudStatus, spotifyImport, spotifyPlay
 import { AccountStore } from '../lib/stores/account.svelte';
 import { AboutStore } from '../lib/stores/about.svelte';
 import { AudioSettingsStore } from '../lib/stores/audioSettings.svelte';
+import { LibraryStore } from '../lib/stores/library.svelte';
 import { LogsStore } from '../lib/stores/logs.svelte';
 import { SoundcloudStore } from '../lib/stores/soundcloud.svelte';
 import { SpotifyStore } from '../lib/stores/spotify.svelte';
@@ -39,6 +40,7 @@ function open(bridge = fakeBridge()) {
   audioSettings.loudnessNormalization = false;
   audioSettings.audioDevice = 'auto';
   audioSettings.audioDevices = bridge.audioDevices;
+  const library = new LibraryStore(bridge);
   render(Settings, {
     account,
     audioSettings,
@@ -51,6 +53,10 @@ function open(bridge = fakeBridge()) {
     backups,
     logs,
     about,
+    get privateSession() {
+      return library.privateSession;
+    },
+    onprivatesession: (enabled) => library.setPrivateSession(enabled),
   });
   const accounts = screen.getByRole('region', { name: 'Accounts' });
   return {
@@ -58,6 +64,7 @@ function open(bridge = fakeBridge()) {
     accounts,
     account,
     audioSettings,
+    library,
     soundcloud,
     spotifyAccount,
     updates,
@@ -412,6 +419,25 @@ describe('Settings', () => {
     await waitFor(() => expect(audioSettings.error).toBe('device unplugged'));
     expect(audioSettings.audioDevice).toBe('wasapi/{headphones}');
     expect(select.value).toBe('wasapi/{headphones}');
+  });
+
+  it('toggles session-only private session under Playback', async () => {
+    const { bridge, library } = open();
+    const playback = screen.getByRole('region', { name: 'Playback' });
+    const toggle = within(playback).getByRole<HTMLInputElement>('switch', {
+      name: 'Private session',
+    });
+    expect(toggle.checked).toBe(false);
+
+    await fireEvent.click(toggle);
+    expect(bridge.commands).toEqual([['setPrivateSession', true]]);
+    expect(library.privateSession).toBe(true);
+    expect(toggle.checked).toBe(true);
+
+    await fireEvent.click(toggle);
+    expect(bridge.commands).toContainEqual(['setPrivateSession', false]);
+    expect(library.privateSession).toBe(false);
+    expect(toggle.checked).toBe(false);
   });
 
   it('focuses safe Cancel and closes on Escape for Disconnect all services', async () => {

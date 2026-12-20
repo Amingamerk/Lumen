@@ -3,6 +3,8 @@
   every page, and Settings. The main frame holds it and tints it.
 -->
 <script lang="ts">
+  import EyeSlashIcon from 'phosphor-svelte/lib/EyeSlashIcon';
+  import { releasePointerFocus } from '../focus';
   import ChromeIcon from './ui/ChromeIcon.svelte';
   import IconButton from './ui/IconButton.svelte';
   import Tooltip from './ui/Tooltip.svelte';
@@ -21,6 +23,10 @@
     /** Whether Settings is on show. */
     inSettings: boolean;
     onsettings: () => void;
+    /** Whether session-only private listening mode is active. */
+    privateSession?: boolean;
+    /** Ends private session when the indicator pill is clicked. */
+    onendprivate?: () => void;
   }
 
   let {
@@ -33,6 +39,8 @@
     onsubmit,
     inSettings,
     onsettings,
+    privateSession = false,
+    onendprivate,
   }: Props = $props();
 
   let box: HTMLInputElement;
@@ -87,7 +95,23 @@
     />
   </form>
 
-  <div class="flex justify-end">
+  <div class="flex items-center justify-end gap-2">
+    {#if privateSession}
+      <Tooltip label="Private session active - play history paused. Click to turn off">
+        <button
+          type="button"
+          class="private-pill"
+          aria-label="Private session active. Click to turn off"
+          onclick={(event) => {
+            releasePointerFocus(event);
+            onendprivate?.();
+          }}
+        >
+          <EyeSlashIcon size={15} weight="fill" aria-hidden="true" />
+          <span>Private</span>
+        </button>
+      </Tooltip>
+    {/if}
     <Tooltip label="Settings">
       <IconButton
         label="Settings"
@@ -100,3 +124,33 @@
     </Tooltip>
   </div>
 </div>
+
+<style>
+  .private-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--color-edge);
+    border-radius: var(--radius-chip);
+    background: var(--color-raise);
+    color: var(--color-lume-hi);
+    font-size: var(--text-meta);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .private-pill:hover {
+    background: var(--color-lit);
+    color: var(--color-ink);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .private-pill {
+      transition:
+        background-color var(--duration-hover) var(--ease-glide),
+        color var(--duration-hover) var(--ease-glide);
+    }
+  }
+</style>

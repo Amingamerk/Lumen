@@ -163,4 +163,21 @@ describe('previewBridge', () => {
     expect(last().status).toBe('paused');
     expect((await bridge.getSleepTimer()).kind).toBe('off');
   });
+
+  it('provides synced lyrics, listening stats, and private session in preview mode', async () => {
+    bridge = previewBridge();
+    const currentId = (await bridge.getPlayerState()).current?.track.id ?? 'track-1';
+    const lyrics = await bridge.getLyrics(currentId);
+    expect(lyrics.status).toBe('synced');
+    expect(lyrics.synced.length).toBeGreaterThan(0);
+
+    const stats = await bridge.getListeningStats('week');
+    expect(stats.totalPlays).toBeGreaterThan(0);
+    expect(stats.services).toHaveLength(3);
+    expect(stats.topTracks.length).toBeGreaterThan(0);
+
+    expect(await bridge.getPrivateSession()).toBe(false);
+    expect(await bridge.setPrivateSession(true)).toBe(true);
+    expect(await bridge.getPrivateSession()).toBe(true);
+  });
 });

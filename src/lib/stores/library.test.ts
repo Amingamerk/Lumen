@@ -22,8 +22,27 @@ describe('LibraryStore', () => {
 
     await library.connect();
 
-    expect(bridge.calls).toEqual(['onLikesChanged', 'onHistoryChanged', 'getLibrarySummary']);
+    expect(bridge.calls).toEqual([
+      'onLikesChanged',
+      'onHistoryChanged',
+      'onPrivateSessionChanged',
+      'getLibrarySummary',
+      'getPrivateSession',
+    ]);
     expect(library.summary).toEqual({ revision: 0, likedCount: 2, playedCount: 0, problem: null });
+    expect(library.privateSession).toBe(false);
+  });
+
+  it('mirrors private session toggles and external events', async () => {
+    const { bridge, library } = setUp();
+    await library.connect();
+
+    await library.setPrivateSession(true);
+    expect(bridge.commands).toContainEqual(['setPrivateSession', true]);
+    expect(library.privateSession).toBe(true);
+
+    bridge.emitPrivateSession(false);
+    expect(library.privateSession).toBe(false);
   });
 
   it('asks only about songs it has not heard of, and keeps the liked ones', async () => {

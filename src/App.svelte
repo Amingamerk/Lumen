@@ -286,6 +286,8 @@
         onsubmit={search}
         inSettings={route?.view === 'settings'}
         onsettings={openSettings}
+        privateSession={library.privateSession}
+        onendprivate={() => void library.setPrivateSession(false)}
       />
     {/snippet}
 
@@ -380,6 +382,8 @@
           {backups}
           {logs}
           {about}
+          privateSession={library.privateSession}
+          onprivatesession={(enabled) => library.setPrivateSession(enabled)}
         />
       {/if}
     {:else if route?.view === 'playlist'}

@@ -17,6 +17,7 @@
   import { untrack } from 'svelte';
   import LibraryCollectionSection from '../lib/components/LibraryCollectionSection.svelte';
   import LibraryUpdates from '../lib/components/LibraryUpdates.svelte';
+  import ListeningStatsView from '../lib/components/ListeningStatsView.svelte';
   import ReviewMatches from '../lib/components/ReviewMatches.svelte';
   import ServiceImport from '../lib/components/ServiceImport.svelte';
   import SpotifyImport from '../lib/components/SpotifyImport.svelte';
@@ -101,7 +102,7 @@
   }: Props = $props();
 
   /** Which tiles the page browses: everything, or one kind at a time. */
-  type Kind = 'all' | 'playlists' | 'artists' | 'liked';
+  type Kind = 'all' | 'playlists' | 'artists' | 'liked' | 'stats';
   type ViewMode = 'grid' | 'list';
   /** A tab of songs Rust's other pages sent us to. */
   type Special = 'recent' | 'review' | null;
@@ -112,6 +113,7 @@
     collections: { kind: 'all', source: null, special: null },
     liked: { kind: 'liked', source: null, special: null },
     recent: { kind: 'all', source: null, special: 'recent' },
+    stats: { kind: 'stats', source: null, special: null },
     review: { kind: 'all', source: null, special: 'review' },
     spotify: { kind: 'liked', source: 'spotify', special: null },
     soundcloud: { kind: 'liked', source: 'soundcloud', special: null },
@@ -139,6 +141,7 @@
     { value: 'playlists', label: 'Playlists' },
     { value: 'artists', label: 'Artists' },
     { value: 'liked', label: 'Liked songs' },
+    { value: 'stats', label: 'Stats' },
   ];
   const SORTS: readonly LibrarySort[] = ['newest', 'name', 'songs'];
   let sort = $state<LibrarySort>('newest');
@@ -147,6 +150,7 @@
 
   function pickKind(next: Kind) {
     kind = next;
+    if (next === 'stats') source = null;
     special = null;
   }
 
@@ -227,6 +231,7 @@
 
   /** What to say of an empty browse, while there is nothing to say yet too. */
   const emptyMessage = $derived.by<string | null>(() => {
+    if (kind === 'stats') return null;
     if (kind === 'artists' && artists === null) return null;
     if (shownArtists.length || shownLiked.length || shownPlaylists.length) return null;
     // A source's liked songs have their own header and empty state.
@@ -378,50 +383,56 @@
           </Chip>
         {/each}
       </fieldset>
-      <fieldset class="library-chips library-source-set">
-        <legend class="sr-only">Filter by source</legend>
-        {#each (Object.keys(SOURCE_NAMES) as SourceKind[]) as sourceKind (sourceKind)}
-          <Chip
-            selected={source === sourceKind}
-            onselect={() => pickSource(source === sourceKind ? null : sourceKind)}
-          >
-            {SOURCE_NAMES[sourceKind]}
-          </Chip>
-        {/each}
-      </fieldset>
+      {#if kind !== 'stats'}
+        <fieldset class="library-chips library-source-set">
+          <legend class="sr-only">Filter by source</legend>
+          {#each (Object.keys(SOURCE_NAMES) as SourceKind[]) as sourceKind (sourceKind)}
+            <Chip
+              selected={source === sourceKind}
+              onselect={() => pickSource(source === sourceKind ? null : sourceKind)}
+            >
+              {SOURCE_NAMES[sourceKind]}
+            </Chip>
+          {/each}
+        </fieldset>
+      {/if}
     </div>
-    <div class="library-tools-page">
-      <button
-        type="button"
-        class="library-sort"
-        aria-haspopup="menu"
-        onclick={(event) => {
-          releasePointerFocus(event);
-          showSorts(event);
-        }}
-      >
-        <span class="sr-only">Sort:</span>
-        {SORT_NAMES[sort]}
-        <ArrowsDownUpIcon size={14} aria-hidden="true" />
-      </button>
-      <Tooltip label={view === 'grid' ? 'Show as a list' : 'Show as a grid'}>
-        <IconButton
-          label={view === 'grid' ? 'Show the library as a list' : 'Show the library as a grid'}
-          size="sm"
-          aria-pressed={view === 'list' || undefined}
-          onclick={() => (view = view === 'grid' ? 'list' : 'grid')}
+    {#if kind !== 'stats'}
+      <div class="library-tools-page">
+        <button
+          type="button"
+          class="library-sort"
+          aria-haspopup="menu"
+          onclick={(event) => {
+            releasePointerFocus(event);
+            showSorts(event);
+          }}
         >
-          {#if view === 'grid'}
-            <ListIcon size={20} aria-hidden="true" />
-          {:else}
-            <TableIcon size={20} aria-hidden="true" />
-          {/if}
-        </IconButton>
-      </Tooltip>
-    </div>
+          <span class="sr-only">Sort:</span>
+          {SORT_NAMES[sort]}
+          <ArrowsDownUpIcon size={14} aria-hidden="true" />
+        </button>
+        <Tooltip label={view === 'grid' ? 'Show as a list' : 'Show as a grid'}>
+          <IconButton
+            label={view === 'grid' ? 'Show the library as a list' : 'Show the library as a grid'}
+            size="sm"
+            aria-pressed={view === 'list' || undefined}
+            onclick={() => (view = view === 'grid' ? 'list' : 'grid')}
+          >
+            {#if view === 'grid'}
+              <ListIcon size={20} aria-hidden="true" />
+            {:else}
+              <TableIcon size={20} aria-hidden="true" />
+            {/if}
+          </IconButton>
+        </Tooltip>
+      </div>
+    {/if}
   </div>
 
-  {#if special === 'recent' && summary?.playedCount}
+  {#if kind === 'stats'}
+    <ListeningStatsView {library} {onartist} />
+  {:else if special === 'recent' && summary?.playedCount}
     <section class="library-recent mt-6" aria-labelledby="library-recent">
       <h2 id="library-recent" class="shelf-title mb-2">
         Recently played <span class="text-ink-faint text-[15px] font-normal">

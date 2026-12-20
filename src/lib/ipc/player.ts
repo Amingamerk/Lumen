@@ -120,6 +120,23 @@ export type SleepTimerMode =
   | { kind: 'endOfTrack' }
   | { kind: 'duration'; minutes: number };
 
+/** One timed lyric line parsed from LRC in Rust. Mirrors src-tauri/src/lyrics/lrc.rs. */
+export interface LyricLine {
+  timeMs: number;
+  text: string;
+}
+
+export type LyricsStatus = 'synced' | 'plain' | 'instrumental' | 'notFound';
+
+/** Parsed lyrics payload returned from Rust. Mirrors src-tauri/src/lyrics/mod.rs. */
+export interface TrackLyrics {
+  trackId: string;
+  status: LyricsStatus;
+  synced: LyricLine[];
+  plain: string | null;
+  source: string | null;
+}
+
 export interface PlayerBridge {
   getPlayerState(): Promise<PlayerState>;
   /** Up to `limit` upcoming entries, starting at `offset`. */
@@ -180,6 +197,8 @@ export interface PlayerBridge {
   getSleepTimer(): Promise<SleepTimerState>;
   setSleepTimer(mode: SleepTimerMode): Promise<SleepTimerState>;
   onSleepTimerChanged(handler: (state: SleepTimerState) => void): Promise<() => void>;
+  /** Synced or plain lyrics for a track from SQLite cache or LRCLIB via Rust. */
+  getLyrics(trackId: string): Promise<TrackLyrics>;
   onPlayerChanged(handler: (state: PlayerState) => void): Promise<() => void>;
   onPlayerPosition(handler: (position: PlayerPosition) => void): Promise<() => void>;
   /** Lumen left a Spotify song for its match because Spotify's player showed an ad. */
@@ -233,6 +252,7 @@ export const playerBridge: PlayerBridge = {
   setSleepTimer: (mode) => invoke<SleepTimerState>('set_sleep_timer', { mode }),
   onSleepTimerChanged: (handler) =>
     listen<SleepTimerState>(SLEEP_TIMER_CHANGED, (event) => handler(event.payload)),
+  getLyrics: (trackId) => invoke<TrackLyrics>('get_lyrics', { trackId }),
   onPlayerChanged: (handler) =>
     listen<PlayerState>(PLAYER_CHANGED, (event) => handler(event.payload)),
   onPlayerPosition: (handler) =>

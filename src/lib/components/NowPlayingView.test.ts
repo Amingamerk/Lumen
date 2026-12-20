@@ -98,4 +98,67 @@ describe('NowPlayingView', () => {
 
     await waitFor(() => expect(bridge.likedIds).toEqual([]));
   });
+
+  it('shows synced lyrics, highlights the active line, and seeks on click', async () => {
+    const bridge = fakeBridge();
+    bridge.snapshotState = playerState({ positionMs: 12_000 });
+    const id = bridge.snapshotState.current?.track.id ?? '';
+    bridge.lyricsByTrack[id] = {
+      trackId: id,
+      status: 'synced',
+      synced: [
+        { timeMs: 0, text: 'First lyric line' },
+        { timeMs: 10_000, text: 'Second lyric line' },
+        { timeMs: 25_000, text: 'Third lyric line' },
+      ],
+      plain: 'First lyric line\nSecond lyric line\nThird lyric line',
+      source: 'LRCLIB',
+    };
+    const { player, queue, library } = appStores(bridge);
+    player.state = bridge.snapshotState;
+    player.positionMs = 12_000;
+    render(NowPlayingView, { props: { player, queue, library, onclose: () => {} } });
+
+    await fireEvent.click(screen.getByRole('tab', { name: 'Lyrics' }));
+
+    const second = await screen.findByRole('button', { name: 'Second lyric line' });
+    expect(second.getAttribute('aria-current')).toBe('true');
+
+    player.positionMs = 26_000;
+    const third = screen.getByRole('button', { name: 'Third lyric line' });
+    await waitFor(() => expect(third.getAttribute('aria-current')).toBe('true'));
+
+    await fireEvent.click(screen.getByRole('button', { name: 'First lyric line' }));
+    expect(bridge.commands).toContainEqual(['seek', 0]);
+  });
+
+  it.each([
+    [
+      'plain',
+      { status: 'plain' as const, synced: [], plain: 'Plain verse\nSecond line', source: 'LRCLIB' },
+      'Plain verse',
+    ],
+    [
+      'instrumental',
+      { status: 'instrumental' as const, synced: [], plain: null, source: 'LRCLIB' },
+      'Instrumental track',
+    ],
+    [
+      'notFound',
+      { status: 'notFound' as const, synced: [], plain: null, source: null },
+      'No lyrics found',
+    ],
+  ])('renders %s lyrics fallback cleanly', async (_label, payload, expectedText) => {
+    const bridge = fakeBridge();
+    bridge.snapshotState = playerState();
+    const id = bridge.snapshotState.current?.track.id ?? '';
+    bridge.lyricsByTrack[id] = { trackId: id, ...payload };
+    const { player, queue, library } = appStores(bridge);
+    player.state = bridge.snapshotState;
+    render(NowPlayingView, { props: { player, queue, library, onclose: () => {} } });
+
+    await fireEvent.click(screen.getByRole('tab', { name: 'Lyrics' }));
+
+    expect(await screen.findByText(new RegExp(expectedText))).toBeTruthy();
+  });
 });

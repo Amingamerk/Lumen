@@ -7,6 +7,7 @@ mod guard;
 mod ipc;
 mod library;
 mod logging;
+mod lyrics;
 mod matching;
 mod media;
 mod queue;
@@ -118,10 +119,13 @@ fn build_and_run(
                 tracing::info!("Lumen {} started", env!("CARGO_PKG_VERSION"));
                 stages.mark(Failure::Folders, ipc::art::start(app.handle()))?;
                 stages.mark(Failure::Folders, ipc::youtube::start(app.handle()))?;
+                // Session-only flag starts false on every launch; shared with HistoryWriter.
+                app.manage(ipc::private_session::PrivateSessionHandle::default());
                 stages.mark(
                     Failure::Folders,
                     ipc::library::start(app.handle(), list, keep),
                 )?;
+                ipc::lyrics::start(app.handle());
                 ipc::spotify::start(app.handle(), list)?;
                 ipc::spotify_playback::start(app.handle(), list)?;
                 ipc::spotify_player::start(app.handle());
@@ -202,8 +206,12 @@ fn build_and_run(
             ipc::audio_settings::set_audio_device,
             ipc::sleep_timer::get_sleep_timer,
             ipc::sleep_timer::set_sleep_timer,
+            ipc::lyrics::get_lyrics,
+            ipc::private_session::get_private_session,
+            ipc::private_session::set_private_session,
             ipc::radio::start_radio,
             ipc::library::get_library_summary,
+            ipc::library::get_listening_stats,
             ipc::backups::back_up_library,
             ipc::backups::open_backups_folder,
             ipc::backups::take_backup_problem,

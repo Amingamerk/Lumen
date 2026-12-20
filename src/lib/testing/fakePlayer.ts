@@ -7,6 +7,7 @@ import type {
   SleepTimerMode,
   SleepTimerState,
   SourceKind,
+  TrackLyrics,
 } from '../ipc';
 import type { FakeContext } from './fakeContext';
 import { idleState, queueSlice } from './fixtures';
@@ -43,6 +44,10 @@ export function createFakePlayer(ctx: FakeContext) {
       { name: 'wasapi/{headphones}', description: 'Headphones (USB DAC)' },
     ] as AudioDevice[],
     sleepTimer: { kind: 'off' } as SleepTimerState,
+    /** Canned lyrics responses by track id for tests and preview. */
+    lyricsByTrack: {} as Record<string, TrackLyrics>,
+    /** Optional custom lyrics handler for tests (e.g. loading or error states). */
+    answerLyrics: null as ((trackId: string) => TrackLyrics | Promise<TrackLyrics>) | null,
     get playerListeners() {
       return (
         playerHandlers.size +
@@ -188,6 +193,19 @@ export function createFakePlayer(ctx: FakeContext) {
       return () => {
         sleepTimerHandlers.delete(handler);
       };
+    },
+    async getLyrics(trackId: string): Promise<TrackLyrics> {
+      ctx.calls.push('getLyrics');
+      if (part.answerLyrics) return part.answerLyrics(trackId);
+      return (
+        part.lyricsByTrack[trackId] ?? {
+          trackId,
+          status: 'notFound',
+          synced: [],
+          plain: null,
+          source: null,
+        }
+      );
     },
   };
 

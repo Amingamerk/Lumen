@@ -79,6 +79,92 @@ export function previewBridge() {
     rediscover: library.slice(30, 38),
   };
 
+  // Sample synced lyrics and cross-service listening stats for UI preview.
+  bridge.answerLyrics = (trackId) => ({
+    trackId,
+    status: 'synced',
+    synced: [
+      { timeMs: 0, text: 'Streetlights humming down the wet avenue' },
+      { timeMs: 4_500, text: 'Every window holding amber and blue' },
+      { timeMs: 9_000, text: 'Keep the engine low while the harbour turns' },
+      { timeMs: 14_000, text: 'Watching where the distant signal burns' },
+      { timeMs: 20_000, text: 'Hold the tempo steady through the night' },
+      { timeMs: 26_000, text: 'Drifting past the bridge into the quiet light' },
+    ],
+    plain: null,
+    source: 'LRCLIB',
+  });
+  const topTracks = nightShift.slice(0, 6);
+  const topArtists = artistsOf(library).slice(0, 6);
+  bridge.listeningStatsByRange = {
+    week: {
+      range: 'week',
+      totalPlays: 42,
+      totalListenedMs: 148 * 60_000,
+      uniqueTracks: 19,
+      services: [
+        { source: 'youtube', plays: 22, listenedMs: 78 * 60_000 },
+        { source: 'soundcloud', plays: 11, listenedMs: 39 * 60_000 },
+        { source: 'spotify', plays: 9, listenedMs: 31 * 60_000 },
+      ],
+      topTracks: topTracks.map((track, idx) => ({
+        track,
+        plays: 10 - idx,
+        listenedMs: (10 - idx) * 210_000,
+      })),
+      topArtists: topArtists.map((artist, idx) => ({
+        name: artist.name,
+        plays: 12 - idx,
+        listenedMs: (12 - idx) * 240_000,
+        coverTrack: artist.coverTrack,
+      })),
+    },
+    month: {
+      range: 'month',
+      totalPlays: 168,
+      totalListenedMs: 590 * 60_000,
+      uniqueTracks: 54,
+      services: [
+        { source: 'youtube', plays: 86, listenedMs: 302 * 60_000 },
+        { source: 'soundcloud', plays: 46, listenedMs: 162 * 60_000 },
+        { source: 'spotify', plays: 36, listenedMs: 126 * 60_000 },
+      ],
+      topTracks: topTracks.map((track, idx) => ({
+        track,
+        plays: 24 - idx * 2,
+        listenedMs: (24 - idx * 2) * 210_000,
+      })),
+      topArtists: topArtists.map((artist, idx) => ({
+        name: artist.name,
+        plays: 31 - idx * 3,
+        listenedMs: (31 - idx * 3) * 240_000,
+        coverTrack: artist.coverTrack,
+      })),
+    },
+    all: {
+      range: 'all',
+      totalPlays: 412,
+      totalListenedMs: 1_435 * 60_000,
+      uniqueTracks: 112,
+      services: [
+        { source: 'youtube', plays: 214, listenedMs: 748 * 60_000 },
+        { source: 'soundcloud', plays: 108, listenedMs: 376 * 60_000 },
+        { source: 'spotify', plays: 90, listenedMs: 311 * 60_000 },
+      ],
+      topTracks: topTracks.map((track, idx) => ({
+        track,
+        plays: 48 - idx * 4,
+        listenedMs: (48 - idx * 4) * 210_000,
+      })),
+      topArtists: topArtists.map((artist, idx) => ({
+        name: artist.name,
+        plays: 64 - idx * 5,
+        listenedMs: (64 - idx * 5) * 240_000,
+        coverTrack: artist.coverTrack,
+      })),
+    },
+  };
+
   // The services.
   bridge.accountStatus = 'connected';
   bridge.youtubeStatus = serviceStatus({ check: 'verified' });

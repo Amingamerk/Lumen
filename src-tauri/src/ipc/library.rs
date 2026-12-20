@@ -9,12 +9,13 @@ use tauri::{AppHandle, Manager, Runtime, State};
 use uuid::Uuid;
 
 use super::player::PlayerHandle;
+use super::private_session::PrivateSessionHandle;
 use super::{EventSink, IpcError, SharedState, blocking, lock, spotify_player};
 use crate::audio::PlayerError;
 use crate::catalog::{Catalog, LONG_PLAYLIST_ID, SourceKind, Track, TrackSlice};
 use crate::library::{
     Backups, HOME_SONGS, HistoryChange, HistoryWriter, Library, LibraryArtist, LibraryError,
-    LikeChange, Opened, QueueSnapshot, SavedQueueWriter,
+    LikeChange, ListeningStats, Opened, QueueSnapshot, SavedQueueWriter, StatsRange,
 };
 use crate::recs::SharedCopy;
 use crate::sources::youtube::SystemClock;
@@ -231,11 +232,19 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool, keep: bool) -> anyhow::
             backup_problem = opened.backup_problem;
             let library = Arc::new(opened.library);
             let sink = app.clone();
-            let writer = HistoryWriter::start(Arc::clone(&library), move |change| {
-                let handle = sink.state::<LibraryHandle>();
-                // A failure means the window is gone: nobody is left to tell.
-                let _ = announce_history(&handle, change, &sink);
-            });
+            let private_flag = app
+                .try_state::<PrivateSessionHandle>()
+                .map(|handle| handle.flag())
+                .unwrap_or_default();
+            let writer = HistoryWriter::start_with_private_flag(
+                Arc::clone(&library),
+                private_flag,
+                move |change| {
+                    let handle = sink.state::<LibraryHandle>();
+                    // A failure means the window is gone: nobody is left to tell.
+                    let _ = announce_history(&handle, change, &sink);
+                },
+            );
             match writer {
                 Ok(writer) => {
                     let queue_writer = SavedQueueWriter::start(Arc::clone(&library))
@@ -436,6 +445,16 @@ pub async fn get_recent_slice(
 ) -> Result<TrackSlice, IpcError> {
     let handle = library.inner().clone();
     blocking(move || Ok(handle.library()?.recent_slice(offset, limit)?)).await
+}
+
+/// Aggregated cross-service listening stats for the requested time window.
+#[tauri::command]
+pub async fn get_listening_stats(
+    library: State<'_, LibraryHandle>,
+    range: StatsRange,
+) -> Result<ListeningStats, IpcError> {
+    let handle = library.inner().clone();
+    blocking(move || Ok(handle.library()?.listening_stats(range)?)).await
 }
 
 /// A list of the library that plays through the Queue.
