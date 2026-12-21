@@ -2,123 +2,143 @@
   <img src="docs/assets/lumen-logo.svg" alt="Lumen" width="360">
 </h1>
 
-A lightweight Windows desktop music player that combines YouTube Music, SoundCloud and Spotify in a single library with a shared queue and recommendations.
+<p align="center">
+  A lightweight Windows desktop music player uniting YouTube Music, SoundCloud, and Spotify in one library, one queue, and one recommendation engine.
+</p>
 
-Lumen aims to look and feel like Spotify or YouTube Music on the desktop while using a fraction of the memory of a browser tab or an Electron app. It is a personal project.
+<p align="center">
+  <a href="https://github.com/Amingamerk/Lumen/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Amingamerk/Lumen?style=flat-square&label=release" alt="Latest Release">
+  </a>
+  <a href="https://github.com/Amingamerk/Lumen/actions/workflows/ci.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/Amingamerk/Lumen/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status">
+  </a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D6?style=flat-square" alt="Platform: Windows 10 / 11">
+  <img src="https://img.shields.io/badge/stack-Rust%20%7C%20Tauri%202%20%7C%20Svelte%205-orange?style=flat-square" alt="Stack: Rust, Tauri 2, Svelte 5">
+</p>
+
+Lumen delivers a fast, dark desktop listening experience at a fraction of the memory footprint of a browser tab or an Electron app. All heavy work runs in Rust with native audio playback via `libmpv`, while the UI stays lean in WebView2.
+
+## Download
+
+Get the latest Windows installer (`Lumen_<version>_x64-setup.exe`) from **[GitHub Releases](https://github.com/Amingamerk/Lumen/releases/latest)**.
+
+- **Per-user NSIS installer:** installs to `%LOCALAPPDATA%\Lumen` with no administrator privileges required.
+- **Verify your download:** each release ships with `SHA256SUMS.txt`. Check the installer hash in PowerShell before running:
+  ```powershell
+  Get-FileHash .\Lumen_1.5.0_x64-setup.exe -Algorithm SHA256
+  ```
+- **SmartScreen note:** installers are not code-signed, so Windows SmartScreen may prompt before running.
+
+New to Lumen? Read the **[User Guide](docs/USER-GUIDE.md)** for installation details, connecting services, backups, logs, and uninstalling.
 
 ## Features
 
-Implemented on `dev` (see [Status](#status)):
+- **Unified library and search:** search and browse YouTube Music, SoundCloud, and Spotify (when a separate playback account is connected) from one interface, with dedicated album, artist, and playlist pages.
+- **Mixed queue with pre-resolving:** play tracks from any source back to back with shuffle, repeat, drag-to-reorder, jump-to-song, and gapless-style pre-resolving of upcoming tracks.
+- **In-app login, no API keys:** sign in to each service inside Lumen with no developer apps or API keys to configure. Sessions are stored in Windows Credential Manager.
+- **Spotify import, matching, and optional playback:** import Spotify playlists and liked songs, automatically match them to YouTube Music and SoundCloud, review low-confidence matches, switch sources per song, and optionally play unmatched tracks through Spotify's web player on a separate account ([ADR 0004](docs/adr/0004-spotify-playback-web-player.md)).
+- **Now Playing view:** full-screen view with synced lyrics from LRCLIB and related tracks.
+- **Recommendations and radio:** blends YouTube Music radio, SoundCloud related tracks, and local play, skip, and like history into Home shelves, radio stations, and paced autoplay refills.
+- **Mini-player and system tray:** compact floating mini-player plus tray controls that keep music playing when you close the main window.
+- **Native Windows integration:** global media keys, keyboard shortcuts, and Windows SMTC media overlay.
+- **Listening utilities:** loudness normalization, sleep timer, listening stats, and Discord Rich Presence.
+- **Resilient local data:** SQLite library with automatic daily backups (7 copies retained) and auto-updating `yt-dlp` with automatic rollback on failure.
 
-- Unified search across YouTube Music, SoundCloud, and Spotify (when the separate playback account is connected), with album, artist and playlist hit pages.
-- One mixed queue: tracks from any source play back to back, with shuffle, repeat, drag-to-reorder, jump-to-song, and gapless-style pre-resolving of upcoming tracks.
-- In-app login per service with no API keys or developer apps needed.
-- Spotify library import (playlists and liked songs) with automatic YouTube Music / SoundCloud matching, a match-review screen, and optional playback inside Spotify's web player on a separate account ([ADR 0004](docs/adr/0004-spotify-playback-web-player.md)) with per-song source switching.
-- SoundCloud search, playback, and library import (likes and playlists).
-- Recommendations and radio combining YouTube Music radio, SoundCloud related tracks, and local play, skip and like history, plus Home recommendation rows and paced autoplay refills.
-- Local SQLite library: liked songs, local and imported playlists, play history, stream-URL cache, artwork cache.
-- Global media keys, keyboard shortcuts, and the Windows media overlay.
-- Dark, Spotify-inspired layout (sidebar, card shelves, virtualized track tables, player bar, queue panel) with Lumen's own name, colors and logo.
+## Architecture and Performance
 
-## Stack
+### Stack
 
 | Layer | Choice |
 |---|---|
 | App shell | Rust + Tauri 2 (WebView2) |
 | Frontend | Svelte 5, TypeScript, Vite, Tailwind CSS |
-| Audio | libmpv via the `libmpv2` crate (plus hidden WebView2 Spotify web player per [ADR 0004](docs/adr/0004-spotify-playback-web-player.md)) |
+| Audio | `libmpv` via `libmpv2` (plus hidden WebView2 Spotify web player per [ADR 0004](docs/adr/0004-spotify-playback-web-player.md)) |
 | Stream resolving | `yt-dlp` sidecar (bundled with Deno) for YouTube and web-API resolver for SoundCloud, behind a swappable resolver trait |
 | Database | SQLite via `rusqlite` |
-| Media keys | `souvlaki` |
-| Login / secrets | In-app login windows; sessions stored in Windows Credential Manager via `keyring-core` |
+| Media keys & SMTC | `souvlaki` |
+| Login & secrets | In-app login windows; sessions stored in Windows Credential Manager via `keyring-core` |
 
-All heavy work (network, stream resolving, audio, database, recommendations, image resizing) lives in Rust. The webview only renders and mirrors player state from Rust events. The full spec is in [docs/PROJECT.md](docs/PROJECT.md).
+All heavy work (networking, stream resolving, audio playback, SQLite, recommendations, and thumbnail resizing) runs in Rust. The webview renders state mirrored from Rust events and never calls external services directly. See the full specification in [docs/PROJECT.md](docs/PROJECT.md) and architecture decisions in [docs/adr/](docs/adr/README.md).
 
-New to Lumen? Start with the [user guide](docs/USER-GUIDE.md).
+### Cargo Workspace
 
-## Status
+| Crate | Role |
+|---|---|
+| `crates/lumen-core` | Platform-neutral Rust core (library, queue, sources, resolver, matching, recommendations, artwork cache, secrets), tested on Windows and Linux |
+| `src-tauri` | Windows desktop shell (Tauri 2 commands and events, `libmpv` audio, media keys, lyrics, Spotify web player) |
+| `crates/lumen-server` | Headless Axum server with OpenSubsonic API support (work in progress) |
 
-Active development on `dev`. Core playback, library, queue, Spotify import, SoundCloud, Spotify web-player playback, and recommendations are done and on `main` (promoted in #292); Milestone 8 (Polish) is in progress. Milestones are built in this order:
+### Memory Footprint
 
-0. Spikes (yt-dlp + libmpv playback, RAM baseline, in-app login) - **Done**
-1. Skeleton UI - **Done**
-2. YouTube Music playback - **Done**
-3. SQLite library + resolver trait - **Done**
-4. Queue + media keys - **Done**
-5. Spotify import - **Done**
-7. SoundCloud - **Done**
-9. Spotify playback (hidden web player, separate account) - **Done**
-6. Recommendations (radio, autoplay, Home rows) - **Done**
-8. Polish (UX refinements, settings, mini-player, Discord status, installer, yt-dlp auto-update) - **In progress**
+Lumen enforces a strict RAM budget measured as the summed private working set across all processes (`lumen.exe`, WebView2, and sidecars): a **200 MB** hard cap idle and while playing a 5,000-track playlist, and a **550 MB** cap while the hidden Spotify playback window is active ([ADR 0004](docs/adr/0004-spotify-playback-web-player.md)).
 
-Performance target: hard cap 200 MB RAM idle and while playing a 5,000-track playlist (summed private working set of all processes), aiming for ~100 MB idle and ~150 MB playing; 550 MB cap while the hidden Spotify playback window is open ([ADR 0004](docs/adr/0004-spotify-playback-web-player.md)). Latest `dev` 3-launch medians: 105.0 MB idle, 125.9 MB playing, 281.1 MB Spotify playing ([docs/ram-baseline.md](docs/ram-baseline.md)).
+Latest 3-launch release medians ([docs/ram-baseline.md](docs/ram-baseline.md)):
 
-## How Lumen is built
+| Scenario | Median | Cap |
+|---|---|---|
+| Idle (Home) | 110.6 MB | 200 MB |
+| 5,000-row playlist open | 113.1 MB | 200 MB |
+| Playing (5,000-row playlist, 0.2% CPU minimized) | 138.4 MB | 200 MB |
+| Spotify web player active | 297.7 MB | 550 MB |
+| After Spotify window closes | 114.6 MB | 200 MB |
 
-Lumen is my own project. I write the spec ([docs/PROJECT.md](docs/PROJECT.md)), make the architecture decisions ([docs/adr/](docs/adr/)), split each milestone into small tickets and set the hard limits, such as the RAM budget and the account-safety rules.
+## Building from Source
 
-Coding agents write much of the implementation, test-first, one ticket per pull request. Nothing reaches `dev` without passing CI (fmt, clippy, both test suites, lint, typecheck) and a review against the ticket and the spec. I run every milestone in the real app and measure its memory use before it is promoted to `main`. The agent setup lives in `.claude/` and [docs/agents/](docs/agents/).
+### Prerequisites
 
-## Prerequisites
-
-Windows 10 or 11.
+Windows 10 or 11:
 
 - Rust (stable) with the MSVC toolchain (Visual Studio Build Tools, "Desktop development with C++")
-- Node.js 20.19 or newer and pnpm (the version is pinned in `package.json`)
-- Tauri CLI and the other [Tauri 2 prerequisites for Windows](https://tauri.app/start/prerequisites/) (WebView2 is built into Windows 11)
-- libmpv: `libmpv-2.dll` and its import library `mpv.lib` in `src-tauri/binaries/` (or the folder named by `LIBMPV_DIR`). The build copies the DLL next to the executable, along with the Vulkan loader `vulkan-1.dll` that it imports
-- yt-dlp (the unpacked build, in `src-tauri/binaries/yt-dlp/`) and `deno.exe` (yt-dlp needs a JavaScript runtime for YouTube), bundled with the app
-- Accounts for the services you want to use (YouTube Music, SoundCloud, Spotify). You log in inside Lumen; there are no API keys or developer apps to set up.
+- Node.js 20.19+ and pnpm (version pinned in `package.json`)
+- [Tauri 2 prerequisites for Windows](https://tauri.app/start/prerequisites/) (WebView2 is included in Windows 11)
+- Pinned sidecar binaries (`libmpv-2.dll`, `mpv.lib`, `vulkan-1.dll`, `yt-dlp`, and `deno.exe`), fetched and SHA-256 verified by `./scripts/fetch-pinned-binaries.ps1`
+- Accounts for the services you want to use (YouTube Music, SoundCloud, Spotify) - no API keys or developer apps required
 
-Session data is stored in Windows Credential Manager. Never commit it.
+### Build
 
-## Build
-
-Fetch the pinned libmpv, Vulkan loader, yt-dlp and Deno binaries before building. The command verifies
-every cached file too, so it is safe to run again.
+Fetch the pinned binaries first. The script verifies every cached file, so it is safe to re-run:
 
 ```powershell
 git clone https://github.com/Amingamerk/Lumen.git
 cd Lumen
 pnpm install
 ./scripts/fetch-pinned-binaries.ps1
-pnpm tauri dev      # run in development
-pnpm tauri build --no-bundle    # release executable in src-tauri/target/release
+pnpm tauri dev                  # run in development
+pnpm tauri build --no-bundle    # release binary at target/release/lumen.exe
+pnpm tauri build                # Windows NSIS installer
 ```
 
-To try playback, start the app with a local audio file (URLs and network shares are refused):
+To test playback with a local audio file (URLs and network shares are refused):
 
 ```powershell
-./src-tauri/target/release/lumen.exe --play-file "C:\path\to\song.flac"
+./target/release/lumen.exe --play-file "C:\path\to\song.flac"
 ```
 
-To update a pinned dependency, publish or select a permanent source URL, independently
-verify its SHA-256, then update its version, URL and hash in
-`scripts/pinned-binaries.json`. Update `THIRD-PARTY-NOTICES.md` for any version or
-license change, run the fetcher twice from an empty `src-tauri/binaries/`, and run the
-script tests before opening the change.
+### Checks
 
-Checks, as CI runs them:
+Run from the repository root (matching [`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
 
 ```powershell
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
 pnpm run lint
 pnpm run check
 pnpm run test
 pnpm run build
-cd src-tauri
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
 ```
 
-## Account safety
+To update a pinned binary dependency, select a permanent URL, verify its SHA-256 independently, update `scripts/pinned-binaries.json` and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), run `./scripts/fetch-pinned-binaries.ps1` twice from an empty `src-tauri/binaries/`, and run `./scripts/fetch-pinned-binaries.test.ps1`.
 
-Lumen tries to behave like one ordinary user's client: one session per service, conservative rate limits with backoff, caching of metadata and stream URLs, and resolving only the current and next one or two tracks. It does no bulk scraping or downloading and pauses a service when it gets a 429 or captcha. This lowers the risk but cannot remove it. See section 3c of [docs/PROJECT.md](docs/PROJECT.md).
+## Account Safety
 
-## Personal use and terms of service
+Lumen is designed to behave like one ordinary user's client: one session per service, conservative rate limits with backoff and jitter, caching of metadata and stream URLs, and resolving only the current and next one or two tracks. It performs no bulk scraping or downloading and pauses a service when it receives a `429` or captcha. This reduces risk but cannot eliminate it. See section 3c of [docs/PROJECT.md](docs/PROJECT.md).
 
-Lumen is for personal use only. It talks to YouTube, SoundCloud and Spotify through unofficial means (your logged-in web session, yt-dlp, a scraped SoundCloud `client_id`), which their terms of service do not allow. That puts your own accounts at risk: warnings, blocks, at worst a ban. Use accounts you can afford to lose. Do not use it commercially and do not redistribute audio. Lumen is not a downloader; any caching exists only for smooth playback.
+## Personal Use and Terms of Service
+
+Lumen is a personal project for personal use only. It interacts with YouTube, SoundCloud, and Spotify through unofficial means (your logged-in web session, `yt-dlp`, and a scraped SoundCloud `client_id`), which their terms of service do not permit. Using Lumen puts your accounts at risk of warnings, temporary blocks, or bans - use accounts you can afford to lose. Do not use Lumen commercially and do not redistribute audio. Lumen is not a downloader; any caching exists solely for smooth playback.
 
 Spotify library import is metadata only. Optional Spotify playback runs inside Spotify's own web player in a hidden WebView2 window on a separate account ([ADR 0004](docs/adr/0004-spotify-playback-web-player.md)); Lumen never adds its own audio element for Spotify and never downloads or records audio.
 
-Lumen is not affiliated with Spotify, YouTube or SoundCloud. The layout is inspired by Spotify, but the name, colors and logo are Lumen's own.
+Lumen is not affiliated with Spotify, YouTube, or SoundCloud. The layout takes inspiration from modern desktop streaming apps, while the name, palette, and logo are Lumen's own.
