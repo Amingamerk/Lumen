@@ -194,7 +194,6 @@ describe('Discover layout', () => {
     const seeds = await region('Start a mix from what you played');
 
     expect(seeds.querySelectorAll('.seed-tile .seed-art')).toHaveLength(2);
-    expect(seeds.querySelector('.seed-kicker')?.textContent).toBe('Mix');
   });
 
   it('opens a track context menu on right-click with queue, radio, and like actions', async () => {

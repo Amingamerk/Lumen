@@ -384,30 +384,30 @@
 
   /* Home's covers are large: fewer to a row than elsewhere. */
   .home .shelf-row:not([data-layout='songs']) {
-    --fit: 2;
+    --fit: 3;
   }
 
   @container (min-width: 560px) {
-    .home .shelf-row:not([data-layout='songs']) {
-      --fit: 3;
-    }
-  }
-
-  @container (min-width: 800px) {
     .home .shelf-row:not([data-layout='songs']) {
       --fit: 4;
     }
   }
 
-  @container (min-width: 1040px) {
+  @container (min-width: 800px) {
     .home .shelf-row:not([data-layout='songs']) {
       --fit: 5;
     }
   }
 
-  @container (min-width: 1360px) {
+  @container (min-width: 1040px) {
     .home .shelf-row:not([data-layout='songs']) {
       --fit: 6;
+    }
+  }
+
+  @container (min-width: 1360px) {
+    .home .shelf-row:not([data-layout='songs']) {
+      --fit: 7;
     }
   }
 
@@ -475,8 +475,8 @@
   /* Mix cards: large cover beside the song, filling the stage width. */
   .seed-tiles {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
-    gap: 16px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    gap: 12px;
   }
 
   .seed-tile {
@@ -484,9 +484,9 @@
     align-items: center;
     gap: 16px;
     width: 100%;
-    min-height: 112px;
+    min-height: 88px;
     overflow: hidden;
-    padding-right: 20px;
+    padding-right: 16px;
     border-radius: var(--radius-card);
     background: linear-gradient(
       100deg,
@@ -504,21 +504,12 @@
 
   .seed-art {
     flex: none;
-    width: 112px;
-    height: 112px;
+    width: 88px;
+    height: 88px;
   }
 
   .seed-art .art {
     border-radius: 0;
-  }
-
-  .seed-kicker {
-    margin-bottom: 2px;
-    color: var(--color-lume-hi);
-    font-size: var(--text-meta);
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
   }
 
   .seed-text {
@@ -531,7 +522,7 @@
   .seed-title {
     overflow: hidden;
     font-family: var(--font-display);
-    font-size: 1.05rem;
+    font-size: 0.95rem;
     font-weight: 700;
     text-overflow: ellipsis;
     white-space: nowrap;

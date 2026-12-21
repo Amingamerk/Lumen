@@ -1,5 +1,5 @@
 <!--
-  The window's top bar: back and forward, the search field, which works from
+  The window's top bar: the logo with back and forward beside it, the search field, which works from
   every page, and Settings, which toggles back when pressed on Settings. The app
   shell holds it across the full width, so it looks and sits the same on every
   page, with the panels open or shut.
@@ -8,6 +8,7 @@
   import EyeSlashIcon from 'phosphor-svelte/lib/EyeSlashIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
   import { releasePointerFocus } from '../focus';
+  import BrandMark from './BrandMark.svelte';
   import ChromeIcon from './ui/ChromeIcon.svelte';
   import IconButton from './ui/IconButton.svelte';
   import Tooltip from './ui/Tooltip.svelte';
@@ -62,22 +63,25 @@
 </script>
 
 <div class="topbar-row" data-titlebar>
-  <div class="flex items-center gap-2">
-    <Tooltip label="Back (Alt+Left)">
-      <IconButton label="Go back" variant="raised" aria-disabled={!canGoBack} onclick={onback}>
-        <ChromeIcon name="back" />
-      </IconButton>
-    </Tooltip>
-    <Tooltip label="Forward (Alt+Right)">
-      <IconButton
-        label="Go forward"
-        variant="raised"
-        aria-disabled={!canGoForward}
-        onclick={onforward}
-      >
-        <ChromeIcon name="forward" />
-      </IconButton>
-    </Tooltip>
+  <div class="flex items-center gap-3">
+    <BrandMark />
+    <div class="flex items-center gap-2">
+      <Tooltip label="Back (Alt+Left)">
+        <IconButton label="Go back" variant="raised" aria-disabled={!canGoBack} onclick={onback}>
+          <ChromeIcon name="back" />
+        </IconButton>
+      </Tooltip>
+      <Tooltip label="Forward (Alt+Right)">
+        <IconButton
+          label="Go forward"
+          variant="raised"
+          aria-disabled={!canGoForward}
+          onclick={onforward}
+        >
+          <ChromeIcon name="forward" />
+        </IconButton>
+      </Tooltip>
+    </div>
   </div>
 
   <form

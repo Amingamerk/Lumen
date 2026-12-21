@@ -17,9 +17,12 @@ describe('app shell', () => {
   it('shows the brand, the three destinations and the player frame', async () => {
     await openApp();
 
-    expect(sidebar().getByRole('img', { name: 'Lumen' })).toBeTruthy();
+    // The wordmark sits in the top bar, left of back and forward, not in the sidebar.
+    const banner = within(screen.getByRole('banner'));
+    expect(banner.getByRole('img', { name: 'Lumen' })).toBeTruthy();
+    expect(sidebar().queryByRole('img', { name: 'Lumen' })).toBeNull();
     // The wordmark is the name; no text repeats it beside the image.
-    expect(sidebar().queryByText('Lumen')).toBeNull();
+    expect(banner.queryByText('Lumen')).toBeNull();
     for (const name of ['Home', 'Library']) {
       expect(sidebar().getByRole('link', { name })).toBeTruthy();
     }

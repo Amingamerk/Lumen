@@ -208,6 +208,11 @@
     });
   });
 
+  // Now Playing covers the page, so a half-typed search does not linger behind it.
+  $effect(() => {
+    if (nowPlayingOpen) untrack(() => catalog.forgetDraft());
+  });
+
   function openSearch() {
     if (route?.view !== 'search') void store.navigate({ view: 'search' });
   }
