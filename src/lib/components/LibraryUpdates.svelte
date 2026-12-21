@@ -19,9 +19,11 @@
     }[];
     /** Whether to show each update's progress here. */
     progress: boolean;
+    /** The "Update all" button, or what each update says; both by default. */
+    part?: 'all' | 'action' | 'status';
   }
 
-  let { services, progress }: Props = $props();
+  let { services, progress, part = 'all' }: Props = $props();
 
   const ready = $derived(services.filter((service) => service.ready && service.status?.updatable));
 
@@ -58,15 +60,15 @@
   );
 </script>
 
-{#if ready.length > 0}
-  <div class="mt-4">
-    <button type="button" class="chip" onclick={() => ready.forEach((service) => service.update())}>
+{#if part !== 'status' && ready.length > 0}
+  <div class={part === 'all' ? 'mt-4' : undefined}>
+    <button type="button" class="btn btn-secondary btn-sm" onclick={() => ready.forEach((service) => service.update())}>
       Update all
     </button>
   </div>
 {/if}
 
-{#if shown.length > 0}
+{#if part !== 'action' && shown.length > 0}
   <ul class="mt-3 flex flex-col gap-2">
     {#each shown as service (service.source)}
       <li class="flex flex-wrap items-center gap-2">

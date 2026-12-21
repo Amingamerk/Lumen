@@ -14,7 +14,7 @@
   import ListIcon from 'phosphor-svelte/lib/ListIcon';
   import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircleIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
-  import { untrack } from 'svelte';
+  import { untrack, type ComponentProps } from 'svelte';
   import LibraryCollectionSection from '../lib/components/LibraryCollectionSection.svelte';
   import LibraryUpdates from '../lib/components/LibraryUpdates.svelte';
   import ListeningStatsView from '../lib/components/ListeningStatsView.svelte';
@@ -249,6 +249,31 @@
     special = null;
   }
 
+  /** The services "Update all" asks, and whose progress the page shows. */
+  const updateServices = $derived<ComponentProps<typeof LibraryUpdates>['services']>([
+      {
+        source: 'youtube',
+        status: youtubeImport.status,
+        ready: account === 'connected',
+        update: () => void youtubeImport.update(),
+        cancel: () => void youtubeImport.cancel(),
+      },
+      {
+        source: 'soundcloud',
+        status: soundcloudImport.status,
+        ready: soundcloud?.account === 'connected',
+        update: () => void soundcloudImport.update(),
+        cancel: () => void soundcloudImport.cancel(),
+      },
+      {
+        source: 'spotify',
+        status: spotify.status,
+        ready: true,
+        update: () => void spotify.update(),
+        cancel: () => void spotify.cancel(),
+      },
+    ]);
+
   const dismissals = useDismissals();
   const libraryProblem = $derived(summary?.problem ?? null);
   const problemClosed = $derived(
@@ -329,34 +354,11 @@
 {/snippet}
 
 <div class="page library">
-  <h1 class="page-title">Library</h1>
-
-  <LibraryUpdates
-    progress={source === null}
-    services={[
-      {
-        source: 'youtube',
-        status: youtubeImport.status,
-        ready: account === 'connected',
-        update: () => void youtubeImport.update(),
-        cancel: () => void youtubeImport.cancel(),
-      },
-      {
-        source: 'soundcloud',
-        status: soundcloudImport.status,
-        ready: soundcloud?.account === 'connected',
-        update: () => void soundcloudImport.update(),
-        cancel: () => void soundcloudImport.cancel(),
-      },
-      {
-        source: 'spotify',
-        status: spotify.status,
-        ready: true,
-        update: () => void spotify.update(),
-        cancel: () => void spotify.cancel(),
-      },
-    ]}
-  />
+  <div class="library-head">
+    <h1 class="page-title">Library</h1>
+    <LibraryUpdates part="action" progress={source === null} services={updateServices} />
+  </div>
+  <LibraryUpdates part="status" progress={source === null} services={updateServices} />
 
   {#if libraryProblem && !problemClosed}
     <div class="alert mt-8" {@attach escapeCloses(dismissProblem)}>
@@ -374,16 +376,27 @@
   {/if}
 
   <div class="library-toolbar">
-    <div class="library-chip-row">
-      <fieldset class="library-chips">
-        <legend class="sr-only">Show your library</legend>
-        {#each KINDS as { value, label } (value)}
-          <Chip name="library-part" {value} selected={kind === value} onselect={() => pickKind(value)}>
-            {label}
-          </Chip>
-        {/each}
-      </fieldset>
-      {#if kind !== 'stats'}
+    <fieldset class="library-tabs">
+      <legend class="sr-only">Show your library</legend>
+      {#each KINDS as { value, label } (value)}
+        <label class="library-tab" data-selected={kind === value ? '' : undefined}>
+          <input
+            class="sr-only"
+            type="radio"
+            name="library-part"
+            {value}
+            checked={kind === value}
+            onchange={() => pickKind(value)}
+            onclick={(event) => {
+              if (event.detail > 0) event.currentTarget.blur();
+            }}
+          />
+          {label}
+        </label>
+      {/each}
+    </fieldset>
+    {#if kind !== 'stats'}
+      <div class="library-filters">
         <fieldset class="library-chips library-source-set">
           <legend class="sr-only">Filter by source</legend>
           {#each (Object.keys(SOURCE_NAMES) as SourceKind[]) as sourceKind (sourceKind)}
@@ -395,37 +408,35 @@
             </Chip>
           {/each}
         </fieldset>
-      {/if}
-    </div>
-    {#if kind !== 'stats'}
-      <div class="library-tools-page">
-        <button
-          type="button"
-          class="library-sort"
-          aria-haspopup="menu"
-          onclick={(event) => {
-            releasePointerFocus(event);
-            showSorts(event);
-          }}
-        >
-          <span class="sr-only">Sort:</span>
-          {SORT_NAMES[sort]}
-          <ArrowsDownUpIcon size={14} aria-hidden="true" />
-        </button>
-        <Tooltip label={view === 'grid' ? 'Show as a list' : 'Show as a grid'}>
-          <IconButton
-            label={view === 'grid' ? 'Show the library as a list' : 'Show the library as a grid'}
-            size="sm"
-            aria-pressed={view === 'list' || undefined}
-            onclick={() => (view = view === 'grid' ? 'list' : 'grid')}
+        <div class="library-tools-page">
+          <button
+            type="button"
+            class="library-sort"
+            aria-haspopup="menu"
+            onclick={(event) => {
+              releasePointerFocus(event);
+              showSorts(event);
+            }}
           >
-            {#if view === 'grid'}
-              <ListIcon size={20} aria-hidden="true" />
-            {:else}
-              <TableIcon size={20} aria-hidden="true" />
-            {/if}
-          </IconButton>
-        </Tooltip>
+            <span class="sr-only">Sort:</span>
+            {SORT_NAMES[sort]}
+            <ArrowsDownUpIcon size={14} aria-hidden="true" />
+          </button>
+          <Tooltip label={view === 'grid' ? 'Show as a list' : 'Show as a grid'}>
+            <IconButton
+              label={view === 'grid' ? 'Show the library as a list' : 'Show the library as a grid'}
+              size="sm"
+              aria-pressed={view === 'list' || undefined}
+              onclick={() => (view = view === 'grid' ? 'list' : 'grid')}
+            >
+              {#if view === 'grid'}
+                <ListIcon size={20} aria-hidden="true" />
+              {:else}
+                <TableIcon size={20} aria-hidden="true" />
+              {/if}
+            </IconButton>
+          </Tooltip>
+        </div>
       </div>
     {/if}
   </div>
@@ -608,31 +619,72 @@
 {/if}
 
 <style>
+  .library-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  /* View tabs: an underline bar apart from the source filters on the right. */
   .library-toolbar {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
+    align-items: flex-end;
     justify-content: space-between;
-    gap: 12px 16px;
-    margin: 4px 0 16px;
+    gap: 8px 24px;
+    margin: 16px 0 20px;
+    border-bottom: 1px solid var(--color-edge);
   }
 
-  .library-chip-row {
+  .library-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 24px;
+  }
+
+  .library-tab {
+    margin-bottom: -1px;
+    padding: 10px 2px;
+    border-bottom: 2px solid transparent;
+    color: var(--color-ink-faint);
+    font-family: var(--font-display);
+    font-size: 1rem;
+    font-weight: 700;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .library-tab:hover {
+    color: var(--color-ink);
+  }
+
+  .library-tab[data-selected] {
+    border-bottom-color: var(--color-lume);
+    color: var(--color-lume-hi);
+  }
+
+  .library-tab:has(input:focus-visible) {
+    outline: 2px solid var(--color-lume-hi);
+    outline-offset: 2px;
+  }
+
+  .library-filters {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-  }
-
-  .library-source-set {
-    margin-left: 8px;
+    justify-content: flex-end;
+    gap: 8px 16px;
+    margin-left: auto;
+    padding-bottom: 6px;
   }
 
   .library-tools-page {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin-left: auto;
+    padding-left: 16px;
+    border-left: 1px solid var(--color-edge);
   }
 
   .library-sections {

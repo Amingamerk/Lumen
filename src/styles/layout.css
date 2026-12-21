@@ -21,6 +21,20 @@
       minmax(280px, var(--panel-right));
   }
 
+  /* Now Playing tucks the library panel away until it is pulled out. */
+  .shell[data-left='hidden'] {
+    grid-template-columns: 0 minmax(440px, 1fr);
+  }
+
+  .shell[data-left='hidden'][data-right='open'] {
+    grid-template-columns: 0 minmax(440px, 1fr) minmax(280px, var(--panel-right));
+  }
+
+  .shell[data-left='hidden'] .shell-left {
+    visibility: hidden;
+    overflow: hidden;
+  }
+
   .shell-left,
   .shell-right {
     position: relative;
@@ -368,12 +382,23 @@
 
   .topbar-row {
     display: grid;
-    grid-template-columns: auto minmax(0, 32rem) 1fr;
+    /* Back and forward on the left, the search field centred and wide, the rest on the right. */
+    grid-template-columns: minmax(max-content, 1fr) minmax(0, 34rem) minmax(max-content, 1fr);
     align-items: center;
     gap: 16px;
     height: var(--topbar-height);
     padding-inline: 16px;
     user-select: none;
+  }
+
+  .topbar-row > :first-child {
+    justify-self: start;
+  }
+
+  /* The utility corner: Settings centred on the bar's height, before the caption buttons. */
+  .topbar-row > :last-child {
+    justify-self: end;
+    height: 100%;
   }
 
   /* The stage reaches the window's top right: leave room for the caption buttons. */
@@ -564,6 +589,10 @@
         'sidebar stage'
         'player player';
       grid-template-columns: minmax(var(--panel-left-min, 220px), var(--panel-left)) minmax(440px, 1fr);
+    }
+
+    .shell[data-left='hidden'][data-right='open'] {
+      grid-template-columns: 0 minmax(440px, 1fr);
     }
 
     .shell-right {

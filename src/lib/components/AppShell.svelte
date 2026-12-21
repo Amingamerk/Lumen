@@ -16,9 +16,11 @@
     right?: Snippet;
     /** The player bar; it takes the grid area `player`. */
     player: Snippet;
+    /** Tucks the library panel away completely, as Now Playing does until it is pulled out. */
+    leftHidden?: boolean;
   }
 
-  let { panels, left, main, right, player }: Props = $props();
+  let { panels, left, main, right, player, leftHidden = false }: Props = $props();
 
   /** The library panel folded into its icons: 40 px covers and their padding. */
   const RAIL = 72;
@@ -27,13 +29,14 @@
 <div
   class="shell"
   data-right={right ? 'open' : undefined}
+  data-left={leftHidden ? 'hidden' : undefined}
   style:--panel-left="{panels.collapsed ? RAIL : panels.widths.left}px"
   style:--panel-left-min={panels.collapsed ? `${RAIL}px` : undefined}
   style:--panel-right="{panels.widths.right}px"
 >
-  <div class="shell-left">
+  <div class="shell-left" inert={leftHidden}>
     {@render left()}
-    {#if !panels.collapsed}
+    {#if !panels.collapsed && !leftHidden}
       <PanelResizer
         side="left"
         label="Resize the library panel"

@@ -1,7 +1,9 @@
 <!--
-  Docked Now Playing view above PlayerBar: large cover on the left, tabs on the
-  right: Up next (the Queue), Related (songs like the playing one, asked for only
-  while that tab is open, apart from the Queue), and Lyrics (synced LRCLIB).
+  Now Playing, shown in the main stage so the sidebar, top bar and player bar stay:
+  the large cover centred, and a docked panel on the right with the tabs Up next
+  (the Queue), Related (songs like the playing one, asked for only while that tab
+  is open, apart from the Queue), and Lyrics (synced LRCLIB, asked for once per
+  song here; the tab is disabled when there are none).
 -->
 <script lang="ts">
   import BroadcastIcon from 'phosphor-svelte/lib/BroadcastIcon';
@@ -9,9 +11,11 @@
   import SkipForwardIcon from 'phosphor-svelte/lib/SkipForwardIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
   import { describeError } from '../errors';
+  import type { LyricsState } from './LyricsPanel.svelte';
+  import { untrack } from 'svelte';
   import { dialogFocus, releasePointerFocus } from '../focus';
   import { formatDuration, UNPLAYABLE } from '../format';
-  import type { QueuePlacement, TrackRow } from '../ipc';
+  import type { QueuePlacement, TrackRow, TrackLyrics } from '../ipc';
   import { usePlayback } from '../playback';
   import { useRadio } from '../radio';
   import type { LibraryStore } from '../stores/library.svelte';
@@ -21,7 +25,10 @@
   import LikeButton from './LikeButton.svelte';
   import LyricsPanel from './LyricsPanel.svelte';
   import RadioButton from './RadioButton.svelte';
+  import ChromeIcon from './ui/ChromeIcon.svelte';
   import ContextMenu from './ui/ContextMenu.svelte';
+  import IconButton from './ui/IconButton.svelte';
+  import Tooltip from './ui/Tooltip.svelte';
   import { MenuState } from './ui/menu.svelte';
   import { buildTrackMenuItems } from '../trackMenu';
 
@@ -30,13 +37,17 @@
     queue: QueueStore;
     library: LibraryStore;
     onclose: () => void;
+    /** Whether the sidebar is pulled out. Without a toggle there is no button for it. */
+    sidebarPulled?: boolean;
+    ontogglesidebar?: () => void;
     /** Adds a song to the Queue, and says so. Without it, rows have no queue buttons. */
     onqueue?: (trackId: string, placement: QueuePlacement, title: string) => void;
     /** Opens the choice of a playlist for a song. */
     onadd?: (track: TrackRow) => void;
   }
 
-  let { player, queue, library, onclose, onqueue, onadd }: Props = $props();
+  let { player, queue, library, onclose, sidebarPulled = false, ontogglesidebar, onqueue, onadd }: Props =
+    $props();
 
   /** How many upcoming rows the view lists. */
   const UP_NEXT_ROWS = 50;
@@ -52,6 +63,51 @@
   let tabListEl = $state<HTMLElement>();
 
   const current = $derived(player.state?.current ?? null);
+
+  /** What the Lyrics tab and its panel share: one fetch per song, cached in Rust. */
+  let lyrics = $state.raw<LyricsState>({ loading: false, error: null, lyrics: null });
+  let lyricsSeq = 0;
+  let lyricsFor: string | null = null;
+
+  function loadLyrics(id: string) {
+    const seq = ++lyricsSeq;
+    lyricsFor = id;
+    lyrics = { loading: true, error: null, lyrics: null };
+    player.getLyrics(id).then(
+      (result: TrackLyrics) => {
+        if (seq === lyricsSeq) lyrics = { loading: false, error: null, lyrics: result };
+      },
+      (error: unknown) => {
+        if (seq === lyricsSeq) lyrics = { loading: false, error: describeError(error), lyrics: null };
+      },
+    );
+  }
+
+  const currentId = $derived(current && !current.track.unplayable ? current.track.id : null);
+  $effect(() => {
+    const id = currentId;
+    if (id === lyricsFor) return;
+    if (!id) {
+      lyricsSeq += 1;
+      lyricsFor = null;
+      lyrics = { loading: false, error: null, lyrics: null };
+      return;
+    }
+    untrack(() => loadLyrics(id));
+  });
+
+  /** Lyrics can be shown unless a song is not playing or none were found. */
+  const lyricsAvailable = $derived(
+    currentId !== null &&
+      !lyrics.error &&
+      (lyrics.loading || (lyrics.lyrics !== null && lyrics.lyrics.status !== 'notFound')),
+  );
+  const tabOff = (id: Tab) => id === 'lyrics' && !lyricsAvailable;
+
+  // On the Lyrics tab when the song changes to one without lyrics: back to Up next.
+  $effect(() => {
+    if (activeTab === 'lyrics' && !lyricsAvailable) activeTab = 'queue';
+  });
   const canStartRadio = $derived(
     current !== null && current.track.sources.length > 0 && !current.track.unplayable,
   );
@@ -128,85 +184,105 @@
   });
 
   function onTabKeyDown(event: KeyboardEvent, index: number) {
+    const on = TABS.filter((tab) => !tabOff(tab.id));
+    const at = on.findIndex((tab) => tab.id === TABS[index].id);
     let next: number | null = null;
-    if (event.key === 'ArrowRight') next = (index + 1) % TABS.length;
-    else if (event.key === 'ArrowLeft') next = (index - 1 + TABS.length) % TABS.length;
+    if (event.key === 'ArrowRight') next = (at + 1) % on.length;
+    else if (event.key === 'ArrowLeft') next = (at - 1 + on.length) % on.length;
     else if (event.key === 'Home') next = 0;
-    else if (event.key === 'End') next = TABS.length - 1;
+    else if (event.key === 'End') next = on.length - 1;
     if (next === null) return;
     event.preventDefault();
-    const target = TABS[next];
+    const target = on[next];
     activeTab = target.id;
     tabListEl?.querySelector<HTMLButtonElement>(`#now-playing-tab-${target.id}`)?.focus();
   }
 </script>
 
 <div
-  class="now-playing-view scroller"
+  class="now-playing-view"
   role="dialog"
   aria-label="Now playing view"
   use:dialogFocus={{ onclose: closeView, initial: '[data-close]', trap: false }}
 >
-  <div class="now-playing-header" data-titlebar>
-    <div bind:this={tabListEl} class="now-playing-tabs" role="tablist" aria-label="Now playing tabs">
-      {#each TABS as tab, index (tab.id)}
-        <button
-          id="now-playing-tab-{tab.id}"
-          type="button"
-          role="tab"
-          class="now-playing-tab"
-          aria-selected={activeTab === tab.id}
-          aria-controls="now-playing-panel-{tab.id}"
-          tabindex={activeTab === tab.id ? 0 : -1}
-          onclick={(event) => {
-            releasePointerFocus(event);
-            activeTab = tab.id;
-          }}
-          onkeydown={(event) => onTabKeyDown(event, index)}
+  {#if ontogglesidebar}
+    <div class="now-playing-sidebar-toggle">
+      <Tooltip label={sidebarPulled ? 'Tuck the sidebar away' : 'Pull out the sidebar'}>
+        <IconButton
+          label={sidebarPulled ? 'Tuck the sidebar away' : 'Pull out the sidebar'}
+          variant="raised"
+          aria-expanded={sidebarPulled}
+          onclick={ontogglesidebar}
         >
-          {tab.label}
-        </button>
-      {/each}
+          <ChromeIcon name="panel" />
+        </IconButton>
+      </Tooltip>
     </div>
-    <button
-      type="button"
-      class="step"
-      data-close
-      aria-label="Close now playing view"
-      onclick={(event) => {
-        releasePointerFocus(event);
-        onclose();
-      }}
-    >
-      <XIcon size={20} aria-hidden="true" />
-    </button>
+  {/if}
+
+  <div class="now-playing-feature">
+    {#if current}
+      {@const track = current.track}
+      {@const artists = track.artists.join(', ')}
+      <div class="now-playing-cover">
+        <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} size={300} />
+      </div>
+      <h2 class="now-playing-title" title={track.title}>{track.title}</h2>
+      <p class="now-playing-artists" title={artists}>{artists}</p>
+      <div class="flex items-center gap-3">
+        {#if track.sources.length > 0}
+          <LikeButton
+            liked={library.isLiked(track.id)}
+            title={track.title}
+            ontoggle={() => void library.toggle(track.id)}
+          />
+        {/if}
+        {#if track.sources.length > 0 && !track.unplayable && radio}
+          <RadioButton title={track.title} onstart={() => radio(track.id)} />
+        {/if}
+      </div>
+    {:else}
+      <div class="now-playing-cover now-playing-empty">Nothing playing</div>
+    {/if}
   </div>
 
-  <div class="now-playing-body">
-    <div class="now-playing-feature">
-      {#if current}
-        {@const track = current.track}
-        {@const artists = track.artists.join(', ')}
-        <div class="now-playing-cover">
-          <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} size={300} />
-        </div>
-        <h2 class="now-playing-title" title={track.title}>{track.title}</h2>
-        <p class="now-playing-artists" title={artists}>{artists}</p>
-        <div class="flex items-center gap-3">
-          {#if track.sources.length > 0}
-            <LikeButton
-              liked={library.isLiked(track.id)}
-              title={track.title}
-              ontoggle={() => void library.toggle(track.id)}
-            />
-          {/if}
-          {#if track.sources.length > 0 && !track.unplayable && radio}
-            <RadioButton title={track.title} onstart={() => radio(track.id)} />
-          {/if}
-        </div>
-      {:else}
-        <div class="now-playing-cover now-playing-empty">Nothing playing</div>
-      {/if}
+  <div class="now-playing-dock">
+    <div class="now-playing-header">
+      <div bind:this={tabListEl} class="now-playing-tabs" role="tablist" aria-label="Now playing tabs">
+        {#each TABS as tab, index (tab.id)}
+          {@const off = tabOff(tab.id)}
+          <button
+            id="now-playing-tab-{tab.id}"
+            type="button"
+            role="tab"
+            class="now-playing-tab"
+            aria-selected={activeTab === tab.id}
+            aria-controls="now-playing-panel-{tab.id}"
+            tabindex={activeTab === tab.id ? 0 : -1}
+            disabled={off}
+            title={off ? 'No lyrics available' : undefined}
+            onclick={(event) => {
+              releasePointerFocus(event);
+              activeTab = tab.id;
+            }}
+            onkeydown={(event) => onTabKeyDown(event, index)}
+          >
+            {tab.label}
+          </button>
+        {/each}
+      </div>
+      <button
+        type="button"
+        class="step"
+        data-close
+        aria-label="Close now playing view"
+        onclick={(event) => {
+          releasePointerFocus(event);
+          onclose();
+        }}
+      >
+        <XIcon size={20} aria-hidden="true" />
+      </button>
     </div>
 
     <div
@@ -217,7 +293,11 @@
       tabindex="0"
     >
       {#if activeTab === 'lyrics'}
-        <LyricsPanel {player} trackId={current?.track.id ?? null} />
+        <LyricsPanel
+          {player}
+          trackId={current?.track.id ?? null}
+          preloaded={{ ...lyrics, retry: () => currentId && loadLyrics(currentId) }}
+        />
       {:else if activeTab === 'related'}
         {#if !current}
           <div class="now-playing-empty-pane">
@@ -413,20 +493,30 @@
 {/if}
 
 <style>
-  /* Now Playing docked view (sits above PlayerBar, below dialogs & toasts) */
+  /* Fills the stage under the top bar: cover centred, panel docked right. */
   .now-playing-view {
-    position: fixed;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(320px, 34%, 440px);
+    gap: clamp(16px, 3vw, 40px);
+    position: relative;
+    height: calc(100dvh - var(--player-height) - var(--topbar-height) - 48px);
+    min-height: 320px;
+    color: var(--color-ink);
+  }
+
+  .now-playing-sidebar-toggle {
+    position: absolute;
     top: 0;
-    right: 0;
-    bottom: var(--player-height);
     left: 0;
-    z-index: var(--z-drawer);
+    z-index: 1;
+  }
+
+  .now-playing-dock {
     display: flex;
     flex-direction: column;
-    gap: 20px;
-    padding: calc(var(--caption-height) + 8px) var(--page-pad) 24px;
-    background: var(--color-night);
-    color: var(--color-ink);
+    gap: 12px;
+    min-width: 0;
+    min-height: 0;
   }
 
   .now-playing-header {
@@ -435,25 +525,32 @@
     align-items: center;
     justify-content: space-between;
     gap: 16px;
+    border-bottom: 1px solid var(--color-edge);
   }
 
   .now-playing-tabs {
     display: flex;
-    gap: 16px;
+    gap: 20px;
   }
 
   .now-playing-tab {
-    padding: 6px 4px;
+    margin-bottom: -1px;
+    padding: 8px 2px;
     border-bottom: 2px solid transparent;
     color: var(--color-ink-faint);
     font-family: var(--font-display);
-    font-size: 1.05rem;
+    font-size: 1rem;
     font-weight: 700;
     cursor: pointer;
   }
 
-  .now-playing-tab:hover {
+  .now-playing-tab:hover:not(:disabled) {
     color: var(--color-ink);
+  }
+
+  .now-playing-tab:disabled {
+    cursor: default;
+    opacity: 0.45;
   }
 
   .now-playing-tab[aria-selected='true'] {
@@ -461,22 +558,15 @@
     color: var(--color-lume-hi);
   }
 
-  .now-playing-body {
-    display: grid;
-    grid-template-columns: minmax(200px, clamp(220px, 32vw, 320px)) minmax(0, 1fr);
-    align-items: center;
-    gap: clamp(20px, 4vw, 48px);
-    flex: 1;
-    min-height: 0;
-    width: 100%;
-    max-width: 72rem;
-    margin-inline: auto;
-  }
+  @media (max-width: 900px) {
+    .now-playing-view {
+      display: flex;
+      flex-direction: column;
+      height: auto;
+    }
 
-  @media (max-width: 760px) {
-    .now-playing-body {
-      grid-template-columns: minmax(0, 1fr);
-      align-items: stretch;
+    .now-playing-dock {
+      min-height: 420px;
     }
   }
 
@@ -484,16 +574,19 @@
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: center;
     min-width: 0;
+    min-height: 0;
   }
 
   .now-playing-cover {
-    width: min(100%, clamp(180px, 28vw, 300px));
+    width: min(100%, 460px, calc(100dvh - var(--player-height) - var(--topbar-height) - 240px));
+    min-width: 160px;
     aspect-ratio: 1;
-    margin-bottom: 18px;
+    margin-bottom: 20px;
     overflow: hidden;
     border-radius: var(--radius-card);
-    box-shadow: 0 24px 48px -20px rgb(4 3 9 / 0.9);
+    box-shadow: 0 28px 56px -20px rgb(4 3 9 / 0.9);
   }
 
   .now-playing-empty {
@@ -508,7 +601,7 @@
     margin-bottom: 4px;
     overflow: hidden;
     font-family: var(--font-display);
-    font-size: 1.5rem;
+    font-size: 1.75rem;
     font-weight: 700;
     text-align: center;
     text-overflow: ellipsis;
@@ -529,9 +622,8 @@
   .now-playing-pane {
     display: flex;
     flex-direction: column;
-    height: 100%;
-    max-height: 100%;
-    min-height: 200px;
+    flex: 1;
+    min-height: 0;
     padding: 16px;
     border-radius: var(--radius-card);
     background: var(--color-deck);

@@ -160,3 +160,40 @@ describe('Discover', () => {
     expect(chip('All')).toBeTruthy();
   });
 });
+
+describe('Discover layout', () => {
+  it('lists "Because you played" and "Picked from your likes" as artwork card shelves', async () => {
+    const { bridge, first, second } = listener();
+    await openDiscover(bridge);
+
+    for (const [name, title] of [
+      ['Because you played First seed', first.title],
+      ['Picked from your likes', second.title],
+    ] as const) {
+      const shelf = await region(name);
+      expect(shelf.querySelector('.shelf-row[data-layout="cards"] .card')).toBeTruthy();
+      expect(shelf.querySelector('[data-layout="songs"]')).toBeNull();
+      expect(within(shelf).getByRole('button', { name: /Play all/ })).toBeTruthy();
+      expect(within(shelf).getByRole('button', { name: new RegExp(`^Play ${title}`) })).toBeTruthy();
+    }
+  });
+
+  it('plays all of a picked shelf from its header', async () => {
+    const { bridge, second } = listener();
+    await openDiscover(bridge);
+    const picks = within(await region('Picked from your likes'));
+
+    await fireEvent.click(picks.getByRole('button', { name: /Play all/ }));
+
+    expect(bridge.commands).toEqual([['playList', { kind: 'row', ids: [second.id] }, 0, second.id]]);
+  });
+
+  it('draws mix tiles as large cover cards', async () => {
+    const { bridge } = listener();
+    await openDiscover(bridge);
+    const seeds = await region('Start a mix from what you played');
+
+    expect(seeds.querySelectorAll('.seed-tile .seed-art')).toHaveLength(2);
+    expect(seeds.querySelector('.seed-kicker')?.textContent).toBe('Mix');
+  });
+});
