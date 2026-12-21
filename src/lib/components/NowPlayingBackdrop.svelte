@@ -38,16 +38,26 @@
   });
 
   let hidden = $state(typeof document !== 'undefined' && document.hidden);
+  let blurred = $state(false);
   onMount(() => {
     const sync = () => (hidden = document.hidden);
+    const blur = () => (blurred = true);
+    const focus = () => (blurred = false);
     document.addEventListener('visibilitychange', sync);
-    return () => document.removeEventListener('visibilitychange', sync);
+    window.addEventListener('blur', blur);
+    window.addEventListener('focus', focus);
+    return () => {
+      document.removeEventListener('visibilitychange', sync);
+      window.removeEventListener('blur', blur);
+      window.removeEventListener('focus', focus);
+    };
   });
 </script>
 
 <div
   class="now-playing-backdrop"
-  class:paused={hidden || mini}
+  class:paused={hidden || blurred || mini}
+  class:crossfading={layers.length > 1}
   class:fullscreen
   aria-hidden="true"
   data-testid="now-playing-backdrop"
@@ -58,6 +68,8 @@
         class="now-playing-backdrop-art"
         src={artUrl(id, 64)}
         alt=""
+        decoding="async"
+        loading="eager"
         draggable="false"
         onerror={() => (layerFailed = [...layerFailed, id])}
       />
@@ -105,6 +117,10 @@
     object-fit: cover;
     transform: scale(1.35);
     filter: blur(60px) saturate(1.5) brightness(0.45);
+  }
+
+  /* A GPU layer only while a new cover fades in over the old one. */
+  .now-playing-backdrop.crossfading .now-playing-backdrop-art {
     will-change: transform, opacity;
   }
 

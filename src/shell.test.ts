@@ -224,7 +224,7 @@ describe('panels', () => {
 
     await waitFor(() => expect(handle('Resize the right panel')).toBeTruthy());
     expect(shell(container).getAttribute('data-right')).toBe('open');
-    expect(screen.getByRole('complementary', { name: 'Queue' })).toBeTruthy();
+    expect(await screen.findByRole('complementary', { name: 'Queue' })).toBeTruthy();
   });
 });
 
