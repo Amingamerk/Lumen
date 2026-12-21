@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use lumen_core::catalog::Track;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -69,15 +70,18 @@ pub fn get(data: &LibraryData, params: &Params) -> Result<Value, ApiError> {
     with_entries(data, required(params, "id")?)
 }
 
-/// Adds each `songId` that is a known song, failing before any change if one
-/// is not.
-fn add_all(data: &LibraryData, playlist: &str, ids: &[&str]) -> Result<(), ApiError> {
+/// Resolves every id to a known track, failing before anything is changed.
+fn resolve(data: &LibraryData, ids: &[&str]) -> Result<Vec<Track>, ApiError> {
     let mut tracks = Vec::new();
     for raw in ids {
         let id = Uuid::parse_str(raw).map_err(|_| ApiError::not_found())?;
         tracks.push(data.library().track(id)?.ok_or_else(ApiError::not_found)?);
     }
-    for track in &tracks {
+    Ok(tracks)
+}
+
+fn add_all(data: &LibraryData, playlist: &str, tracks: &[Track]) -> Result<(), ApiError> {
+    for track in tracks {
         data.library().add_to_playlist(playlist, track)?;
     }
     Ok(())
@@ -85,29 +89,25 @@ fn add_all(data: &LibraryData, playlist: &str, ids: &[&str]) -> Result<(), ApiEr
 
 pub fn create(data: &LibraryData, params: &Params) -> Result<Value, ApiError> {
     let library = data.library();
-    let songs = params.all("songId");
+    let tracks = resolve(data, &params.all("songId"))?;
     if let Some(id) = params.get("playlistId").filter(|id| !id.is_empty()) {
         // With an id this replaces the playlist's songs.
-        if let Some(name) = params.get("name").filter(|name| !name.trim().is_empty()) {
-            library.rename_playlist(id, name)?;
-        }
         if !library.has_playlist(id)? {
             return Err(ApiError::not_found());
+        }
+        if let Some(name) = params.get("name").filter(|name| !name.trim().is_empty()) {
+            library.rename_playlist(id, name)?;
         }
         let existing = library.playlist_track_ids(id)?;
         for (at, track) in existing.iter().enumerate().rev() {
             library.remove_from_playlist(id, at, *track)?;
         }
-        add_all(data, id, &songs)?;
+        add_all(data, id, &tracks)?;
         return with_entries(data, id);
     }
     let name = required(params, "name")?;
     let made = library.create_playlist(name)?;
-    if let Err(err) = add_all(data, &made.id, &songs) {
-        // A playlist half made would be left behind by the error.
-        library.delete_playlist(&made.id)?;
-        return Err(err);
-    }
+    add_all(data, &made.id, &tracks)?;
     with_entries(data, &made.id)
 }
 
@@ -117,10 +117,8 @@ pub fn update(data: &LibraryData, params: &Params) -> Result<Value, ApiError> {
     if !library.has_playlist(id)? {
         return Err(ApiError::not_found());
     }
-    if let Some(name) = params.get("name").filter(|name| !name.trim().is_empty()) {
-        library.rename_playlist(id, name)?;
-    }
-    // Indexes count the songs the client was shown.
+    // Everything is checked before the first change. Indexes count the songs
+    // the client was shown.
     let shown = data.playlist_songs(id)?;
     let mut positions = Vec::new();
     for raw in params.all("songIndexToRemove") {
@@ -128,12 +126,17 @@ pub fn update(data: &LibraryData, params: &Params) -> Result<Value, ApiError> {
         let (at, song) = shown.get(index).ok_or_else(ApiError::not_found)?;
         positions.push((*at, song.id()));
     }
+    let additions = resolve(data, &params.all("songIdToAdd"))?;
+    let name = params.get("name").filter(|name| !name.trim().is_empty());
+    if let Some(name) = name {
+        library.rename_playlist(id, name)?;
+    }
     positions.sort_unstable_by(|a, b| b.cmp(a));
     positions.dedup();
     for (at, track) in positions {
         library.remove_from_playlist(id, at, track)?;
     }
-    add_all(data, id, &params.all("songIdToAdd"))?;
+    add_all(data, id, &additions)?;
     Ok(json!({}))
 }
 

@@ -506,3 +506,46 @@ async fn the_library_endpoints_need_a_login() {
     .await;
     assert!(body.contains("\"code\":40"));
 }
+
+#[tokio::test]
+async fn a_bad_id_changes_nothing() {
+    let fx = fixture();
+    let mix = fx.library.playlists().unwrap()[0].id.clone();
+    let before = fx.library.playlist_track_ids(&mix).unwrap();
+    let liked = fx.library.liked_count().unwrap();
+
+    let replaced = call(
+        &fx.app,
+        "createPlaylist",
+        &format!(
+            "playlistId={mix}&name=Wiped&songId={}&songId={}",
+            uuid(1),
+            uuid(99)
+        ),
+    )
+    .await;
+    assert_eq!(replaced["error"]["code"], 70);
+    let updated = call(
+        &fx.app,
+        "updatePlaylist",
+        &format!(
+            "playlistId={mix}&name=Wiped&songIndexToRemove=0&songIdToAdd={}",
+            uuid(99)
+        ),
+    )
+    .await;
+    assert_eq!(updated["error"]["code"], 70);
+    let bad_index = call(
+        &fx.app,
+        "updatePlaylist",
+        &format!("playlistId={mix}&name=Wiped&songIndexToRemove=0&songIndexToRemove=50"),
+    )
+    .await;
+    assert_eq!(bad_index["error"]["code"], 70);
+    let starred = call(&fx.app, "star", &format!("id={}&id={}", uuid(2), uuid(99))).await;
+    assert_eq!(starred["error"]["code"], 70);
+
+    assert_eq!(fx.library.playlist_track_ids(&mix).unwrap(), before);
+    assert_eq!(fx.library.playlists().unwrap()[0].name, "Mix");
+    assert_eq!(fx.library.liked_count().unwrap(), liked);
+}

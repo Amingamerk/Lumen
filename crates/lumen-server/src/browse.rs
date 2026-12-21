@@ -146,13 +146,17 @@ fn set_starred(data: &LibraryData, params: &Params, liked: bool) -> Result<Value
     if ids.is_empty() && params.all("albumId").is_empty() && params.all("artistId").is_empty() {
         return Err(ApiError::missing_parameter("id"));
     }
+    // Every id is checked before the first change.
+    let mut tracks = Vec::new();
     for raw in ids {
         let id = uuid::Uuid::parse_str(raw).map_err(|_| ApiError::not_found())?;
-        let track = library.track(id)?.ok_or_else(ApiError::not_found)?;
+        tracks.push(library.track(id)?.ok_or_else(ApiError::not_found)?);
+    }
+    for track in tracks {
         if liked {
             library.like(&track)?;
         } else {
-            library.unlike(id)?;
+            library.unlike(track.id)?;
         }
     }
     Ok(json!({}))
