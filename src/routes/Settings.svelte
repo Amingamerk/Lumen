@@ -106,10 +106,18 @@
   /* A section's rows, framed in one subtle card. */
   :global(.settings-card) {
     max-width: 40rem;
-    padding: 0.25rem 1.25rem;
+    padding: 1rem 1.25rem;
     border: 1px solid var(--color-edge);
     border-radius: var(--radius-card);
     background: color-mix(in oklab, var(--color-raise) 55%, transparent);
+  }
+
+  :global(.settings-card > .setting:first-child) {
+    padding-top: 0;
+  }
+
+  :global(.settings-card > .setting:last-child) {
+    padding-bottom: 0;
   }
 
   .settings-accounts {

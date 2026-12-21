@@ -4,8 +4,8 @@
     container-type: inline-size;
   }
 
+  /* `.vrow` supplies `position: absolute`, which also anchors `.row-play`. */
   .track {
-    position: relative;
     display: grid;
     grid-template-columns: 40px minmax(0, 1fr) 72px auto;
     align-items: center;
