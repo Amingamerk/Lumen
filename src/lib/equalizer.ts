@@ -7,7 +7,7 @@ export const EQUALIZER_BANDS = ['60 Hz', '150 Hz', '400 Hz', '1 kHz', '2.4 kHz',
 export const EQUALIZER_LIMIT_DB = 12;
 
 export const PRESET_CUSTOM = 'Custom';
-export const PRESET_FLAT = 'Flat';
+const PRESET_FLAT = 'Flat';
 
 /** Named presets in the order the dropdown lists them. Must match `PRESETS` in Rust. */
 export const EQUALIZER_PRESETS: readonly { name: string; bands: readonly number[] }[] = [
@@ -32,7 +32,8 @@ export function withPreset(current: Equalizer, name: string): Equalizer {
 
 /** The equalizer with one band moved by hand, which makes the preset Custom. */
 export function withBand(current: Equalizer, index: number, gain: number): Equalizer {
-  const clamped = Math.min(EQUALIZER_LIMIT_DB, Math.max(-EQUALIZER_LIMIT_DB, gain));
+  // A gain that is not a number is flat; `+ 0` turns -0 into 0.
+  const clamped = (Number.isFinite(gain) ? Math.min(EQUALIZER_LIMIT_DB, Math.max(-EQUALIZER_LIMIT_DB, gain)) : 0) + 0;
   const bands = current.bands.map((value, i) => (i === index ? clamped : value));
   return { ...current, preset: PRESET_CUSTOM, bands };
 }

@@ -2,6 +2,13 @@ import type { AudioDevice, Bridge, Equalizer } from '../ipc';
 import { FailableStore } from './base.svelte';
 
 /**
+ * The shortest time between two equalizer sends. Every send restarts mpv's audio
+ * filter chain and writes the setting, so a slider drag is sent about ten times a
+ * second at most; the screen still follows every step.
+ */
+const EQUALIZER_SEND_INTERVAL_MS = 90;
+
+/**
  * Local libmpv audio preferences owned by Rust: loudness normalization, the
  * six-band equalizer, the crossfade and audio output device selection.
  */
@@ -26,6 +33,8 @@ export class AudioSettingsStore extends FailableStore {
   /** The newest edit that is not sent yet: a drag sends at most one at a time. */
   #pendingEqualizer: Equalizer | null = null;
   #flushing: Promise<void> | null = null;
+  /** When the last equalizer edit was sent, to space the next one from it. */
+  #lastEqualizerSend = 0;
   #deviceChanges = 0;
 
   constructor(bridge: Bridge) {
@@ -86,9 +95,10 @@ export class AudioSettingsStore extends FailableStore {
   }
 
   /**
-   * Shows the edit at once and sends it. While one edit is on its way a newer one waits
-   * and only the newest goes next, so dragging a slider never queues up stale values.
-   * A refused edit puts back what Rust last confirmed.
+   * Shows the edit at once and sends it. While one edit is on its way, or sent less than
+   * {@link EQUALIZER_SEND_INTERVAL_MS} ago, a newer one waits and only the newest goes
+   * next, so dragging a slider never queues up stale values and the last value always
+   * arrives. A refused edit puts back what Rust last confirmed.
    */
   setEqualizer(next: Equalizer): Promise<void> {
     this.#equalizerChanges += 1;
@@ -102,8 +112,13 @@ export class AudioSettingsStore extends FailableStore {
 
   async #flushEqualizer(): Promise<void> {
     while (this.#pendingEqualizer) {
+      // Edits that come in while this waits replace the pending one.
+      const wait = this.#lastEqualizerSend + EQUALIZER_SEND_INTERVAL_MS - Date.now();
+      if (wait > 0) await new Promise<void>((resolve) => setTimeout(resolve, wait));
       const next = this.#pendingEqualizer;
+      if (!next) break;
       this.#pendingEqualizer = null;
+      this.#lastEqualizerSend = Date.now();
       try {
         const applied = await this.#bridge.setEqualizer(next);
         this.#confirmedEqualizer = applied;
