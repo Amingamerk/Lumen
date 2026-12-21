@@ -39,6 +39,7 @@ function open(bridge = fakeBridge()) {
   const about = new AboutStore(bridge);
   const audioSettings = new AudioSettingsStore(bridge);
   audioSettings.loudnessNormalization = false;
+  audioSettings.equalizer = { enabled: false, preset: 'Flat', bands: [0, 0, 0, 0, 0, 0] };
   audioSettings.audioDevice = 'auto';
   audioSettings.audioDevices = bridge.audioDevices;
   const library = new LibraryStore(bridge);
@@ -452,6 +453,19 @@ describe('Settings', () => {
     await waitFor(() => expect(audioSettings.error).toBe('the library is not open'));
     expect(audioSettings.loudnessNormalization).toBe(true);
     expect(toggle.checked).toBe(true);
+  });
+
+  it('keeps loudness normalization and the equalizer apart under Playback', async () => {
+    const { bridge, audioSettings } = open();
+    const playback = screen.getByRole('region', { name: 'Playback' });
+    await fireEvent.click(within(playback).getByRole('switch', { name: 'Equalizer' }));
+    await fireEvent.click(within(playback).getByRole('switch', { name: 'Normalize loudness' }));
+    await waitFor(() => expect(audioSettings.loudnessNormalization).toBe(true));
+    expect(audioSettings.equalizer?.enabled).toBe(true);
+    expect(bridge.commands.map(([name]) => name)).toEqual([
+      'setEqualizer',
+      'setLoudnessNormalization',
+    ]);
   });
 
   it('selects an audio output device and reverts when Rust refuses', async () => {

@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::mpv::{Heard, MpvEngine, MpvEvents, Step};
-use super::{Engine, EngineError, EngineEvent, Media};
+use super::{Engine, EngineError, EngineEvent, Equalizer, Media};
 
 const MARKER: &str = "SECRET-MARKER";
 /// Generous: a loaded CI machine must not fail a test that works.
@@ -722,6 +722,63 @@ fn loudness_normalization_toggles_cleanly_with_seeking_and_gapless() {
     until(&mut events, EngineEvent::Loaded);
     // Toggling off mid-playback clears the filter and finishes cleanly.
     engine.set_loudness_normalization(false);
+    assert_eq!(engine.option_text_of("af"), "");
+    let rest = until(&mut events, EngineEvent::Ended);
+    assert!(!rest.contains(&EngineEvent::Failed), "{rest:?}");
+}
+
+#[test]
+fn equalizer_and_loudness_share_one_filter_chain_without_overwriting_each_other() {
+    // mpv restarts the audio chain for every change; reading it back in the middle
+    // of that restart can leave a short file waiting, so each change settles first.
+    let settle = || thread::sleep(Duration::from_millis(250));
+    let scratch = Scratch::new("equalizer");
+    let first = scratch.tone("first.wav", Duration::from_secs(2));
+    let (mut engine, mut events) = engine();
+    let rock = Equalizer {
+        enabled: true,
+        preset: "Rock".to_owned(),
+        bands: [5.0, 0.0, 0.0, 0.0, 0.0, -3.0],
+    };
+
+    assert_eq!(engine.option_text_of("af"), "");
+    play(&mut engine, &first);
+    until(&mut events, EngineEvent::Loaded);
+    // Once audio flows: mpv restarts the audio chain on every change, which in
+    // the first milliseconds of a file can leave it waiting.
+    until(&mut events, EngineEvent::Progress);
+
+    // Live, with something playing.
+    engine.set_equalizer(&rock);
+    settle();
+    let eq_only = engine.option_text_of("af");
+    assert!(eq_only.contains("equalizer"), "{eq_only}");
+    assert!(eq_only.contains("f=60"), "{eq_only}");
+    assert!(eq_only.contains("f=15000"), "{eq_only}");
+    assert!(!eq_only.contains("dynaudnorm"), "{eq_only}");
+
+    engine.set_loudness_normalization(true);
+    settle();
+    let both = engine.option_text_of("af");
+    assert!(both.contains("equalizer"), "{both}");
+    assert!(both.contains("dynaudnorm"), "{both}");
+
+    engine.set_equalizer(&Equalizer::default());
+    settle();
+    let loud_only = engine.option_text_of("af");
+    assert!(!loud_only.contains("equalizer"), "{loud_only}");
+    assert!(loud_only.contains("dynaudnorm"), "{loud_only}");
+
+    engine.set_equalizer(&rock);
+    settle();
+    engine.set_loudness_normalization(false);
+    settle();
+    let eq_again = engine.option_text_of("af");
+    assert!(eq_again.contains("equalizer"), "{eq_again}");
+    assert!(!eq_again.contains("dynaudnorm"), "{eq_again}");
+
+    engine.set_equalizer(&Equalizer::default());
+    settle();
     assert_eq!(engine.option_text_of("af"), "");
     let rest = until(&mut events, EngineEvent::Ended);
     assert!(!rest.contains(&EngineEvent::Failed), "{rest:?}");

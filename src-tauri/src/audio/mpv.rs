@@ -15,11 +15,7 @@ use libmpv2::{Format, Mpv, mpv_end_file_reason};
 
 use super::local::local_path;
 use super::mpv_events::{Timeline, time, translate};
-use super::{AudioDevice, Engine, EngineError, EngineEvent, Media};
-
-/// Dynamic loudness normalizer filter applied in libmpv when enabled.
-/// Uses a short 150 ms frame window so seeking and gapless handovers stay responsive.
-pub(crate) const LOUDNESS_FILTER: &str = "lavfi=[dynaudnorm=f=150:g=15]";
+use super::{AudioDevice, Engine, EngineError, EngineEvent, Equalizer, Media, audio_filter};
 
 /// Audio only with small buffers (docs/PROJECT.md section 2), and nothing read
 /// from the user's mpv setup.
@@ -71,6 +67,14 @@ pub struct MpvEngine {
     /// URL.
     current: Option<String>,
     next: Option<String>,
+    /// What the audio filter chain (`af`) is built from: loudness
+    /// normalization and the equalizer each keep their own setting, so
+    /// changing one never undoes the other.
+    loudness: bool,
+    equalizer: Equalizer,
+    /// The chain mpv holds now: an unchanged one is not sent again, as mpv
+    /// restarts the audio chain for every set.
+    filters: String,
 }
 
 impl MpvEngine {
@@ -109,8 +113,20 @@ impl MpvEngine {
             user_agent,
             current: None,
             next: None,
+            loudness: false,
+            equalizer: Equalizer::default(),
+            filters: String::new(),
         };
         Ok((engine, events))
+    }
+
+    /// Sets the whole `af` chain from both settings. mpv rebuilds the filters
+    /// at once, also for what is playing.
+    fn apply_audio_filters(&mut self) {
+        let chain = audio_filter(self.loudness, &self.equalizer);
+        if chain != self.filters && self.mpv.set_property("af", chain.as_str()).is_ok() {
+            self.filters = chain;
+        }
     }
 
     fn open(&mut self, media: &Media, start: Duration) -> Result<(), EngineError> {
@@ -281,8 +297,13 @@ impl Engine for MpvEngine {
     }
 
     fn set_loudness_normalization(&mut self, enabled: bool) {
-        let filter = if enabled { LOUDNESS_FILTER } else { "" };
-        let _ = self.mpv.set_property("af", filter);
+        self.loudness = enabled;
+        self.apply_audio_filters();
+    }
+
+    fn set_equalizer(&mut self, equalizer: &Equalizer) {
+        self.equalizer = equalizer.clone().sanitized();
+        self.apply_audio_filters();
     }
 
     fn audio_devices(&self) -> Vec<AudioDevice> {

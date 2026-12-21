@@ -7,8 +7,8 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use super::{
-    AudioDevice, Engine, EngineError, EngineEvent, LoadingStage, Media, NowPlaying, PlaybackStatus,
-    PlayerEvent, PlayerPosition, PlayerState, QueueItem, QueueSlice, Skipped,
+    AudioDevice, Engine, EngineError, EngineEvent, Equalizer, LoadingStage, Media, NowPlaying,
+    PlaybackStatus, PlayerEvent, PlayerPosition, PlayerState, QueueItem, QueueSlice, Skipped,
 };
 use crate::catalog::{MAX_SLICE, SourceKind, SourceRef, TrackRow};
 use crate::library::{EndReason, NoLog, PlayLog};
