@@ -5,7 +5,7 @@
   interface Props {
     Icon: Component<IconComponentProps>;
     title: string;
-    children: Snippet;
+    children?: Snippet;
     actions?: Snippet;
   }
 
@@ -20,9 +20,11 @@
     <h2 class="font-display text-ink text-2xl font-semibold tracking-tight text-balance break-words">
       {title}
     </h2>
-    <p class="text-ink-soft mt-2 max-w-[46ch] text-[15px] leading-relaxed text-pretty">
-      {@render children()}
-    </p>
+    {#if children}
+      <p class="text-ink-soft mt-2 max-w-[46ch] text-[15px] leading-relaxed text-pretty">
+        {@render children()}
+      </p>
+    {/if}
     {#if actions}
       <div class="mt-4 flex flex-wrap items-center gap-2">
         {@render actions()}

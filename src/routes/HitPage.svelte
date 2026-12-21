@@ -155,7 +155,7 @@
 </script>
 
 <div class="page">
-  <button type="button" class="chip" onclick={onback}>
+  <button type="button" class="btn btn-secondary btn-md" onclick={onback}>
     <ArrowLeftIcon size={16} aria-hidden="true" />
     <span class="ml-2">Back to search</span>
   </button>
@@ -225,7 +225,7 @@
 
   <div aria-live="polite">
     {#if !page || page.status === 'loading'}
-      <EmptyState Icon={MusicNotesIcon} title="Loading the songs…">This takes a moment.</EmptyState>
+      <EmptyState Icon={MusicNotesIcon} title="Loading the songs…" />
     {:else if page.status === 'empty'}
       <EmptyState Icon={MusicNotesIcon} title="No songs here">
         YouTube Music lists no songs on this page.
@@ -234,7 +234,7 @@
       <EmptyState Icon={MusicNotesIcon} title="Could not reach YouTube Music">
         Check your internet connection.
         {#snippet actions()}
-          <button type="button" class="chip" onclick={() => void catalog.loadHitPage(id, true)}>
+          <button type="button" class="btn btn-primary btn-md" onclick={() => void catalog.loadHitPage(id, true)}>
             Try again
           </button>
         {/snippet}
@@ -243,17 +243,17 @@
       <EmptyState Icon={MusicNotesIcon} title="YouTube Music gave an unexpected answer">
         Three in a row pause YouTube Music.
         {#snippet actions()}
-          <button type="button" class="chip" onclick={() => void catalog.loadHitPage(id, true)}>
+          <button type="button" class="btn btn-primary btn-md" onclick={() => void catalog.loadHitPage(id, true)}>
             Try again
           </button>
         {/snippet}
       </EmptyState>
     {:else if page.status === 'blocked'}
-      <EmptyState Icon={MusicNotesIcon} title="YouTube Music is not asked right now">
+      <EmptyState Icon={MusicNotesIcon} title="YouTube Music is paused or disconnected">
         Settings says why.
         {#snippet actions()}
-          <button type="button" class="chip" onclick={onsettings}>Open Settings</button>
-          <button type="button" class="chip" onclick={() => void catalog.loadHitPage(id, true)}>
+          <button type="button" class="btn btn-primary btn-md" onclick={onsettings}>Open Settings</button>
+          <button type="button" class="btn btn-secondary btn-md" onclick={() => void catalog.loadHitPage(id, true)}>
             Try again
           </button>
         {/snippet}

@@ -311,7 +311,7 @@
 </script>
 
 {#snippet action(label: string, run: (event: MouseEvent) => void)}
-  <button type="button" class="chip mt-4" onclick={run}>{label}</button>
+  <button type="button" class="btn btn-secondary btn-md mt-4" onclick={run}>{label}</button>
 {/snippet}
 
 <div class="page">
@@ -349,19 +349,17 @@
 
   <div aria-live="polite">
     {#if inlineNotice}
-      <div class="inline-notice">
-        <div class="flex items-start justify-between gap-4">
-          <div>
-            <h2 class="font-semibold text-lg">{inlineNotice.title}</h2>
-            <p class="text-ink-faint text-sm mt-1">{inlineNotice.body}</p>
-            {#if inlineNotice.action}
-              {@render action(inlineNotice.action.label, inlineNotice.action.run)}
-            {/if}
-          </div>
-          <IconButton label={inlineNotice.dismissLabel} size="sm" onclick={inlineNotice.ondismiss}>
-            <XIcon size={16} aria-hidden="true" />
-          </IconButton>
+      <div class="alert mt-4" data-info>
+        <div class="min-w-0 flex-1">
+          <h2 class="font-semibold text-lg">{inlineNotice.title}</h2>
+          <p class="text-ink-faint text-sm mt-1">{inlineNotice.body}</p>
+          {#if inlineNotice.action}
+            {@render action(inlineNotice.action.label, inlineNotice.action.run)}
+          {/if}
         </div>
+        <IconButton label={inlineNotice.dismissLabel} size="sm" onclick={inlineNotice.ondismiss}>
+          <XIcon size={16} aria-hidden="true" />
+        </IconButton>
       </div>
     {:else if soundcloudBlock === 'gate'}
       <div class="mt-8 max-w-xl">
@@ -382,9 +380,7 @@
         Type a song or an artist.
       </EmptyState>
     {:else if results?.status === 'loading'}
-      <EmptyState Icon={MagnifyingGlassIcon} title="Searching {speaker}…">
-        This takes a moment.
-      </EmptyState>
+      <EmptyState Icon={MagnifyingGlassIcon} title="Searching {speaker}…" />
     {:else if results?.status === 'noResults'}
       <EmptyState Icon={MagnifyingGlassIcon} title="No matches for “{results.query.trim()}”">
         Check the spelling, or try fewer words.
@@ -395,7 +391,7 @@
         {#snippet actions()}
           <button
             type="button"
-            class="chip"
+            class="btn btn-primary btn-md"
             onclick={() => void catalog.submitSearch(results.query, results.filter)}
           >
             Try again
@@ -408,7 +404,7 @@
         {#snippet actions()}
           <button
             type="button"
-            class="chip"
+            class="btn btn-primary btn-md"
             onclick={() => void catalog.submitSearch(results.query, results.filter)}
           >
             Try again
@@ -470,13 +466,5 @@
     font-size: var(--text-table);
     font-weight: 600;
     color: var(--color-ink-faint);
-  }
-
-  .inline-notice {
-    background: var(--color-raise);
-    border-radius: var(--radius-card);
-    padding: 16px 20px;
-    margin-top: 16px;
-    border: 1px solid var(--color-edge);
   }
 </style>

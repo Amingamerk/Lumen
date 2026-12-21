@@ -1,6 +1,6 @@
 <!--
-  The library page: a grid (or list) of the whole library — the liked lists up
-  front as tinted tiles, then the playlists, then the artists — with the
+  The library page: a grid (or list) of the whole library - the liked lists up
+  front as tinted tiles, then the playlists, then the artists - with the
   YouTube Music, SoundCloud and Spotify imports behind their source chips, and
   the songs themselves a tap away from a tile or a chip.
 -->
@@ -596,7 +596,7 @@
         {#if kind === 'all'}
           Make a playlist from the sidebar, or press the heart on a song to keep it.
         {:else}
-          They are worth keeping, so you can find them again here.
+          Add playlists or like songs to fill this tab.
         {/if}
       </EmptyState>
     {/if}

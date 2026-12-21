@@ -2,9 +2,9 @@
   <img src="docs/assets/lumen-logo.svg" alt="Lumen" width="360">
 </h1>
 
-A lightweight Windows desktop music player that combines YouTube Music, SoundCloud and Spotify into one library, one queue and one recommendation engine.
+A lightweight Windows desktop music player that combines YouTube Music, SoundCloud and Spotify in a single library with a shared queue and recommendations.
 
-Lumen aims to look and feel like Spotify or YouTube Music on the desktop, while using a fraction of the memory of a browser tab or an Electron app. It is a personal project, not a commercial product.
+Lumen aims to look and feel like Spotify or YouTube Music on the desktop while using a fraction of the memory of a browser tab or an Electron app. It is a personal project.
 
 ## Features
 
@@ -117,7 +117,7 @@ Lumen tries to behave like one ordinary user's client: one session per service, 
 
 ## Personal use and terms of service
 
-Lumen is for personal use only. It talks to YouTube, SoundCloud and Spotify through unofficial means (your logged-in web session, yt-dlp, a scraped SoundCloud `client_id`), which their terms of service do not allow. That is a real risk to your own accounts (warnings, blocks, in the worst case a ban), not a formality. Use accounts you can afford to lose. Do not use it commercially and do not redistribute audio. Lumen is not a downloader; any caching exists only for smooth playback.
+Lumen is for personal use only. It talks to YouTube, SoundCloud and Spotify through unofficial means (your logged-in web session, yt-dlp, a scraped SoundCloud `client_id`), which their terms of service do not allow. That puts your own accounts at risk: warnings, blocks, at worst a ban. Use accounts you can afford to lose. Do not use it commercially and do not redistribute audio. Lumen is not a downloader; any caching exists only for smooth playback.
 
 Spotify library import is metadata only. Optional Spotify playback runs inside Spotify's own web player in a hidden WebView2 window on a separate account ([ADR 0004](docs/adr/0004-spotify-playback-web-player.md)); Lumen never adds its own audio element for Spotify and never downloads or records audio.
 

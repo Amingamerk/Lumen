@@ -230,7 +230,7 @@
             <p class="text-ink-faint text-meta">{related.message}</p>
             <button
               type="button"
-              class="btn btn-sm mt-2"
+              class="btn btn-secondary btn-sm mt-2"
               onclick={(event) => {
                 releasePointerFocus(event);
                 attempt += 1;
@@ -248,7 +248,7 @@
             <p class="font-semibold text-ink">No related tracks</p>
             <p class="text-ink-faint text-meta">
               {canStartRadio
-                ? 'Nothing like this song was found yet. A radio can still find more.'
+                ? 'No similar tracks yet. Start radio to build a mix.'
                 : 'Play a song from YouTube Music, SoundCloud, or Spotify to get related tracks.'}
             </p>
             {#if canStartRadio && radio}
@@ -533,7 +533,6 @@
     max-height: 100%;
     min-height: 200px;
     padding: 16px;
-    border: 1px solid var(--color-edge);
     border-radius: var(--radius-card);
     background: var(--color-deck);
   }
@@ -604,7 +603,7 @@
   .now-playing-row-tag {
     flex: none;
     padding: 2px 7px;
-    border-radius: 999px;
+    border-radius: var(--radius-row);
     background: var(--color-raise);
     color: var(--color-ink-faint);
     font-size: 11px;

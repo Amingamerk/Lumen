@@ -105,15 +105,17 @@
       <p class="text-ink-faint">Nothing playing</p>
     </div>
   {:else if loading}
-    <div class="lyrics-state" role="status">
-      <p class="text-ink-faint">Loading lyrics...</p>
+    <div class="lyrics-loading" role="status" aria-label="Loading lyrics…">
+      <span class="track-blank"></span>
+      <span class="track-blank"></span>
+      <span class="track-blank"></span>
     </div>
   {:else if error}
     <div class="lyrics-state">
       <p class="text-ink-soft" role="alert">{error}</p>
       <button
         type="button"
-        class="chip mt-3"
+        class="btn btn-secondary btn-md mt-3"
         onclick={(event) => {
           releasePointerFocus(event);
           if (trackId) void load(trackId);
@@ -164,7 +166,6 @@
     <div class="lyrics-state">
       <TextAlignLeftIcon size={28} class="text-ink-faint mb-2" aria-hidden="true" />
       <p class="font-semibold">No lyrics found</p>
-      <p class="text-ink-faint mt-1 text-sm">We could not find lyrics for this track.</p>
     </div>
   {/if}
   {#if followPaused && lyrics?.status === 'synced' && activeIndex >= 0}
@@ -201,6 +202,21 @@
     flex: 1;
     flex-direction: column;
     min-height: 0;
+  }
+
+  .lyrics-loading {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 32px 16px;
+  }
+
+  .lyrics-loading .track-blank:nth-child(2) {
+    width: 64%;
+  }
+
+  .lyrics-loading .track-blank:nth-child(3) {
+    width: 48%;
   }
 
   .lyrics-state {
@@ -242,7 +258,6 @@
 
   .lyric-line[data-past] {
     color: var(--color-ink-faint);
-    opacity: 0.72;
   }
 
   .lyric-line[data-active] {
