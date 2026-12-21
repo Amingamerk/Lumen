@@ -14,7 +14,7 @@ Measured 2026-11-26 on Windows 11, WebView2 158.0.4370.33, Rust 1.100.0, Tauri 2
 ## Run it
 
 ```powershell
-cd spikes/6-spotify-login
+# (prototype code removed) cd 6-spotify-login
 pnpm install
 pnpm tauri dev
 
@@ -53,7 +53,7 @@ Standard RFC 6238: HMAC-SHA1, 30 s step, 6 digits. Only the key is unusual. The 
 `{secret, version}` strings and uses the first (newest, 61; 60 and 59 are still listed). Each character
 code is XORed with `index % 33 + 9`, the results are written as decimal numbers and joined, and the
 **ASCII bytes of that text** are the HMAC key. The constant is public and the same for every visitor; it
-is in [totp.rs](src-tauri/src/spotify/totp.rs), tested against the RFC vectors and against codes computed
+is in `totp.rs` (removed prototype code; the shipped version is in `crates/lumen-core/src/sources/spotify/`), tested against the RFC vectors and against codes computed
 with Node from the bundle's transform. The public scrapers
 [TheNetsky/spotify-secrets](https://github.com/TheNetsky/spotify-secrets) and
 [ThetaDev/spotify-secrets](https://code.thetadev.de/ThetaDev/spotify-secrets) listed the same three

@@ -13,9 +13,9 @@ Live results in WebView2 158 on 2026-11-26:
 
 | Service | Result | Findings |
 |---|---|---|
-| YouTube Music | InPrivate sign-in worked with no Google block; authenticated `browse` and `yt-dlp` resolve passed | [spike #4](../../spikes/4-ytm-login/FINDINGS.md) |
-| SoundCloud | Email/password sign-in worked; the Google OAuth popup did not open; likes read via `/users/{id}/track_likes`; `client_id` scraped from the web bundles | [spike #5](../../spikes/5-soundcloud-login/FINDINGS.md) |
-| Spotify | `sp_dc` captured; TOTP v61 token and `client-token` worked; Pathfinder `fetchLibraryTracks` returned no ISRC; `spclient` track metadata returned ISRC for 10 of 10; REST `/v1/me/tracks` answered 429 twice (36 s cool-down) | [spike #6](../../spikes/6-spotify-login/FINDINGS.md) |
+| YouTube Music | InPrivate sign-in worked with no Google block; authenticated `browse` and `yt-dlp` resolve passed | [spike #4](../spikes/4-ytm-login.md) |
+| SoundCloud | Email/password sign-in worked; the Google OAuth popup did not open; likes read via `/users/{id}/track_likes`; `client_id` scraped from the web bundles | [spike #5](../spikes/5-soundcloud-login.md) |
+| Spotify | `sp_dc` captured; TOTP v61 token and `client-token` worked; Pathfinder `fetchLibraryTracks` returned no ISRC; `spclient` track metadata returned ISRC for 10 of 10; REST `/v1/me/tracks` answered 429 twice (36 s cool-down) | [spike #6](../spikes/6-spotify-login.md) |
 
 ## Decision
 

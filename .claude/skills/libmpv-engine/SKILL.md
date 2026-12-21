@@ -5,7 +5,7 @@ description: Implement or modify Lumen audio playback in src-tauri/src/audio/ us
 
 # libmpv Audio Engine
 
-Reference for `src-tauri/src/audio/` using `libmpv2`. Architecture and RAM rules live in `docs/PROJECT.md` (sections 2, 3, and 4); verified Windows measurements and gotchas live in `spikes/2-audio/FINDINGS.md`.
+Reference for `src-tauri/src/audio/` using `libmpv2`. Architecture and RAM rules live in `docs/PROJECT.md` (sections 2, 3, and 4); verified Windows measurements and gotchas live in `docs/spikes/2-audio.md`.
 
 ## Invariants
 

@@ -9,8 +9,8 @@ Accepted, 2026-11-26.
 Lumen needs a direct audio URL for each YouTube Music (later SoundCloud) track. Options: `yt-dlp` as a
 sidecar, mpv's own `ytdl_hook`, or the native Rust crate `rustypipe`.
 
-Measured in [spike #2](../../spikes/2-audio/FINDINGS.md) (yt-dlp 2026.11.23, Deno 2.9.8, LGPL libmpv, signed
-out) and [spike #4](../../spikes/4-ytm-login/FINDINGS.md) (signed in):
+Measured in [spike #2](../spikes/2-audio.md) (yt-dlp 2026.11.23, Deno 2.9.8, LGPL libmpv, signed
+out) and [spike #4](../spikes/4-ytm-login.md) (signed in):
 
 | Measure | Value |
 |---|---|
