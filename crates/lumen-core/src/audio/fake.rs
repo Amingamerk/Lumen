@@ -30,6 +30,7 @@ pub struct Fake {
     pub refuses_next: bool,
     pub loudness_normalization: bool,
     pub equalizer: Equalizer,
+    pub crossfade_secs: u8,
     pub audio_devices: Vec<AudioDevice>,
     pub audio_device: Option<String>,
     pub refuse_audio_device: bool,
@@ -113,6 +114,10 @@ impl Engine for FakeEngine {
 
     fn set_equalizer(&mut self, equalizer: &Equalizer) {
         self.fake().equalizer = equalizer.clone();
+    }
+
+    fn set_crossfade(&mut self, secs: u8) {
+        self.fake().crossfade_secs = secs;
     }
 
     fn audio_devices(&self) -> Vec<AudioDevice> {

@@ -1,8 +1,8 @@
 //! Local playback audio settings owned by Rust and persisted in SQLite:
-//! loudness normalization and the six-band equalizer (both libmpv audio filters)
-//! and audio output device selection.
+//! loudness normalization and the six-band equalizer (both libmpv audio filters),
+//! the crossfade length and audio output device selection.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
@@ -10,11 +10,12 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use super::library::LibraryHandle;
 use super::player::PlayerHandle;
 use super::{IpcError, blocking, lock};
-use crate::audio::{AudioDevice, Equalizer};
+use crate::audio::{AudioDevice, Equalizer, clamp_crossfade_secs, crossfade_from_setting};
 use crate::library::Library;
 
 const LOUDNESS_SETTING: &str = "loudness_normalization";
 const EQUALIZER_SETTING: &str = "equalizer";
+const CROSSFADE_SETTING: &str = "crossfade_secs";
 const AUDIO_DEVICE_SETTING: &str = "audio_device";
 pub const DEFAULT_AUDIO_DEVICE: &str = "auto";
 
@@ -26,6 +27,7 @@ pub const AUDIO_DEVICE_CHANGED: &str = "audio-device-changed";
 pub struct AudioSettingsHandle {
     loudness_normalization: Arc<AtomicBool>,
     equalizer: Arc<Mutex<Equalizer>>,
+    crossfade_secs: Arc<AtomicU8>,
     audio_device: Arc<Mutex<String>>,
     saving: Arc<Mutex<()>>,
 }
@@ -35,6 +37,7 @@ impl Default for AudioSettingsHandle {
         Self {
             loudness_normalization: Arc::new(AtomicBool::new(false)),
             equalizer: Arc::default(),
+            crossfade_secs: Arc::new(AtomicU8::new(0)),
             audio_device: Arc::new(Mutex::new(DEFAULT_AUDIO_DEVICE.to_owned())),
             saving: Arc::default(),
         }
@@ -55,6 +58,10 @@ impl AudioSettingsHandle {
         player.with(|p| p.set_equalizer(&equalizer));
         *lock(&self.equalizer) = equalizer;
 
+        let crossfade = read_crossfade(library);
+        player.with(|p| p.set_crossfade(crossfade));
+        self.crossfade_secs.store(crossfade, Ordering::SeqCst);
+
         let saved_device = read_audio_device(library);
         let devices = player.with(|p| p.audio_devices());
         let chosen = resolve_restored_device(saved_device.as_deref(), &devices);
@@ -68,6 +75,10 @@ impl AudioSettingsHandle {
 
     pub fn equalizer(&self) -> Equalizer {
         lock(&self.equalizer).clone()
+    }
+
+    pub fn crossfade_secs(&self) -> u8 {
+        self.crossfade_secs.load(Ordering::SeqCst)
     }
 
     pub fn audio_device(&self) -> String {
@@ -105,6 +116,24 @@ impl AudioSettingsHandle {
         player.with(|p| p.set_equalizer(&equalizer));
         *lock(&self.equalizer) = equalizer.clone();
         Ok(equalizer)
+    }
+
+    /// Saves and applies the crossfade length, held to `0..=12` seconds. Returns
+    /// what was applied.
+    fn set_crossfade_in(
+        &self,
+        player: &PlayerHandle,
+        library: Option<&Library>,
+        secs: u8,
+    ) -> Result<u8, IpcError> {
+        let _turn = lock(&self.saving);
+        let secs = clamp_crossfade_secs(secs);
+        if let Some(library) = library {
+            library.set_setting(CROSSFADE_SETTING, &secs.to_string())?;
+        }
+        player.with(|p| p.set_crossfade(secs));
+        self.crossfade_secs.store(secs, Ordering::SeqCst);
+        Ok(secs)
     }
 
     fn set_device_in(
@@ -160,6 +189,11 @@ fn read_loudness(library: Option<&Library>) -> bool {
 fn read_equalizer(library: Option<&Library>) -> Equalizer {
     let raw = library.and_then(|library| library.setting(EQUALIZER_SETTING).ok().flatten());
     Equalizer::from_setting(raw.as_deref())
+}
+
+fn read_crossfade(library: Option<&Library>) -> u8 {
+    let raw = library.and_then(|library| library.setting(CROSSFADE_SETTING).ok().flatten());
+    crossfade_from_setting(raw.as_deref())
 }
 
 fn read_audio_device(library: Option<&Library>) -> Option<String> {
@@ -235,6 +269,26 @@ pub async fn set_equalizer(
         library.inner().clone(),
     );
     blocking(move || settings.set_equalizer_in(&player, Some(library.library()?), equalizer)).await
+}
+
+#[tauri::command]
+pub fn get_crossfade(settings: State<'_, AudioSettingsHandle>) -> u8 {
+    settings.crossfade_secs()
+}
+
+#[tauri::command]
+pub async fn set_crossfade(
+    settings: State<'_, AudioSettingsHandle>,
+    player: State<'_, PlayerHandle>,
+    library: State<'_, LibraryHandle>,
+    secs: u8,
+) -> Result<u8, IpcError> {
+    let (settings, player, library) = (
+        settings.inner().clone(),
+        player.inner().clone(),
+        library.inner().clone(),
+    );
+    blocking(move || settings.set_crossfade_in(&player, Some(library.library()?), secs)).await
 }
 
 #[tauri::command]
@@ -402,6 +456,83 @@ mod tests {
         settings.restore(Some(&library), &player);
         assert_eq!(settings.equalizer(), Equalizer::default());
         assert_eq!(engine.fake().equalizer, Equalizer::default());
+    }
+
+    #[test]
+    fn crossfade_defaults_off_and_persists_across_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lumen.db");
+        let (library, _) = library_at(&path);
+        let (player, engine) = fake_player(sample_devices());
+        let settings = AudioSettingsHandle::default();
+
+        settings.restore(Some(&library), &player);
+        assert_eq!(settings.crossfade_secs(), 0);
+        assert_eq!(engine.fake().crossfade_secs, 0);
+
+        assert_eq!(
+            settings
+                .set_crossfade_in(&player, Some(&library), 7)
+                .unwrap(),
+            7
+        );
+        assert_eq!(settings.crossfade_secs(), 7);
+        assert_eq!(engine.fake().crossfade_secs, 7);
+        drop(library);
+
+        let (player_after, engine_after) = fake_player(sample_devices());
+        let restored = AudioSettingsHandle::default();
+        restored.restore(Some(&reopen(&path)), &player_after);
+        assert_eq!(restored.crossfade_secs(), 7);
+        assert_eq!(engine_after.fake().crossfade_secs, 7);
+    }
+
+    #[test]
+    fn crossfade_is_clamped_and_kept_apart_from_the_filters() {
+        let (library, _) = memory();
+        let (player, engine) = fake_player(sample_devices());
+        let settings = AudioSettingsHandle::default();
+        settings.restore(Some(&library), &player);
+        settings
+            .set_loudness_in(&player, Some(&library), true)
+            .unwrap();
+        settings
+            .set_equalizer_in(&player, Some(&library), rock())
+            .unwrap();
+
+        let applied = settings
+            .set_crossfade_in(&player, Some(&library), 200)
+            .unwrap();
+
+        assert_eq!(applied, 12);
+        assert_eq!(engine.fake().crossfade_secs, 12);
+        assert_eq!(
+            library.setting(CROSSFADE_SETTING).unwrap().as_deref(),
+            Some("12")
+        );
+        assert!(engine.fake().loudness_normalization);
+        assert_eq!(engine.fake().equalizer, rock());
+
+        settings
+            .set_crossfade_in(&player, Some(&library), 0)
+            .unwrap();
+        assert_eq!(engine.fake().crossfade_secs, 0);
+        assert_eq!(settings.crossfade_secs(), 0);
+    }
+
+    #[test]
+    fn an_unreadable_or_out_of_range_saved_crossfade_restores_safely() {
+        for (saved, expected) in [("loud", 0), ("-4", 0), ("999", 0), ("40", 12), ("", 0)] {
+            let (library, _) = memory();
+            library.set_setting(CROSSFADE_SETTING, saved).unwrap();
+            let (player, engine) = fake_player(sample_devices());
+            let settings = AudioSettingsHandle::default();
+
+            settings.restore(Some(&library), &player);
+
+            assert_eq!(settings.crossfade_secs(), expected, "{saved:?}");
+            assert_eq!(engine.fake().crossfade_secs, expected, "{saved:?}");
+        }
     }
 
     #[test]

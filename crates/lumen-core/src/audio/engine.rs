@@ -89,6 +89,11 @@ pub trait Engine: Send {
     /// Sets the equalizer on the local audio engine. It composes with loudness
     /// normalization: changing one never undoes the other.
     fn set_equalizer(&mut self, _equalizer: &Equalizer) {}
+    /// Sets the crossfade, in seconds (`0` is off, held to
+    /// [`super::MAX_CROSSFADE_SECS`]): with it on, the engine lets the media taken
+    /// with [`Self::set_next`] fade in over the end of the current one. It
+    /// changes nothing of what is loaded now.
+    fn set_crossfade(&mut self, _secs: u8) {}
     /// Audio output devices reported by the local audio engine.
     fn audio_devices(&self) -> Vec<AudioDevice> {
         Vec::new()
@@ -141,6 +146,10 @@ impl<E: Engine + ?Sized> Engine for Box<E> {
 
     fn set_equalizer(&mut self, equalizer: &Equalizer) {
         (**self).set_equalizer(equalizer);
+    }
+
+    fn set_crossfade(&mut self, secs: u8) {
+        (**self).set_crossfade(secs);
     }
 
     fn audio_devices(&self) -> Vec<AudioDevice> {

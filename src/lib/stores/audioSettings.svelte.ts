@@ -3,13 +3,15 @@ import { FailableStore } from './base.svelte';
 
 /**
  * Local libmpv audio preferences owned by Rust: loudness normalization, the
- * six-band equalizer and audio output device selection.
+ * six-band equalizer, the crossfade and audio output device selection.
  */
 export class AudioSettingsStore extends FailableStore {
   /** `null` until Rust has answered. */
   loudnessNormalization = $state.raw<boolean | null>(null);
   /** `null` until Rust has answered. Moves at once while a band is dragged. */
   equalizer = $state.raw<Equalizer | null>(null);
+  /** Seconds of crossfade, 0 when off; `null` until Rust has answered. */
+  crossfadeSecs = $state.raw<number | null>(null);
   /** Active libmpv `audio-device` name, or `null` until Rust has answered. */
   audioDevice = $state.raw<string | null>(null);
   /** Devices reported by libmpv (`audio-device-list`). */
@@ -18,6 +20,7 @@ export class AudioSettingsStore extends FailableStore {
   readonly #bridge: Bridge;
   #loudnessChanges = 0;
   #equalizerChanges = 0;
+  #crossfadeChanges = 0;
   /** What Rust last confirmed; the screen goes back to it when Rust refuses a change. */
   #confirmedEqualizer: Equalizer | null = null;
   /** The newest edit that is not sent yet: a drag sends at most one at a time. */
@@ -35,15 +38,17 @@ export class AudioSettingsStore extends FailableStore {
     const loudnessSeq = this.#loudnessChanges;
     const deviceSeq = this.#deviceChanges;
     const equalizerSeq = this.#equalizerChanges;
+    const crossfadeSeq = this.#crossfadeChanges;
     let stop = () => {};
     try {
       stop = await this.#bridge.onAudioDeviceChanged((name) => {
         this.#deviceChanges += 1;
         this.audioDevice = name;
       });
-      const [loudness, equalizer, device, devices] = await Promise.all([
+      const [loudness, equalizer, crossfade, device, devices] = await Promise.all([
         this.#bridge.getLoudnessNormalization(),
         this.#bridge.getEqualizer(),
+        this.#bridge.getCrossfade(),
         this.#bridge.getAudioDevice(),
         this.#bridge.getAudioDevices(),
       ]);
@@ -52,6 +57,7 @@ export class AudioSettingsStore extends FailableStore {
         this.#confirmedEqualizer = equalizer;
         this.equalizer = equalizer;
       }
+      if (crossfadeSeq === this.#crossfadeChanges) this.crossfadeSecs = crossfade;
       if (deviceSeq === this.#deviceChanges) this.audioDevice = device;
       this.audioDevices = devices;
     } catch (error) {
@@ -108,6 +114,22 @@ export class AudioSettingsStore extends FailableStore {
         this.equalizer = this.#confirmedEqualizer;
         this.fail(error);
       }
+    }
+  }
+
+  /**
+   * Saves the crossfade, whole seconds from 0 (off) to 12. The screen keeps what it had
+   * if Rust refuses.
+   */
+  async setCrossfadeSecs(secs: number): Promise<void> {
+    const changes = ++this.#crossfadeChanges;
+    try {
+      const applied = await this.#bridge.setCrossfade(secs);
+      // A newer change decides what the screen shows.
+      if (changes === this.#crossfadeChanges) this.crossfadeSecs = applied;
+      this.error = null;
+    } catch (error) {
+      this.fail(error);
     }
   }
 
