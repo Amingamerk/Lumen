@@ -1139,3 +1139,23 @@ fn filters_and_device_changed_while_the_deck_is_built_reach_it() {
     assert!(!seen.filters.0.is_empty(), "{seen:?}");
     assert_eq!(Some(&seen.filters.0), seen.filters.1.as_ref(), "{seen:?}");
 }
+
+#[test]
+fn filters_cleared_while_the_deck_is_built_are_cleared_on_it_too() {
+    let scratch = Scratch::new("xfade-filters-cleared");
+    let first = scratch.tone("first.wav", Duration::from_millis(6_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(3_000));
+    let (mut engine, mut events) = engine();
+    engine.set_crossfade(2);
+    engine.set_loudness_normalization(true);
+    play(&mut engine, &first);
+    until(&mut events, EngineEvent::Loaded);
+    assert!(engine.set_next(Some(&Media::File(next))));
+
+    // The deck was set up with the loudness filter; this takes it away.
+    engine.set_loudness_normalization(false);
+
+    wait_for("the deck", || engine.crossfade_snapshot().deck);
+    let seen = engine.crossfade_snapshot();
+    assert_eq!(Some(&seen.filters.0), seen.filters.1.as_ref(), "{seen:?}");
+}

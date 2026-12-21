@@ -225,9 +225,8 @@ impl Crossfade {
                 return;
             }
             // What changed while the deck was being built.
-            if !state.filters.is_empty() {
-                let _ = deck.set_property("af", state.filters.as_str());
-            }
+            // Also back to none: the deck was built with the chain of before.
+            let _ = deck.set_property("af", state.filters.as_str());
             if let Some(device) = &state.device {
                 let _ = deck.set_property("audio-device", device.as_str());
             }
