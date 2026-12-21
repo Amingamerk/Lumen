@@ -139,6 +139,49 @@
     background: var(--color-lit);
   }
 
+  /* The top bar's Settings gear rests quieter than the nav arrows. */
+  .icon-btn-raised.topbar-gear {
+    color: var(--color-ink-soft);
+  }
+
+  .icon-btn-raised.topbar-gear:hover,
+  .icon-btn-raised.topbar-gear:focus-visible {
+    color: var(--color-ink);
+  }
+
+  .icon-btn-raised.topbar-gear[aria-current='page'] {
+    color: var(--color-lume-hi);
+  }
+
+  .matching-live {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .matching-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 9999px;
+    background: var(--color-lume-hi);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .matching-dot {
+      animation: matching-pulse 1.6s ease-in-out infinite;
+    }
+  }
+
+  @keyframes matching-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.3;
+    }
+  }
+
   .icon-btn-accent {
     background: var(--color-lume);
     color: var(--color-night);

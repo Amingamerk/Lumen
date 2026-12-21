@@ -49,6 +49,37 @@
     overflow: hidden;
   }
 
+  /* Fullscreen Now Playing: the stage fills the screen, the player bar floats over its foot. */
+  .shell[data-immersive],
+  .shell[data-immersive][data-right='open'],
+  .shell[data-immersive][data-left='hidden'] {
+    grid-template-areas:
+      'stage'
+      'player';
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) var(--player-height);
+  }
+
+  .shell[data-immersive] .shell-top,
+  .shell[data-immersive] .shell-left,
+  .shell[data-immersive] .shell-right {
+    display: none;
+  }
+
+  .shell[data-immersive] .stage {
+    grid-column: 1;
+    grid-row: 1 / -1;
+  }
+
+  .shell[data-immersive] .player {
+    grid-column: 1;
+    grid-row: 2;
+    z-index: var(--z-sticky);
+    background: rgb(14 13 18 / 0.5);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+    backdrop-filter: blur(20px);
+  }
+
   .shell-left,
   .shell-right {
     position: relative;

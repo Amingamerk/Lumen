@@ -51,7 +51,7 @@ jobs:
       - run: cargo clippy -p lumen-server --all-targets -- -D warnings
       - run: cargo test -p lumen-server
 
-  rust:
+  rust-lint:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -71,6 +71,28 @@ jobs:
           workspaces: .
       - run: cargo fmt --check
       - run: cargo clippy -p lumen --all-targets -- -D warnings
+
+  rust:
+    env:
+      # No debuginfo in test binaries: faster link, same tests.
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: actions/cache@v4
+        with:
+          path: src-tauri/binaries
+          key: pinned-binaries-${{ runner.os }}-${{ hashFiles('scripts/pinned-binaries.json') }}
+      - shell: pwsh
+        run: ./scripts/fetch-pinned-binaries.test.ps1
+      - shell: pwsh
+        run: ./scripts/fetch-pinned-binaries.ps1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
       - run: cargo test -p lumen
 
   frontend:

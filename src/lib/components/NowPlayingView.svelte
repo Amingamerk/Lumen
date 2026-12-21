@@ -7,14 +7,17 @@
 -->
 <script lang="ts">
   import BroadcastIcon from 'phosphor-svelte/lib/BroadcastIcon';
+  import CornersInIcon from 'phosphor-svelte/lib/CornersInIcon';
+  import CornersOutIcon from 'phosphor-svelte/lib/CornersOutIcon';
   import ListPlusIcon from 'phosphor-svelte/lib/ListPlusIcon';
   import PauseIcon from 'phosphor-svelte/lib/PauseIcon';
   import PlayIcon from 'phosphor-svelte/lib/PlayIcon';
   import SkipForwardIcon from 'phosphor-svelte/lib/SkipForwardIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
+  import { artUrl } from '../art';
   import { describeError } from '../errors';
   import type { LyricsState } from './LyricsPanel.svelte';
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { dialogFocus, releasePointerFocus } from '../focus';
   import { formatDuration, UNPLAYABLE } from '../format';
   import type { QueuePlacement, TrackRow, TrackLyrics } from '../ipc';
@@ -46,10 +49,24 @@
     onqueue?: (trackId: string, placement: QueuePlacement, title: string) => void;
     /** Opens the choice of a playlist for a song. */
     onadd?: (track: TrackRow) => void;
+    /** Whether the window is fullscreen: the view then is the whole screen. */
+    fullscreen?: boolean;
+    /** Enters or leaves fullscreen. Without it there is no button and F11 is left alone. */
+    ontogglefullscreen?: () => void;
   }
 
-  let { player, queue, library, onclose, sidebarShown = true, ontogglesidebar, onqueue, onadd }: Props =
-    $props();
+  let {
+    player,
+    queue,
+    library,
+    onclose,
+    sidebarShown = true,
+    ontogglesidebar,
+    onqueue,
+    onadd,
+    fullscreen = false,
+    ontogglefullscreen,
+  }: Props = $props();
 
   /** How many upcoming rows the view lists. */
   const UP_NEXT_ROWS = 50;
@@ -162,13 +179,57 @@
     };
   });
 
+  /** Escape steps back one level: a menu, then fullscreen, then the view. */
   function closeView() {
     if (relatedMenu.open) {
       relatedMenu.close();
       return;
     }
+    if (fullscreen && ontogglefullscreen) {
+      ontogglefullscreen();
+      return;
+    }
     onclose();
   }
+
+  // Rust drives fullscreen, so the webview's own F11 is held back.
+  function onWindowKeyDown(event: KeyboardEvent) {
+    if (event.key !== 'F11' || !ontogglefullscreen || event.defaultPrevented) return;
+    event.preventDefault();
+    ontogglefullscreen();
+  }
+
+  /**
+   * The ambient backdrop: the cached 64px thumbnail of each song, blown up and blurred.
+   * A new song's layer fades in over the old one, which is dropped once it is covered.
+   */
+  const CROSSFADE_MS = 800;
+  let layers = $state<string[]>([]);
+  let layerFailed = $state<string[]>([]);
+  const artId = $derived(current?.track.hasArt ? current.track.id : null);
+  $effect(() => {
+    const id = artId;
+    if (!id) {
+      layers = [];
+      return;
+    }
+    untrack(() => {
+      if (layers[layers.length - 1] !== id) layers = [...layers.filter((x) => x !== id), id];
+    });
+    const timer = setTimeout(() => {
+      layers = layers.slice(-1);
+      layerFailed = layerFailed.filter((x) => layers.includes(x));
+    }, CROSSFADE_MS);
+    return () => clearTimeout(timer);
+  });
+
+  /** The drift stands still while the window is hidden. */
+  let hidden = $state(typeof document !== 'undefined' && document.hidden);
+  onMount(() => {
+    const sync = () => (hidden = document.hidden);
+    document.addEventListener('visibilitychange', sync);
+    return () => document.removeEventListener('visibilitychange', sync);
+  });
 
   /** Plays the list of related songs from this one. */
   function playRelated(songs: TrackRow[], at: number) {
@@ -202,13 +263,30 @@
   }
 </script>
 
+<svelte:window onkeydown={onWindowKeyDown} />
+
 <div
   class="now-playing-view"
+  data-fullscreen={fullscreen ? '' : undefined}
   role="dialog"
   aria-label="Now playing view"
   use:dialogFocus={{ onclose: closeView, initial: '[data-close]', trap: false }}
 >
-  {#if ontogglesidebar}
+  <div class="now-playing-backdrop" class:paused={hidden} aria-hidden="true" data-testid="now-playing-backdrop">
+    {#each layers as id (id)}
+      {#if !layerFailed.includes(id)}
+        <img
+          class="now-playing-backdrop-art"
+          src={artUrl(id, 64)}
+          alt=""
+          draggable="false"
+          onerror={() => (layerFailed = [...layerFailed, id])}
+        />
+      {/if}
+    {/each}
+  </div>
+
+  {#if ontogglesidebar && !fullscreen}
     <div class="now-playing-sidebar-toggle">
       <Tooltip label={sidebarShown ? 'Tuck the sidebar away' : 'Pull out the sidebar'}>
         <IconButton
@@ -236,7 +314,7 @@
           void player.togglePlay();
         }}
       >
-        <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} size={300} />
+        <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} size={800} />
         <span class="now-playing-cover-icon" aria-hidden="true">
           {#if isPlaying}
             <PauseIcon size={40} weight="fill" />
@@ -277,6 +355,27 @@
           </button>
         {/each}
       </div>
+      <div class="now-playing-actions">
+        {#if ontogglefullscreen}
+          <Tooltip label={fullscreen ? 'Exit fullscreen (F11)' : 'Fullscreen (F11)'}>
+            <button
+              type="button"
+              class="step"
+              aria-label={fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+              aria-pressed={fullscreen}
+              onclick={(event) => {
+                releasePointerFocus(event);
+                ontogglefullscreen();
+              }}
+            >
+              {#if fullscreen}
+                <CornersInIcon size={20} aria-hidden="true" />
+              {:else}
+                <CornersOutIcon size={20} aria-hidden="true" />
+              {/if}
+            </button>
+          </Tooltip>
+        {/if}
       <button
         type="button"
         class="step"
@@ -289,6 +388,7 @@
       >
         <XIcon size={20} aria-hidden="true" />
       </button>
+      </div>
     </div>
 
     <div
@@ -510,6 +610,87 @@
     color: var(--color-ink);
   }
 
+  .now-playing-view[data-fullscreen] {
+    height: calc(100dvh - var(--player-height) - var(--stage-inset));
+    padding-top: 16px;
+  }
+
+  .now-playing-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  /* Full bleed over the stage, behind the page padding, and dark enough for any cover. */
+  .now-playing-backdrop {
+    position: absolute;
+    z-index: -1;
+    inset: -8px calc(-1 * var(--page-pad)) -40px;
+    overflow: hidden;
+    background: radial-gradient(
+      ellipse at 30% 30%,
+      color-mix(in oklab, var(--color-lume) 22%, var(--color-deck)),
+      var(--color-deck) 70%
+    );
+    pointer-events: none;
+  }
+
+  .now-playing-view[data-fullscreen] .now-playing-backdrop {
+    /* Pinned to the screen, so it adds no scrollable overflow to the stage. */
+    position: fixed;
+    inset: 0;
+  }
+
+  .now-playing-backdrop::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(ellipse at 50% 45%, transparent 0%, rgb(8 7 12 / 0.55) 100%),
+      rgb(8 7 12 / 0.25);
+  }
+
+  .now-playing-backdrop-art {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scale(1.35);
+    filter: blur(60px) saturate(1.5) brightness(0.45);
+    will-change: transform, opacity;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .now-playing-backdrop-art {
+      animation:
+        backdrop-in 800ms var(--ease-glide) both,
+        backdrop-drift 40s ease-in-out infinite alternate;
+    }
+
+    .now-playing-backdrop.paused .now-playing-backdrop-art {
+      animation-play-state: running, paused;
+    }
+  }
+
+  @keyframes backdrop-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes backdrop-drift {
+    from {
+      transform: translate3d(-2%, -1.5%, 0) scale(1.35);
+    }
+    to {
+      transform: translate3d(2%, 1.5%, 0) scale(1.35);
+    }
+  }
+
   .now-playing-sidebar-toggle {
     position: absolute;
     top: 0;
@@ -525,7 +706,8 @@
     min-height: 0;
     padding: 16px 20px;
     border-radius: var(--radius-card);
-    background: color-mix(in oklab, var(--color-night) 55%, transparent);
+    background: rgb(14 13 18 / 0.45);
+    backdrop-filter: blur(20px);
     /* A hairline all round, so the rounded corners are drawn, not cut. */
     box-shadow: inset 0 0 0 1px var(--color-edge);
   }
@@ -599,8 +781,17 @@
     overflow: hidden;
     border-radius: var(--radius-card);
     box-shadow:
-      0 28px 56px -20px rgb(4 3 9 / 0.9),
-      0 0 80px -24px color-mix(in oklab, var(--color-lume) 45%, transparent);
+      0 40px 80px -24px rgb(4 3 9 / 0.95),
+      0 12px 32px -8px rgb(4 3 9 / 0.6),
+      0 0 100px -24px color-mix(in oklab, var(--color-lume) 45%, transparent);
+  }
+
+  .now-playing-view[data-fullscreen] .now-playing-cover {
+    width: min(100%, 800px, calc(100dvh - var(--player-height) - 220px));
+  }
+
+  .now-playing-view[data-fullscreen] .now-playing-title {
+    font-size: 2.25rem;
   }
 
   .now-playing-cover-btn {
@@ -652,6 +843,7 @@
     text-align: center;
     text-overflow: ellipsis;
     white-space: nowrap;
+    text-shadow: 0 2px 16px rgb(4 3 9 / 0.6);
   }
 
   .now-playing-artists {
@@ -671,7 +863,7 @@
     min-height: 0;
     padding: 16px;
     border-radius: var(--radius-card);
-    background: var(--color-deck);
+    background: rgb(14 13 18 / 0.3);
   }
 
   .now-playing-more {
