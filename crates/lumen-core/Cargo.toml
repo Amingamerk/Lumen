@@ -14,14 +14,10 @@ test-support = []
 httpdate = "1"
 # Decodes and resizes artwork; only the formats the image hosts send.
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
-# The `keyring` project's core, used directly: `keyring`'s own `Entry` cannot
-# set a credential's persistence.
-keyring-core = "1"
 # The Windows TLS stack, and the Windows system proxy as the login window uses it;
 # no cookie store or retries of its own.
 reqwest = { version = "0.13", default-features = false, features = ["gzip", "http2", "native-tls", "system-proxy"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 # The artwork cache key, a hash of the image address.
 sha1 = "0.11"
 thiserror = "2"
@@ -30,6 +26,9 @@ tracing = "0.1"
 uuid = { version = "1", features = ["serde", "v4", "v5"] }
 
 [target.'cfg(windows)'.dependencies]
+# The `keyring` project's core, used directly: `keyring`'s own `Entry` cannot
+# set a credential's persistence.
+keyring-core = "1"
 # The `keyring` project's Windows store, used directly: `keyring`'s own
 # `Entry` cannot set a credential's persistence.
 windows-native-keyring-store = "1"
@@ -40,6 +39,8 @@ base64 = "0.22"
 # AEAD-encrypted secret storage for headless Linux deployments without keyring.
 chacha20poly1305 = { version = "0.10", features = ["std"] }
 serde_json = "1"
+# The encrypted file store writes through a temporary file.
+tempfile = "3"
 
 [dev-dependencies]
 serde_json = "1"
