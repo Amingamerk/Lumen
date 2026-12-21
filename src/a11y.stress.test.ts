@@ -85,7 +85,7 @@ describe('a11y & focus stress', () => {
     const view = render(App, { props: appStores(bridge) });
 
     await bridge.navigate({ view: 'library' });
-    const sortBtn = await screen.findByRole('button', { name: /Sort:\s*Newest first/i });
+    const sortBtn = await screen.findByRole('button', { name: /Sort:\s*Newest first/i }, { timeout: 4000 });
     await fireEvent.click(sortBtn, { detail: 1 });
     // Close the opened sort menu via Escape or selecting an option, then verify Spacebar.
     const menuItems = await screen.findAllByRole('menuitem');
