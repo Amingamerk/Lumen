@@ -1,0 +1,175 @@
+//! The Axum router: parameter parsing, authentication and the system endpoints.
+
+use std::sync::Arc;
+
+use axum::body::{Body, to_bytes};
+use axum::extract::{Request, State};
+use axum::http::header::CONTENT_TYPE;
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde_json::{Value, json};
+
+use crate::auth::{AuthParams, AuthProvider, verify};
+use crate::envelope::{ApiError, Render, SERVER_VERSION, render_error, render_ok};
+
+/// Largest form body read for parameters.
+const MAX_FORM_BYTES: usize = 64 * 1024;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub auth: Arc<dyn AuthProvider>,
+}
+
+/// Query and form parameters of one request. The first value of a name wins.
+#[derive(Debug, Clone, Default)]
+pub struct Params(Vec<(String, String)>);
+
+impl Params {
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+pub fn router(auth: Arc<dyn AuthProvider>) -> Router {
+    let state = AppState { auth };
+
+    let authed = Router::new()
+        .route("/rest/ping", get(ping).post(ping))
+        .route("/rest/ping.view", get(ping).post(ping))
+        .route("/rest/getLicense", get(license).post(license))
+        .route("/rest/getLicense.view", get(license).post(license))
+        .route("/rest/{*unknown}", get(not_found).post(not_found))
+        .layer(middleware::from_fn_with_state(state.clone(), authenticate));
+
+    // The extension list is how clients discover a server, so it needs no login.
+    let open = Router::new()
+        .route(
+            "/rest/getOpenSubsonicExtensions",
+            get(extensions).post(extensions),
+        )
+        .route(
+            "/rest/getOpenSubsonicExtensions.view",
+            get(extensions).post(extensions),
+        );
+
+    authed
+        .merge(open)
+        .layer(middleware::from_fn(parse_params))
+        .route("/api/health", get(health))
+        .with_state(state)
+}
+
+/// Reads query and form parameters and the response format into the request.
+async fn parse_params(request: Request, next: Next) -> Response {
+    let (parts, body) = request.into_parts();
+    let mut pairs: Vec<(String, String)> = parts
+        .uri
+        .query()
+        .and_then(|query| serde_urlencoded::from_str(query).ok())
+        .unwrap_or_default();
+
+    let is_form = parts
+        .headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("application/x-www-form-urlencoded"));
+    let body = if is_form {
+        match to_bytes(body, MAX_FORM_BYTES).await {
+            Ok(bytes) => {
+                if let Ok(form) = serde_urlencoded::from_bytes::<Vec<(String, String)>>(&bytes) {
+                    pairs.extend(form);
+                }
+                Body::from(bytes)
+            }
+            Err(_) => {
+                return render_error(&Render::JSON, &ApiError::new(0, "Request body too large"));
+            }
+        }
+    } else {
+        body
+    };
+
+    let params = Params(pairs);
+    let render = match Render::from_params(params.get("f"), params.get("callback")) {
+        Ok(render) => render,
+        Err(err) => return render_error(&Render::JSON, &err),
+    };
+    let mut request = Request::from_parts(parts, body);
+    request.extensions_mut().insert(params);
+    request.extensions_mut().insert(render);
+    next.run(request).await
+}
+
+async fn authenticate(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let (Some(params), Some(render)) = (
+        request.extensions().get::<Params>().cloned(),
+        request.extensions().get::<Render>().cloned(),
+    ) else {
+        return render_error(&Render::JSON, &ApiError::unauthorized());
+    };
+    for name in ["v", "c"] {
+        if params.get(name).is_none() {
+            return render_error(&render, &ApiError::missing_parameter(name));
+        }
+    }
+    let auth = state.auth.clone();
+    // The store may read and decrypt a file, so keep it off the async threads.
+    let result = tokio::task::spawn_blocking(move || {
+        let auth_params = AuthParams {
+            u: params.get("u"),
+            p: params.get("p"),
+            t: params.get("t"),
+            s: params.get("s"),
+        };
+        verify(
+            &auth_params,
+            auth.credential().as_ref(),
+            auth.supports_token_auth(),
+        )
+    })
+    .await;
+    match result {
+        Ok(Ok(())) => next.run(request).await,
+        Ok(Err(err)) => {
+            tracing::debug!(code = err.code, "rest request rejected");
+            render_error(&render, &err)
+        }
+        Err(_) => render_error(&render, &ApiError::unauthorized()),
+    }
+}
+
+fn render_of(request_render: Option<axum::Extension<Render>>) -> Render {
+    request_render.map_or(Render::JSON, |ext| ext.0)
+}
+
+async fn ping(render: Option<axum::Extension<Render>>) -> Response {
+    render_ok(&render_of(render), json!({}))
+}
+
+async fn license(render: Option<axum::Extension<Render>>) -> Response {
+    // A self-hosted server is always licensed.
+    render_ok(
+        &render_of(render),
+        json!({ "license": { "valid": true, "email": "", "licenseExpires": "2099-12-31T00:00:00.000Z" } }),
+    )
+}
+
+async fn extensions(render: Option<axum::Extension<Render>>) -> Response {
+    render_ok(
+        &render_of(render),
+        json!({ "openSubsonicExtensions": [{ "name": "formPost", "versions": [1] }] }),
+    )
+}
+
+async fn not_found(render: Option<axum::Extension<Render>>) -> Response {
+    render_error(&render_of(render), &ApiError::not_found())
+}
+
+async fn health() -> impl IntoResponse {
+    Json::<Value>(json!({ "status": "ok", "version": SERVER_VERSION }))
+}
