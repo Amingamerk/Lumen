@@ -114,7 +114,11 @@ export function connectAppStores(stores: AppStores, updateReport: UpdateReport):
   const connections = [
     stores.store.connect(),
     stores.audioSettings.connect(),
-    stores.catalog.connect(),
+    // Home is asked for as soon as its changes are heard, not when its page is there.
+    stores.catalog.connect().then((disconnect) => {
+      stores.catalog.prefetchHome();
+      return disconnect;
+    }),
     stores.library.connect(),
     stores.playlists.connect(),
     stores.player.connect(),

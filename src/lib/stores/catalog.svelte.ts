@@ -1,4 +1,5 @@
 import { setFailure } from '../errors';
+import { subscribeAll } from './base.svelte';
 import type {
   Bridge,
   DiscoverView,
@@ -42,6 +43,7 @@ export class CatalogStore {
   #pageAsks = 0;
   #homeWatchers = 0;
   #homeDirty = false;
+  #homePending = false;
 
   constructor(bridge: Bridge) {
     this.#bridge = bridge;
@@ -51,15 +53,17 @@ export class CatalogStore {
   async connect(): Promise<() => void> {
     const stops: (() => void)[] = [];
     try {
-      stops.push(await this.#bridge.onSearchChanged((view) => this.#applySearch(view)));
       // Refresh Home immediately while it is visible; otherwise mark it dirty for the next visit.
       const refresh = () => {
         if (this.#homeWatchers > 0) void this.loadHome();
-        else if (this.home) this.#homeDirty = true;
+        else if (this.home || this.#homePending) this.#homeDirty = true;
       };
-      stops.push(await this.#bridge.onLikesChanged(refresh));
-      stops.push(await this.#bridge.onHistoryChanged(refresh));
-      stops.push(await this.#bridge.onPlaylistsChanged(refresh));
+      await subscribeAll(stops, [
+        this.#bridge.onSearchChanged((view) => this.#applySearch(view)),
+        this.#bridge.onLikesChanged(refresh),
+        this.#bridge.onHistoryChanged(refresh),
+        this.#bridge.onPlaylistsChanged(refresh),
+      ]);
     } catch (error) {
       setFailure(this, error);
     }
@@ -69,7 +73,7 @@ export class CatalogStore {
   /** Marks Home as visible, loading it now if needed or dirty, and returns a cleanup. */
   watchHome(): () => void {
     this.#homeWatchers += 1;
-    if (this.home === null || this.#homeDirty) {
+    if (this.#homeDirty || (this.home === null && !this.#homePending)) {
       this.#homeDirty = false;
       void this.loadHome();
     }
@@ -78,8 +82,14 @@ export class CatalogStore {
     };
   }
 
+  /** Asks for Home before its page is there, unless it has been asked for already. */
+  prefetchHome(): void {
+    if (this.home === null && !this.#homePending) void this.loadHome();
+  }
+
   loadHome(): Promise<void> {
     this.#homeDirty = false;
+    this.#homePending = true;
     const ask = ++this.#homeAsks;
     return this.#ask(
       () => this.#bridge.getHome(this.homeSource === 'all' ? null : this.homeSource),
@@ -87,7 +97,9 @@ export class CatalogStore {
       (home) => {
         if (ask === this.#homeAsks) this.home = home;
       },
-    );
+    ).finally(() => {
+      if (ask === this.#homeAsks) this.#homePending = false;
+    });
   }
 
   /** Home's source chip: Rust is asked for the shelves of that source. */
