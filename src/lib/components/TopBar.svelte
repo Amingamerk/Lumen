@@ -136,6 +136,7 @@
       <IconButton
         label="Settings"
         variant="raised"
+        class="topbar-gear"
         aria-current={inSettings ? 'page' : undefined}
         onclick={onsettings}
       >
