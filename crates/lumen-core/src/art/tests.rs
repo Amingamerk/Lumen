@@ -42,12 +42,12 @@ struct FakeHost {
     answers: Arc<Mutex<HashMap<String, Answer>>>,
     asked: Arc<Mutex<Vec<String>>>,
     /// While set, no answer comes until it is taken away.
-    held: Arc<Mutex<bool>>,
+    held: tokio::sync::watch::Sender<bool>,
 }
 
 impl FakeHost {
     fn hold(&self, held: bool) {
-        *self.held.lock().unwrap() = held;
+        self.held.send_replace(held);
     }
 
     fn serving(self, address: &str, answer: Result<Vec<u8>, FetchError>) -> Self {
@@ -70,9 +70,8 @@ impl Fetch for FakeHost {
         for _ in 0..5 {
             tokio::task::yield_now().await;
         }
-        while *self.held.lock().unwrap() {
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
+        let mut held = self.held.subscribe();
+        held.wait_for(|held| !held).await.unwrap();
         self.answers
             .lock()
             .unwrap()
@@ -734,7 +733,7 @@ async fn ask(cache: &Arc<ArtCache<FakeHost, HandClock>>, n: u8) -> Caller {
         got.map(|_| ())
     });
     while shares() == before {
-        tokio::time::sleep(Duration::from_millis(1)).await;
+        tokio::task::yield_now().await;
     }
     caller
 }
