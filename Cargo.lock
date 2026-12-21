@@ -2432,12 +2432,10 @@ version = "1.4.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
- "chacha20poly1305",
  "cookie",
  "hmac",
  "httpdate",
  "image",
- "keyring-core",
  "libmpv2",
  "lumen-core",
  "regex",
@@ -2464,7 +2462,6 @@ dependencies = [
  "webview2-com",
  "windows",
  "windows-core",
- "windows-native-keyring-store",
  "zip",
 ]
 
@@ -2472,11 +2469,21 @@ dependencies = [
 name = "lumen-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "httpdate",
+ "image",
+ "keyring-core",
+ "reqwest",
  "serde",
  "serde_json",
+ "sha1",
+ "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "uuid",
+ "windows-native-keyring-store",
 ]
 
 [[package]]

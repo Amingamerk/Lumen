@@ -1,15 +1,13 @@
 //! Playback: the player's state and rules, over an engine that makes the sound.
 
-mod engine;
 mod local;
 mod mpv;
 mod mpv_events;
 mod player;
 mod route;
-mod state;
 
 #[cfg(test)]
-mod fake;
+mod fake_tracks;
 #[cfg(test)]
 mod mpv_events_tests;
 #[cfg(test)]
@@ -19,10 +17,16 @@ mod real_audio_tests;
 #[cfg(test)]
 mod simulated;
 
-pub use engine::{AudioDevice, Engine, EngineError, EngineEvent, Media};
 #[cfg(test)]
-pub use fake::{FakeEngine, FakeTracks};
+pub use fake_tracks::FakeTracks;
 pub use local::{file_media, play_file_arg};
+#[cfg(test)]
+pub use lumen_core::audio::FakeEngine;
+pub use lumen_core::audio::{AudioDevice, Engine, EngineError, EngineEvent, Media};
+pub use lumen_core::audio::{
+    LoadingStage, NowPlaying, PlaybackStatus, PlayerEvent, PlayerPosition, PlayerState, QueueItem,
+    QueueSlice, Skipped,
+};
 pub use mpv::{Heard, MpvEngine, MpvEvents, MpvShutdown};
 #[cfg(test)]
 pub(crate) use player::SNAPSHOTS;
@@ -33,7 +37,3 @@ pub use player::{
 pub use route::RoutingEngine;
 #[cfg(test)]
 pub use simulated::SimulatedEngine;
-pub use state::{
-    LoadingStage, NowPlaying, PlaybackStatus, PlayerEvent, PlayerPosition, PlayerState, QueueItem,
-    QueueSlice, Skipped,
-};

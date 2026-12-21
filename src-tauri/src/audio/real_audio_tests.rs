@@ -4,11 +4,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::fake::{FakeEngine, FakeTracks};
 use super::{
     EngineError, EngineEvent, Media, PlaybackStatus, Player, PlayerEvent, PlayerPosition,
     PlayerState,
 };
+use super::{FakeEngine, FakeTracks};
 use crate::catalog::{MAX_SLICE, TrackRow};
 use crate::recs::StaticRecommender;
 
