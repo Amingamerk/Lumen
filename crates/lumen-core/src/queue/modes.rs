@@ -72,7 +72,7 @@ impl Dice {
 
 impl Queue {
     /// A Queue whose shuffles follow from `seed`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn seeded(seed: u64) -> Self {
         Self {
             dice: Dice(seed),

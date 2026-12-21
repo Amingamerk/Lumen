@@ -227,7 +227,7 @@ impl<S: SecretStore> ChunkedSecret<S> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod fake {
     use std::collections::BTreeMap;
     use std::sync::Arc;
