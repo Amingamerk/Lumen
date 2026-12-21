@@ -147,6 +147,9 @@ fn turn_on<R: Runtime>(window: &WebviewWindow<R>, mini: &MiniPlayer) -> Result<(
     if !mini.begin() {
         return Ok(());
     }
+    // A fullscreen window has the screen's size, not the normal window's:
+    // leave it first, so that is not what leaving the mini player brings back.
+    super::window_controls::leave_fullscreen(window);
     let maximized = window.is_maximized().unwrap_or(false);
     if maximized {
         try_to("unmaximize", window.unmaximize());
