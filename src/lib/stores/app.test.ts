@@ -30,19 +30,19 @@ describe('AppStore', () => {
     expect(bridge.requested).toEqual([{ view: 'library' }]);
     expect(store.navigation?.route).toEqual({ view: 'home' });
 
-    bridge.emit({ route: { view: 'library' }, queueOpen: false, canGoBack: false, canGoForward: false, revision: 1 });
+    bridge.emit({ route: { view: 'library' }, queueOpen: false, canGoBack: false, canGoForward: false, entry: 0, revision: 1 });
 
     expect(store.navigation?.route).toEqual({ view: 'library' });
   });
 
   it('ignores a snapshot that is older than an event it already has', async () => {
     const bridge = fakeBridge();
-    bridge.beforeSnapshot = () => bridge.emit({ route: { view: 'search' }, queueOpen: false, canGoBack: false, canGoForward: false, revision: 4 });
+    bridge.beforeSnapshot = () => bridge.emit({ route: { view: 'search' }, queueOpen: false, canGoBack: false, canGoForward: false, entry: 0, revision: 4 });
     const store = new AppStore(bridge);
 
     await store.connect();
 
-    expect(store.navigation).toEqual({ route: { view: 'search' }, queueOpen: false, canGoBack: false, canGoForward: false, revision: 4 });
+    expect(store.navigation).toEqual({ route: { view: 'search' }, queueOpen: false, canGoBack: false, canGoForward: false, entry: 0, revision: 4 });
   });
 
   it('keeps the message when Rust cannot be reached, and clears it on success', async () => {

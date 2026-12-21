@@ -20,6 +20,7 @@ pub enum Step {
 pub(super) struct Visit {
     pub(super) route: Route,
     pub(super) hit: Option<Hit>,
+    pub(super) entry: u64,
 }
 
 /// Both stacks have their nearest place last.
@@ -125,6 +126,20 @@ mod tests {
         assert_eq!(forward.route, Route::Search);
         assert_eq!(state.step(Step::Forward).unwrap().route, Route::Library);
         assert_eq!(state.step(Step::Forward), None);
+    }
+
+    #[test]
+    fn a_step_returns_to_the_entry_that_was_left_and_a_new_place_gets_its_own() {
+        let mut state = AppState::default();
+        let search = state.navigate(Route::Search).unwrap().unwrap().entry;
+        let home = state.navigate(Route::Home).unwrap().unwrap().entry;
+        assert!(home != search && home != 0);
+
+        assert_eq!(state.toggle_queue().entry, home);
+        assert_eq!(state.step(Step::Back).unwrap().entry, search);
+        assert_eq!(state.step(Step::Back).unwrap().entry, 0);
+        assert_eq!(state.step(Step::Forward).unwrap().entry, search);
+        assert_eq!(state.step(Step::Forward).unwrap().entry, home);
     }
 
     #[test]

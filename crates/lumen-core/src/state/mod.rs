@@ -39,6 +39,9 @@ pub struct NavigationState {
     /// Whether there is an earlier place to go back to.
     pub can_go_back: bool,
     pub can_go_forward: bool,
+    /// Names this place in the history. Back and forward bring it again, so the
+    /// UI can put the page back as it was left.
+    pub entry: u64,
     pub revision: u64,
 }
 
@@ -92,6 +95,7 @@ impl AppState {
                 queue_open: false,
                 can_go_back: false,
                 can_go_forward: false,
+                entry: 0,
                 revision: 0,
             },
             history: History::default(),
@@ -140,7 +144,8 @@ impl AppState {
                 .map(|page| page.hit.clone()),
             _ => None,
         };
-        Visit { route, hit }
+        let entry = self.navigation.entry;
+        Visit { route, hit, entry }
     }
 
     fn leave_for(&mut self, route: Route, leaving: Visit) -> Option<NavigationState> {
@@ -148,15 +153,21 @@ impl AppState {
             return None;
         }
         self.history.record(leaving);
-        Some(self.show(route))
+        Some(self.show(route, self.next_entry()))
     }
 
-    fn show(&mut self, route: Route) -> NavigationState {
+    /// An entry not used before: the revision of the change that first shows it.
+    fn next_entry(&self) -> u64 {
+        self.navigation.revision + 1
+    }
+
+    fn show(&mut self, route: Route, entry: u64) -> NavigationState {
         self.navigation = NavigationState {
             route,
             queue_open: self.navigation.queue_open,
             can_go_back: self.history.can_go_back(),
             can_go_forward: self.history.can_go_forward(),
+            entry,
             revision: self.navigation.revision + 1,
         };
         self.navigation.clone()
@@ -169,7 +180,7 @@ impl AppState {
         if let Some(hit) = next.hit {
             self.open_page(hit);
         }
-        Some(self.show(next.route))
+        Some(self.show(next.route, next.entry))
     }
 
     /// Forgets the playlist `id`, which has just been removed, and moves to the
@@ -188,7 +199,12 @@ impl AppState {
         let changed = showing
             || self.navigation.can_go_back != self.history.can_go_back()
             || self.navigation.can_go_forward != self.history.can_go_forward();
-        changed.then(|| self.show(route))
+        let entry = if showing {
+            self.next_entry()
+        } else {
+            self.navigation.entry
+        };
+        changed.then(|| self.show(route, entry))
     }
 
     /// Shows or hides the queue panel.
@@ -392,6 +408,7 @@ mod tests {
                 queue_open: false,
                 can_go_back: true,
                 can_go_forward: false,
+                entry: 1,
                 revision: 1
             })
         );
@@ -402,6 +419,7 @@ mod tests {
                 queue_open: false,
                 can_go_back: true,
                 can_go_forward: false,
+                entry: 2,
                 revision: 2
             })
         );
@@ -510,6 +528,7 @@ mod tests {
                 "queueOpen": false,
                 "canGoBack": false,
                 "canGoForward": false,
+                "entry": 0,
                 "revision": 0
             } })
         );

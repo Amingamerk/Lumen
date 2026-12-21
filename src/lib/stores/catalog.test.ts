@@ -192,6 +192,24 @@ describe('CatalogStore', () => {
       expect(catalog.discover?.source).toBeNull();
     });
 
+    it('leaves the newer chip selected when an older chip fails late', async () => {
+      const { bridge, catalog } = setUp();
+      await catalog.openDiscover();
+      const slow = deferred<undefined>();
+      vi.spyOn(bridge, 'getDiscover').mockImplementationOnce(async () => {
+        await slow.promise;
+        throw 'library unavailable';
+      });
+
+      const older = catalog.setDiscoverSource('youtube');
+      await catalog.setDiscoverSource('soundcloud');
+      slow.resolve(undefined);
+      await older;
+
+      expect(catalog.discoverSource).toBe('soundcloud');
+      expect(catalog.discover?.source).toBe('soundcloud');
+    });
+
     it('does not let a late answer replace a newer one', async () => {
       const { bridge, catalog } = setUp();
       const ask = bridge.getDiscover;
