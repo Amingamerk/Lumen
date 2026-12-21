@@ -54,11 +54,17 @@ describe('MainFrame', () => {
     expect(screen.getByText('Page body')).toBeTruthy();
   });
 
-  it('glows only on Home', async () => {
+  it('glows on Home, Discover and Library only, with one persistent beam', async () => {
     const { container, rerender } = open('home');
-    expect(container.querySelector('.beam')).toBeTruthy();
+    const beam = container.querySelector('.beam');
+    expect(beam).toBeTruthy();
 
-    await rerender({ view: 'library', pageKey: 'library', children: body() });
+    for (const view of ['discover', 'library'] as const) {
+      await rerender({ view, pageKey: view, children: body() });
+      expect(container.querySelector('.beam')).toBe(beam);
+    }
+
+    await rerender({ view: 'settings', pageKey: 'settings', children: body() });
 
     expect(container.querySelector('.beam')).toBeNull();
   });
