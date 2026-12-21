@@ -176,18 +176,34 @@ impl Library {
 
         let top_artists: Vec<TopArtistStat> = {
             let mut stmt = conn.prepare_cached(
-                "SELECT
-                    a.value,
+                "WITH heard AS (
+                    SELECT a.value AS artist, h.track_id, h.listened_ms, h.started_at,
+                           t.artwork_url IS NOT NULL AS has_art
+                    FROM history h
+                    JOIN tracks t ON t.id = h.track_id
+                    JOIN json_each(t.artists) a
+                    WHERE (?1 = 0 OR h.started_at >= ?1)
+                      AND a.value <> ''
+                 ),
+                 ranked AS (
+                    SELECT artist, track_id,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY artist
+                               ORDER BY COUNT(*) DESC, MAX(started_at) DESC, track_id ASC
+                           ) AS place
+                    FROM heard
+                    WHERE has_art
+                    GROUP BY artist, track_id
+                 )
+                 SELECT
+                    heard.artist,
                     COUNT(*) AS plays,
-                    COALESCE(SUM(h.listened_ms), 0) AS listened_ms,
-                    MAX(CASE WHEN t.artwork_url IS NOT NULL THEN t.id END) AS cover_track
-                 FROM history h
-                 JOIN tracks t ON t.id = h.track_id
-                 JOIN json_each(t.artists) a
-                 WHERE (?1 = 0 OR h.started_at >= ?1)
-                   AND a.value <> ''
-                 GROUP BY a.value
-                 ORDER BY plays DESC, listened_ms DESC, a.value ASC
+                    COALESCE(SUM(heard.listened_ms), 0) AS listened_ms,
+                    MAX(ranked.track_id) AS cover_track
+                 FROM heard
+                 LEFT JOIN ranked ON ranked.artist = heard.artist AND ranked.place = 1
+                 GROUP BY heard.artist
+                 ORDER BY plays DESC, listened_ms DESC, heard.artist ASC
                  LIMIT ?2",
             )?;
             stmt.query_map([since_ms, sql_int(TOP_LIMIT)], |row| {
@@ -349,5 +365,33 @@ mod tests {
         assert_eq!(stats.total_plays, 15);
         assert_eq!(stats.top_tracks.len(), 10);
         assert_eq!(stats.top_artists.len(), 10);
+    }
+
+    #[test]
+    fn an_artists_cover_is_their_most_played_song_with_a_picture() {
+        let (library, _) = memory();
+        let liked = track_from(1, "Ada Brook", SourceKind::YouTube);
+        let rarer = track_from(9, "Ada Brook", SourceKind::YouTube);
+        let bare = Track {
+            artwork_url: None,
+            ..track_from(5, "Ada Brook", SourceKind::YouTube)
+        };
+        let mut at = START_MS;
+        let mut n = 0_u64;
+        for (track, times) in [(&rarer, 1), (&liked, 3), (&bare, 6)] {
+            for _ in 0..times {
+                n += 1;
+                at += 1_000;
+                library.begin_play(n, track, at).unwrap();
+                library
+                    .end_play(n, Duration::from_secs(30), EndReason::Finished)
+                    .unwrap();
+            }
+        }
+
+        let stats = library.listening_stats(StatsRange::All).unwrap();
+
+        assert_eq!(stats.top_artists[0].plays, 10);
+        assert_eq!(stats.top_artists[0].cover_track, Some(liked.id));
     }
 }

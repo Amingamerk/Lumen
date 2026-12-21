@@ -129,6 +129,16 @@ fn append(
     added_at: Option<u64>,
 ) -> Result<usize, LibraryError> {
     let track_id = tracks::ensure(tx, track)?;
+    append_stored(tx, id, track_id, added_at)
+}
+
+/// Like `append`, for a Track already stored under `track_id`.
+fn append_stored(
+    tx: &Transaction<'_>,
+    id: &str,
+    track_id: Uuid,
+    added_at: Option<u64>,
+) -> Result<usize, LibraryError> {
     let position = count_entries(tx, id)?;
     tx.execute(
         "INSERT INTO playlist_entries (playlist_id, position, track_id, added_at)
@@ -326,7 +336,7 @@ impl Library {
         require(&conn, id)?;
         // A name chosen here is kept when a service lists the playlist again.
         conn.execute(
-            "UPDATE playlists SET name = ?2, locally_renamed = 1 WHERE id = ?1",
+            "UPDATE playlists SET name = ?2, locally_renamed = 1 WHERE id = ?1 AND name <> ?2",
             params![id, name],
         )?;
         summary(&conn, id)
@@ -547,12 +557,13 @@ impl Library {
         let mut conn = self.conn();
         require(&conn, id)?;
         let tx = conn.transaction()?;
-        matches::skip_lookup_unless_imported(&tx, tracks::ensure(&tx, track)?)?;
-        let position = append(&tx, id, track, Some(now))?;
+        let track_id = tracks::ensure(&tx, track)?;
+        matches::skip_lookup_unless_imported(&tx, track_id)?;
+        let position = append_stored(&tx, id, track_id, Some(now))?;
         // A song put back is wanted again: updates may add it too.
         tx.execute(
             "DELETE FROM removed_playlist_entries WHERE playlist_id = ?1 AND track_id = ?2",
-            params![id, track.id.to_string()],
+            params![id, track_id.to_string()],
         )?;
         tx.commit()?;
         Ok(position)
@@ -714,6 +725,8 @@ impl Library {
 mod tests {
     use std::time::Duration;
 
+    use uuid::Uuid;
+
     use crate::library::testing::{START_MS, library_at, memory, reopen, song};
     use crate::library::update::ListedPlaylist;
     use crate::library::{EndReason, LibraryError, Listed, SpotifyPlaylist};
@@ -792,6 +805,47 @@ mod tests {
     fn songs_of(library: &Library, id: &str) -> Vec<String> {
         let slice = library.playlist_slice(id, 0, 50).unwrap();
         slice.tracks.into_iter().map(|row| row.title).collect()
+    }
+
+    #[test]
+    fn putting_back_a_song_under_another_id_clears_its_removal() {
+        let (library, _) = memory();
+        let id = read_spotify(&library, "Theirs", &[1, 2]).expect("written");
+        assert!(library.remove_from_playlist(&id, 0, song(1).id).unwrap());
+        let again = Track {
+            id: Uuid::from_u128(99),
+            ..song(1)
+        };
+
+        library.add_to_playlist(&id, &again).unwrap();
+
+        let left: i64 = library
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM removed_playlist_entries WHERE playlist_id = ?1",
+                [&id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn renaming_to_the_same_name_does_not_pin_it() {
+        let (library, _) = memory();
+        let playlist = library.create_playlist("Same").unwrap();
+
+        library.rename_playlist(&playlist.id, " Same ").unwrap();
+
+        let pinned: i64 = library
+            .conn()
+            .query_row(
+                "SELECT locally_renamed FROM playlists WHERE id = ?1",
+                [&playlist.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(pinned, 0);
     }
 
     #[test]

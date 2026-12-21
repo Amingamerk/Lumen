@@ -330,13 +330,15 @@ fn relay_current(
         let sleep_ended = player.take_sleep_ended();
         (heard, sleep_ended)
     };
-    if let Some(heard) = heard {
-        announce(&heard, sink)?;
-    }
+    // The timer is told even when the announcement fails, else it stays set.
+    let announced = match heard {
+        Some(heard) => announce(&heard, sink),
+        None => Ok(()),
+    };
     if sleep_ended {
         sink.sleep_timer_ended();
     }
-    Ok(())
+    announced
 }
 
 /// Sends what the engine found out.
@@ -455,6 +457,55 @@ mod tests {
         assert!(audio.stop(), "the event thread is still running");
         drop(handle);
     }
+    /// A window that cannot be reached, which counts the sleep timer's end.
+    #[derive(Default)]
+    struct DeafSink {
+        sleeps: Cell<usize>,
+    }
+
+    impl EventSink for DeafSink {
+        fn navigation_changed(&self, _: &NavigationState) -> Result<(), IpcError> {
+            Ok(())
+        }
+        fn player_changed(&self, _: &PlayerState) -> Result<(), IpcError> {
+            Err(IpcError::SleepTimer("window gone".to_owned()))
+        }
+        fn player_position(&self, _: &PlayerPosition) -> Result<(), IpcError> {
+            Ok(())
+        }
+        fn search_changed(&self, _: &SearchView) -> Result<(), IpcError> {
+            Ok(())
+        }
+        fn likes_changed(&self, _: &crate::ipc::library::LikesChanged) -> Result<(), IpcError> {
+            Ok(())
+        }
+        fn history_changed(&self, _: &crate::ipc::library::HistoryChanged) -> Result<(), IpcError> {
+            Ok(())
+        }
+        fn playlists_changed(
+            &self,
+            _: &crate::ipc::playlists::PlaylistsChanged,
+        ) -> Result<(), IpcError> {
+            Ok(())
+        }
+        fn sleep_timer_ended(&self) {
+            self.sleeps.set(self.sleeps.get() + 1);
+        }
+    }
+
+    #[test]
+    fn the_sleep_timer_ends_even_when_the_announcement_fails() {
+        let (handle, _) = real();
+        handle.play_file(PathBuf::from(r"C:\music\tone.wav"));
+        lock(&handle.player).set_stop_after_track(true);
+        let sink = DeafSink::default();
+
+        let result = relay_current(&handle.player, || true, EngineEvent::Ended, &sink);
+
+        assert!(result.is_err());
+        assert_eq!(sink.sleeps.get(), 1);
+    }
+
     #[test]
     fn an_event_of_a_song_the_engine_let_go_of_is_dropped() {
         let (handle, _) = real();
