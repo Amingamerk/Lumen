@@ -1,6 +1,8 @@
 @layer base {
   :root {
-    --topbar-height: 64px;
+    /* The window's own top bar, across the full width: Windows 11's title bar
+       is 32 px, a music app's is a little taller to hold the search field. */
+    --topbar-height: 52px;
     /* The window's caption buttons, three of them side by side, as tall as the
        topbar so they share its centerline with Settings. */
     --caption-height: var(--topbar-height);

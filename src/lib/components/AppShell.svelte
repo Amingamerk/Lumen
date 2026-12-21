@@ -1,6 +1,8 @@
 <!--
-  The window: the library panel, the main view and the right panel side by side
-  on one seamless surface, over the player bar. The two side panels can be resized.
+  The window: one full-width top bar, then the library panel, the main view and
+  the right panel side by side on one seamless surface, over the player bar. The
+  bar belongs to the window, not to a page, so it never moves, whatever is on
+  show. The two side panels can be resized.
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
@@ -9,6 +11,8 @@
 
   interface Props {
     panels: PanelsStore;
+    /** The window's top bar; it takes the grid area `topbar`, the full width. */
+    topbar: Snippet;
     left: Snippet;
     /** The main view; it takes the grid area `stage`. */
     main: Snippet;
@@ -20,7 +24,7 @@
     leftHidden?: boolean;
   }
 
-  let { panels, left, main, right, player, leftHidden = false }: Props = $props();
+  let { panels, topbar, left, main, right, player, leftHidden = false }: Props = $props();
 </script>
 
 <div
@@ -30,6 +34,10 @@
   style:--panel-left="{panels.widths.left}px"
   style:--panel-right="{panels.widths.right}px"
 >
+  <header class="shell-top">
+    {@render topbar()}
+  </header>
+
   <div class="shell-left" inert={leftHidden}>
     {@render left()}
     {#if !leftHidden}

@@ -19,6 +19,17 @@
       color var(--duration-hover) var(--ease-glide);
   }
 
+  .player-centre .icon-btn-accent:not(:disabled) {
+    transition:
+      background-color var(--duration-hover) var(--ease-glide),
+      color var(--duration-hover) var(--ease-glide),
+      scale var(--duration-hover) var(--ease-glide);
+  }
+
+  .player-centre .icon-btn-accent:hover:not(:disabled) {
+    scale: 1.06;
+  }
+
   .btn:active:not(:disabled),
   .icon-btn:active:not(:disabled),
   .chip:active:not(:disabled) {

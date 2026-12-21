@@ -1,9 +1,12 @@
 <!--
-  The main view's top bar: back and forward, the search field, which works from
-  every page, and Settings, which toggles back when pressed on Settings. The main frame holds it and tints it.
+  The window's top bar: back and forward, the search field, which works from
+  every page, and Settings, which toggles back when pressed on Settings. The app
+  shell holds it across the full width, so it looks and sits the same on every
+  page, with the panels open or shut.
 -->
 <script lang="ts">
   import EyeSlashIcon from 'phosphor-svelte/lib/EyeSlashIcon';
+  import XIcon from 'phosphor-svelte/lib/XIcon';
   import { releasePointerFocus } from '../focus';
   import ChromeIcon from './ui/ChromeIcon.svelte';
   import IconButton from './ui/IconButton.svelte';
@@ -50,6 +53,12 @@
     box.focus();
     box.select();
   }
+
+  /** Empties the field and keeps the keyboard in it, ready for the next word. */
+  function clear() {
+    ontype('');
+    box.focus();
+  }
 </script>
 
 <div class="topbar-row" data-titlebar>
@@ -93,6 +102,13 @@
       value={query}
       oninput={(event) => ontype(event.currentTarget.value)}
     />
+    {#if query}
+      <button type="button" class="search-clear" aria-label="Clear search" onclick={clear}>
+        <XIcon size={14} weight="bold" aria-hidden="true" />
+      </button>
+    {:else}
+      <kbd class="search-hint" aria-hidden="true">Ctrl&nbsp;F</kbd>
+    {/if}
   </form>
 
   <div class="flex items-center justify-end gap-3">
@@ -122,5 +138,6 @@
         <ChromeIcon name="gear" />
       </IconButton>
     </Tooltip>
+    <span class="topbar-rule" aria-hidden="true"></span>
   </div>
 </div>

@@ -136,13 +136,13 @@
   }
 
   /*
-   * The column names stay put below the top bar while the rows pass under them.
-   * Until then the backdrop shows through; stuck, they sit on a bar across the
-   * whole main view.
+   * The column names stay put at the top of the main view while the rows pass
+   * under them. Until then the backdrop shows through; stuck, they sit on a bar
+   * across the whole main view.
    */
   .track-head {
     position: sticky;
-    top: var(--topbar-height);
+    top: 0;
     z-index: var(--z-sticky);
     margin-inline: calc(-1 * var(--page-pad));
     padding-inline: var(--page-pad);

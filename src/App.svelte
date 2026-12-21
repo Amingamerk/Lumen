@@ -314,25 +314,25 @@
   />
 {/snippet}
 
+{#snippet topBar()}
+  <TopBar
+    bind:this={searchbar}
+    canGoBack={store.navigation?.canGoBack ?? false}
+    canGoForward={store.navigation?.canGoForward ?? false}
+    onback={() => void store.back()}
+    onforward={() => void store.forward()}
+    query={catalog.typed ?? (searching ? (catalog.search?.query ?? '') : '')}
+    ontype={type}
+    onsubmit={search}
+    inSettings={route?.view === 'settings'}
+    onsettings={toggleSettings}
+    privateSession={library.privateSession}
+    onendprivate={() => void library.setPrivateSession(false)}
+  />
+{/snippet}
+
 {#snippet mainView()}
   <MainFrame view={route?.view} {pageKey}>
-    {#snippet topbar()}
-      <TopBar
-        bind:this={searchbar}
-        canGoBack={store.navigation?.canGoBack ?? false}
-        canGoForward={store.navigation?.canGoForward ?? false}
-        onback={() => void store.back()}
-        onforward={() => void store.forward()}
-        query={catalog.typed ?? (searching ? (catalog.search?.query ?? '') : '')}
-        ontype={type}
-        onsubmit={search}
-        inSettings={route?.view === 'settings'}
-        onsettings={toggleSettings}
-        privateSession={library.privateSession}
-        onendprivate={() => void library.setPrivateSession(false)}
-      />
-    {/snippet}
-
     <ErrorBanner
       sources={failable}
       {expired}
@@ -499,6 +499,7 @@
 {:else}
   <AppShell
     {panels}
+    topbar={topBar}
     left={sidebar}
     main={mainView}
     right={queueOpen ? queuePanel : undefined}

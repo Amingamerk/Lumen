@@ -347,9 +347,10 @@ describe('Home', () => {
 });
 
 describe('Search', () => {
-  const box = () => main().getByRole<HTMLInputElement>('searchbox');
+  const topbar = () => within(screen.getByRole('banner'));
+  const box = () => topbar().getByRole<HTMLInputElement>('searchbox');
   const chip = (name: string) => main().getByRole<HTMLInputElement>('radio', { name });
-  const enter = () => fireEvent.submit(main().getByRole('search'));
+  const enter = () => fireEvent.submit(topbar().getByRole('search'));
   const type = (value: string) => fireEvent.input(box(), { target: { value } });
   const heading = (name: string | RegExp) => main().findByRole('heading', { name });
 
