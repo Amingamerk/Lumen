@@ -32,10 +32,7 @@ impl ServerConfig {
                 .map_err(|_| ConfigError::BadBind)?,
             None => DEFAULT_BIND,
         };
-        let allow = matches!(
-            get("LUMEN_ALLOW_NON_LOOPBACK").as_deref().map(str::trim),
-            Some("1" | "true")
-        );
+        let allow = get("LUMEN_ALLOW_NON_LOOPBACK").as_deref().map(str::trim) == Some("1");
         Self::new(bind, allow)
     }
 
@@ -93,12 +90,15 @@ mod tests {
 
     #[test]
     fn opt_in_must_be_exactly_one() {
-        assert!(
-            cfg(&[
-                ("LUMEN_BIND", "0.0.0.0:4533"),
-                ("LUMEN_ALLOW_NON_LOOPBACK", "0")
-            ])
-            .is_err()
-        );
+        for value in ["0", "true", "yes", ""] {
+            assert!(
+                cfg(&[
+                    ("LUMEN_BIND", "0.0.0.0:4533"),
+                    ("LUMEN_ALLOW_NON_LOOPBACK", value)
+                ])
+                .is_err(),
+                "{value:?} must not opt in"
+            );
+        }
     }
 }

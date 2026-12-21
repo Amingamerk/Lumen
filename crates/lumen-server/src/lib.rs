@@ -3,4 +3,6 @@
 pub mod app;
 pub mod auth;
 pub mod config;
+pub mod cover;
 pub mod envelope;
+pub mod init_auth;
