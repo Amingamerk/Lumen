@@ -14,14 +14,13 @@ use super::blocking;
 use super::library::LibraryHandle;
 use super::playback::AppResolver;
 use super::switch::KeptSwitch;
+use crate::paths::AppPaths;
 use crate::resolver::Sidecars;
 use crate::resolver::update::{GitHub, Outcome, Updater, bundled_version};
 use crate::sources::youtube::SystemClock;
 
 /// The switch is kept in the library under this setting.
 const SETTING: KeptSwitch = KeptSwitch("ytdlp_auto_update");
-/// The updated copy and its record, in the app's local data folder.
-pub(super) const FOLDER: &str = "yt-dlp-update";
 /// The check waits this long after start, so it never slows the start down.
 const START_DELAY: Duration = Duration::from_secs(30);
 
@@ -34,14 +33,14 @@ pub struct UpdateHandle {
 
 /// Takes up an earlier update at once, then checks for a newer one a little
 /// later. Never fails the start.
-pub fn start<R: Runtime>(app: &AppHandle<R>) {
+pub fn start<R: Runtime>(app: &AppHandle<R>, paths: &AppPaths) {
     let library = super::library::open_shared(app);
     let handle = UpdateHandle {
         enabled: Arc::new(AtomicBool::new(SETTING.enabled_in(library.as_deref()))),
         checking: Arc::new(AtomicBool::new(false)),
     };
     app.manage(handle.clone());
-    run(app, handle, true);
+    run(app, handle, true, paths);
 }
 
 /// Runs `take_up` on a blocking thread, releasing `hold` when it ends, panics
@@ -74,10 +73,8 @@ fn updater(
 
 /// One check in the background, unless one is running already. At start an
 /// earlier update is taken up first, and resolves wait for that.
-fn run<R: Runtime>(app: &AppHandle<R>, handle: UpdateHandle, at_start: bool) {
-    let Ok(dir) = app.path().app_local_data_dir().map(|dir| dir.join(FOLDER)) else {
-        return;
-    };
+fn run<R: Runtime>(app: &AppHandle<R>, handle: UpdateHandle, at_start: bool, paths: &AppPaths) {
+    let dir = paths.bin_dir.clone();
     let Some(resolver) = app.try_state::<Arc<AppResolver>>() else {
         return;
     };
@@ -140,6 +137,7 @@ pub async fn set_ytdlp_auto_update<R: Runtime>(
     app: AppHandle<R>,
     handle: State<'_, UpdateHandle>,
     library: State<'_, LibraryHandle>,
+    paths: State<'_, AppPaths>,
     enabled: bool,
 ) -> Result<bool, IpcError> {
     let library = library.inner().clone();
@@ -147,7 +145,7 @@ pub async fn set_ytdlp_auto_update<R: Runtime>(
     let handle = handle.inner().clone();
     handle.enabled.store(enabled, Ordering::SeqCst);
     if enabled {
-        run(&app, handle, false);
+        run(&app, handle, false, &paths);
     }
     Ok(enabled)
 }

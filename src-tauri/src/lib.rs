@@ -10,6 +10,7 @@ mod logging;
 mod lyrics;
 mod matching;
 mod media;
+pub mod paths;
 mod queue;
 mod recs;
 mod release;
@@ -35,16 +36,17 @@ pub fn run() -> Result<(), tauri::Error> {
         .collect();
     let list = state::wants_list(&args);
     let context = tauri::generate_context!();
+    let identifier = context.config().identifier.clone();
+    let paths = paths::AppPaths::from_env(&identifier);
     // First, so that a failure while starting is written down: release builds
     // have no console.
-    let logs = logging::start(&context.config().identifier, list);
-    if let Err(error) = ipc::media::identify(&context.config().identifier) {
+    let logs = logging::start(list, paths.as_ref());
+    if let Err(error) = ipc::media::identify(&identifier) {
         tracing::warn!("no app identity: {error}");
     }
-    let identifier = context.config().identifier.clone();
     let stages = startup::Stages::default();
     let result = match startup::require_libmpv(startup::load_libmpv) {
-        Ok(()) => build_and_run(context, args, &logs, &stages)
+        Ok(()) => build_and_run(context, args, &logs, &stages, paths.as_ref())
             .map_err(|error| (startup::classify(&stages, from_setup(&error)), error)),
         Err(failure) => Err((
             failure,
@@ -74,7 +76,13 @@ fn build_and_run(
     args: Vec<String>,
     logs: &logging::Logs,
     stages: &startup::Stages,
+    paths: Option<&paths::AppPaths>,
 ) -> Result<(), tauri::Error> {
+    let paths = paths.ok_or_else(|| {
+        tauri::Error::Anyhow(anyhow::anyhow!(
+            "there is no local app data folder for Lumen's files"
+        ))
+    })?;
     let list = state::wants_list(&args);
     let keep = state::wants_kept_list(&args);
     let quit_on_close = ipc::tray::wants_quit_on_close(&args);
@@ -108,37 +116,39 @@ fn build_and_run(
             });
         })
         .manage(logs.clone())
+        .manage((*paths).clone())
         .manage(ipc::SharedState::new(state::AppState::from_args(args)))
         .setup({
             let stages = stages.clone();
             let logs = logs.clone();
+            let paths = (*paths).clone();
             move |app| {
                 // The single-instance plugin has run by now: a second launch has
                 // already exited, so the log's files may rotate.
                 logs.rotate_from_now();
                 tracing::info!("Lumen {} started", env!("CARGO_PKG_VERSION"));
                 stages.mark(Failure::Folders, ipc::art::start(app.handle()))?;
-                stages.mark(Failure::Folders, ipc::youtube::start(app.handle()))?;
+                stages.mark(Failure::Folders, ipc::youtube::start(app.handle(), &paths))?;
                 // Session-only flag starts false on every launch; shared with HistoryWriter.
                 app.manage(ipc::private_session::PrivateSessionHandle::default());
                 stages.mark(
                     Failure::Folders,
-                    ipc::library::start(app.handle(), list, keep),
+                    ipc::library::start(app.handle(), list, keep, &paths),
                 )?;
                 ipc::lyrics::start(app.handle());
-                ipc::spotify::start(app.handle(), list)?;
-                ipc::spotify_playback::start(app.handle(), list)?;
+                ipc::spotify::start(app.handle(), list, &paths)?;
+                ipc::spotify_playback::start(app.handle(), list, &paths)?;
                 ipc::spotify_player::start(app.handle());
-                ipc::soundcloud::start(app.handle(), list)?;
+                ipc::soundcloud::start(app.handle(), list, &paths)?;
                 // After the account and the library, which it uses.
                 ipc::youtube_import::start(app.handle());
                 ipc::matching::start(app.handle());
                 // After every service it asks, and long after the window shows.
                 ipc::auto_update::start(app.handle(), list);
                 app.manage(ipc::review::ReviewHandle::default());
-                ipc::playback::start(app.handle())?;
+                ipc::playback::start(app.handle(), &paths)?;
                 // After the resolver, whose yt-dlp it keeps current.
-                ipc::ytdlp_update::start(app.handle());
+                ipc::ytdlp_update::start(app.handle(), &paths);
                 stages.mark(Failure::Player, ipc::player::start(app.handle(), play_file))?;
                 // Never on at launch; the tray menu and the window turn it on.
                 app.manage(ipc::mini::MiniPlayer::default());

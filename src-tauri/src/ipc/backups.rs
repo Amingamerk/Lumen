@@ -16,8 +16,6 @@ use crate::library::{Backups, Library};
 /// Sent to the UI with the reason, in words, when a copy failed.
 pub const BACKUP_FAILED: &str = "library-backup-failed";
 
-/// The folder inside the app's local data folder.
-const FOLDER: &str = "backups";
 /// The daily copy waits this long after start, so it never competes with it.
 const START_DELAY: Duration = Duration::from_secs(20);
 
@@ -47,8 +45,8 @@ impl BackupHandle {
 
 /// The folder for this run's copies. A `--list` run uses a throwaway library
 /// in the temp folder, so it gets none and the user's folder stays theirs.
-pub fn folder_for(list: bool, data_dir: &Path) -> Option<Backups> {
-    (!list).then(|| Backups::new(data_dir.join(FOLDER)))
+pub fn folder_for(list: bool, backup_dir: &Path) -> Option<Backups> {
+    (!list).then(|| Backups::new(backup_dir.to_owned()))
 }
 
 /// Takes the copy made before a migration into account and, a little after
@@ -135,12 +133,12 @@ mod tests {
 
     #[test]
     fn a_list_run_gets_no_backup_folder_and_a_normal_run_one_in_its_data_folder() {
-        let data = Path::new("data");
+        let backup_dir = Path::new("data").join("backups");
 
-        assert_eq!(folder_for(true, data), None);
+        assert_eq!(folder_for(true, &backup_dir), None);
         assert_eq!(
-            folder_for(false, data).unwrap().dir(),
-            Path::new("data").join("backups")
+            folder_for(false, &backup_dir).unwrap().dir(),
+            backup_dir.as_path()
         );
     }
 

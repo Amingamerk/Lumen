@@ -11,7 +11,6 @@
 mod rotate;
 mod scrub;
 
-use std::ffi::OsString;
 use std::fmt::Display;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -29,6 +28,8 @@ use tracing_subscriber::{Layer, registry};
 
 use rotate::{Release, RotatingFile};
 pub use scrub::scrub;
+
+use crate::paths::AppPaths;
 
 /// Each file holds up to this much.
 const MAX_BYTES: u64 = 512 * 1024;
@@ -89,11 +90,11 @@ impl Logs {
 /// Tauri puts it as well. A `--list` run uses a folder of its own in the temp
 /// folder (not the library's, which that run empties), so it never rotates the
 /// real log.
-fn folder(identifier: &str, list: bool, local: Option<OsString>, temp: &Path) -> Option<PathBuf> {
+fn folder(list: bool, paths: Option<&AppPaths>, temp: &Path) -> Option<PathBuf> {
     if list {
         return Some(temp.join("lumen-list-logs"));
     }
-    Some(PathBuf::from(local?).join(identifier).join("logs"))
+    Some(paths?.data_dir.join("logs"))
 }
 
 /// Starts the log at the top of `run`, so a failure while starting is written
@@ -101,14 +102,8 @@ fn folder(identifier: &str, list: bool, local: Option<OsString>, temp: &Path) ->
 /// log aside before it finds out it is not the only instance, so [`rotate_from_now`]
 /// lets them rotate once the single-instance check is past. Without a folder to
 /// write to the app still runs, with no log.
-pub fn start(identifier: &str, list: bool) -> Logs {
-    let dir = folder(
-        identifier,
-        list,
-        std::env::var_os("LOCALAPPDATA"),
-        &std::env::temp_dir(),
-    )
-    .unwrap_or_else(|| PathBuf::from("logs"));
+pub fn start(list: bool, paths: Option<&AppPaths>) -> Logs {
+    let dir = folder(list, paths, &std::env::temp_dir()).unwrap_or_else(|| PathBuf::from("logs"));
     let opened = open_log(&dir).and_then(|(writer, guard, release)| {
         // Development runs also print, as the app did before it had a log.
         let installed = if cfg!(debug_assertions) {
@@ -463,12 +458,9 @@ mod tests {
 
     #[test]
     fn the_log_folder_is_in_the_apps_local_data() {
-        let dir = folder(
-            "dev.lumen.player",
-            false,
-            Some("Local".into()),
-            Path::new("T"),
-        );
+        let paths = AppPaths::from_data_dir(PathBuf::from("Local").join("dev.lumen.player"));
+
+        let dir = folder(false, Some(&paths), Path::new("T"));
 
         assert_eq!(
             dir,
@@ -478,14 +470,16 @@ mod tests {
 
     #[test]
     fn a_list_run_logs_in_the_temp_folder_not_in_the_apps() {
-        let dir = folder(
-            "dev.lumen.player",
-            true,
-            Some("Local".into()),
-            Path::new("T"),
-        );
+        let paths = AppPaths::from_data_dir(PathBuf::from("Local").join("dev.lumen.player"));
+
+        let dir = folder(true, Some(&paths), Path::new("T"));
 
         assert_eq!(dir, Some(Path::new("T").join("lumen-list-logs")));
+    }
+
+    #[test]
+    fn with_no_local_app_data_the_log_goes_to_a_relative_folder() {
+        assert_eq!(folder(false, None, Path::new("T")), None);
     }
 
     /// The only crash file in `dir`, as a path.

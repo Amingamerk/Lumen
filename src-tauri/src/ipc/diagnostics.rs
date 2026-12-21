@@ -18,6 +18,7 @@ use super::soundcloud::SoundCloudHandle;
 use super::spotify::SpotifyHandle;
 use super::spotify_playback::SpotifyPlaybackHandle;
 use crate::logging::{Logs, scrub};
+use crate::paths::AppPaths;
 use crate::sources::spotify::{ImportState, ImportStatus};
 use crate::sources::youtube::{AccountStatus, GateView};
 
@@ -194,12 +195,9 @@ pub async fn get_diagnostics<R: Runtime>(
     spotify: State<'_, SpotifyHandle>,
     playback: State<'_, SpotifyPlaybackHandle>,
     logs: State<'_, Logs>,
+    paths: State<'_, AppPaths>,
 ) -> Result<String, String> {
-    let update_dir = app
-        .path()
-        .app_local_data_dir()
-        .ok()
-        .map(|dir| dir.join(super::ytdlp_update::FOLDER));
+    let update_dir = Some(paths.bin_dir.clone());
     let resolver_prefers_updated = resolver.youtube.ytdlp().chosen_is_updated().await;
     let lumen_version = app.package_info().version.to_string();
     let youtube = Arc::clone(account.youtube());

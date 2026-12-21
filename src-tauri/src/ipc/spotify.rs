@@ -8,6 +8,7 @@ use super::library::{self, LibraryHandle};
 use super::login_window::{LoginWindow, Profile, Settled, Watched};
 use super::{IpcError, MAIN_WINDOW, lock, login_window, matching, playlists};
 use crate::catalog::TrackSlice;
+use crate::paths::AppPaths;
 use crate::secrets::WindowsStore;
 use crate::sources::spotify::{
     CREDENTIAL_SERVICE, ImportState, ImportStatus, LIST_CREDENTIAL_SERVICE, LoginAttempt,
@@ -79,8 +80,8 @@ impl SpotifyHandle {
 /// Sets the import up and goes on with one an earlier run left unfinished. A
 /// `--list` run has a throwaway library and a stored session of its own, so it
 /// never touches the user's.
-pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
-    let gate_file = app.path().app_local_data_dir()?.join(GATE_FILE);
+pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool, paths: &AppPaths) -> anyhow::Result<()> {
+    let gate_file = paths.data_dir.join(GATE_FILE);
     let service = library::open_shared(app).map(|library| {
         let sink = app.clone();
         let written = app.clone();
