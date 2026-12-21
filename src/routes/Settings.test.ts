@@ -145,7 +145,10 @@ describe('Settings', () => {
       ['unignorePlaylist', 'spotify', 'abc'],
     ]);
     expect(await screen.findByText('No playlists are hidden.')).toBeTruthy();
-    expect(await screen.findByText('No imported playlists were deleted.')).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /^Deleted imported playlists/ })).toBeNull(),
+    );
+    expect(screen.queryByText('No imported playlists were deleted.')).toBeNull();
   });
 
   it('shows every service connection under Accounts', () => {

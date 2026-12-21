@@ -83,13 +83,6 @@
           A restored playlist comes back the next time you update your library.
         </p>
       </RestoreDisclosure>
-    {:else}
-      <div>
-        <h3 class="text-ink-soft font-semibold">Deleted imported playlists</h3>
-        {#if playlists.ignored}
-          <p class="text-ink-faint mt-1 text-sm">No imported playlists were deleted.</p>
-        {/if}
-      </div>
     {/if}
     {#if playlists.error}<p class="text-sm" role="alert">{playlists.error}</p>{/if}
   </div>

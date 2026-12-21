@@ -340,6 +340,11 @@ describe('an imported playlist', () => {
     await fireEvent.click(await screen.findByRole('button', { name: 'Import Road trip again' }));
 
     expect(bridge.commands).toEqual([['unignorePlaylist', 'spotify', 'abc']]);
-    expect(await screen.findByText('No imported playlists were deleted.')).toBeTruthy();
+    // Nothing left to restore: the whole section is gone.
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /^Deleted imported playlists/ })).toBeNull(),
+    );
+    expect(screen.queryByText('Deleted imported playlists')).toBeNull();
+    expect(screen.queryByText('No imported playlists were deleted.')).toBeNull();
   });
 });
