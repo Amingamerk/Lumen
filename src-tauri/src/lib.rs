@@ -19,7 +19,8 @@ mod sources;
 mod startup;
 mod state;
 
-pub use lumen_core::{catalog, guard, paths, sync};
+pub use lumen_core::paths;
+pub(crate) use lumen_core::{catalog, guard, sync};
 
 use startup::Failure;
 use tauri::{Manager, RunEvent, WindowEvent};

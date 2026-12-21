@@ -51,7 +51,7 @@ jobs:
         run: ./scripts/fetch-pinned-binaries.ps1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: src-tauri
+          workspaces: .
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -62,7 +62,7 @@ jobs:
       - name: Compute SHA-256 checksums
         shell: pwsh
         run: |
-          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe)
+          $installers = @(Get-ChildItem target/release/bundle/nsis/*-setup.exe)
           if ($installers.Count -ne 1) { throw "Expected one installer, found $($installers.Count)" }
           New-Item -ItemType Directory -Force release | Out-Null
           Copy-Item $installers[0] release/
