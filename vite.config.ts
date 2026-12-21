@@ -21,7 +21,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     // Only the app's tests; .claude/hooks has its own node:test suite.
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'mobile/src/**/*.test.ts'],
     setupFiles: ['src/test-setup.ts'],
   },
 });
