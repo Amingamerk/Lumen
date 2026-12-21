@@ -407,8 +407,10 @@ where
     ) -> Result<SoundcloudImport, String> {
         let (after, wrote) = self.keep(generation, change)?;
         if let Some(id) = wrote {
-            self.lock().update.wrote(&self.library, &id);
-            (self.wrote_playlist)(&id);
+            let told = self.lock().update.wrote(&self.library, &id);
+            if told {
+                (self.wrote_playlist)(&id);
+            }
         }
         Ok(after)
     }

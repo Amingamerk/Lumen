@@ -292,8 +292,10 @@ impl<S: SecretStore, T: Transport, C: GateClock> Import<S, T, C> {
                     library.store_youtube_entries(list, &page.entries, last, &after)
                 })?;
                 if let Some(id) = wrote {
-                    self.lock().update.wrote(&self.library, &id);
-                    (self.wrote_playlist)(&id);
+                    let told = self.lock().update.wrote(&self.library, &id);
+                    if told {
+                        (self.wrote_playlist)(&id);
+                    }
                 }
                 Ok(after)
             }

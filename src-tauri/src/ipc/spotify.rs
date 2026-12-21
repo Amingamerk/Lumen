@@ -283,8 +283,10 @@ async fn watch_login<R: Runtime>(app: AppHandle<R>, service: Arc<Service>, attem
         // A new sign-in is what an expired one waited for.
         matching::go_on(&app);
         if let Some(local) = service.take_pull_target() {
-            // How it ended is shown as the import state.
-            let _ = in_background(service.pull_playlist(&local)).await;
+            // How it ended is shown as the import state; the reason is logged.
+            if let Err(reason) = in_background(service.pull_playlist_after_login(&local)).await {
+                tracing::warn!("could not pull {local} after the sign-in: {reason}");
+            }
         } else if service.updating() {
             service.update().await;
         } else {

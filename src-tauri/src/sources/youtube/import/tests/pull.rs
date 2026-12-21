@@ -100,6 +100,8 @@ async fn pulling_with_nothing_new_changes_nothing() {
     f.import.pull_playlist("youtube-PL1").await.unwrap();
 
     assert_eq!(f.entries("youtube-PL1"), ["oneVideo001"]);
+    // The UI is not told of a playlist that did not change.
+    assert!(f.wrote.lock().unwrap().is_empty());
     assert_eq!(
         f.import.status().changes,
         Some(UpdateChanges {

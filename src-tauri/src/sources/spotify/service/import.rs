@@ -150,8 +150,9 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
         }
         let finished = match self.store(import, page) {
             Ok((finished, wrote)) => {
-                if let Some(id) = wrote {
-                    inner.update.wrote(&self.library, &id);
+                if let Some(id) = wrote
+                    && inner.update.wrote(&self.library, &id)
+                {
                     (self.wrote_playlist)(&id);
                 }
                 finished

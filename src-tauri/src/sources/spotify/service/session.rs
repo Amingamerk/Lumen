@@ -120,6 +120,8 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             if inner.update_attempt == Some(attempt.0) {
                 inner.update = UpdateRun::new(true);
             }
+            // The pull this sign-in was for is not coming.
+            inner.pull_target = None;
             let message = message.to_owned();
             self.change(&mut inner, ImportState::Stopped { message });
         }

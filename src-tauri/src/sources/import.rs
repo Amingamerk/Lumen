@@ -221,15 +221,18 @@ impl UpdateRun {
     }
 
     /// Counts the playlist `id` as changed if reading it left it other than it
-    /// was.
-    pub fn wrote(&mut self, library: &Library, id: &str) {
+    /// was, and says whether the UI is to be told of it. An import tells of
+    /// every write; an update only of one that changed something.
+    pub fn wrote(&mut self, library: &Library, id: &str) -> bool {
         if !self.on {
-            return;
+            return true;
         }
         let now = library.playlist_content(id).ok().flatten();
-        if now.as_ref() != self.before.get(id) {
+        let changed = now.as_ref() != self.before.get(id);
+        if changed {
             self.changed.insert(id.to_owned());
         }
+        changed
     }
 
     /// What to say it changed, once it is done.

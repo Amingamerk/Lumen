@@ -64,8 +64,14 @@ async fn pulling_keeps_a_name_the_user_chose() {
 
 #[tokio::test]
 async fn pulling_with_nothing_new_changes_nothing() {
-    let f = fixture();
+    let mut f = fixture();
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = Arc::clone(&told);
+    f.spotify = f
+        .restarted()
+        .on_playlist(move |id| sink.lock().unwrap().push(id.to_owned()));
     f.imported().await;
+    told.lock().unwrap().clear();
     f.ok(contents(&[4]));
 
     f.spotify
@@ -74,6 +80,8 @@ async fn pulling_with_nothing_new_changes_nothing() {
         .unwrap();
 
     assert_eq!(f.entries_of(1), ["Song 4"]);
+    // The UI is not told of a playlist that did not change.
+    assert!(told.lock().unwrap().is_empty());
     assert_eq!(
         f.changes(),
         Some(UpdateChanges {
@@ -143,6 +151,47 @@ async fn a_sign_in_made_for_a_pull_pulls_that_playlist_and_only_once() {
     let attempt = f.spotify.begin_pull_login(&local);
     f.spotify.retarget_login(false);
     assert!(f.spotify.complete_login(attempt, &session(COOKIE)).unwrap());
+    assert_eq!(f.spotify.take_pull_target(), None);
+}
+
+#[tokio::test]
+async fn a_pull_after_its_sign_in_runs_though_the_login_set_the_importing_state() {
+    let mut f = fixture();
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = Arc::clone(&told);
+    f.spotify = f
+        .restarted()
+        .on_playlist(move |id| sink.lock().unwrap().push(id.to_owned()));
+    f.imported().await;
+    f.spotify.cancel().unwrap();
+    told.lock().unwrap().clear();
+    let local = format!("spotify-{}", id(1));
+
+    let attempt = f.spotify.begin_pull_login(&local);
+    assert!(f.spotify.complete_login(attempt, &session(COOKIE)).unwrap());
+    assert_eq!(f.state(), ImportState::Importing);
+    // Not a second run in the way: the state is the sign-in's own.
+    assert_eq!(f.spotify.pull_playlist(&local).await, Err(BUSY.to_owned()));
+
+    f.token_flow();
+    f.ok(contents(&[4, 9]));
+    f.spotify.pull_playlist_after_login(&local).await.unwrap();
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.entries_of(1), ["Song 4", "Song 9"]);
+    assert_eq!(*told.lock().unwrap(), [local]);
+}
+
+#[tokio::test]
+async fn a_sign_in_that_fails_drops_the_pull_it_was_for() {
+    let f = fixture();
+    f.imported().await;
+    f.spotify.cancel().unwrap();
+    let local = format!("spotify-{}", id(1));
+
+    let attempt = f.spotify.begin_pull_login(&local);
+    assert!(f.spotify.fail_login(attempt, "closed"));
+
     assert_eq!(f.spotify.take_pull_target(), None);
 }
 

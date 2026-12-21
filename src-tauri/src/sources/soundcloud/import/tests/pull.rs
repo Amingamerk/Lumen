@@ -83,13 +83,20 @@ async fn pulling_keeps_a_name_the_user_chose() {
 
 #[tokio::test]
 async fn pulling_with_nothing_new_changes_nothing() {
-    let f = Fixture::new();
+    let mut f = Fixture::new();
+    let wrote: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = Arc::clone(&wrote);
+    f.import = Import::new(Arc::clone(&f.account), Arc::clone(&f.library), |_| {})
+        .on_playlist(move |id| sink.lock().unwrap().push(id.to_owned()));
     f.with_playlists().await;
+    wrote.lock().unwrap().clear();
     f.playlist(9, 2, &[]);
 
     f.import.pull_playlist("soundcloud-9").await.unwrap();
 
     assert_eq!(f.entries("soundcloud-9"), ["Song 2"]);
+    // The UI is not told of a playlist that did not change.
+    assert!(wrote.lock().unwrap().is_empty());
     assert_eq!(
         f.import.status().changes,
         Some(UpdateChanges {

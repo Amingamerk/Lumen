@@ -30,6 +30,7 @@ pub use lookup::LookupError;
 const UNREADABLE_SESSION: &str = "Lumen could not read the Spotify sign-in";
 /// Said when a pull needs a sign-in and there is none.
 const SIGN_IN_NEEDED: &str = "Spotify needs a new sign-in";
+const COOLING_DOWN: &str = "Spotify asked Lumen to slow down; try again in a little while";
 const LIBRARY_UNREADABLE: &str = "Lumen could not read its library";
 
 /// Where the import stands. The wire shape is mirrored in `src/lib/ipc.ts`.
@@ -256,6 +257,17 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     /// to show; where there is no sign-in it says so, and the caller can ask for
     /// one with [`Self::begin_pull_login`].
     pub async fn pull_playlist(&self, local: &str) -> Result<(), String> {
+        self.pull(local, false).await
+    }
+
+    /// Like [`Self::pull_playlist`], for the pull a sign-in was opened for:
+    /// completing that login has already put the service in the importing state
+    /// on this pull's behalf, which is not another run in the way.
+    pub async fn pull_playlist_after_login(&self, local: &str) -> Result<(), String> {
+        self.pull(local, true).await
+    }
+
+    async fn pull(&self, local: &str, after_login: bool) -> Result<(), String> {
         let playlist =
             pullable(&self.library, SourceKind::Spotify, local).map_err(
                 |refused| match refused {
@@ -283,7 +295,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             self.lock().state,
             ImportState::Importing | ImportState::CoolingDown { .. }
         );
-        if under_way {
+        if under_way && !after_login {
             return Err(BUSY.to_owned());
         }
         self.go(Mode::Pull(local.to_owned(), playlist)).await;
@@ -292,6 +304,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             ImportState::Stopped { message } => Err(message),
             ImportState::Expired => Err(SIGN_IN_NEEDED.to_owned()),
             ImportState::Paused => Err("Spotify has paused Lumen for now".to_owned()),
+            ImportState::CoolingDown { .. } => Err(COOLING_DOWN.to_owned()),
             _ => Err(BUSY.to_owned()),
         }
     }

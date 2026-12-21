@@ -28,6 +28,16 @@ export interface PlaylistSummary {
 }
 
 /** An imported playlist that was deleted, so no update brings it back. */
+export interface IgnoredPlaylist {
+  kind: SourceKind;
+  /** The id the service knows it by. */
+  remoteId: string;
+  /** The name it had when it was deleted. */
+  name: string;
+  /** When it was deleted, in Unix milliseconds. */
+  ignoredAt: number;
+}
+
 /** What pulling the new songs of one imported playlist did. */
 export interface PullPlaylistResult {
   /** How many songs were new here and added at its end. */
@@ -37,16 +47,6 @@ export interface PullPlaylistResult {
    * playlist is pulled once the user is in.
    */
   signingIn: boolean;
-}
-
-export interface IgnoredPlaylist {
-  kind: SourceKind;
-  /** The id the service knows it by. */
-  remoteId: string;
-  /** The name it had when it was deleted. */
-  name: string;
-  /** When it was deleted, in Unix milliseconds. */
-  ignoredAt: number;
 }
 
 /** Why a service will not stream a song: `refused` covers DRM and the rest. */
