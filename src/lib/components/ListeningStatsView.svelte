@@ -100,7 +100,7 @@
       <p class="text-ink-soft" role="alert">{error}</p>
       <button
         type="button"
-        class="chip mt-3"
+        class="btn btn-secondary btn-md mt-3"
         onclick={(event) => {
           releasePointerFocus(event);
           void load(range);
@@ -110,7 +110,11 @@
       </button>
     </div>
   {:else if loading && !stats}
-    <p class="text-ink-faint py-8" role="status">Loading listening stats...</p>
+    <div class="stats-loading" role="status" aria-label="Loading listening stats…">
+      <span class="track-blank"></span>
+      <span class="track-blank"></span>
+      <span class="track-blank"></span>
+    </div>
   {:else if stats && stats.totalPlays === 0}
     <EmptyState Icon={ChartBarIcon} title="No listening stats yet">
       Play music from YouTube Music, SoundCloud, or Spotify to see your breakdown here.
@@ -135,7 +139,7 @@
       <h2 id="stats-services-title" class="stats-heading">Across services</h2>
       {#if serviceTotalPlays > 0}
         <div
-          class="service-bar"
+          class="stats-service-bar"
           role="img"
           aria-label={stats.services
             .filter((s) => s.plays > 0)
@@ -296,6 +300,21 @@
     font-size: var(--text-meta);
   }
 
+  .stats-loading {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 24px 0;
+  }
+
+  .stats-loading .track-blank:nth-child(2) {
+    width: 62%;
+  }
+
+  .stats-loading .track-blank:nth-child(3) {
+    width: 50%;
+  }
+
   .stats-status {
     padding: 24px 0;
   }
@@ -303,10 +322,7 @@
   .stats-ledger {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-    border: 1px solid var(--color-edge);
-    border-radius: var(--radius-card);
-    background: var(--color-night);
-    overflow: hidden;
+    border-top: 1px solid var(--color-edge);
   }
 
   .stats-metric {
@@ -345,10 +361,8 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
-    padding: 20px;
-    border: 1px solid var(--color-edge);
-    border-radius: var(--radius-card);
-    background: var(--color-night);
+    padding: 20px 0 0;
+    border-top: 1px solid var(--color-edge);
   }
 
   .stats-heading {
@@ -358,7 +372,7 @@
     font-weight: 700;
   }
 
-  .service-bar {
+  .stats-service-bar {
     display: flex;
     height: 10px;
     width: 100%;

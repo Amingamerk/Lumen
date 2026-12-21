@@ -100,7 +100,7 @@
       <Tooltip label="Private session active - play history paused. Click to turn off">
         <button
           type="button"
-          class="private-pill"
+          class="sleep-pill"
           aria-label="Private session active. Click to turn off"
           onclick={(event) => {
             releasePointerFocus(event);
@@ -124,33 +124,3 @@
     </Tooltip>
   </div>
 </div>
-
-<style>
-  .private-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 32px;
-    padding: 0 12px;
-    border: 1px solid var(--color-edge);
-    border-radius: var(--radius-chip);
-    background: var(--color-raise);
-    color: var(--color-lume-hi);
-    font-size: var(--text-meta);
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  .private-pill:hover {
-    background: var(--color-lit);
-    color: var(--color-ink);
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .private-pill {
-      transition:
-        background-color var(--duration-hover) var(--ease-glide),
-        color var(--duration-hover) var(--ease-glide);
-    }
-  }
-</style>

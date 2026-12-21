@@ -180,7 +180,7 @@
           >
             <button
               type="button"
-              class="chip chip-danger"
+              class="btn btn-danger btn-md"
               disabled={disconnectAllBusy}
               onclick={() => {
                 disconnectAllAsking = false;
@@ -192,7 +192,7 @@
             <button
               bind:this={cancelDisconnectAllButton}
               type="button"
-              class="chip"
+              class="btn btn-secondary btn-md"
               disabled={disconnectAllBusy}
               onclick={(event) => {
                 releasePointerFocus(event);
@@ -206,7 +206,7 @@
           <button
             bind:this={disconnectAllButton}
             type="button"
-            class="chip chip-danger"
+            class="btn btn-danger btn-md"
             disabled={disconnectAllBusy}
             onclick={(event) => {
               releasePointerFocus(event);
@@ -232,10 +232,9 @@
           Update library in the background
         </label>
         <p id="{libraryUpdateId}-detail" class="text-ink-faint mt-1 text-sm">
-          Every few hours Lumen adds new liked songs and new playlists from the services you have
-          imported, one service at a time. Nothing is ever removed, and a playlist you already have
-          is only read again when you pull new songs on its page. Spotify is skipped unless it is
-          signed in.
+          Every few hours Lumen adds new liked songs and playlists from your imported services, one
+          at a time. Nothing is removed. Existing playlists are only re-read when you pull new songs
+          on their page. Spotify is skipped unless signed in.
         </p>
       </div>
       <input
@@ -402,13 +401,13 @@
       <div class="setting-actions">
         <button
           type="button"
-          class="chip"
+          class="btn btn-secondary btn-md"
           disabled={backups.busy}
           onclick={() => void backups.backUpNow()}
         >
           Back up now
         </button>
-        <button type="button" class="chip" onclick={() => void backups.openFolder()}>
+        <button type="button" class="btn btn-secondary btn-md" onclick={() => void backups.openFolder()}>
           Open backups folder
         </button>
       </div>
@@ -431,7 +430,7 @@
                 <span class="min-w-0 truncate" title={playlist.name}>{playlist.name}</span>
                 <button
                   type="button"
-                  class="chip flex-none"
+                  class="btn btn-secondary btn-md flex-none"
                   aria-label="Show {playlist.name} again"
                   onclick={(event) => {
                     releasePointerFocus(event);
@@ -459,7 +458,7 @@
                 </span>
                 <button
                   type="button"
-                  class="chip flex-none"
+                  class="btn btn-secondary btn-md flex-none"
                   aria-label="Import {item.name} again"
                   onclick={(event) => {
                     releasePointerFocus(event);
@@ -503,7 +502,7 @@
           </div>
           <button
             type="button"
-            class="chip flex-none"
+            class="btn btn-secondary btn-md flex-none"
             onclick={(event) => {
               releasePointerFocus(event);
               void about.openLicensesFolder();
@@ -525,7 +524,7 @@
       </div>
       <button
         type="button"
-        class="chip flex-none"
+        class="btn btn-secondary btn-md flex-none"
         aria-describedby="{diagnosticsId}-detail"
         onclick={(event) => {
           releasePointerFocus(event);
@@ -539,13 +538,12 @@
       <div>
         <p id="{logsId}-title" class="font-semibold">Logs</p>
         <p id="{logsId}-detail" class="text-ink-faint mt-1 text-sm">
-          When something goes wrong Lumen writes it down in a few small files here. They hold no
-          passwords or cookies.
+          Local error logs. Contains no passwords or cookies.
         </p>
       </div>
       <button
         type="button"
-        class="chip flex-none"
+        class="btn btn-secondary btn-md flex-none"
         aria-describedby="{logsId}-detail"
         onclick={(event) => {
           releasePointerFocus(event);
