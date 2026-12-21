@@ -8,6 +8,7 @@ mod fetch;
 mod host;
 mod request;
 mod resize;
+mod turns;
 
 #[cfg(test)]
 mod tests;
@@ -17,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use tokio::sync::{OnceCell, Semaphore, watch};
+use tokio::sync::{OnceCell, watch};
 
 pub use fetch::{Fetch, FetchError, HttpFetch};
 pub use host::allowed as allowed_address;
@@ -129,8 +130,8 @@ pub struct ArtCache<F, C = SystemClock> {
     fetcher: F,
     clock: C,
     disk: Arc<disk::Disk>,
-    /// Bounds the pictures fetched and resized at once.
-    work: Semaphore,
+    /// Bounds the pictures fetched and resized at once, newest request first.
+    turns: turns::Turns,
     /// Callers waiting for the same picture share one fetch.
     inflight: Mutex<HashMap<String, Arc<Made>>>,
     /// Callers waiting for the same color share one look at the thumbnail.
@@ -207,7 +208,7 @@ impl<F: Fetch, C: Clock> ArtCache<F, C> {
             fetcher,
             clock,
             disk: Arc::new(disk),
-            work: Semaphore::new(CONCURRENCY),
+            turns: turns::Turns::new(CONCURRENCY),
             inflight: Mutex::default(),
             colors: Arc::default(),
             backoff: Mutex::default(),
@@ -231,6 +232,8 @@ impl<F: Fetch, C: Clock> ArtCache<F, C> {
         // address, and its failure must not hold the thumbnails back.
         let work = failure_key;
         let flight = Flight::join(&self.inflight, &work);
+        // Joining a fetch that waits for its turn makes it the newest again.
+        self.turns.renew(&work);
         let made = flight.cell().get_or_init(|| self.produce(url, &key, size));
         let outcome = made.await.clone();
         drop(flight);
@@ -311,7 +314,8 @@ impl<F: Fetch, C: Clock> ArtCache<F, C> {
     /// Fetches the picture and keeps both its thumbnails, or only the full size
     /// when that is asked for. One run serves everyone waiting for it.
     async fn produce(&self, url: reqwest::Url, key: &str, size: Size) -> Result<(), ArtError> {
-        let Ok(_turn) = self.work.acquire().await else {
+        let work = work_key(key, size);
+        let Some(_turn) = self.turns.take(&work).await else {
             return Err(ArtError::Disk("artwork is shutting down".to_owned()));
         };
         // Checked after the wait for a turn, so a refusal seen meanwhile counts.
@@ -321,8 +325,6 @@ impl<F: Fetch, C: Clock> ArtCache<F, C> {
         } else {
             self.fetch_and_keep(url, key).await
         };
-        let failure_key = work_key(key, size);
-        let key = failure_key.as_str();
         match &result {
             Ok(()) => lock(&self.backoff).refusals = 0,
             Err(ArtError::Fetch(FetchError::RateLimited { retry_after })) => {
@@ -330,7 +332,7 @@ impl<F: Fetch, C: Clock> ArtCache<F, C> {
             }
             // No fault of the picture: try again whenever it is asked for.
             Err(ArtError::Fetch(FetchError::Network) | ArtError::BackedOff) => {}
-            Err(_) => self.remember_failure(key),
+            Err(_) => self.remember_failure(&work),
         }
         result
     }
