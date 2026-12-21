@@ -9,3 +9,16 @@ codegen-units = 1
 lto = true
 opt-level = "s"
 strip = true
+
+# Debug builds decode and encode thumbnails in tests; optimize those hot crates only.
+[profile.dev.package.image]
+opt-level = 2
+
+[profile.dev.package.zune-jpeg]
+opt-level = 2
+
+[profile.dev.package.flate2]
+opt-level = 2
+
+[profile.dev.package.miniz_oxide]
+opt-level = 2
