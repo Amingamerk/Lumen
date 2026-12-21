@@ -1,11 +1,15 @@
 use std::sync::Arc;
 
 use anyhow::Context;
+use lumen_core::library::Library;
+use lumen_core::paths::AppPaths;
 use lumen_core::secrets::SecretStore;
-use lumen_server::app::router_with_art;
+use lumen_core::sources::youtube::SystemClock;
+use lumen_server::app::router_with;
 use lumen_server::auth::SecretStoreAuth;
 use lumen_server::config::ServerConfig;
 use lumen_server::cover::CoverArtSource;
+use lumen_server::data::LibraryData;
 
 #[cfg(windows)]
 fn secret_store() -> anyhow::Result<impl SecretStore> {
@@ -19,18 +23,41 @@ fn secret_store() -> anyhow::Result<impl SecretStore> {
         .map_err(|err| anyhow::anyhow!("opening the secret store: {err}"))
 }
 
+#[cfg(unix)]
 fn data_dir() -> std::path::PathBuf {
-    std::env::var_os("LUMEN_DATA_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| "/var/lib/lumen".into())
+    app_paths().data_dir
 }
 
-fn open_art() -> anyhow::Result<Arc<dyn CoverArtSource>> {
+/// Folders from `LUMEN_DATA_DIR` and, for the caches, `LUMEN_CACHE_DIR`.
+fn app_paths() -> AppPaths {
+    let mut paths = AppPaths::from_data_dir(
+        std::env::var_os("LUMEN_DATA_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| "/var/lib/lumen".into()),
+    );
+    if let Some(cache) = std::env::var_os("LUMEN_CACHE_DIR") {
+        paths.cache_dir = cache.into();
+    }
+    paths
+}
+
+fn open_library(paths: &AppPaths) -> anyhow::Result<Arc<LibraryData>> {
+    let library = Library::open(&paths.data_dir.join("lumen.db"), SystemClock::default())
+        .map_err(|err| anyhow::anyhow!("opening the library: {err}"))?;
+    Ok(Arc::new(LibraryData::new(Arc::new(library))))
+}
+
+fn open_art(paths: &AppPaths) -> anyhow::Result<Arc<dyn CoverArtSource>> {
     use lumen_core::art::{ArtCache, CACHE_CAP_BYTES, HttpFetch, SystemClock};
     let cache = ArtCache::open(
         HttpFetch::default(),
         SystemClock::default(),
-        data_dir().join("art"),
+        // The art folder follows the cache folder once one is set.
+        if std::env::var_os("LUMEN_CACHE_DIR").is_some() {
+            paths.cache_dir.join("art")
+        } else {
+            paths.data_dir.join("art")
+        },
         CACHE_CAP_BYTES,
     )
     .map_err(|err| anyhow::anyhow!("opening the art cache: {err}"))?;
@@ -62,7 +89,8 @@ async fn shutdown_signal() {
                     _ = term.recv() => {}
                 }
             }
-            Err(_) => {
+            Err(err) => {
+                tracing::warn!(%err, "could not listen for SIGTERM; only ctrl-c stops the server");
                 let _ = tokio::signal::ctrl_c().await;
             }
         }
@@ -82,14 +110,22 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
-    if std::env::args().nth(1).as_deref() == Some("init-auth") {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("init-auth") {
+        if args.len() > 1 {
+            anyhow::bail!(
+                "init-auth takes no arguments; give LUMEN_USERNAME and LUMEN_PASSWORD or two lines on stdin"
+            );
+        }
         return init_auth();
     }
 
     let config = ServerConfig::from_env()?;
     let auth = SecretStoreAuth::new(Arc::new(secret_store()?));
-    let art = open_art()?;
-    let app = router_with_art(Arc::new(auth), Some(art));
+    let paths = app_paths();
+    let art = open_art(&paths)?;
+    let library = open_library(&paths)?;
+    let app = router_with(Arc::new(auth), Some(art), Some(library));
     let listener = tokio::net::TcpListener::bind(config.bind)
         .await
         .with_context(|| format!("binding {}", config.bind))?;

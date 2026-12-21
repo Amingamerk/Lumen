@@ -9,6 +9,7 @@ use axum::response::{IntoResponse, Response};
 use lumen_core::art::{ArtCache, Clock, Fetch, Size, allowed_address};
 
 use crate::app::{AppState, Params};
+use crate::data::LibraryData;
 use crate::envelope::{ApiError, Render, render_error};
 
 /// Smallest and largest `size` a client may ask for, in pixels.
@@ -58,6 +59,35 @@ pub fn sniff(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// The picture address of a library id: a Track or an imported playlist's own
+/// cover (a UUID), or a `pl-`, `al-` or `ar-` id as the listings give them.
+/// Only the address is found here; the art cache still checks it against its
+/// allowlist before anything is fetched.
+pub fn library_art_url(data: &LibraryData, id: &str) -> Option<String> {
+    let library = data.library();
+    if let Ok(uuid) = uuid::Uuid::parse_str(id) {
+        return library.artwork_url(uuid).ok().flatten();
+    }
+    if let Some(playlist) = id.strip_prefix("pl-") {
+        let cover = library
+            .playlists_including_hidden()
+            .ok()?
+            .into_iter()
+            .find(|found| found.id == playlist)?
+            .cover_track?;
+        return library.artwork_url(cover).ok().flatten();
+    }
+    if id.starts_with("al-") || id.starts_with("ar-") {
+        let kept = data.kept().ok()?;
+        return kept
+            .songs
+            .iter()
+            .filter(|song| song.album_id() == id || song.artist_id() == id)
+            .find_map(|song| library.artwork_url(song.id()).ok().flatten());
+    }
+    None
+}
+
 pub async fn get_cover_art(
     State(state): State<AppState>,
     render: Option<axum::Extension<Render>>,
@@ -69,8 +99,21 @@ pub async fn get_cover_art(
         return render_error(&render, &ApiError::missing_parameter("id"));
     };
     let size = clamp_size(params.get("size"));
+    // A library id stands for the address of its picture; anything else is
+    // taken as an address itself, which the art cache checks.
+    let mut address = id.to_owned();
+    if let Some(data) = state.library.clone() {
+        let asked = id.to_owned();
+        let found = tokio::task::spawn_blocking(move || library_art_url(&data, &asked))
+            .await
+            .ok()
+            .flatten();
+        if let Some(url) = found {
+            address = url;
+        }
+    }
     let found = match &state.art {
-        Some(art) => art.cover(id, size).await,
+        Some(art) => art.cover(&address, size).await,
         None => None,
     };
     let Some(bytes) = found else {
