@@ -7,7 +7,7 @@ import svelteConfig from './svelte.config.js';
 
 export default defineConfig(
   // Skip build output (Tauri generates JS under target/); .claude and claude have local notes/tests.
-  globalIgnores(['dist/', 'mobile/dist/', 'src-tauri/', 'target/', '.claude/', 'claude/']),
+  globalIgnores(['dist/', 'src-tauri/', 'target/', '.claude/', 'claude/']),
   js.configs.recommended,
   ts.configs.strict,
   svelte.configs.recommended,

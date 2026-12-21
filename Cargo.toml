@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/lumen-core", "crates/lumen-server", "src-tauri"]
+members = ["crates/lumen-core", "src-tauri"]
 resolver = "2"
 
 # The lean settings the Milestone 0 RAM baseline was measured with, minus

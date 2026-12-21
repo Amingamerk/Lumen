@@ -1,5 +1,5 @@
 //! Platform-neutral core modules shared between the Windows desktop app
-//! (`src-tauri`) and headless Linux targets (`lumen-server`).
+//! (`src-tauri`); it also builds and is tested on Linux.
 
 pub mod art;
 pub mod audio;

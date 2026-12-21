@@ -18,7 +18,6 @@ const NODE_TESTS = [
   'src/lib/sources.test.ts',
   'src/lib/virtual.test.ts',
   'src/preview/bridge.test.ts',
-  'mobile/src/lib/api.test.ts',
 ];
 
 const setupFiles = ['src/test-setup.ts'];
@@ -55,7 +54,7 @@ export default defineConfig({
         test: {
           name: 'jsdom',
           environment: 'jsdom',
-          include: ['src/**/*.test.ts', 'mobile/src/**/*.test.ts'],
+          include: ['src/**/*.test.ts'],
           exclude: NODE_TESTS,
           setupFiles,
         },
