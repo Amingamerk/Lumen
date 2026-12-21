@@ -58,6 +58,9 @@
   const radio = useRadio();
   const queueRevision = $derived(player.state?.queueRevision);
   const queueItems = $derived(queue.upNext?.items ?? []);
+  const moreInQueue = $derived(
+    Math.max(0, (queue.upNext?.total ?? 0) - (queue.upNext?.offset ?? 0) - queueItems.length),
+  );
   const connected = usePlayback();
   const relatedMenu = new MenuState();
 
@@ -115,7 +118,7 @@
 
   // The view loads its own window: the panel may be closed, and its window is its own.
   $effect(() => {
-    if (queueRevision === undefined) return;
+    if (queueRevision === undefined || activeTab !== 'queue') return;
     void queue.loadUpNext(UP_NEXT_ROWS);
   });
 
@@ -397,6 +400,9 @@
             </li>
           {/each}
         </ol>
+        {#if moreInQueue > 0}
+          <p class="now-playing-more text-ink-faint text-meta">+{moreInQueue} more in queue</p>
+        {/if}
       {/if}
     </div>
   </div>
@@ -530,6 +536,11 @@
     border: 1px solid var(--color-edge);
     border-radius: var(--radius-card);
     background: var(--color-deck);
+  }
+
+  .now-playing-more {
+    padding: 10px 8px 4px;
+    text-align: center;
   }
 
   .now-playing-list {

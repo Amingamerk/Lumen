@@ -104,6 +104,15 @@
     ];
     menu.show(event, playlist.name, items);
   }
+
+  // The sidebar menu asks for Rename or Delete before it opens this page.
+  $effect(() => {
+    const request = playlists.requested;
+    if (!request || request.id !== id || !playlist) return;
+    playlists.requested = null;
+    if (request.action === 'rename') void startRenaming();
+    else confirming = true;
+  });
 </script>
 
 {#if playlist}
@@ -188,7 +197,14 @@
         </IconButton>
       </Tooltip>
       {#if confirming}
-        <div class="flex flex-wrap items-center gap-2">
+        <!-- Escape is a shortcut: Keep it is the keyboard route. -->
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <div
+          class="flex flex-wrap items-center gap-2"
+          role="group"
+          aria-label="Confirm playlist deletion"
+          onkeydown={(event) => event.key === 'Escape' && (confirming = false)}
+        >
           <span class="text-ink-soft">
             Delete this playlist?{#if playlist.importedFrom}
               Updates from {SOURCE_NAMES[playlist.importedFrom]} will skip it until you restore it in

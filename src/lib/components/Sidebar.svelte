@@ -9,6 +9,8 @@
   import CheckIcon from 'phosphor-svelte/lib/CheckIcon';
   import CompassIcon from 'phosphor-svelte/lib/CompassIcon';
   import EyeSlashIcon from 'phosphor-svelte/lib/EyeSlashIcon';
+  import PencilSimpleIcon from 'phosphor-svelte/lib/PencilSimpleIcon';
+  import TrashIcon from 'phosphor-svelte/lib/TrashIcon';
   import HeartIcon from 'phosphor-svelte/lib/HeartIcon';
   import HouseIcon from 'phosphor-svelte/lib/HouseIcon';
   import { tick, untrack } from 'svelte';
@@ -58,6 +60,10 @@
     onliked: (part: LibraryPart) => void;
     /** Hides a playlist. Without it, the playlists have no menu. */
     onhide?: (playlistId: string) => void;
+    /** Opens a playlist to rename it. */
+    onrename?: (playlistId: string) => void;
+    /** Opens a playlist to confirm deleting it. */
+    ondelete?: (playlistId: string) => void;
   }
 
   let {
@@ -73,6 +79,8 @@
     onartist,
     onliked,
     onhide,
+    onrename,
+    ondelete,
   }: Props = $props();
 
   const destinations = [
@@ -395,11 +403,29 @@
               aria-label={itemLabel(item)}
               {...item.kind === 'playlists' && onhide
                 ? itemMenu.handler(item.name, [
+                    ...(onrename
+                      ? [
+                          {
+                            label: 'Rename',
+                            Icon: PencilSimpleIcon,
+                            onselect: () => onrename(item.id),
+                          },
+                        ]
+                      : []),
                     {
                       label: 'Hide playlist',
                       Icon: EyeSlashIcon,
                       onselect: () => onhide(item.id),
                     },
+                    ...(ondelete
+                      ? [
+                          {
+                            label: 'Delete playlist',
+                            Icon: TrashIcon,
+                            onselect: () => ondelete(item.id),
+                          },
+                        ]
+                      : []),
                   ])
                 : {}}
               aria-current={item.kind === 'playlists' &&

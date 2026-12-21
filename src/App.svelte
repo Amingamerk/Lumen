@@ -270,6 +270,14 @@
     }}
     onliked={showLibrary}
     onhide={(playlistId) => void playlists.setHidden(playlistId, true)}
+    onrename={(playlistId) => {
+      playlists.requested = { id: playlistId, action: 'rename' };
+      store.navigate({ view: 'playlist', id: playlistId });
+    }}
+    ondelete={(playlistId) => {
+      playlists.requested = { id: playlistId, action: 'delete' };
+      store.navigate({ view: 'playlist', id: playlistId });
+    }}
   />
 {/snippet}
 
