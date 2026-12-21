@@ -28,6 +28,8 @@ export class PlaylistsStore {
   hidden = $state.raw<PlaylistSummary[] | null>(null);
   /** The deleted imported playlists updates skip, once Settings has asked. */
   ignored = $state.raw<IgnoredPlaylist[] | null>(null);
+  /** A Rename or Delete asked for from the sidebar, taken up by the playlist page. */
+  requested = $state.raw<{ id: string; action: 'rename' | 'delete' } | null>(null);
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
   failedAt = $state.raw(0);

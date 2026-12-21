@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fakeBridge } from '../testing';
 import { AudioSettingsStore } from './audioSettings.svelte';
 
@@ -37,5 +37,27 @@ describe('audio settings store', () => {
     await store.setAudioDevice('wasapi/{speakers}');
     expect(store.audioDevice).toBe('wasapi/{speakers}');
     expect(bridge.commands).toContainEqual(['setAudioDevice', 'wasapi/{speakers}']);
+  });
+});
+
+describe('audio settings store races', () => {
+  it('keeps a device event that arrives while getAudioDevice is in flight', async () => {
+    const bridge = fakeBridge();
+    const store = new AudioSettingsStore(bridge);
+    let release: (name: string) => void = () => {};
+    let asked = false;
+    bridge.getAudioDevice = () =>
+      new Promise<string>((resolve) => {
+        asked = true;
+        release = resolve;
+      });
+
+    const connecting = store.connect();
+    await vi.waitFor(() => expect(asked).toBe(true));
+    bridge.emitAudioDevice('wasapi/{newer}');
+    release('auto');
+    await connecting;
+
+    expect(store.audioDevice).toBe('wasapi/{newer}');
   });
 });

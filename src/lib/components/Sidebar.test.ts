@@ -317,4 +317,36 @@ describe('Sidebar', () => {
     expect(screen.queryByRole('textbox', { name: 'Name of the new playlist' })).toBeNull();
     expect(screen.getByRole('button', { name: 'New playlist' })).toBeTruthy();
   });
+
+  it('offers Rename and Delete on a playlist menu', async () => {
+    const onhide = vi.fn();
+    const onrename = vi.fn();
+    const ondelete = vi.fn();
+    render(Sidebar, {
+      playlists: [summary('night-shift', 'Night shift')],
+      route: { view: 'home' },
+      onnavigate: vi.fn(),
+      oncreate: vi.fn(),
+      collapsed: false,
+      ontoggle: vi.fn(),
+      liked: { lumen: 0, spotify: 0, soundcloud: 0, youtube: 0 },
+      artists: null,
+      onwantartists: vi.fn(),
+      onartist: vi.fn(),
+      onliked: vi.fn(),
+      onhide,
+      onrename,
+      ondelete,
+    });
+    const row = () => within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: /Night shift/ });
+
+    await fireEvent.contextMenu(row());
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+    expect(onrename).toHaveBeenCalledWith('night-shift');
+
+    await fireEvent.contextMenu(row());
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Delete playlist' }));
+    expect(ondelete).toHaveBeenCalledWith('night-shift');
+    expect(onhide).not.toHaveBeenCalled();
+  });
 });

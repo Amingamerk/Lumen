@@ -272,4 +272,47 @@ describe('PlayerBar', () => {
     await fireEvent.click(within(toolsAgain).getByRole('menuitem', { name: 'Loudness normalization' }));
     expect(bridge.commands.at(-1)).toEqual(['setLoudnessNormalization', true]);
   });
+
+  it('marks Playback tools expanded only while its own menu is open', async () => {
+    const { button } = open(playerState(), false, { withAudioSettings: true });
+    expect(button('Playback tools').getAttribute('aria-expanded')).toBe('false');
+
+    await fireEvent.click(button('Playback tools'));
+    expect(button('Playback tools').getAttribute('aria-expanded')).toBe('true');
+
+    const tools = screen.getByRole('menu', { name: 'Playback tools' });
+    await fireEvent.click(within(tools).getByRole('menuitem', { name: 'Sleep timer' }));
+    await screen.findByRole('menu', { name: 'Sleep timer' });
+    expect(button('Playback tools').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('names an unplugged saved device, and opens the device menu before the refresh answers', async () => {
+    const { bridge, audioSettings, button } = open(playerState(), false, { withAudioSettings: true });
+    audioSettings.audioDevice = 'wasapi/{unplugged}';
+    let answer: (devices: typeof bridge.audioDevices) => void = () => {};
+    bridge.getAudioDevices = () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      });
+
+    await fireEvent.click(button('Playback tools'));
+    const tools = screen.getByRole('menu', { name: 'Playback tools' });
+    await fireEvent.click(
+      within(tools).getByRole('menuitem', { name: 'Audio output: wasapi/{unplugged}' }),
+    );
+
+    // Cached devices show at once, the saved one included.
+    const devices = screen.getByRole('menu', { name: 'Audio output device' });
+    expect(within(devices).getByRole('menuitem', { name: 'wasapi/{unplugged}' })).toBeTruthy();
+    expect(within(devices).getByRole('menuitem', { name: 'Headphones (USB DAC)' })).toBeTruthy();
+
+    answer([{ name: 'auto', description: 'Autoselect device' }]);
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('menu', { name: 'Audio output device' })).queryByRole('menuitem', {
+          name: 'Headphones (USB DAC)',
+        }),
+      ).toBeNull(),
+    );
+  });
 });

@@ -118,9 +118,8 @@
   const activeDevice = $derived(audioSettings?.audioDevice ?? 'auto');
   const activeDeviceName = $derived(
     audioSettings?.audioDevices.find((device) => device.name === activeDevice)?.description ??
-      'Autoselect device',
+      (activeDevice === 'auto' ? 'Autoselect device' : activeDevice),
   );
-  const toolsOpen = $derived(menu.open !== null);
 
   // Asks Rust about the song that plays, once per song.
   $effect(() => {
@@ -181,17 +180,26 @@
 
   async function openDeviceMenuAt(anchor: { x: number; y: number }) {
     if (!audioSettings) return;
+    const build = (): MenuItem[] => {
+      const list =
+        audioSettings.audioDevices.length > 0
+          ? [...audioSettings.audioDevices]
+          : [{ name: 'auto', description: 'Autoselect device' }];
+      const saved = audioSettings.audioDevice;
+      if (saved && !list.some((device) => device.name === saved)) {
+        list.push({ name: saved, description: saved });
+      }
+      return list.map((device) => ({
+        label: device.description,
+        Icon: device.name === (saved ?? 'auto') ? CheckIcon : undefined,
+        onselect: () => void audioSettings.setAudioDevice(device.name),
+      }));
+    };
+    const label = 'Audio output device';
+    openMenuAt(anchor, label, build());
     await audioSettings.refreshDevices();
-    const list =
-      audioSettings.audioDevices.length > 0
-        ? audioSettings.audioDevices
-        : [{ name: 'auto', description: 'Autoselect device' }];
-    const items: MenuItem[] = list.map((device) => ({
-      label: device.description,
-      Icon: device.name === activeDevice ? CheckIcon : undefined,
-      onselect: () => void audioSettings.setAudioDevice(device.name),
-    }));
-    openMenuAt(anchor, 'Audio output device', items);
+    // Refresh in place, unless the user already closed or replaced the menu.
+    if (menu.open?.label === label) openMenuAt(anchor, label, build());
   }
 
   function openToolsMenu(event: MouseEvent) {
@@ -426,7 +434,7 @@
       <IconButton
         label="Playback tools"
         aria-haspopup="menu"
-        aria-expanded={toolsOpen}
+        aria-expanded={menu.open?.label === 'Playback tools'}
         onclick={openToolsMenu}
       >
         <SlidersHorizontalIcon size={20} aria-hidden="true" />

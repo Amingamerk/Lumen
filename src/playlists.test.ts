@@ -181,6 +181,31 @@ describe('a playlist page', () => {
     expect(await sidebar().findByText('No playlists yet')).toBeTruthy();
   });
 
+  it('cancels the delete question on Escape', async () => {
+    const bridge = await openNightShift();
+
+    await chooseMore('Delete playlist');
+    const question = main().getByRole('group', { name: 'Confirm playlist deletion' });
+    await fireEvent.keyDown(within(question).getByRole('button', { name: 'Keep it' }), { key: 'Escape' });
+
+    expect(main().queryByRole('group', { name: 'Confirm playlist deletion' })).toBeNull();
+    expect(bridge.commands).toEqual([]);
+  });
+
+  it('renames and deletes from the sidebar playlist menu', async () => {
+    const bridge = await openApp();
+
+    await fireEvent.contextMenu(sidebar().getByRole('link', { name: /^night shift, playlist$/i }));
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+    expect(await main().findByRole('textbox', { name: 'Playlist name' })).toBeTruthy();
+    await fireEvent.keyDown(main().getByRole('textbox', { name: 'Playlist name' }), { key: 'Escape' });
+
+    await fireEvent.contextMenu(sidebar().getByRole('link', { name: /^night shift, playlist$/i }));
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Delete playlist' }));
+    expect(await main().findByRole('button', { name: /^Delete the playlist/ })).toBeTruthy();
+    expect(bridge.commands).toEqual([]);
+  });
+
   it('moves a song up or down from its row menu', async () => {
     const bridge = await openNightShift();
     const first = await main().findByRole('row', { name: /Track 1/ });

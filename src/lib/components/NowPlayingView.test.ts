@@ -350,3 +350,73 @@ describe('NowPlayingView Related tab', () => {
     expect(onclose).not.toHaveBeenCalled();
   });
 });
+
+describe('NowPlayingView up next and lyrics (#483)', () => {
+  it('shows how many more songs wait past the row cap', async () => {
+    const bridge = fakeBridge();
+    bridge.snapshotState = playerState();
+    bridge.answerQueue = (offset, limit) => queueSlice(offset, limit, 80);
+    const { player, queue, library } = appStores(bridge);
+    player.state = bridge.snapshotState;
+    render(NowPlayingView, { props: { player, queue, library, onclose: () => {} } });
+
+    expect(await screen.findByText('+30 more in queue')).toBeTruthy();
+  });
+
+  it('asks for the Up next window only while that tab is open', async () => {
+    const { bridge, player } = open();
+    await waitFor(() => expect(bridge.queueRequests.length).toBeGreaterThan(0));
+
+    await fireEvent.click(screen.getByRole('tab', { name: 'Lyrics' }));
+    const before = bridge.queueRequests.length;
+    player.state = playerState({ queueRevision: 7 });
+    await Promise.resolve();
+    expect(bridge.queueRequests).toHaveLength(before);
+
+    await fireEvent.click(screen.getByRole('tab', { name: 'Up next' }));
+    await waitFor(() => expect(bridge.queueRequests.length).toBeGreaterThan(before));
+  });
+
+  it('pauses lyrics following on manual scroll and resumes from the jump pill', async () => {
+    const bridge = fakeBridge();
+    bridge.snapshotState = playerState({ positionMs: 12_000 });
+    const id = bridge.snapshotState.current?.track.id ?? '';
+    bridge.lyricsByTrack[id] = {
+      trackId: id,
+      status: 'synced',
+      synced: [
+        { timeMs: 0, text: 'First lyric line' },
+        { timeMs: 10_000, text: 'Second lyric line' },
+        { timeMs: 25_000, text: 'Third lyric line' },
+      ],
+      plain: null,
+      source: 'LRCLIB',
+    };
+    const { player, queue, library } = appStores(bridge);
+    player.state = bridge.snapshotState;
+    player.positionMs = 12_000;
+    render(NowPlayingView, { props: { player, queue, library, onclose: () => {} } });
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+
+    await fireEvent.click(screen.getByRole('tab', { name: 'Lyrics' }));
+    const second = await screen.findByRole('button', { name: 'Second lyric line' });
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Jump to current line' })).toBeNull();
+
+    await fireEvent.wheel(second);
+    const jump = await screen.findByRole('button', { name: 'Jump to current line' });
+    scrollIntoView.mockClear();
+    player.positionMs = 26_000;
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    await fireEvent.click(jump);
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Jump to current line' })).toBeNull();
+
+    await fireEvent.touchMove(second);
+    expect(await screen.findByRole('button', { name: 'Jump to current line' })).toBeTruthy();
+  });
+});

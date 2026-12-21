@@ -29,6 +29,7 @@ export class AudioSettingsStore extends FailableStore {
     let stop = () => {};
     try {
       stop = await this.#bridge.onAudioDeviceChanged((name) => {
+        this.#deviceChanges += 1;
         this.audioDevice = name;
       });
       const [loudness, device, devices] = await Promise.all([

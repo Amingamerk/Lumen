@@ -24,6 +24,12 @@
   let lyrics = $state.raw<TrackLyrics | null>(null);
   let containerEl = $state<HTMLElement>();
   let requestSeq = 0;
+  /** True after the user scrolls by hand: the panel stops following playback. */
+  let followPaused = $state(false);
+
+  function pauseFollow() {
+    followPaused = true;
+  }
 
   async function load(id: string) {
     const seq = ++requestSeq;
@@ -44,6 +50,7 @@
 
   $effect(() => {
     const id = trackId;
+    followPaused = false;
     if (!id) {
       requestSeq += 1;
       loading = false;
@@ -72,7 +79,7 @@
 
   $effect(() => {
     const index = activeIndex;
-    if (index < 0 || !containerEl) return;
+    if (index < 0 || !containerEl || followPaused) return;
     const target = containerEl.querySelector<HTMLElement>(`[data-lyric-index="${index}"]`);
     if (!target || typeof target.scrollIntoView !== 'function') return;
     const reduced =
@@ -86,7 +93,13 @@
   });
 </script>
 
-<div bind:this={containerEl} class="lyrics-panel">
+<div
+  bind:this={containerEl}
+  class="lyrics-panel"
+  role="presentation"
+  onwheel={pauseFollow}
+  ontouchmove={pauseFollow}
+>
   {#if !trackId}
     <div class="lyrics-state">
       <p class="text-ink-faint">Nothing playing</p>
@@ -154,9 +167,35 @@
       <p class="text-ink-faint mt-1 text-sm">We could not find lyrics for this track.</p>
     </div>
   {/if}
+  {#if followPaused && lyrics?.status === 'synced' && activeIndex >= 0}
+    <button
+      type="button"
+      class="lyrics-jump"
+      onclick={(event) => {
+        releasePointerFocus(event);
+        followPaused = false;
+      }}
+    >
+      Jump to current line
+    </button>
+  {/if}
 </div>
 
 <style>
+  .lyrics-jump {
+    position: sticky;
+    bottom: 12px;
+    align-self: center;
+    padding: 6px 14px;
+    border: 1px solid var(--color-edge);
+    border-radius: 999px;
+    background: var(--color-raise);
+    color: var(--color-ink);
+    font-size: var(--text-meta);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
   .lyrics-panel {
     display: flex;
     flex: 1;
