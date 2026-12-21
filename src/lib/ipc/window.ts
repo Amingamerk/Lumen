@@ -11,10 +11,16 @@ export interface WindowBridge {
   startWindowDrag(): Promise<void>;
   isWindowMaximized(): Promise<boolean>;
   onWindowMaximizedChanged(handler: (maximized: boolean) => void): Promise<() => void>;
+  /** Enters or leaves fullscreen; the saved window place is left alone. */
+  setWindowFullscreen(fullscreen: boolean): Promise<void>;
+  isWindowFullscreen(): Promise<boolean>;
+  onWindowFullscreenChanged(handler: (fullscreen: boolean) => void): Promise<() => void>;
 }
 
 /** Must match MAXIMIZED_CHANGED in src-tauri/src/ipc/window_controls.rs. */
 const MAXIMIZED_CHANGED = 'window-maximized-changed';
+/** Must match FULLSCREEN_CHANGED in src-tauri/src/ipc/window_controls.rs. */
+const FULLSCREEN_CHANGED = 'window-fullscreen-changed';
 
 export const windowBridge: WindowBridge = {
   minimizeWindow: () => invoke('minimize_window'),
@@ -24,4 +30,8 @@ export const windowBridge: WindowBridge = {
   isWindowMaximized: () => invoke<boolean>('is_window_maximized'),
   onWindowMaximizedChanged: (handler) =>
     listen<boolean>(MAXIMIZED_CHANGED, (event) => handler(event.payload)),
+  setWindowFullscreen: (fullscreen) => invoke('set_window_fullscreen', { fullscreen }),
+  isWindowFullscreen: () => invoke<boolean>('is_window_fullscreen'),
+  onWindowFullscreenChanged: (handler) =>
+    listen<boolean>(FULLSCREEN_CHANGED, (event) => handler(event.payload)),
 };

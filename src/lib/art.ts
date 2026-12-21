@@ -1,8 +1,11 @@
 // Covers. Rust serves real thumbnails at `lumen://art/<size>/<track id>`; the
 // placeholders drawn here are what shows until one arrives, or when there is none.
 
-/** The sizes Rust makes, in pixels on a side. */
-export type ArtSize = 64 | 300;
+/**
+ * The sizes Rust makes, in pixels on a side. 800 is the big picture of Now
+ * Playing: Rust fetches it only when asked, so lists and cards use 64 and 300.
+ */
+export type ArtSize = 64 | 300 | 800;
 
 /**
  * Where a track's picture is. On Windows, WebView2 reaches a `lumen://` handler

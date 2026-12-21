@@ -193,25 +193,33 @@ struct WindowSnapshot {
     rect: Rect,
     maximized: bool,
     minimized: bool,
+    /// Fullscreen bounds are the monitor's, never the window's own place.
+    fullscreen: bool,
 }
 
 #[derive(Default)]
 struct GeometryTracker {
     restored: Option<Geometry>,
+    /// Whether the window was maximized when last seen in a normal state, so a
+    /// close during fullscreen still opens maximized again.
+    maximized: bool,
 }
 
 impl GeometryTracker {
     fn seeded(geometry: Geometry) -> Self {
         Self {
             restored: Some(geometry),
+            maximized: geometry.maximized,
         }
     }
 
     /// Tracks the normal rectangle separately so maximizing never replaces its size.
     fn observe(&mut self, snapshot: WindowSnapshot) -> Option<Geometry> {
-        if snapshot.minimized {
+        // A minimized or fullscreen window has no place of its own to save.
+        if snapshot.minimized || snapshot.fullscreen {
             return None;
         }
+        self.maximized = snapshot.maximized;
 
         if snapshot.maximized {
             return self.restored.map(|mut geometry| {
@@ -236,7 +244,10 @@ impl GeometryTracker {
     }
 
     fn current(&self) -> Option<Geometry> {
-        self.restored
+        self.restored.map(|mut geometry| {
+            geometry.maximized = self.maximized;
+            geometry
+        })
     }
 }
 
@@ -461,6 +472,7 @@ fn snapshot<R: Runtime>(window: &Window<R>) -> Option<WindowSnapshot> {
         },
         maximized: window.is_maximized().unwrap_or(false),
         minimized: window.is_minimized().unwrap_or(false),
+        fullscreen: window.is_fullscreen().unwrap_or(false),
     })
 }
 
@@ -575,6 +587,7 @@ mod tests {
                 },
                 maximized: true,
                 minimized: false,
+                fullscreen: false,
             })
             .unwrap();
 
@@ -594,6 +607,7 @@ mod tests {
             rect: PRIMARY,
             maximized: true,
             minimized: false,
+            fullscreen: false,
         };
 
         writer.record(maximized);
@@ -620,10 +634,69 @@ mod tests {
                 },
                 maximized: false,
                 minimized: true,
+                fullscreen: false,
             }),
             None
         );
         assert_eq!(tracker.current(), Some(restored));
+    }
+
+    #[test]
+    fn fullscreen_bounds_never_replace_the_normal_geometry() {
+        let restored = geometry(100, 150, 1000, 700, false);
+        let mut tracker = GeometryTracker::seeded(restored);
+        let fullscreen = WindowSnapshot {
+            rect: PRIMARY,
+            maximized: false,
+            minimized: false,
+            fullscreen: true,
+        };
+
+        assert_eq!(tracker.observe(fullscreen), None);
+        assert_eq!(tracker.current(), Some(restored));
+        // Leaving fullscreen records the normal rectangle again.
+        let back = WindowSnapshot {
+            rect: Rect {
+                x: 120,
+                y: 160,
+                width: 900,
+                height: 600,
+            },
+            fullscreen: false,
+            ..fullscreen
+        };
+        assert_eq!(
+            tracker.observe(back),
+            Some(geometry(120, 160, 900, 600, false))
+        );
+    }
+
+    #[test]
+    fn a_window_quit_in_fullscreen_saves_the_normal_geometry_and_keeps_maximized() {
+        let (library, _) = crate::library::testing::memory();
+        let library = std::sync::Arc::new(library);
+        let restored = geometry(100, 150, 1000, 700, false);
+        let writer = super::WindowStateWriter {
+            commands: super::start_writer(std::sync::Arc::clone(&library)).unwrap(),
+            tracker: std::sync::Mutex::new(GeometryTracker::seeded(restored)),
+        };
+        let maximized = WindowSnapshot {
+            rect: PRIMARY,
+            maximized: true,
+            minimized: false,
+            fullscreen: false,
+        };
+        let fullscreen = WindowSnapshot {
+            fullscreen: true,
+            ..maximized
+        };
+
+        writer.record(maximized);
+        writer.record(fullscreen);
+        writer.flush(Some(fullscreen));
+
+        let saved = parse(&library.setting(super::SETTING).unwrap().unwrap());
+        assert_eq!(saved, Some(geometry(100, 150, 1000, 700, true)));
     }
 
     #[test]
@@ -757,6 +830,7 @@ mod tests {
             },
             maximized: false,
             minimized: false,
+            fullscreen: false,
         };
         assert_eq!(normal_only(true, Some(snapshot)), None);
         assert_eq!(normal_only(false, Some(snapshot)), Some(snapshot));

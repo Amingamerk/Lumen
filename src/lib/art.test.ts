@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { contrastRatio, headerTint, placeholderArt } from './art';
+import { artUrl, contrastRatio, headerTint, placeholderArt } from './art';
+
+describe('artUrl', () => {
+  it.each([64, 300, 800] as const)('names the %d px picture by track id only', (size) => {
+    expect(artUrl('a b', size)).toBe(`http://lumen.localhost/art/${size}/a%20b`);
+  });
+});
 
 describe('placeholderArt', () => {
   it.each([

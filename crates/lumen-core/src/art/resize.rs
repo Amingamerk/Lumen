@@ -13,6 +13,8 @@ const MAX_SIDE: u32 = 2_048;
 /// What decoding may allocate at most.
 const MAX_ALLOC: u64 = 48 * 1024 * 1024;
 const QUALITY: u8 = 82;
+/// The big picture is looked at closely.
+const FULL_QUALITY: u8 = 90;
 
 /// A picture with more pixels than this is decoded alone: a few of the largest
 /// at once would take most of Lumen's memory budget.
@@ -43,10 +45,9 @@ fn scaled(from: &impl GenericImageView<Pixel = Rgb<u8>>, size: Size) -> RgbImage
     imageops::resize(from, size.px(), size.px(), FilterType::Lanczos3)
 }
 
-/// Both thumbnails of a picture as JPEG, each cut square from the middle.
-pub fn thumbnails(source: &[u8]) -> Result<Vec<(Size, Vec<u8>)>, ArtError> {
+/// Decodes a picture within the limits.
+fn decoded(source: &[u8]) -> Result<RgbImage, ArtError> {
     let decode = |error: image::ImageError| ArtError::Decode(error.to_string());
-    let _turn = turn_for(source);
     let mut reader = ImageReader::new(Cursor::new(source))
         .with_guessed_format()
         .map_err(|error| ArtError::Decode(error.to_string()))?;
@@ -56,7 +57,41 @@ pub fn thumbnails(source: &[u8]) -> Result<Vec<(Size, Vec<u8>)>, ArtError> {
     limits.max_alloc = Some(MAX_ALLOC);
     reader.limits(limits);
     // Takes the decoded pixels over, without a copy if they are RGB already.
-    let picture = reader.decode().map_err(decode)?.into_rgb8();
+    Ok(reader.decode().map_err(decode)?.into_rgb8())
+}
+
+/// The full size of a picture as JPEG: cut square from the middle, brought down
+/// to 800 pixels a side if it is larger and never stretched if it is smaller.
+pub fn full(source: &[u8]) -> Result<Vec<u8>, ArtError> {
+    let _turn = turn_for(source);
+    let picture = decoded(source)?;
+    let side = picture.width().min(picture.height());
+    let square = imageops::crop_imm(
+        &picture,
+        (picture.width() - side) / 2,
+        (picture.height() - side) / 2,
+        side,
+        side,
+    );
+    let target = side.min(Size::Full.px());
+    let scaled = if target == side {
+        square.to_image()
+    } else {
+        imageops::resize(&*square, target, target, FilterType::Lanczos3)
+    };
+    drop(picture);
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, FULL_QUALITY)
+        .encode_image(&scaled)
+        .map_err(|error| ArtError::Decode(error.to_string()))?;
+    Ok(jpeg)
+}
+
+/// Both thumbnails of a picture as JPEG, each cut square from the middle.
+pub fn thumbnails(source: &[u8]) -> Result<Vec<(Size, Vec<u8>)>, ArtError> {
+    let decode = |error: image::ImageError| ArtError::Decode(error.to_string());
+    let _turn = turn_for(source);
+    let picture = decoded(source)?;
 
     let side = picture.width().min(picture.height());
     // A view of the middle: nothing is copied to cut it.
@@ -135,7 +170,7 @@ mod tests {
             let made = thumbnails_of(&picture);
 
             let sizes: Vec<Size> = made.iter().map(|(size, _)| *size).collect();
-            assert_eq!(sizes, Size::ALL);
+            assert_eq!(sizes, Size::THUMBNAILS);
             for (size, thumbnail) in made {
                 assert_eq!(thumbnail.dimensions(), (size.px(), size.px()));
                 for pixel in thumbnail.pixels() {
@@ -147,6 +182,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn full_of(width: u32, height: u32) -> image::RgbImage {
+        let picture = image::RgbImage::from_pixel(width, height, image::Rgb([0, 200, 0]));
+        let mut bytes = Vec::new();
+        picture
+            .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .unwrap();
+        image::load_from_memory(&full(&bytes).unwrap())
+            .unwrap()
+            .to_rgb8()
+    }
+
+    #[test]
+    fn the_full_size_is_cut_square_and_never_stretched() {
+        // Larger than 800: cut square and brought down.
+        assert_eq!(full_of(1_200, 900).dimensions(), (800, 800));
+        // Smaller than 800: only cut square.
+        assert_eq!(full_of(640, 640).dimensions(), (640, 640));
+        assert_eq!(full_of(500, 300).dimensions(), (300, 300));
+        assert_eq!(full_of(48, 32).dimensions(), (32, 32));
+    }
+
+    #[test]
+    fn the_full_size_is_the_square_middle_of_the_picture() {
+        let picture = image::RgbImage::from_fn(900, 600, |x, _| {
+            if (150..750).contains(&x) {
+                image::Rgb([0, 200, 0])
+            } else {
+                image::Rgb([200, 0, 0])
+            }
+        });
+        let mut bytes = Vec::new();
+        picture
+            .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .unwrap();
+        let made = image::load_from_memory(&full(&bytes).unwrap())
+            .unwrap()
+            .to_rgb8();
+        assert_eq!(made.dimensions(), (600, 600));
+        assert!(made.pixels().all(|p| p[0] < 40 && p[1] > 160));
     }
 
     /// Asks for the turn of a picture on another thread, and says when it came.
