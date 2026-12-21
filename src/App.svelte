@@ -82,12 +82,21 @@
   const route = $derived(store.navigation?.route);
   let nowPlayingOpen = $state(false);
   $effect(() => {
-    if (!player.state?.current) closeNowPlaying();
+    if (!player.state?.current) untrack(closeNowPlaying);
   });
-  /** Leaving for another page, by sidebar, top bar or history, ends Now Playing. */
+  /** Whether Rust has the window fullscreen; Now Playing turns the whole screen into its stage. */
+  let fullscreen = $state(false);
+  function setFullscreen(on: boolean) {
+    // Rust answers with an event; a preview or a failure leaves the window as it was.
+    void Promise.resolve()
+      .then(() => tauriBridge.setWindowFullscreen(on))
+      .catch(() => {});
+  }
+  /** Leaving for another page, by sidebar, top bar or history, ends Now Playing and fullscreen. */
   const closeNowPlaying = () => {
     nowPlayingOpen = false;
     sidebarShown = true;
+    if (untrack(() => fullscreen)) setFullscreen(false);
   };
   /** Now Playing keeps the sidebar by default; this tucks it away and pulls it out again. */
   let sidebarShown = $state(true);
@@ -279,7 +288,20 @@
   // What an update changed is told in one notice, wherever the user is.
   const updateReport = new UpdateReport((message) => player.say(message));
 
-  onMount(() => connectAppStores(stores, updateReport));
+  onMount(() => {
+    let stopFullscreen: (() => void) | undefined;
+    let gone = false;
+    Promise.resolve()
+      .then(() => tauriBridge.onWindowFullscreenChanged((on) => (fullscreen = on)))
+      .then((stop) => (gone ? stop() : (stopFullscreen = stop)))
+      .catch(() => {});
+    const disconnect = connectAppStores(stores, updateReport);
+    return () => {
+      gone = true;
+      stopFullscreen?.();
+      disconnect();
+    };
+  });
 </script>
 
 <svelte:window {onkeydown} {onmouseup} />
@@ -359,6 +381,8 @@
           onclose={closeNowPlaying}
           {sidebarShown}
           ontogglesidebar={() => (sidebarShown = !sidebarShown)}
+          {fullscreen}
+          ontogglefullscreen={() => setFullscreen(!fullscreen)}
           onqueue={queueTrack}
           onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
         />
@@ -506,6 +530,7 @@
     main={mainView}
     right={queueOpen ? queuePanel : undefined}
     leftHidden={nowPlayingOpen && !sidebarShown}
+    immersive={nowPlayingOpen && fullscreen}
     player={playerBar}
   />
 
@@ -535,7 +560,9 @@
     {/if}
   {/if}
 
-  <WindowControls controls={windowControls} />
+  {#if !(nowPlayingOpen && fullscreen)}
+    <WindowControls controls={windowControls} />
+  {/if}
 {/if}
 
 <!-- A new notice is a new element, so it is announced again. The mini player shows it too. -->

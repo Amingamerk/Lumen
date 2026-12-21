@@ -22,23 +22,26 @@
     player: Snippet;
     /** Tucks the library panel away completely, as Now Playing does until it is pulled out. */
     leftHidden?: boolean;
+    /** Fullscreen Now Playing: no top bar, no panels, the stage runs under a see-through player bar. */
+    immersive?: boolean;
   }
 
-  let { panels, topbar, left, main, right, player, leftHidden = false }: Props = $props();
+  let { panels, topbar, left, main, right, player, leftHidden = false, immersive = false }: Props = $props();
 </script>
 
 <div
   class="shell"
   data-right={right ? 'open' : undefined}
   data-left={leftHidden ? 'hidden' : undefined}
+  data-immersive={immersive ? '' : undefined}
   style:--panel-left="{panels.widths.left}px"
   style:--panel-right="{panels.widths.right}px"
 >
-  <header class="shell-top">
+  <header class="shell-top" inert={immersive}>
     {@render topbar()}
   </header>
 
-  <div class="shell-left" inert={leftHidden}>
+  <div class="shell-left" inert={leftHidden || immersive}>
     {@render left()}
     {#if !leftHidden}
       <PanelResizer
