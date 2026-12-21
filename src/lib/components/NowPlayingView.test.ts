@@ -88,21 +88,16 @@ describe('NowPlayingView', () => {
     expect(queue.slice).toBeNull();
   });
 
-  it('shows and flips the like of the playing song through the library', async () => {
-    const bridge = fakeBridge();
-    bridge.snapshotState = playerState();
-    const id = bridge.snapshotState.current?.track.id ?? '';
-    bridge.likedIds = [id];
-    const { player, queue, library } = appStores(bridge);
-    player.state = bridge.snapshotState;
-    render(NowPlayingView, { props: { player, queue, library, onclose: () => {} } });
+  it('plays or pauses from the cover, and keeps Like and radio out of the stage', async () => {
+    const { bridge, player } = open();
 
-    const heart = screen.getByRole('button', { name: /^Like Harbor Lights/ });
-    await waitFor(() => expect(heart.getAttribute('aria-pressed')).toBe('true'));
+    const cover = screen.getByRole('button', { name: /^(Play|Pause) Harbor Lights$/ });
+    await fireEvent.click(cover);
 
-    await fireEvent.click(heart);
-
-    await waitFor(() => expect(bridge.likedIds).toEqual([]));
+    await waitFor(() => expect(bridge.commands.some(([name]) => name === 'togglePlay')).toBe(true));
+    expect(player.state?.current).toBeTruthy();
+    const feature = document.querySelector('.now-playing-feature') as HTMLElement;
+    expect(feature.querySelectorAll('button')).toHaveLength(1);
   });
 
   it('shows synced lyrics, highlights the active line, and seeks on click', async () => {

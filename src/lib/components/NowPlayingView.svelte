@@ -8,6 +8,8 @@
 <script lang="ts">
   import BroadcastIcon from 'phosphor-svelte/lib/BroadcastIcon';
   import ListPlusIcon from 'phosphor-svelte/lib/ListPlusIcon';
+  import PauseIcon from 'phosphor-svelte/lib/PauseIcon';
+  import PlayIcon from 'phosphor-svelte/lib/PlayIcon';
   import SkipForwardIcon from 'phosphor-svelte/lib/SkipForwardIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
   import { describeError } from '../errors';
@@ -63,6 +65,7 @@
   let tabListEl = $state<HTMLElement>();
 
   const current = $derived(player.state?.current ?? null);
+  const isPlaying = $derived(player.state?.status === 'playing');
 
   /** What the Lyrics tab and its panel share: one fetch per song, cached in Rust. */
   let lyrics = $state.raw<LyricsState>({ loading: false, error: null, lyrics: null });
@@ -224,23 +227,26 @@
     {#if current}
       {@const track = current.track}
       {@const artists = track.artists.join(', ')}
-      <div class="now-playing-cover">
+      <button
+        type="button"
+        class="now-playing-cover now-playing-cover-btn"
+        aria-label="{isPlaying ? 'Pause' : 'Play'} {track.title}"
+        onclick={(event) => {
+          releasePointerFocus(event);
+          void player.togglePlay();
+        }}
+      >
         <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} size={300} />
-      </div>
+        <span class="now-playing-cover-icon" aria-hidden="true">
+          {#if isPlaying}
+            <PauseIcon size={40} weight="fill" />
+          {:else}
+            <PlayIcon size={40} weight="fill" />
+          {/if}
+        </span>
+      </button>
       <h2 class="now-playing-title" title={track.title}>{track.title}</h2>
       <p class="now-playing-artists" title={artists}>{artists}</p>
-      <div class="flex items-center gap-3">
-        {#if track.sources.length > 0}
-          <LikeButton
-            liked={library.isLiked(track.id)}
-            title={track.title}
-            ontoggle={() => void library.toggle(track.id)}
-          />
-        {/if}
-        {#if track.sources.length > 0 && !track.unplayable && radio}
-          <RadioButton title={track.title} onstart={() => radio(track.id)} />
-        {/if}
-      </div>
     {:else}
       <div class="now-playing-cover now-playing-empty">Nothing playing</div>
     {/if}
@@ -517,6 +523,31 @@
     gap: 12px;
     min-width: 0;
     min-height: 0;
+    padding: 16px 20px;
+    border-left: 1px solid var(--color-edge);
+    border-radius: var(--radius-card);
+    background: color-mix(in oklab, var(--color-night) 55%, transparent);
+  }
+
+  /* Wide: cover and title sit dead centre, the dock docks right. */
+  @media (min-width: 1200px) {
+    .now-playing-view {
+      grid-template-columns:
+        minmax(48px, 1fr)
+        minmax(320px, min(520px, 44vw))
+        minmax(360px, 1fr);
+    }
+
+    .now-playing-feature {
+      grid-column: 2;
+    }
+
+    .now-playing-dock {
+      grid-column: 3;
+      justify-self: end;
+      width: 100%;
+      max-width: 480px;
+    }
   }
 
   .now-playing-header {
@@ -567,6 +598,7 @@
 
     .now-playing-dock {
       min-height: 420px;
+      border-left: 0;
     }
   }
 
@@ -580,13 +612,48 @@
   }
 
   .now-playing-cover {
-    width: min(100%, 460px, calc(100dvh - var(--player-height) - var(--topbar-height) - 240px));
+    position: relative;
+    width: min(100%, 520px, calc(100dvh - var(--player-height) - var(--topbar-height) - 200px));
     min-width: 160px;
     aspect-ratio: 1;
-    margin-bottom: 20px;
+    margin-bottom: 24px;
     overflow: hidden;
     border-radius: var(--radius-card);
-    box-shadow: 0 28px 56px -20px rgb(4 3 9 / 0.9);
+    box-shadow:
+      0 28px 56px -20px rgb(4 3 9 / 0.9),
+      0 0 80px -24px color-mix(in oklab, var(--color-lume) 45%, transparent);
+  }
+
+  .now-playing-cover-btn {
+    display: block;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  .now-playing-cover-btn:focus-visible {
+    outline: 2px solid var(--color-lume-hi);
+    outline-offset: 3px;
+  }
+
+  .now-playing-cover-icon {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: rgb(4 3 9 / 0.45);
+    color: var(--color-ink);
+    opacity: 0;
+  }
+
+  .now-playing-cover-btn:hover .now-playing-cover-icon,
+  .now-playing-cover-btn:focus-visible .now-playing-cover-icon {
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .now-playing-cover-icon {
+      transition: opacity var(--duration-hover) var(--ease-glide);
+    }
   }
 
   .now-playing-empty {
@@ -610,7 +677,6 @@
 
   .now-playing-artists {
     width: 100%;
-    margin-bottom: 14px;
     overflow: hidden;
     color: var(--color-ink-faint);
     font-size: var(--text-body);

@@ -269,31 +269,6 @@
     border-radius: 999px;
   }
 
-  /* The rail: icons and covers, centred, with no scrollbar to squeeze them. */
-  .sidebar[data-rail],
-  .sidebar[data-rail] .playlist-nav {
-    scrollbar-width: none;
-  }
-
-  .sidebar[data-rail] .brand {
-    flex-direction: column;
-    padding-left: 0;
-  }
-
-  .sidebar[data-rail] .nav-link {
-    justify-content: center;
-  }
-
-  .sidebar[data-rail] .library-item {
-    padding-inline: 4px;
-  }
-
-  .sidebar[data-rail] .new-playlist {
-    width: 40px;
-    height: 40px;
-    margin: 0 auto 12px;
-  }
-
   /* The playlists take what is left, but keep two rows: in a low window the
      whole sidebar scrolls instead. */
   .playlist-nav {
