@@ -39,7 +39,7 @@ Your music is split across three apps. Your liked songs are on YouTube Music, th
 - **One library.** Liked songs and playlists from every service sit side by side, and one search covers YouTube Music, SoundCloud and, with a playback account connected, Spotify.
 - **One queue.** A YouTube Music track, a SoundCloud remix and a Spotify song play back to back, with shuffle and repeat.
 - **One set of recommendations.** Home, Discover and radio mix YouTube Music radio, SoundCloud related tracks and your own plays, skips and likes.
-- **No ads, no API keys, no browser tabs.** Sign in once inside Lumen. Playback is native through `libmpv`, and the app idles at around 110 MB.
+- **No ads, no API keys, no browser tabs.** Sign in once inside Lumen. YouTube Music and SoundCloud play natively through `libmpv`, and the app idles at around 110 MB.
 
 ## Features
 
@@ -60,7 +60,7 @@ Your music is split across three apps. Your liked songs are on YouTube Music, th
 
 ### Discover
 - Home shelves: Listen again, Liked songs and *Because you played...*
-- Discover: start a mix from any song you played recently
+- Discover: start a mix from a song you played recently
 - Radio from any song, and autoplay that keeps the queue going
 - Related songs and synced lyrics (from LRCLIB) beside Now Playing
 - Listening stats: top songs and artists over time
@@ -74,7 +74,7 @@ Your music is split across three apps. Your liked songs are on YouTube Music, th
 ### Bring your Spotify library
 - Import Spotify playlists and liked songs
 - Each song is matched to YouTube Music (ISRC first, then title, artist and length) and then SoundCloud
-- Uncertain matches go to a review list, and you can switch the source of the playing song when it has more than one
+- Uncertain matches go to a review list, and you can choose the source of a song that has more than one
 - Optional: play songs with no match through Spotify's own web player on a separate free account ([ADR 0004](docs/adr/0004-spotify-playback-web-player.md))
 
 </td>
@@ -128,7 +128,7 @@ Lumen keeps a hard memory budget, measured as the summed private working set of 
 
 Looking up a new stream runs `yt-dlp` and Deno for a moment, which briefly peaks at around 400 MB.
 
-This is possible because all of the heavy work runs in Rust: networking, stream resolving, audio, the database, recommendations and image resizing. The interface is a thin Svelte layer that only draws what Rust tells it. Long lists are virtualized, and artwork loads as small thumbnails.
+Memory use stays low because all of the heavy work runs in Rust: networking, stream resolving, audio, the database, recommendations and image resizing. The interface is a thin Svelte layer that only draws what Rust tells it. Long lists are virtualized, and artwork loads as small thumbnails.
 
 ## How it works
 
