@@ -29,8 +29,12 @@ export class PlaylistsStore {
   hidden = $state.raw<PlaylistSummary[] | null>(null);
   /** The deleted imported playlists updates skip, once Settings has asked. */
   ignored = $state.raw<IgnoredPlaylist[] | null>(null);
-  /** A Rename or Delete asked for from the sidebar, taken up by the playlist page. */
-  requested = $state.raw<{ id: string; action: 'rename' | 'delete' } | null>(null);
+  /** A Rename asked for from the sidebar, taken up by the playlist page. */
+  requested = $state.raw<{ id: string; action: 'rename' } | null>(null);
+  /** The playlist whose deletion is being confirmed, while the question is open. */
+  deleting = $state.raw<string | null>(null);
+  /** Whether Rust is deleting the playlist being confirmed. */
+  removing = $state.raw(false);
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
   failedAt = $state.raw(0);
@@ -110,8 +114,36 @@ export class PlaylistsStore {
     return this.#send(() => this.#bridge.renamePlaylist(id, name));
   }
 
-  remove(id: string): Promise<boolean> {
-    return this.#send(() => this.#bridge.deletePlaylist(id));
+  async remove(id: string): Promise<boolean> {
+    const done = await this.#send(() => this.#bridge.deletePlaylist(id));
+    if (done && this.ignored !== null) await this.loadManaged();
+    return done;
+  }
+
+  /** Opens the question whether to delete this playlist. */
+  askDelete(id: string) {
+    this.error = null;
+    this.deleting = id;
+  }
+
+  cancelDelete() {
+    if (this.removing) return;
+    this.deleting = null;
+    this.error = null;
+  }
+
+  /** Deletes the playlist being asked about. The question stays open, with the reason, if it fails. */
+  async confirmDelete(): Promise<boolean> {
+    const id = this.deleting;
+    if (id === null || this.removing) return false;
+    this.removing = true;
+    try {
+      const done = await this.remove(id);
+      if (done) this.deleting = null;
+      return done;
+    } finally {
+      this.removing = false;
+    }
   }
 
   /** Whether Rust took the song in. */

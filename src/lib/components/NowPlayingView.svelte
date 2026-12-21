@@ -39,8 +39,8 @@
     queue: QueueStore;
     library: LibraryStore;
     onclose: () => void;
-    /** Whether the sidebar is pulled out. Without a toggle there is no button for it. */
-    sidebarPulled?: boolean;
+    /** Whether the sidebar is on show. Without a toggle there is no button for it. */
+    sidebarShown?: boolean;
     ontogglesidebar?: () => void;
     /** Adds a song to the Queue, and says so. Without it, rows have no queue buttons. */
     onqueue?: (trackId: string, placement: QueuePlacement, title: string) => void;
@@ -48,7 +48,7 @@
     onadd?: (track: TrackRow) => void;
   }
 
-  let { player, queue, library, onclose, sidebarPulled = false, ontogglesidebar, onqueue, onadd }: Props =
+  let { player, queue, library, onclose, sidebarShown = true, ontogglesidebar, onqueue, onadd }: Props =
     $props();
 
   /** How many upcoming rows the view lists. */
@@ -210,11 +210,11 @@
 >
   {#if ontogglesidebar}
     <div class="now-playing-sidebar-toggle">
-      <Tooltip label={sidebarPulled ? 'Tuck the sidebar away' : 'Pull out the sidebar'}>
+      <Tooltip label={sidebarShown ? 'Tuck the sidebar away' : 'Pull out the sidebar'}>
         <IconButton
-          label={sidebarPulled ? 'Tuck the sidebar away' : 'Pull out the sidebar'}
+          label={sidebarShown ? 'Tuck the sidebar away' : 'Pull out the sidebar'}
           variant="raised"
-          aria-expanded={sidebarPulled}
+          aria-expanded={sidebarShown}
           onclick={ontogglesidebar}
         >
           <ChromeIcon name="panel" />
@@ -499,10 +499,10 @@
 {/if}
 
 <style>
-  /* Fills the stage under the window's top bar: cover centred, panel docked right. */
+  /* Fills the stage under the window's top bar: cover centred in the free column, panel docked right. */
   .now-playing-view {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(320px, 34%, 440px);
+    grid-template-columns: minmax(0, 1fr) clamp(320px, 30%, 440px);
     gap: clamp(16px, 3vw, 40px);
     position: relative;
     height: calc(100dvh - var(--player-height) - var(--topbar-height) - var(--stage-inset));
@@ -528,27 +528,6 @@
     background: color-mix(in oklab, var(--color-night) 55%, transparent);
     /* A hairline all round, so the rounded corners are drawn, not cut. */
     box-shadow: inset 0 0 0 1px var(--color-edge);
-  }
-
-  /* Wide: cover and title sit dead centre, the dock docks right. */
-  @media (min-width: 1200px) {
-    .now-playing-view {
-      grid-template-columns:
-        minmax(48px, 1fr)
-        minmax(320px, min(520px, 44vw))
-        minmax(360px, 1fr);
-    }
-
-    .now-playing-feature {
-      grid-column: 2;
-    }
-
-    .now-playing-dock {
-      grid-column: 3;
-      justify-self: end;
-      width: 100%;
-      max-width: 480px;
-    }
   }
 
   .now-playing-header {

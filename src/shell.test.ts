@@ -259,22 +259,21 @@ describe('Now Playing in the shell', () => {
     expect(box()).toBeTruthy();
   });
 
-  it('tucks the sidebar away, and pulls it out and in from the top-left button', async () => {
+  it('keeps the sidebar by default, and tucks it away and back from the top-left button', async () => {
     await openPlaying();
     const shell = document.querySelector('.shell') as HTMLElement;
-    expect(shell.dataset.left).toBe('hidden');
-
-    await fireEvent.click(screen.getByRole('button', { name: 'Pull out the sidebar' }));
     expect(shell.dataset.left).toBeUndefined();
     expect(sidebar().getByRole('link', { name: 'Library' })).toBeTruthy();
 
     await fireEvent.click(screen.getByRole('button', { name: 'Tuck the sidebar away' }));
     expect(shell.dataset.left).toBe('hidden');
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Pull out the sidebar' }));
+    expect(shell.dataset.left).toBeUndefined();
   });
 
   it('closes when a sidebar destination is chosen, and leaves normal pages alone', async () => {
     await openPlaying();
-    await fireEvent.click(screen.getByRole('button', { name: 'Pull out the sidebar' }));
 
     await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
 

@@ -300,7 +300,7 @@ describe('Sidebar', () => {
     expect(screen.getByRole('button', { name: 'New playlist' })).toBeTruthy();
   });
 
-  it('offers Rename and Delete on a playlist menu', async () => {
+  it('offers Rename, Hide and Delete on a local playlist menu', async () => {
     const onhide = vi.fn();
     const onrename = vi.fn();
     const ondelete = vi.fn();
@@ -328,5 +328,31 @@ describe('Sidebar', () => {
     await fireEvent.click(screen.getByRole('menuitem', { name: 'Delete playlist' }));
     expect(ondelete).toHaveBeenCalledWith('night-shift');
     expect(onhide).not.toHaveBeenCalled();
+  });
+
+  it('offers no Delete on an imported playlist menu', async () => {
+    const ondelete = vi.fn();
+    render(Sidebar, {
+      playlists: [summary('road-trip', 'Road trip', 'spotify')],
+      route: { view: 'home' },
+      onnavigate: vi.fn(),
+      oncreate: vi.fn(),
+      liked: { lumen: 0, spotify: 0, soundcloud: 0, youtube: 0 },
+      artists: null,
+      onwantartists: vi.fn(),
+      onartist: vi.fn(),
+      onliked: vi.fn(),
+      onhide: vi.fn(),
+      onrename: vi.fn(),
+      ondelete,
+    });
+
+    await fireEvent.contextMenu(
+      within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: /Road trip/ }),
+    );
+
+    expect(screen.getByRole('menuitem', { name: 'Hide playlist' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Delete playlist' })).toBeNull();
+    expect(ondelete).not.toHaveBeenCalled();
   });
 });

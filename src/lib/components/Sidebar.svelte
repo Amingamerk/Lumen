@@ -59,7 +59,7 @@
     onhide?: (playlistId: string) => void;
     /** Opens a playlist to rename it. */
     onrename?: (playlistId: string) => void;
-    /** Opens a playlist to confirm deleting it. */
+    /** Asks to delete one of Lumen's own playlists. Imported ones have no Delete. */
     ondelete?: (playlistId: string) => void;
   }
 
@@ -393,7 +393,8 @@
                       Icon: EyeSlashIcon,
                       onselect: () => onhide(item.id),
                     },
-                    ...(ondelete
+                    // Imported playlists are hidden, not deleted.
+                    ...(ondelete && !item.from
                       ? [
                           {
                             label: 'Delete playlist',

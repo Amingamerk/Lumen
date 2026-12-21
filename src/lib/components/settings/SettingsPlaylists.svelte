@@ -1,17 +1,15 @@
 <script lang="ts">
   import { releasePointerFocus } from '../../focus';
-  import { SOURCE_NAMES } from '../../sources';
+  import { SOURCE_BADGES } from '../../sources';
   import type { PlaylistsStore } from '../../stores/playlists.svelte';
+  import SourceBadge from '../SourceBadge.svelte';
+  import RestoreDisclosure from './RestoreDisclosure.svelte';
 
   interface Props {
     playlists: PlaylistsStore;
   }
 
   let { playlists }: Props = $props();
-
-  const uid = $props.id();
-  const hiddenId = `${uid}-hidden`;
-  const ignoredId = `${uid}-ignored`;
 </script>
 
 <section class="mt-9" aria-labelledby="settings-playlists">
@@ -21,13 +19,20 @@
       Playlists you hide or delete stay that way when Lumen updates your library. Everything here
       stays inside Lumen: nothing changes on Spotify, SoundCloud or YouTube Music.
     </p>
-    <div>
-      <h3 id="{hiddenId}-title" class="text-ink-soft font-semibold">Hidden playlists</h3>
-      {#if playlists.hidden?.length}
-        <ul class="restore-list" aria-labelledby="{hiddenId}-title">
+    {#if playlists.hidden?.length}
+      <RestoreDisclosure title="Hidden playlists" count={playlists.hidden.length}>
+        <ul class="restore-list">
           {#each playlists.hidden as playlist (playlist.id)}
             <li class="setting">
-              <span class="min-w-0 truncate" title={playlist.name}>{playlist.name}</span>
+              <span class="flex min-w-0 items-center gap-2">
+                {#if playlist.importedFrom}
+                  <SourceBadge
+                    source={playlist.importedFrom}
+                    badge={SOURCE_BADGES[playlist.importedFrom]}
+                  />
+                {/if}
+                <span class="min-w-0 truncate" title={playlist.name}>{playlist.name}</span>
+              </span>
               <button
                 type="button"
                 class="btn btn-secondary btn-md flex-none"
@@ -42,19 +47,23 @@
             </li>
           {/each}
         </ul>
-      {:else if playlists.hidden}
-        <p class="text-ink-faint mt-1 text-sm">No playlists are hidden.</p>
-      {/if}
-    </div>
-    <div>
-      <h3 id="{ignoredId}-title" class="text-ink-soft font-semibold">Deleted imported playlists</h3>
-      {#if playlists.ignored?.length}
-        <ul class="restore-list" aria-labelledby="{ignoredId}-title">
+      </RestoreDisclosure>
+    {:else}
+      <div>
+        <h3 class="text-ink-soft font-semibold">Hidden playlists</h3>
+        {#if playlists.hidden}
+          <p class="text-ink-faint mt-1 text-sm">No playlists are hidden.</p>
+        {/if}
+      </div>
+    {/if}
+    {#if playlists.ignored?.length}
+      <RestoreDisclosure title="Deleted imported playlists" count={playlists.ignored.length}>
+        <ul class="restore-list">
           {#each playlists.ignored as item (`${item.kind}-${item.remoteId}`)}
             <li class="setting">
-              <span class="min-w-0 truncate" title={item.name}>
-                {item.name}
-                <span class="text-ink-faint text-sm">· {SOURCE_NAMES[item.kind]}</span>
+              <span class="flex min-w-0 items-center gap-2">
+                <SourceBadge source={item.kind} badge={SOURCE_BADGES[item.kind]} />
+                <span class="min-w-0 truncate" title={item.name}>{item.name}</span>
               </span>
               <button
                 type="button"
@@ -73,10 +82,8 @@
         <p class="text-ink-faint mt-1 text-sm">
           A restored playlist comes back the next time you update your library.
         </p>
-      {:else if playlists.ignored}
-        <p class="text-ink-faint mt-1 text-sm">No imported playlists were deleted.</p>
-      {/if}
-    </div>
+      </RestoreDisclosure>
+    {/if}
     {#if playlists.error}<p class="text-sm" role="alert">{playlists.error}</p>{/if}
   </div>
 </section>
@@ -90,11 +97,11 @@
 
   .setting {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: 1.5rem;
     max-width: 40rem;
-    padding-block: 0.75rem;
+    padding-block: 0.5rem;
   }
 
   .setting + .setting {
