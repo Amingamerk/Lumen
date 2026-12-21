@@ -5,7 +5,7 @@
 <p align="center">
   <strong>All your music. One player.</strong><br>
   YouTube Music, SoundCloud and Spotify in one library, one queue and one set of recommendations,<br>
-  in a native Windows app that stays under 200 MB of RAM.
+  in a native Windows app that idles at around 110 MB of RAM.
 </p>
 
 <p align="center">
@@ -36,8 +36,8 @@
 
 Your music is split across three apps. Your liked songs are on YouTube Music, the remixes are on SoundCloud, and years of playlists are on Spotify. Lumen brings them together:
 
-- **One library.** Liked songs and playlists from every service sit side by side, and one search covers them all.
-- **One queue.** A YouTube Music track, a SoundCloud remix and a Spotify song play back to back, with shuffle, repeat and crossfade.
+- **One library.** Liked songs and playlists from every service sit side by side, and one search covers YouTube Music, SoundCloud and, with a playback account connected, Spotify.
+- **One queue.** A YouTube Music track, a SoundCloud remix and a Spotify song play back to back, with shuffle and repeat.
 - **One set of recommendations.** Home, Discover and radio mix YouTube Music radio, SoundCloud related tracks and your own plays, skips and likes.
 - **No ads, no API keys, no browser tabs.** Sign in once inside Lumen. Playback is native through `libmpv`, and the app idles at around 110 MB.
 
@@ -49,9 +49,9 @@ Your music is split across three apps. Your liked songs are on YouTube Music, th
 
 ### Listen
 - Mixed queue across all three services, with drag to reorder, shuffle, repeat and autoplay
-- **6-band equalizer** with 10 presets and a live curve
-- **Crossfade** from 0 to 12 seconds between songs
-- Loudness normalization and a choice of audio output device
+- **6-band equalizer** with 10 presets and a live curve (not in Spotify's web player)
+- **Crossfade** from 0 to 12 seconds between songs (not in Spotify's web player)
+- Loudness normalization and a choice of audio output device for YouTube Music and SoundCloud
 - Sleep timer and a private session mode that records no history
 - Upcoming songs resolve in advance, so the next track starts right away
 
@@ -60,11 +60,11 @@ Your music is split across three apps. Your liked songs are on YouTube Music, th
 
 ### Discover
 - Home shelves: Listen again, Liked songs and *Because you played...*
-- Discover: mixes started from what you play most
+- Discover: start a mix from any song you played recently
 - Radio from any song, and autoplay that keeps the queue going
 - Related songs and synced lyrics (from LRCLIB) beside Now Playing
 - Listening stats: top songs and artists over time
-- Filter any page by service: All, YouTube Music, SoundCloud or Spotify
+- Filter Home, Discover, Search and Library by service: YouTube Music, SoundCloud or Spotify
 
 </td>
 </tr>
@@ -74,7 +74,7 @@ Your music is split across three apps. Your liked songs are on YouTube Music, th
 ### Bring your Spotify library
 - Import Spotify playlists and liked songs
 - Each song is matched to YouTube Music (ISRC first, then title, artist and length) and then SoundCloud
-- Uncertain matches go to a review list, and you can switch the source of any song
+- Uncertain matches go to a review list, and you can switch the source of the playing song when it has more than one
 - Optional: play songs with no match through Spotify's own web player on a separate free account ([ADR 0004](docs/adr/0004-spotify-playback-web-player.md))
 
 </td>
@@ -116,15 +116,17 @@ The **[user guide](docs/USER-GUIDE.md)** covers connecting services, the separat
 
 ## Light by design
 
-Lumen keeps a hard memory budget, measured as the summed private working set of every process it runs (the app, WebView2 and the sidecars). Each milestone ends with a three-launch measurement ([docs/ram-baseline.md](docs/ram-baseline.md)):
+Lumen keeps a hard memory budget, measured as the summed private working set of every process it runs (the app, WebView2 and the sidecars). Each milestone ends with a three-launch measurement ([docs/ram-baseline.md](docs/ram-baseline.md)). Latest run: 2026-12-08.
 
 | Scenario | Median | Cap |
 |---|---:|---:|
 | Idle on Home | 110.6 MB | 200 MB |
 | 5,000-song playlist open | 113.1 MB | 200 MB |
-| Playing, window minimized (0.2% CPU) | 138.4 MB | 200 MB |
+| Playing, 5,000-song playlist open (0.2% CPU when minimized) | 138.4 MB | 200 MB |
 | Spotify web player active | 297.7 MB | 550 MB |
 | After the Spotify window closes | 114.6 MB | 200 MB |
+
+Looking up a new stream runs `yt-dlp` and Deno for a moment, which briefly peaks at around 400 MB.
 
 This is possible because all of the heavy work runs in Rust: networking, stream resolving, audio, the database, recommendations and image resizing. The interface is a thin Svelte layer that only draws what Rust tells it. Long lists are virtualized, and artwork loads as small thumbnails.
 
@@ -155,7 +157,7 @@ The code is a Cargo workspace with three crates:
 |---|---|
 | [`crates/lumen-core`](crates/lumen-core) | Platform-neutral core, tested on Windows and Linux |
 | [`src-tauri`](src-tauri) | The Windows desktop app |
-| [`crates/lumen-server`](crates/lumen-server) | *Preview:* a headless server for a home Linux box. It exposes your library over the OpenSubsonic API, so iPhone apps such as Amperfy can browse it over Tailscale. Streaming to the phone is not built yet ([setup guide](docs/homelab-setup.md), [design](docs/design/homelab-mobile.md)). |
+| [`crates/lumen-server`](crates/lumen-server) | *Preview:* a headless server for a home Linux box. It exposes your library over the OpenSubsonic API, so iPhone apps such as Amperfy can browse it over Tailscale. Streaming to the phone is not built yet ([setup guide](docs/homelab-setup.md), parts of which describe planned features; [design](docs/design/homelab-mobile.md)). |
 
 The full specification is in [docs/PROJECT.md](docs/PROJECT.md), and the architecture decisions are in [docs/adr/](docs/adr/README.md).
 
