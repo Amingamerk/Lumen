@@ -9,5 +9,5 @@
     "resolveJsonModule": true,
     "types": ["svelte", "vite/client"]
   },
-  "include": ["src/**/*.ts", "src/**/*.svelte", "vite.config.ts"]
+  "include": ["src/**/*.ts", "src/**/*.svelte", "mobile/src/**/*.ts", "mobile/src/**/*.svelte", "vite.config.ts", "mobile/vite.config.ts"]
 }
