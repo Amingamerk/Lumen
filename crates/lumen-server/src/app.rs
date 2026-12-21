@@ -13,7 +13,10 @@ use serde_json::{Value, json};
 
 use crate::auth::{AuthParams, AuthProvider, verify};
 use crate::cover::{CoverArtSource, get_cover_art};
+use crate::data::LibraryData;
 use crate::envelope::{ApiError, Render, SERVER_VERSION, render_error, render_ok};
+use crate::rest::{Op, op};
+use crate::{browse, discover, playlists};
 
 /// Largest form body read for parameters.
 const MAX_FORM_BYTES: usize = 64 * 1024;
@@ -22,6 +25,7 @@ const MAX_FORM_BYTES: usize = 64 * 1024;
 pub struct AppState {
     pub auth: Arc<dyn AuthProvider>,
     pub art: Option<Arc<dyn CoverArtSource>>,
+    pub library: Option<Arc<LibraryData>>,
 }
 
 /// Query and form parameters of one request. The first value of a name wins.
@@ -35,7 +39,38 @@ impl Params {
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.as_str())
     }
+
+    /// Every value of a name that may repeat, in order.
+    pub fn all(&self, name: &str) -> Vec<&str> {
+        self.0
+            .iter()
+            .filter(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+            .collect()
+    }
 }
+
+/// The library endpoints. Each answers with and without `.view`.
+const LIBRARY_OPS: &[(&str, Op)] = &[
+    ("getMusicFolders", browse::music_folders),
+    ("getIndexes", browse::indexes),
+    ("getArtists", browse::artists),
+    ("getArtist", browse::artist),
+    ("getAlbumList2", browse::album_list2),
+    ("getAlbum", browse::album),
+    ("getSong", browse::song),
+    ("getStarred2", browse::starred2),
+    ("star", browse::star),
+    ("unstar", browse::unstar),
+    ("getPlaylists", playlists::list),
+    ("getPlaylist", playlists::get),
+    ("createPlaylist", playlists::create),
+    ("updatePlaylist", playlists::update),
+    ("deletePlaylist", playlists::delete),
+    ("search3", discover::search3),
+    ("getRandomSongs", discover::random_songs),
+    ("scrobble", discover::scrobble),
+];
 
 pub fn router(auth: Arc<dyn AuthProvider>) -> Router {
     router_with_art(auth, None)
@@ -46,9 +81,18 @@ pub fn router_with_art(
     auth: Arc<dyn AuthProvider>,
     art: Option<Arc<dyn CoverArtSource>>,
 ) -> Router {
-    let state = AppState { auth, art };
+    router_with(auth, art, None)
+}
 
-    let authed = Router::new()
+/// The full router: cover art and the library endpoints are each optional.
+pub fn router_with(
+    auth: Arc<dyn AuthProvider>,
+    art: Option<Arc<dyn CoverArtSource>>,
+    library: Option<Arc<LibraryData>>,
+) -> Router {
+    let state = AppState { auth, art, library };
+
+    let mut authed = Router::new()
         .route("/rest/ping", get(ping).post(ping))
         .route("/rest/ping.view", get(ping).post(ping))
         .route("/rest/getLicense", get(license).post(license))
@@ -58,8 +102,13 @@ pub fn router_with_art(
             "/rest/getCoverArt.view",
             get(get_cover_art).post(get_cover_art),
         )
-        .route("/rest/{*unknown}", get(not_found).post(not_found))
-        .layer(middleware::from_fn_with_state(state.clone(), authenticate));
+        .route("/rest/{*unknown}", get(not_found).post(not_found));
+    for (name, f) in LIBRARY_OPS {
+        authed = authed
+            .route(&format!("/rest/{name}"), op(*f))
+            .route(&format!("/rest/{name}.view"), op(*f));
+    }
+    let authed = authed.layer(middleware::from_fn_with_state(state.clone(), authenticate));
 
     // The extension list is how clients discover a server, so it needs no login.
     let open = Router::new()
