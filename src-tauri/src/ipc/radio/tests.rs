@@ -22,8 +22,14 @@ use super::super::tests::RecordingSink;
 
 type Service = YouTube<MemoryStore, FakeTransport, FakeClock>;
 
-const RADIO: &str = include_str!("../../sources/youtube/fixtures/radio.json");
-const RELATED: &str = include_str!("../../sources/soundcloud/fixtures/related.json");
+const RADIO: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../crates/lumen-core/src/sources/youtube/fixtures/radio.json"
+));
+const RELATED: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../crates/lumen-core/src/sources/soundcloud/fixtures/related.json"
+));
 /// What the fixtures' replies queue.
 const YOUTUBE_SONGS: [&str; 4] = ["Paper Lanterns", "Salt Road", "Low Orbit", "Long Tide"];
 const CLOUD_SONGS: [&str; 3] = ["Harbour Lights", "Glass Garden", "Slow Ferry"];

@@ -7,25 +7,47 @@ publish = false
 [features]
 default = []
 # Exposes test helper constructors to dependent crates' test suites.
-test-support = []
+test-support = ["dep:tempfile"]
 
 [dependencies]
+# Reads the config block in the Spotify web player page.
+base64 = "0.22"
+# The webview's cookie type, without going through Tauri; the YouTube session
+# reads the cookies of the login window through it.
+cookie = "0.18"
+# With `sha1`, the Spotify web player's TOTP.
+hmac = "0.13"
 # Reads the HTTP-date form of `Retry-After`.
 httpdate = "1"
 # Decodes and resizes artwork; only the formats the image hosts send.
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
-# The Windows TLS stack, and the Windows system proxy as the login window uses it;
-# no cookie store or retries of its own.
-reqwest = { version = "0.13", default-features = false, features = ["gzip", "http2", "native-tls", "system-proxy"] }
+# Finds the public client id in SoundCloud's web bundles.
+regex = "1"
+rusqlite = { version = "0.43.0", features = ["backup", "bundled", "hooks"] }
+semver = "1"
 serde = { version = "1", features = ["derive"] }
-# The artwork cache key, a hash of the image address.
+serde_json = "1"
+# The artwork cache key, a hash of the image address; with `hmac`, the Spotify
+# web player's TOTP and the web client's `SAPISIDHASH`.
 sha1 = "0.11"
 thiserror = "2"
-tokio = { version = "1", features = ["rt", "sync", "time"] }
+# The temporary folders of the test helpers; always built on Unix, where the
+# encrypted secret file needs it too.
+tempfile = { version = "3", optional = true }
+# The calendar date in the web client's version.
+time = "0.3"
+tokio = { version = "1", features = ["io-util", "macros", "rt", "sync", "time"] }
 tracing = "0.1"
+# The web address type the clients use.
+url = "2"
 uuid = { version = "1", features = ["serde", "v4", "v5"] }
 
+# No cookie store or retries of its own. The TLS stack follows the platform: the
+# Windows one (SChannel) and the Windows system proxy as the login window uses
+# them, and rustls with the platform's root certificates elsewhere, so a Linux
+# build needs no system OpenSSL.
 [target.'cfg(windows)'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["gzip", "http2", "native-tls", "system-proxy"] }
 # The `keyring` project's core, used directly: `keyring`'s own `Entry` cannot
 # set a credential's persistence.
 keyring-core = "1"
@@ -33,17 +55,16 @@ keyring-core = "1"
 # `Entry` cannot set a credential's persistence.
 windows-native-keyring-store = "1"
 
+[target.'cfg(not(windows))'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["gzip", "http2", "rustls"] }
+
 [target.'cfg(unix)'.dependencies]
-# Reads the encrypted file store's key and nonce encoding.
-base64 = "0.22"
 # AEAD-encrypted secret storage for headless Linux deployments without keyring.
 chacha20poly1305 = { version = "0.10", features = ["std"] }
-serde_json = "1"
 # The encrypted file store writes through a temporary file.
 tempfile = "3"
 
 [dev-dependencies]
-serde_json = "1"
-# The temporary folders the artwork and secret store tests write in.
+# The temporary folders the library, artwork and secret store tests write in.
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
