@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { appStores, deferred, fakeBridge, playerState, queueSlice, tracks } from '../testing';
-import type { TrackRow } from '../ipc';
+import type { TrackLyrics, TrackRow } from '../ipc';
 import NowPlayingView from './NowPlayingView.svelte';
 
 function open(onclose = () => {}, extra: Record<string, unknown> = {}) {
@@ -148,11 +148,6 @@ describe('NowPlayingView', () => {
       'instrumental',
       { status: 'instrumental' as const, synced: [], plain: null, source: 'LRCLIB' },
       'Instrumental track',
-    ],
-    [
-      'notFound',
-      { status: 'notFound' as const, synced: [], plain: null, source: null },
-      'No lyrics found',
     ],
   ])('renders %s lyrics fallback cleanly', async (_label, payload, expectedText) => {
     const bridge = fakeBridge();
@@ -367,7 +362,7 @@ describe('NowPlayingView up next and lyrics (#483)', () => {
     const { bridge, player } = open();
     await waitFor(() => expect(bridge.queueRequests.length).toBeGreaterThan(0));
 
-    await fireEvent.click(screen.getByRole('tab', { name: 'Lyrics' }));
+    await fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
     const before = bridge.queueRequests.length;
     player.state = playerState({ queueRevision: 7 });
     await Promise.resolve();
@@ -418,5 +413,82 @@ describe('NowPlayingView up next and lyrics (#483)', () => {
 
     await fireEvent.touchMove(second);
     expect(await screen.findByRole('button', { name: 'Jump to current line' })).toBeTruthy();
+  });
+});
+
+describe('NowPlayingView Lyrics tab availability', () => {
+  function openWith(payload: Partial<TrackLyrics> | Error | null, bridge = fakeBridge()) {
+    bridge.snapshotState = playerState();
+    const id = bridge.snapshotState.current?.track.id ?? '';
+    if (payload instanceof Error) {
+      bridge.answerLyrics = () => Promise.reject(payload);
+    } else if (payload) {
+      bridge.lyricsByTrack[id] = { trackId: id, status: 'synced', synced: [], plain: null, source: null, ...payload };
+    }
+    const { player, queue, library } = appStores(bridge);
+    player.state = bridge.snapshotState;
+    render(NowPlayingView, { props: { player, queue, library, onclose: () => {} } });
+    return { bridge, player, id };
+  }
+  const lyricsTab = () => screen.getByRole<HTMLButtonElement>('tab', { name: 'Lyrics' });
+  const fetched = (bridge: { calls: string[] }) => bridge.calls.filter((c) => c === 'getLyrics');
+
+  it('disables the tab with a tooltip when no lyrics were found', async () => {
+    openWith({ status: 'notFound' });
+
+    await waitFor(() => expect(lyricsTab().disabled).toBe(true));
+    expect(lyricsTab().getAttribute('title')).toBe('No lyrics available');
+  });
+
+  it('disables the tab when asking for lyrics failed', async () => {
+    openWith(new Error('offline'));
+
+    await waitFor(() => expect(lyricsTab().disabled).toBe(true));
+  });
+
+  it('keeps the tab for instrumental songs and asks for the lyrics once', async () => {
+    const { bridge } = openWith({ status: 'instrumental' });
+    await waitFor(() => expect(fetched(bridge)).toHaveLength(1));
+
+    expect(lyricsTab().disabled).toBe(false);
+    await fireEvent.click(lyricsTab());
+    expect(await screen.findByText('Instrumental track')).toBeTruthy();
+    expect(fetched(bridge)).toHaveLength(1);
+  });
+
+  it('skips the disabled tab with the arrow keys', async () => {
+    openWith({ status: 'notFound' });
+    await waitFor(() => expect(lyricsTab().disabled).toBe(true));
+    const related = screen.getByRole('tab', { name: 'Related' });
+
+    await fireEvent.keyDown(related, { key: 'ArrowRight' });
+
+    expect(screen.getByRole('tab', { name: 'Up next' }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('goes back to Up next when the song changes to one without lyrics', async () => {
+    const { bridge, player, id } = openWith({ status: 'plain', plain: 'Some words', source: 'LRCLIB' });
+    await waitFor(() => expect(lyricsTab().disabled).toBe(false));
+    await fireEvent.click(lyricsTab());
+    expect(await screen.findByText('Some words')).toBeTruthy();
+    expect(id).toBe('t1');
+
+    player.state = playerState({
+      current: { key: 2, track: tracks()[1], autoplay: false, alone: false },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'Up next' }).getAttribute('aria-selected')).toBe('true'),
+    );
+    expect(lyricsTab().disabled).toBe(true);
+    expect(fetched(bridge)).toHaveLength(2);
+  });
+
+  it('sits in the stage: the cover and the docked tabs, with no dialog backdrop', () => {
+    openWith({ status: 'notFound' });
+
+    const view = screen.getByRole('dialog', { name: 'Now playing view' });
+    expect(view.querySelector('.now-playing-feature .now-playing-cover')).toBeTruthy();
+    expect(view.querySelector('.now-playing-dock [role="tablist"]')).toBeTruthy();
   });
 });

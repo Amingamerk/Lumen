@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import {
   fakeBridge,
@@ -331,5 +331,36 @@ describe('the liked cover', () => {
 
     expect(await screen.findByText('Across services')).toBeTruthy();
     expect(screen.getByText('7')).toBeTruthy();
+  });
+});
+
+describe('the Library header', () => {
+  it('keeps the view tabs apart from the source filters', () => {
+    openFull();
+
+    const tabs = screen.getByRole('group', { name: 'Show your library' });
+    expect(tabs.classList.contains('library-tabs')).toBe(true);
+    expect(within(tabs).getAllByRole('radio').map((r) => r.getAttribute('value'))).toEqual([
+      'all',
+      'playlists',
+      'artists',
+      'liked',
+      'stats',
+    ]);
+    const filters = screen.getByRole('group', { name: 'Filter by source' });
+    expect(tabs.contains(filters)).toBe(false);
+    expect(within(filters).getAllByRole('button').map((b) => b.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+      'YouTube Music',
+      'SoundCloud',
+      'Spotify',
+    ]);
+  });
+
+  it('puts Update all in the heading row, and the update progress below it', () => {
+    openFull();
+
+    const head = screen.getByRole('heading', { level: 1, name: 'Library' }).parentElement as HTMLElement;
+    expect(head.classList.contains('library-head')).toBe(true);
+    expect(within(head).getByRole('button', { name: 'Update all' })).toBeTruthy();
   });
 });

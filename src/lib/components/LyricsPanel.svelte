@@ -3,25 +3,43 @@
   from player.positionMs (zero polling), auto-scrolls smoothly while respecting
   prefers-reduced-motion, and seeks when a synced line is clicked.
 -->
+<script module lang="ts">
+  import type { TrackLyrics } from '../ipc';
+
+  /** Lyrics a parent fetched once, so the panel does not ask again. */
+  export interface LyricsState {
+    loading: boolean;
+    error: string | null;
+    lyrics: TrackLyrics | null;
+    /** Asks again after an error. */
+    retry?: () => void;
+  }
+</script>
+
 <script lang="ts">
   import MusicNotesSimpleIcon from 'phosphor-svelte/lib/MusicNotesSimpleIcon';
   import TextAlignLeftIcon from 'phosphor-svelte/lib/TextAlignLeftIcon';
   import { untrack } from 'svelte';
   import { describeError } from '../errors';
   import { releasePointerFocus } from '../focus';
-  import type { LyricLine, TrackLyrics } from '../ipc';
+  import type { LyricLine } from '../ipc';
   import type { PlayerStore } from '../stores/player.svelte';
 
   interface Props {
     player: PlayerStore;
     trackId: string | null;
+    /** What the parent already fetched. Without it the panel fetches for itself. */
+    preloaded?: LyricsState;
   }
 
-  let { player, trackId }: Props = $props();
+  let { player, trackId, preloaded }: Props = $props();
 
-  let loading = $state(false);
-  let error = $state<string | null>(null);
-  let lyrics = $state.raw<TrackLyrics | null>(null);
+  let ownLoading = $state(false);
+  let ownError = $state<string | null>(null);
+  let ownLyrics = $state.raw<TrackLyrics | null>(null);
+  const loading = $derived(preloaded ? preloaded.loading : ownLoading);
+  const error = $derived(preloaded ? preloaded.error : ownError);
+  const lyrics = $derived(preloaded ? preloaded.lyrics : ownLyrics);
   let containerEl = $state<HTMLElement>();
   let requestSeq = 0;
   /** True after the user scrolls by hand: the panel stops following playback. */
@@ -33,29 +51,30 @@
 
   async function load(id: string) {
     const seq = ++requestSeq;
-    loading = true;
-    error = null;
-    lyrics = null;
+    ownLoading = true;
+    ownError = null;
+    ownLyrics = null;
     try {
       const result = await player.getLyrics(id);
       if (seq !== requestSeq) return;
-      lyrics = result;
+      ownLyrics = result;
     } catch (err) {
       if (seq !== requestSeq) return;
-      error = describeError(err);
+      ownError = describeError(err);
     } finally {
-      if (seq === requestSeq) loading = false;
+      if (seq === requestSeq) ownLoading = false;
     }
   }
 
   $effect(() => {
     const id = trackId;
     followPaused = false;
+    if (preloaded) return;
     if (!id) {
       requestSeq += 1;
-      loading = false;
-      error = null;
-      lyrics = null;
+      ownLoading = false;
+      ownError = null;
+      ownLyrics = null;
       return;
     }
     untrack(() => void load(id));
@@ -118,7 +137,8 @@
         class="btn btn-secondary btn-md mt-3"
         onclick={(event) => {
           releasePointerFocus(event);
-          if (trackId) void load(trackId);
+          if (preloaded) preloaded.retry?.();
+          else if (trackId) void load(trackId);
         }}
       >
         Try again

@@ -1,6 +1,6 @@
 <!--
   The main view's top bar: back and forward, the search field, which works from
-  every page, and Settings. The main frame holds it and tints it.
+  every page, and Settings, which toggles back when pressed on Settings. The main frame holds it and tints it.
 -->
 <script lang="ts">
   import EyeSlashIcon from 'phosphor-svelte/lib/EyeSlashIcon';
@@ -53,7 +53,7 @@
 </script>
 
 <div class="topbar-row" data-titlebar>
-  <div class="flex gap-2">
+  <div class="flex items-center gap-2">
     <Tooltip label="Back (Alt+Left)">
       <IconButton label="Go back" variant="raised" aria-disabled={!canGoBack} onclick={onback}>
         <ChromeIcon name="back" />
@@ -95,7 +95,7 @@
     />
   </form>
 
-  <div class="flex items-center justify-end gap-2">
+  <div class="flex items-center justify-end gap-3">
     {#if privateSession}
       <Tooltip label="Private session active - play history paused. Click to turn off">
         <button

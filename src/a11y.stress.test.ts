@@ -144,12 +144,24 @@ describe('a11y & focus stress', () => {
     const bridge = fakeBridge();
     bridge.snapshotState = playerState({ status: 'playing', upcoming: 3, queueRevision: 1 });
     bridge.answerQueue = (offset, limit) => queueSlice(offset, limit, 3, 1);
+    const playingId = bridge.snapshotState.current?.track.id ?? '';
+    bridge.lyricsByTrack[playingId] = {
+      trackId: playingId,
+      status: 'plain',
+      synced: [],
+      plain: 'Words',
+      source: 'LRCLIB',
+    };
     const { player, queue, library } = appStores(bridge);
     player.state = bridge.snapshotState;
 
     const view = render(NowPlayingView, {
       props: { player, queue, library, onclose: () => {} },
     });
+    // Lyrics are asked for first: the tab is enabled once they are there.
+    await waitFor(() =>
+      expect((screen.getByRole('tab', { name: 'Lyrics' }) as HTMLButtonElement).disabled).toBe(false),
+    );
 
     const upNextTab = screen.getByRole('tab', { name: 'Up next' });
     const relatedTab = screen.getByRole('tab', { name: 'Related' });

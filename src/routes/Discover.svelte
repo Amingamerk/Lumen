@@ -11,8 +11,7 @@
   import { MenuState } from '../lib/components/ui/menu.svelte';
   import Chip from '../lib/components/ui/Chip.svelte';
   import Shelf from '../lib/components/ui/Shelf.svelte';
-  import SongShelf, { type ShelfSong } from '../lib/components/ui/SongShelf.svelte';
-  import type { QueuePlacement, SourceFilter, SourceKind, TrackRow } from '../lib/ipc';
+  import type { SourceFilter, SourceKind, TrackRow } from '../lib/ipc';
   import { useRadio } from '../lib/radio';
   import { SOURCE_NAMES } from '../lib/sources';
   import type { CatalogStore } from '../lib/stores/catalog.svelte';
@@ -22,14 +21,11 @@
   interface Props {
     catalog: CatalogStore;
     library: LibraryStore;
-    playlists: PlaylistsStore;
-    /** The id of the song that is playing. */
-    playing?: string | null;
+    playlists?: PlaylistsStore;
     onopen: (id: string) => void;
-    onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
   }
 
-  let { catalog, library, playlists, playing = null, onopen, onqueue }: Props = $props();
+  let { catalog, library, onopen }: Props = $props();
 
   onMount(() => void catalog.openDiscover());
 
@@ -62,16 +58,6 @@
       cards[position].id,
       chosenSource,
     );
-  }
-
-  function songs(cards: TrackRow[]): ShelfSong[] {
-    return cards.map((track) => ({
-      id: track.id,
-      title: track.title,
-      meta: track.artists.join(', '),
-      hasArt: track.hasArt,
-      track,
-    }));
   }
 </script>
 
@@ -137,13 +123,14 @@
                 ])}
               >
                 <span class="seed-art">
-                  <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} />
+                  <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} size={300} />
                 </span>
                 <span class="seed-text">
+                  <span class="seed-kicker">Mix</span>
                   <span class="seed-title">{track.title}</span>
                   <span class="seed-artist">{artists}</span>
                 </span>
-                <BroadcastIcon size={18} class="seed-icon" aria-hidden="true" />
+                <BroadcastIcon size={22} class="seed-icon" aria-hidden="true" />
               </button>
             </li>
           {/each}
@@ -152,29 +139,15 @@
     {/if}
 
     {#each found.because as row (row.seed + row.tracks[0]?.id)}
-      <SongShelf
-        title="Because you played {row.seed}"
-        songs={songs(row.tracks)}
-        {playing}
-        {library}
-        {onqueue}
-        onadd={(track) => playlists.choose({ trackId: track.id, title: track.title })}
-        onplay={(_, position, chosenSource) => play(row.tracks, position, chosenSource)}
-        onplayall={() => play(row.tracks, 0)}
-      />
+      <Shelf title="Because you played {row.seed}" onplayall={() => play(row.tracks, 0)}>
+        {@render trackCards(row.tracks)}
+      </Shelf>
     {/each}
 
     {#if found.forYou.length}
-      <SongShelf
-        title="Picked from your likes"
-        songs={songs(found.forYou)}
-        {playing}
-        {library}
-        {onqueue}
-        onadd={(track) => playlists.choose({ trackId: track.id, title: track.title })}
-        onplay={(_, position, chosenSource) => play(found.forYou, position, chosenSource)}
-        onplayall={() => play(found.forYou, 0)}
-      />
+      <Shelf title="Picked from your likes" onplayall={() => play(found.forYou, 0)}>
+        {@render trackCards(found.forYou)}
+      </Shelf>
     {/if}
 
     {#if found.playlists.length}
