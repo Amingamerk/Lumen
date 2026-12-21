@@ -24,6 +24,7 @@ hmac = "0.13"
 httpdate = "1"
 # Decodes and resizes artwork; only the formats the image hosts send.
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+lumen-core = { path = "../crates/lumen-core" }
 # The `keyring` project's core and Windows store, used directly: `keyring`'s own
 # `Entry` cannot set a credential's persistence.
 keyring-core = "1"
@@ -81,13 +82,6 @@ windows-native-keyring-store = "1"
 chacha20poly1305 = { version = "0.10", features = ["std"] }
 
 [dev-dependencies]
+lumen-core = { path = "../crates/lumen-core", features = ["test-support"] }
 # A clock the tests can pause, so a timer needs no real wait.
 tokio = { version = "1", features = ["test-util"] }
-
-# The lean settings the Milestone 0 RAM baseline was measured with, minus
-# `panic = "abort"`: unwinding must stay on so RAII cleanup guards run.
-[profile.release]
-codegen-units = 1
-lto = true
-opt-level = "s"
-strip = true

@@ -1,0 +1,11 @@
+[workspace]
+members = ["crates/lumen-core", "src-tauri"]
+resolver = "2"
+
+# The lean settings the Milestone 0 RAM baseline was measured with, minus
+# `panic = "abort"`: unwinding must stay on so RAII cleanup guards run.
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
