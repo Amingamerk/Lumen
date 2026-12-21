@@ -326,6 +326,31 @@ describe('Home', () => {
     });
   });
 
+  it('reserves the chip row above the greeting before Home has answered', async () => {
+    const bridge = listener();
+    vi.spyOn(bridge, 'getHome').mockReturnValue(new Promise(() => {}));
+
+    await openApp(bridge);
+
+    const heading = main().getByRole('heading', { level: 1 });
+    expect(heading.previousElementSibling?.matches('.home-chips')).toBe(true);
+    expect(main().queryByRole('group', { name: 'Source' })).toBeNull();
+  });
+
+  it('keeps the recommendation rows while a new visit asks for them', async () => {
+    const bridge = listener();
+    bridge.homeRecs = { because: null, more: [], rediscover: [tracks()[0]] };
+    await openApp(bridge);
+    await shelf('Rediscover');
+    await go('Library');
+    const ask = vi.spyOn(bridge, 'getHomeRecs').mockReturnValue(new Promise(() => {}));
+
+    await go('Home');
+
+    await waitFor(() => expect(ask).toHaveBeenCalled());
+    expect(main().getByRole('region', { name: 'Rediscover' })).toBeTruthy();
+  });
+
   it('keeps the normal empty state for a connected service', async () => {
     const bridge = fakeBridge();
     bridge.lists = [];

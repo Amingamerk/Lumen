@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { appStores, deferred, fakeBridge, playerState, queueSlice, tracks } from '../testing';
 import type { TrackLyrics, TrackRow } from '../ipc';
@@ -195,6 +196,22 @@ describe('NowPlayingView Related tab', () => {
     answer.resolve(related());
     expect(await screen.findByRole('button', { name: 'Play Lamplighter' })).toBeTruthy();
     expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('keeps the rows and an open menu when the same song is paused', async () => {
+    const { bridge, player } = open();
+    bridge.relatedByTrack.t1 = related();
+    await fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    const row = await screen.findByRole('button', { name: 'Play Lamplighter' });
+    await fireEvent.contextMenu(row);
+    await screen.findByRole('menu');
+
+    player.state = playerState({ status: 'paused', volume: 0.2 });
+    await tick();
+
+    expect(asked(bridge)).toEqual([['getRelatedTracks', 't1']]);
+    expect(screen.getByRole('button', { name: 'Play Lamplighter' })).toBeTruthy();
+    expect(screen.getByRole('menu')).toBeTruthy();
   });
 
   it('drops an answer for a song that has gone', async () => {

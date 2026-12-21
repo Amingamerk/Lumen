@@ -52,6 +52,8 @@
       !found.rediscover.length,
   );
 
+  const chipsShown = $derived(found !== null && !(bare && !source));
+
   /** Queues the row as it is shown and plays from the card pressed. */
   function play(cards: TrackRow[], position: number, chosenSource?: SourceKind) {
     void library.play(
@@ -90,21 +92,20 @@
 {/snippet}
 
 <div class="page home discover-page">
-  {#if found && !(bare && !source)}
-    <fieldset class="home-chips">
-      <legend class="sr-only">Source</legend>
-      {#each CHIPS as { value, label } (value)}
-        <Chip
-          name="discover-source"
-          {value}
-          selected={catalog.discoverSource === value}
-          onselect={() => void catalog.setDiscoverSource(value)}
-        >
-          {label}
-        </Chip>
-      {/each}
-    </fieldset>
-  {/if}
+  <!-- Hidden, not left out: the heading does not move when the chips appear. -->
+  <fieldset class="home-chips" style:visibility={chipsShown ? null : 'hidden'} disabled={!chipsShown}>
+    <legend class="sr-only">Source</legend>
+    {#each CHIPS as { value, label } (value)}
+      <Chip
+        name="discover-source"
+        {value}
+        selected={catalog.discoverSource === value}
+        onselect={() => void catalog.setDiscoverSource(value)}
+      >
+        {label}
+      </Chip>
+    {/each}
+  </fieldset>
 
   <h1 class="home-greeting">Discover</h1>
 
