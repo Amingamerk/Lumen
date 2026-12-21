@@ -294,14 +294,20 @@
   {/if}
 
   <div class="library-chips" role="group" aria-label="Filter your library">
-    {#each KINDS as { value, label } (value)}
-      <Chip selected={kind === value} onselect={() => pickKind(value)}>{label}</Chip>
-    {/each}
-    {#each sources as value (value)}
-      <Chip selected={shownSource === value} onselect={() => pickSource(value)}>
-        {SOURCE_NAMES[value]}
-      </Chip>
-    {/each}
+    <div class="library-chip-row">
+      {#each KINDS as { value, label } (value)}
+        <Chip selected={kind === value} onselect={() => pickKind(value)}>{label}</Chip>
+      {/each}
+    </div>
+    {#if sources.length}
+      <div class="library-chip-row">
+        {#each sources as value (value)}
+          <Chip selected={shownSource === value} onselect={() => pickSource(value)}>
+            {SOURCE_NAMES[value]}
+          </Chip>
+        {/each}
+      </div>
+    {/if}
   </div>
 
   <div class="library-tools">

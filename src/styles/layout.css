@@ -197,20 +197,29 @@
     font-size: var(--text-meta);
   }
 
-  /* Keep the three primary sidebar filter chips on one row without orphan wrap. */
+  /* Kinds on one row, connected sources on their own row below. */
   .sidebar .library-chips {
+    flex-direction: column;
     flex-wrap: nowrap;
     gap: 5px;
     padding-inline: 0;
   }
 
+  .library-chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    min-width: 0;
+  }
+
   .sidebar .library-chips .chip {
-    flex: 1 1 0;
-    justify-content: center;
+    flex: 0 1 auto;
     min-width: 0;
     height: 26px;
-    padding-inline: 6px;
+    padding-inline: 8px;
+    overflow: hidden;
     font-size: var(--text-table);
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 

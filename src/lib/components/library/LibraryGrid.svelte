@@ -162,18 +162,18 @@
           {@render rowFace(item)}
         </button>
       {:else}
-      <a
-        class="nav-link library-item"
-        href="#playlist/{item.id}"
-        draggable="false"
-        aria-label={itemLabel(item)}
-        onclick={(event) => {
-          event.preventDefault();
-          onopenplaylist(item.id);
-        }}
-      >
-        {@render rowFace(item)}
-      </a>
+        <a
+          class="nav-link library-item"
+          href="#playlist/{item.id}"
+          draggable="false"
+          aria-label={itemLabel(item)}
+          onclick={(event) => {
+            event.preventDefault();
+            onopenplaylist(item.id);
+          }}
+        >
+          {@render rowFace(item)}
+        </a>
       {/if}
     {/snippet}
   </LibraryCollectionSection>

@@ -66,21 +66,21 @@
   <div class="flex items-center gap-3">
     <BrandMark />
     <div class="flex items-center gap-2">
-    <Tooltip label="Back (Alt+Left)">
-      <IconButton label="Go back" variant="raised" aria-disabled={!canGoBack} onclick={onback}>
-        <ChromeIcon name="back" />
-      </IconButton>
-    </Tooltip>
-    <Tooltip label="Forward (Alt+Right)">
-      <IconButton
-        label="Go forward"
-        variant="raised"
-        aria-disabled={!canGoForward}
-        onclick={onforward}
-      >
-        <ChromeIcon name="forward" />
-      </IconButton>
-    </Tooltip>
+      <Tooltip label="Back (Alt+Left)">
+        <IconButton label="Go back" variant="raised" aria-disabled={!canGoBack} onclick={onback}>
+          <ChromeIcon name="back" />
+        </IconButton>
+      </Tooltip>
+      <Tooltip label="Forward (Alt+Right)">
+        <IconButton
+          label="Go forward"
+          variant="raised"
+          aria-disabled={!canGoForward}
+          onclick={onforward}
+        >
+          <ChromeIcon name="forward" />
+        </IconButton>
+      </Tooltip>
     </div>
   </div>
 
