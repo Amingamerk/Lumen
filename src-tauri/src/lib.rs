@@ -149,6 +149,7 @@ fn build_and_run(
                 // Never on at launch; the tray menu and the window turn it on.
                 app.manage(ipc::mini::MiniPlayer::default());
                 app.manage(ipc::window_controls::Maximized::default());
+                app.manage(ipc::window_controls::Fullscreen::default());
                 // Shows the window. What follows is not needed to draw it, and
                 // no command or event is handled before setup returns.
                 ipc::window_state::restore_and_start(app.handle(), list)?;
@@ -268,6 +269,8 @@ fn build_and_run(
             ipc::window_controls::close_window,
             ipc::window_controls::start_window_drag,
             ipc::window_controls::is_window_maximized,
+            ipc::window_controls::set_window_fullscreen,
+            ipc::window_controls::is_window_fullscreen,
             ipc::spotify_player::get_spotify_web_playback,
             ipc::spotify_player::set_spotify_web_playback,
             ipc::spotify::get_spotify_import,

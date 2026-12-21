@@ -33,15 +33,21 @@ pub enum Size {
     Small,
     /// A card or the head of a page.
     Large,
+    /// The big picture of Now Playing. Never made with the others: fetched only
+    /// when asked for, so lists and cards never hold an 800 px file.
+    Full,
 }
 
 impl Size {
-    pub const ALL: [Size; 2] = [Size::Small, Size::Large];
+    pub const ALL: [Size; 3] = [Size::Small, Size::Large, Size::Full];
+    /// The sizes made together from one fetch.
+    pub const THUMBNAILS: [Size; 2] = [Size::Small, Size::Large];
 
     pub fn px(self) -> u32 {
         match self {
             Self::Small => 64,
             Self::Large => 300,
+            Self::Full => 800,
         }
     }
 
@@ -54,6 +60,7 @@ impl Size {
         match self {
             Self::Small => "64",
             Self::Large => "300",
+            Self::Full => "800",
         }
     }
 }
@@ -217,10 +224,14 @@ impl<F: Fetch, C: Clock> ArtCache<F, C> {
         if let Some(kept) = self.read(&key, size).await {
             return Ok(kept);
         }
-        self.recently_failed(&key)?;
+        let failure_key = work_key(&key, size);
+        self.recently_failed(&failure_key)?;
 
-        let flight = Flight::join(&self.inflight, &key);
-        let made = flight.cell().get_or_init(|| self.produce(url, &key));
+        // The full size is its own piece of work: it is fetched from another
+        // address, and its failure must not hold the thumbnails back.
+        let work = failure_key;
+        let flight = Flight::join(&self.inflight, &work);
+        let made = flight.cell().get_or_init(|| self.produce(url, &key, size));
         let outcome = made.await.clone();
         drop(flight);
         outcome?;
@@ -297,15 +308,21 @@ impl<F: Fetch, C: Clock> ArtCache<F, C> {
             .ok()?
     }
 
-    /// Fetches the picture and keeps both its sizes. One run serves everyone
-    /// waiting for it.
-    async fn produce(&self, url: reqwest::Url, key: &str) -> Result<(), ArtError> {
+    /// Fetches the picture and keeps both its thumbnails, or only the full size
+    /// when that is asked for. One run serves everyone waiting for it.
+    async fn produce(&self, url: reqwest::Url, key: &str, size: Size) -> Result<(), ArtError> {
         let Ok(_turn) = self.work.acquire().await else {
             return Err(ArtError::Disk("artwork is shutting down".to_owned()));
         };
         // Checked after the wait for a turn, so a refusal seen meanwhile counts.
         self.check_backoff()?;
-        let result = self.fetch_and_keep(url, key).await;
+        let result = if size == Size::Full {
+            self.fetch_and_keep_full(url, key).await
+        } else {
+            self.fetch_and_keep(url, key).await
+        };
+        let failure_key = work_key(key, size);
+        let key = failure_key.as_str();
         match &result {
             Ok(()) => lock(&self.backoff).refusals = 0,
             Err(ArtError::Fetch(FetchError::RateLimited { retry_after })) => {
@@ -328,6 +345,29 @@ impl<F: Fetch, C: Clock> ArtCache<F, C> {
                     .map_err(|error| ArtError::Disk(error.to_string()))?;
             }
             Ok(())
+        })
+        .await
+        .map_err(|_| ArtError::Decode("the work was cut short".to_owned()))?
+    }
+
+    /// Fetches the picture from its bigger address, if it has one, and from the
+    /// original if that fails, and keeps its full size.
+    async fn fetch_and_keep_full(&self, url: reqwest::Url, key: &str) -> Result<(), ArtError> {
+        let source = match host::upgraded(&url) {
+            Some(bigger) => match self.fetcher.get(bigger).await {
+                Ok(source) => source,
+                // The host asked Lumen to wait: no second request now.
+                Err(error @ FetchError::RateLimited { .. }) => return Err(error.into()),
+                Err(_) => self.fetcher.get(url).await?,
+            },
+            None => self.fetcher.get(url).await?,
+        };
+        let (disk, key) = (Arc::clone(&self.disk), key.to_owned());
+        tokio::task::spawn_blocking(move || {
+            let jpeg = resize::full(&source)?;
+            drop(source);
+            disk.write(&key, Size::Full, &jpeg)
+                .map_err(|error| ArtError::Disk(error.to_string()))
         })
         .await
         .map_err(|_| ArtError::Decode("the work was cut short".to_owned()))?
@@ -392,6 +432,16 @@ fn take_color_sync(
         .map_err(|error| ArtError::Disk(error.to_string()))?;
     colors_made.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     Ok(color)
+}
+
+/// Names the work for one size: the thumbnails are made together, the full size
+/// apart, so a failure of one is not held against the other.
+fn work_key(key: &str, size: Size) -> String {
+    if size == Size::Full {
+        format!("{key}-{}", size.name())
+    } else {
+        key.to_owned()
+    }
 }
 
 /// Names a picture on disk: the digest of its address.

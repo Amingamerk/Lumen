@@ -13,6 +13,26 @@ use super::{IpcError, MAIN_WINDOW};
 /// Mirrored in `src/lib/ipc/window.ts`.
 pub const MAXIMIZED_CHANGED: &str = "window-maximized-changed";
 
+/// Event sent when the main window enters (`true`) or leaves fullscreen.
+/// Mirrored in `src/lib/ipc/window.ts`.
+pub const FULLSCREEN_CHANGED: &str = "window-fullscreen-changed";
+
+/// The fullscreen state the UI was last told.
+#[derive(Default)]
+pub struct Fullscreen(AtomicBool);
+
+impl Fullscreen {
+    /// Keeps `now`; answers it only when it differs from what was kept.
+    fn changed(&self, now: bool) -> Option<bool> {
+        (self.0.swap(now, Ordering::SeqCst) != now).then_some(now)
+    }
+
+    /// Records the window's actual state without emitting.
+    fn sync(&self, now: bool) {
+        self.0.store(now, Ordering::SeqCst);
+    }
+}
+
 /// The maximized state the UI was last told.
 #[derive(Default)]
 pub struct Maximized(AtomicBool);
@@ -57,10 +77,26 @@ fn emit<R: Runtime>(app: &tauri::AppHandle<R>, maximized: bool) {
     }
 }
 
-/// Tells the UI when a resize maximized or restored the main window.
+fn emit_fullscreen<R: Runtime>(app: &tauri::AppHandle<R>, fullscreen: bool) {
+    if let Err(error) = app.emit(FULLSCREEN_CHANGED, fullscreen) {
+        tracing::warn!("could not say the window entered or left fullscreen: {error}");
+    }
+}
+
+/// Tells the UI when a resize maximized, restored or fullscreened the main window.
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     if window.label() != MAIN_WINDOW || !matches!(event, WindowEvent::Resized(_)) {
         return;
+    }
+    if let Some(fullscreen) = window.app_handle().try_state::<Fullscreen>() {
+        let now = window.is_fullscreen().unwrap_or(false);
+        if let Some(now) = fullscreen.changed(now) {
+            emit_fullscreen(window.app_handle(), now);
+        }
+        // A fullscreen window fills the screen without being maximized.
+        if now {
+            return;
+        }
     }
     let Some(state) = window.app_handle().try_state::<Maximized>() else {
         return;
@@ -133,6 +169,37 @@ pub fn start_window_drag<R: Runtime>(
     Ok(())
 }
 
+/// Enters or leaves fullscreen. The saved window place is never touched by it:
+/// see `window_state`.
+#[tauri::command]
+pub fn set_window_fullscreen<R: Runtime>(
+    window: WebviewWindow<R>,
+    mini: State<'_, MiniPlayer>,
+    state: State<'_, Fullscreen>,
+    fullscreen: bool,
+) -> Result<(), IpcError> {
+    if acts(window.label(), mini.is_on()) {
+        window.set_fullscreen(fullscreen)?;
+        if let Some(now) = state.changed(window.is_fullscreen().unwrap_or(fullscreen)) {
+            emit_fullscreen(window.app_handle(), now);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn is_window_fullscreen<R: Runtime>(
+    window: WebviewWindow<R>,
+    state: State<'_, Fullscreen>,
+) -> Result<bool, IpcError> {
+    if window.label() != MAIN_WINDOW {
+        return Ok(false);
+    }
+    let fullscreen = window.is_fullscreen()?;
+    state.sync(fullscreen);
+    Ok(fullscreen)
+}
+
 #[tauri::command]
 pub fn is_window_maximized<R: Runtime>(
     window: WebviewWindow<R>,
@@ -157,6 +224,29 @@ mod tests {
         assert_eq!(state.changed(true), Some(true));
         assert_eq!(state.changed(true), None);
         assert_eq!(state.changed(false), Some(false));
+    }
+
+    #[test]
+    fn only_a_change_of_the_fullscreen_state_is_told() {
+        let state = Fullscreen::default();
+        assert_eq!(state.changed(false), None);
+        assert_eq!(state.changed(true), Some(true));
+        assert_eq!(state.changed(true), None);
+        assert_eq!(state.changed(false), Some(false));
+    }
+
+    #[test]
+    fn syncing_fullscreen_reports_the_next_change_only() {
+        let state = Fullscreen::default();
+        state.sync(true);
+        assert_eq!(state.changed(true), None);
+        assert_eq!(state.changed(false), Some(false));
+    }
+
+    #[test]
+    fn the_fullscreen_event_name_matches_the_frontend() {
+        assert_eq!(FULLSCREEN_CHANGED, "window-fullscreen-changed");
+        assert!(include_str!("../../../src/lib/ipc/window.ts").contains(FULLSCREEN_CHANGED));
     }
 
     #[test]

@@ -6,6 +6,7 @@ export function createFakeSystem(ctx: FakeContext) {
   const updateHandlers = new Set<(update: AvailableUpdate) => void>();
   const miniPlayerHandlers = new Set<(on: boolean) => void>();
   const maximizedHandlers = new Set<(maximized: boolean) => void>();
+  const fullscreenHandlers = new Set<(fullscreen: boolean) => void>();
 
   const part = {
     /** The file name `backUpLibrary` answers with. */
@@ -36,13 +37,39 @@ export function createFakeSystem(ctx: FakeContext) {
       return miniPlayerHandlers.size;
     },
     get systemListeners() {
-      return backupFailedHandlers.size + updateHandlers.size + maximizedHandlers.size;
+      return (
+        backupFailedHandlers.size +
+        updateHandlers.size +
+        maximizedHandlers.size +
+        fullscreenHandlers.size
+      );
     },
     /** What `isWindowMaximized` answers. */
     windowMaximized: false,
     emitWindowMaximized(maximized: boolean) {
       part.windowMaximized = maximized;
       for (const handler of maximizedHandlers) handler(maximized);
+    },
+    /** What `isWindowFullscreen` answers. */
+    windowFullscreen: false,
+    emitWindowFullscreen(fullscreen: boolean) {
+      part.windowFullscreen = fullscreen;
+      for (const handler of fullscreenHandlers) handler(fullscreen);
+    },
+    async setWindowFullscreen(fullscreen: boolean): Promise<void> {
+      await ctx.command('setWindowFullscreen', fullscreen);
+      if (fullscreen !== part.windowFullscreen) part.emitWindowFullscreen(fullscreen);
+    },
+    async isWindowFullscreen(): Promise<boolean> {
+      ctx.calls.push('isWindowFullscreen');
+      return part.windowFullscreen;
+    },
+    async onWindowFullscreenChanged(handler: (fullscreen: boolean) => void) {
+      ctx.calls.push('onWindowFullscreenChanged');
+      fullscreenHandlers.add(handler);
+      return () => {
+        fullscreenHandlers.delete(handler);
+      };
     },
     minimizeWindow: () => ctx.command('minimizeWindow'),
     async toggleMaximizeWindow(): Promise<void> {
