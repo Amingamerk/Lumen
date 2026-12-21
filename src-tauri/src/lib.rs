@@ -16,6 +16,7 @@ mod release;
 mod resolver;
 mod secrets;
 mod shell;
+pub mod sleep_timer;
 mod sources;
 mod startup;
 mod state;
