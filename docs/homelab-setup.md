@@ -81,7 +81,7 @@ journalctl -u lumen-server.service -n 50 --no-pager
 curl -fsS http://127.0.0.1:4533/api/health
 ```
 
-If you are upgrading and the log says it found `lumen.db` but no `library.db`, stop the service and rename `lumen.db` in `/var/lib/lumen` to `library.db`, together with its `-wal` and `-shm` files if present.
+If you are upgrading and the log says it found `lumen.db` but no `library.db`, stop the service first, since systemd keeps restarting it until this is done. In `/var/lib/lumen`, move away any `library.db-wal` or `library.db-shm` (SQLite would apply them to the renamed file), then rename `lumen.db` to `library.db`, together with its `-wal` and `-shm` files if present.
 
 ## 4. Expose Privately with Tailscale Serve
 
