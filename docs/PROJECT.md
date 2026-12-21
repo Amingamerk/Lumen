@@ -200,7 +200,9 @@ ordinary user's client and stay quiet.
   immediately and pause the affected feature for a cool-down instead of retrying. Each service's gate runs one
   request at a time: 1 s apart, 5 s between `yt-dlp` runs. What the user waits for (a play, a search, a hit page)
   goes ahead of queued background work (matching, imports, refills, resolving ahead); that changes only who is
-  next. One pair goes closer: SoundCloud's address request follows the song lookup that named it after 150 ms,
+  next. A `yt-dlp` run the user waits for may start 1 s after a background one, as when a pick ends the resolve
+  ahead; the time it saves is added to the wait of the next background run, so there are no more runs over time,
+  and two runs the user waits for stay 5 s apart. One pair goes closer: SoundCloud's address request follows the song lookup that named it after 150 ms,
   unless another request came between.
 - **Cache everything cacheable:** metadata, search results, artwork, Spotify -> YouTube matches, stream URLs
   with their expiry. Never ask twice for something already known.

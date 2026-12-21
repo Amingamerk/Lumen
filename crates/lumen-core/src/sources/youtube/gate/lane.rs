@@ -1,7 +1,8 @@
 //! Which runs a gate takes first. A request the user waits for goes ahead of
 //! queued background work, such as matching, an import, a refill or resolving
-//! ahead. It changes only who is next: one run at a time, the spacing and every
-//! block hold for both.
+//! ahead. One run at a time and every block hold for both, and so does the
+//! spacing, but for a yt-dlp run the user waits for: it may come early after a
+//! background one, and background runs give the time back.
 //!
 //! A future is interactive unless it runs under a [`Lane`].
 

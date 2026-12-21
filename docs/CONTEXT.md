@@ -579,7 +579,9 @@ PROJECT.md section 3c.
 YouTube, Spotify and SoundCloud each have a gate, with the same rules and a state file of their own
 (`youtube-gate.json`, `spotify-gate.json`, `soundcloud-gate.json`). A gate is ready, cooling down or paused:
 
-- One run at a time, at least 1 s after the previous run ended, and 5 s between two `yt-dlp` runs.
+- One run at a time, at least 1 s after the previous run ended, and 5 s between two `yt-dlp` runs. A
+  `yt-dlp` run the user waits for may start 1 s after a background one; the next background run waits that much
+  longer.
 - A `429` cools down for 60 s, doubling to 1 h while no request succeeds, or for the `Retry-After` time if that
   is longer. Jitter only lengthens a wait. A bot check cools down the same way and also pauses.
 - The third failure in a row pauses. A connection that never opened (DNS, refused, unreachable) counts nothing.
