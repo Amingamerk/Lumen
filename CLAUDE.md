@@ -56,31 +56,30 @@ A milestone is done when it builds, works in the real app, and RAM is within bud
 
 ## Repo layout
 
-A Cargo workspace (`Cargo.toml` at the root) with three crates. `lumen-core` holds everything platform-neutral and builds on Windows and Linux; `src-tauri` is the Windows desktop shell; `lumen-server` is the headless server. `src-tauri` re-exports the `lumen-core` modules in `lib.rs`, so `crate::library`, `crate::sources` and the rest still resolve there.
+A Cargo workspace (`Cargo.toml` at the root) with two crates. `lumen-core` holds everything platform-neutral and builds on Windows and Linux; `src-tauri` is the Windows desktop shell. `src-tauri` re-exports the `lumen-core` modules in `lib.rs`, so `crate::library`, `crate::sources` and the rest still resolve there.
 
 ```
 lumen/
-├─ Cargo.toml            workspace: crates/lumen-core, crates/lumen-server, src-tauri
+├─ Cargo.toml            workspace: crates/lumen-core, src-tauri
 ├─ crates/
-│  ├─ lumen-core/src/    platform-neutral Rust, tested on Windows and Linux CI
-│  │  ├─ lib.rs          module list
-│  │  ├─ paths.rs        app folder locations (data, cache, backups, bin)
-│  │  ├─ guard.rs        keeps long-running loops and ticketed tasks safe across panics
-│  │  ├─ sync.rs         poison-tolerant mutex helper
-│  │  ├─ secrets.rs      atomic two-slot secret storage (Credential Manager via keyring-core on Windows; secrets_unix.rs encrypted file store on Linux)
-│  │  ├─ state/          navigation, pages, search and catalog state
-│  │  ├─ catalog/        domain shapes, static fixtures (tests and `--list` seeding), views
-│  │  ├─ audio/          engine trait, playback state, fake engine (libmpv stays in src-tauri)
-│  │  ├─ queue/          queue, shuffle, repeat, pre-resolve
-│  │  ├─ sources/        Source trait, shared headers; youtube (session, gate, web client, search, radio), spotify (shared token flow, import, search), soundcloud (session, client id, web client, import, radio)
-│  │  ├─ resolver/       Resolver trait, yt-dlp + Deno runs (Windows tree kill, Unix process group), SoundCloud resolver, cookie jar, stream cache, update/ (daily yt-dlp update)
-│  │  ├─ library/        SQLite (rusqlite), migrations, likes, playlists, streams, matches, radio, home, spotify gate
-│  │  ├─ matching/       Spotify -> YouTube Music / SoundCloud scoring and background matching queue
-│  │  ├─ recs/           recommendation engine (taste, radio, home rows)
-│  │  ├─ release/        daily check for a newer Lumen release on GitHub
-│  │  ├─ art/            thumbnail download, resize, disk cache
-│  │  └─ logging/        rotating log file (tracing), scrubber for secrets
-│  └─ lumen-server/src/  headless Axum server: OpenSubsonic envelope, auth, system endpoints
+│  └─ lumen-core/src/    platform-neutral Rust, tested on Windows and Linux CI
+│     ├─ lib.rs          module list
+│     ├─ paths.rs        app folder locations (data, cache, backups, bin)
+│     ├─ guard.rs        keeps long-running loops and ticketed tasks safe across panics
+│     ├─ sync.rs         poison-tolerant mutex helper
+│     ├─ secrets.rs      atomic two-slot secret storage (Credential Manager via keyring-core on Windows; secrets_unix.rs encrypted file store on Linux)
+│     ├─ state/          navigation, pages, search and catalog state
+│     ├─ catalog/        domain shapes, static fixtures (tests and `--list` seeding), views
+│     ├─ audio/          engine trait, playback state, fake engine (libmpv stays in src-tauri)
+│     ├─ queue/          queue, shuffle, repeat, pre-resolve
+│     ├─ sources/        Source trait, shared headers; youtube (session, gate, web client, search, radio), spotify (shared token flow, import, search), soundcloud (session, client id, web client, import, radio)
+│     ├─ resolver/       Resolver trait, yt-dlp + Deno runs (Windows tree kill, Unix process group), SoundCloud resolver, cookie jar, stream cache, update/ (daily yt-dlp update)
+│     ├─ library/        SQLite (rusqlite), migrations, likes, playlists, streams, matches, radio, home, spotify gate
+│     ├─ matching/       Spotify -> YouTube Music / SoundCloud scoring and background matching queue
+│     ├─ recs/           recommendation engine (taste, radio, home rows)
+│     ├─ release/        daily check for a newer Lumen release on GitHub
+│     ├─ art/            thumbnail download, resize, disk cache
+│     └─ logging/        rotating log file (tracing), scrubber for secrets
 ├─ src-tauri/            Windows desktop app (Tauri 2)
 │  ├─ src/
 │  │  ├─ main.rs         binary entrypoint
@@ -119,6 +118,14 @@ Keep `docs/PROJECT.md` section 6 in step with this layout.
 - Ticket PRs squash-merge into `dev`, then the ticket branch is deleted.
 - Stable builds promote `dev` into `main` via a promotion PR (`dev` -> `main`), merged with a merge commit so `dev` stays an ancestor of `main` and preserves individual squash commits (closing linked issues on `main`).
 - Tickets follow the issue template: What to build, Acceptance, Blocked by. Do not start a ticket whose blockers are open.
+
+### The `homelab` branch
+
+`dev`, `main` and releases hold the Windows desktop app only. The headless server (`crates/lumen-server`), the mobile page (`mobile/`), their deployment (`deploy/`) and their docs live on the long-lived `homelab` branch, and never go into `dev` or `main`.
+
+- Homelab tickets branch from `origin/homelab`, and their PRs go into `homelab`.
+- Changes to the desktop app or `lumen-core` go into `dev` first. Merge `dev` into `homelab` to bring them over; never merge `homelab` into `dev`.
+- After such a merge, check that `crates/lumen-server`, `mobile/` and `deploy/` are still there.
 
 ## Agent docs
 
