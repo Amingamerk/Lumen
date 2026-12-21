@@ -1,15 +1,14 @@
 use std::sync::Arc;
 
 use anyhow::Context;
-use lumen_core::library::Library;
 use lumen_core::paths::AppPaths;
 use lumen_core::secrets::SecretStore;
-use lumen_core::sources::youtube::SystemClock;
 use lumen_server::app::router_with;
 use lumen_server::auth::SecretStoreAuth;
 use lumen_server::config::ServerConfig;
 use lumen_server::cover::CoverArtSource;
 use lumen_server::data::LibraryData;
+use lumen_server::store::open_in;
 
 #[cfg(windows)]
 fn secret_store() -> anyhow::Result<impl SecretStore> {
@@ -42,8 +41,7 @@ fn app_paths() -> AppPaths {
 }
 
 fn open_library(paths: &AppPaths) -> anyhow::Result<Arc<LibraryData>> {
-    let library = Library::open(&paths.data_dir.join("lumen.db"), SystemClock::default())
-        .map_err(|err| anyhow::anyhow!("opening the library: {err}"))?;
+    let library = open_in(&paths.data_dir)?;
     Ok(Arc::new(LibraryData::new(Arc::new(library))))
 }
 

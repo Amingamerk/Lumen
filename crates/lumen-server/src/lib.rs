@@ -11,3 +11,4 @@ pub mod envelope;
 pub mod init_auth;
 pub mod playlists;
 pub mod rest;
+pub mod store;
