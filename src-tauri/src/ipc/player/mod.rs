@@ -18,4 +18,4 @@ pub const PLAYER_CHANGED: &str = "player-changed";
 pub const PLAYER_POSITION: &str = "player-position";
 
 /// libmpv in the app, stand-ins in tests.
-pub(super) type AppPlayer = Player<Box<dyn Engine>>;
+pub(crate) type AppPlayer = Player<Box<dyn Engine>>;
