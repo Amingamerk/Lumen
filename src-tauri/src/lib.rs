@@ -2,15 +2,12 @@
 
 mod art;
 mod audio;
-mod catalog;
-mod guard;
 mod ipc;
 mod library;
 mod logging;
 mod lyrics;
 mod matching;
 mod media;
-pub mod paths;
 mod queue;
 mod recs;
 mod release;
@@ -21,7 +18,8 @@ pub mod sleep_timer;
 mod sources;
 mod startup;
 mod state;
-mod sync;
+
+pub use lumen_core::{catalog, guard, paths, sync};
 
 use startup::Failure;
 use tauri::{Manager, RunEvent, WindowEvent};
