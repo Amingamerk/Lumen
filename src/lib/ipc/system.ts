@@ -27,6 +27,10 @@ export interface SystemBridge {
   getYtdlpAutoUpdate(): Promise<boolean>;
   /** Turns that on or off. Answers with the switch as Rust kept it. */
   setYtdlpAutoUpdate(enabled: boolean): Promise<boolean>;
+  /** Whether Rust brings the library up to date by itself now and then. */
+  getAutoUpdateLibrary(): Promise<boolean>;
+  /** Turns that on or off. Answers with the switch as Rust kept it. */
+  setAutoUpdateLibrary(enabled: boolean): Promise<boolean>;
   /** Whether closing the window keeps Lumen playing in the tray. */
   getCloseToTray(): Promise<boolean>;
   /** Turns that on or off. Answers with the switch as Rust kept it. */
@@ -72,6 +76,8 @@ export const systemBridge: SystemBridge = {
   openLicensesFolder: () => invoke('open_licenses_folder'),
   getYtdlpAutoUpdate: () => invoke<boolean>('get_ytdlp_auto_update'),
   setYtdlpAutoUpdate: (enabled) => invoke<boolean>('set_ytdlp_auto_update', { enabled }),
+  getAutoUpdateLibrary: () => invoke<boolean>('get_auto_update_library'),
+  setAutoUpdateLibrary: (enabled) => invoke<boolean>('set_auto_update_library', { enabled }),
   getCloseToTray: () => invoke<boolean>('get_close_to_tray'),
   setCloseToTray: (enabled) => invoke<boolean>('set_close_to_tray', { enabled }),
   getMiniPlayer: () => invoke<boolean>('get_mini_player'),

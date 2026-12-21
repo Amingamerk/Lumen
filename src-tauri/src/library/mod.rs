@@ -62,7 +62,7 @@ pub use spotify::{QueuedPlaylist, SpotifyImport, SpotifyPlaylist};
 pub use stats::{ListeningStats, StatsRange};
 pub use streams::StoredStream;
 pub use tracks::Owner;
-pub use update::{Listable, Listed, PlaylistContent};
+pub use update::{ImportedPlaylist, Listable, Listed, PlaylistContent};
 pub use writer::HistoryWriter;
 pub use youtube::{YoutubeEntry, YoutubeImport, YoutubePlaylist};
 

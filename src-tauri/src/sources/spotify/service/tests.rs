@@ -749,6 +749,7 @@ fn the_status_has_the_shape_the_ui_expects() {
 #[path = "lookup_tests.rs"]
 mod lookup;
 mod playlists;
+mod pull;
 mod update;
 
 impl Fixture {

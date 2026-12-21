@@ -11,6 +11,7 @@ import type {
   PlayList,
   PlaylistsChanged,
   PlaylistSummary,
+  PullPlaylistResult,
   SourceKind,
   StatsRange,
   TrackRow,
@@ -86,6 +87,10 @@ export function createFakeLibrary(
     ] as FakePlaylist[],
     /** The source of every `getHome`, in order. */
     homeSources: [] as (SourceKind | null)[],
+    /** How many songs `pullPlaylistUpdates` says it added. */
+    pullAdded: 2,
+    /** Whether `pullPlaylistUpdates` says a sign-in has to come first. */
+    pullSigningIn: false,
     /** The deleted imported playlists updates skip, the latest first. */
     ignored: [] as IgnoredPlaylist[],
     /** The playlists played, the latest first. */
@@ -321,6 +326,11 @@ export function createFakeLibrary(
       part.lists = part.lists.filter((list) => list.id !== id);
       announcePlaylists(id);
       hooks.onPlaylistDeleted(id);
+    },
+    async pullPlaylistUpdates(id: string): Promise<PullPlaylistResult> {
+      await ctx.command('pullPlaylistUpdates', id);
+      listOf(id);
+      return { added: part.pullAdded, signingIn: part.pullSigningIn };
     },
     async addToPlaylist(id: string, trackId: string) {
       await ctx.command('addToPlaylist', id, trackId);

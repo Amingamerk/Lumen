@@ -169,11 +169,12 @@ async fn likes_are_read_until_the_known_ones_and_keep_the_services_order() {
 }
 
 #[tokio::test]
-async fn only_new_and_changed_playlists_are_read_and_a_rename_needs_no_read() {
+async fn only_new_playlists_are_read_and_a_rename_needs_no_read() {
     let f = Fixture::new();
     f.imported().await;
     let sent = f.transport.sent();
     f.songs(&["likedVideo1", "likedVideo2", "likedVideo3"], None);
+    // PL2 has a new song at YouTube Music, which only pulling it brings.
     f.marked(
         "datasync",
         &[
@@ -182,7 +183,6 @@ async fn only_new_and_changed_playlists_are_read_and_a_rename_needs_no_read() {
             ("PL3", "Three", "1 song"),
         ],
     );
-    f.songs(&["twoVideo001", "twoVideo002"], None);
     f.songs(&["threeVideo1"], None);
 
     f.import.update().await;
@@ -190,9 +190,9 @@ async fn only_new_and_changed_playlists_are_read_and_a_rename_needs_no_read() {
     assert_eq!(f.state(), ImportState::Done);
     assert_eq!(
         f.asked_since(sent),
-        ["VLLM", "FEmusic_liked_playlists", "VLPL2", "VLPL3"]
+        ["VLLM", "FEmusic_liked_playlists", "VLPL3"]
     );
-    assert_eq!(f.entries("youtube-PL2"), ["twoVideo001", "twoVideo002"]);
+    assert_eq!(f.entries("youtube-PL2"), ["twoVideo001"]);
     assert_eq!(f.entries("youtube-PL3"), ["threeVideo1"]);
     let names: Vec<String> = f
         .library
@@ -206,22 +206,22 @@ async fn only_new_and_changed_playlists_are_read_and_a_rename_needs_no_read() {
         f.changes(),
         Some(UpdateChanges {
             songs: 0,
-            playlists: 3
+            playlists: 2
         })
     );
     assert_eq!(
         f.import.status().playlists,
-        Some(PlaylistProgress { done: 2, total: 2 })
+        Some(PlaylistProgress { done: 1, total: 1 })
     );
 
-    // Those markers are kept: the next update reads none of them.
+    // Nothing of them is read by the next update either.
     let sent = f.transport.sent();
     f.songs(&["likedVideo1", "likedVideo2", "likedVideo3"], None);
     f.marked(
         "datasync",
         &[
             ("PL1", "One renamed", "1 song"),
-            ("PL2", "Two", "2 songs"),
+            ("PL2", "Two", "3 songs"),
             ("PL3", "Three", "1 song"),
         ],
     );
@@ -231,19 +231,18 @@ async fn only_new_and_changed_playlists_are_read_and_a_rename_needs_no_read() {
 }
 
 #[tokio::test]
-async fn a_playlist_without_a_count_is_read_again_and_one_gone_stays() {
+async fn a_playlist_without_a_count_is_not_read_again_and_one_gone_stays() {
     let f = Fixture::new();
     f.imported().await;
     let sent = f.transport.sent();
     f.songs(&["likedVideo1", "likedVideo2", "likedVideo3"], None);
     f.marked("datasync", &[("PL1", "One", "Somebody")]);
-    f.songs(&["oneVideo001"], None);
 
     f.import.update().await;
 
-    assert_eq!(f.transport.sent(), sent + 3);
+    assert_eq!(f.transport.sent(), sent + 2);
+    assert_eq!(f.entries("youtube-PL1"), ["oneVideo001"]);
     assert_eq!(f.entries("youtube-PL2"), ["twoVideo001"]);
-    // Read again, but the same as before: nothing to tell of.
     assert_eq!(
         f.changes(),
         Some(UpdateChanges {
@@ -340,24 +339,29 @@ async fn an_update_stopped_in_a_playlist_goes_on_with_the_playlists() {
     f.songs(&["likedVideo1", "likedVideo2", "likedVideo3"], None);
     f.marked(
         "datasync",
-        &[("PL1", "One", "2 songs"), ("PL2", "Two", "2 songs")],
+        &[
+            ("PL1", "One", "1 song"),
+            ("PL2", "Two", "1 song"),
+            ("PL3", "Three", "2 songs"),
+            ("PL4", "Four", "1 song"),
+        ],
     );
-    f.songs(&["oneVideo001", "oneVideo002"], None);
+    f.songs(&["threeVideo1", "threeVideo2"], None);
     f.status(500);
     f.import.update().await;
     assert!(matches!(f.state(), ImportState::Stopped { .. }));
-    assert_eq!(f.entries("youtube-PL1"), ["oneVideo001", "oneVideo002"]);
-    assert_eq!(f.entries("youtube-PL2"), ["twoVideo001"]);
+    assert_eq!(f.entries("youtube-PL3"), ["threeVideo1", "threeVideo2"]);
+    assert!(!f.library.has_playlist("youtube-PL4").unwrap());
     assert!(!f.import.status().updatable);
 
     let sent = f.transport.sent();
     f.clock.advance(Duration::from_secs(3600));
-    f.songs(&["twoVideo001", "twoVideo002"], None);
+    f.songs(&["fourVideo01"], None);
     f.import.run().await;
 
     assert_eq!(f.state(), ImportState::Done);
     assert_eq!(f.transport.sent(), sent + 1);
-    assert_eq!(f.entries("youtube-PL2"), ["twoVideo001", "twoVideo002"]);
+    assert_eq!(f.entries("youtube-PL4"), ["fourVideo01"]);
     assert_eq!(
         f.changes(),
         Some(UpdateChanges {

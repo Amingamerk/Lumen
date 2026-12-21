@@ -5,9 +5,13 @@
 use super::requests::{Got, LIKED, Want};
 use super::{Import, MAX_PAGES, PAGE_PAUSE, PAGE_SPREAD, unsaved, why};
 use crate::catalog::SourceKind;
-use crate::library::{Library, LibraryError, YoutubeEntry, YoutubeImport, YoutubePlaylist};
+use crate::library::{
+    ImportedPlaylist, Library, LibraryError, YoutubeEntry, YoutubeImport, YoutubePlaylist,
+};
 use crate::secrets::SecretStore;
-use crate::sources::import::{ACCOUNT_PAGES, NO_IMPORT, NewLikes, OTHER_ACCOUNT, sort_listed};
+use crate::sources::import::{
+    ACCOUNT_PAGES, NO_IMPORT, NewLikes, OTHER_ACCOUNT, UNFINISHED_IMPORT, sort_listed,
+};
 use crate::sources::youtube::account::Generation;
 use crate::sources::youtube::client::Continuation;
 use crate::sources::youtube::gate::GateClock;
@@ -32,27 +36,7 @@ impl<S: SecretStore, T: Transport, C: GateClock> Import<S, T, C> {
         }
         let (signed_in, login) = self.account.ready_login().map_err(why)?;
         let recorded = last.is_some();
-        let mut last = match last {
-            Some(last) => last,
-            None => YoutubeImport {
-                run: self
-                    .library
-                    .latest_likes_run(kind)
-                    .map_err(|e| unsaved(&e))?
-                    .unwrap_or(1),
-                login: login.clone(),
-                owner: None,
-                next_page: None,
-                pages: 0,
-                failures: 0,
-                failed_page: None,
-                read: 0,
-                liked_done: true,
-                list_done: true,
-                found: 0,
-                finished: true,
-            },
-        };
+        let mut last = self.baseline(last, &login)?;
         let likes_run = self
             .library
             .likes_run(kind, last.run)
@@ -94,6 +78,60 @@ impl<S: SecretStore, T: Transport, C: GateClock> Import<S, T, C> {
         })?;
         self.lock().update.queued = true;
         self.read_on(generation, signed_in, import, true).await
+    }
+
+    /// Reads the imported playlist again and adds the songs it has not seen: the
+    /// likes and the list of playlists are not asked for.
+    pub(super) async fn pull(
+        &self,
+        generation: u64,
+        local: &str,
+        playlist: &ImportedPlaylist,
+    ) -> Result<(), String> {
+        let last = self.library.youtube_import().map_err(|e| unsaved(&e))?;
+        if last.as_ref().is_some_and(|last| !last.finished) {
+            return Err(UNFINISHED_IMPORT.to_owned());
+        }
+        let (signed_in, login) = self.account.ready_login().map_err(why)?;
+        let last = self.baseline(last, &login)?;
+        let queued = YoutubePlaylist {
+            youtube_id: playlist.remote_id.clone(),
+            name: playlist.name.clone(),
+            cover_url: playlist.cover_url.clone(),
+            marker: playlist.marker.clone(),
+        };
+        self.lock().update.watch(&self.library, local);
+        let import = self.keep(generation, |library| {
+            library.queue_youtube_update(&[queued], &last)
+        })?;
+        self.lock().update.queued = true;
+        self.read_on(generation, signed_in, import, false).await
+    }
+
+    /// The finished import an update or a pull goes on from: the last one, or,
+    /// where none is recorded, one made up from the liked songs held.
+    fn baseline(&self, last: Option<YoutubeImport>, login: &str) -> Result<YoutubeImport, String> {
+        if let Some(last) = last {
+            return Ok(last);
+        }
+        let run = self
+            .library
+            .latest_likes_run(SourceKind::YouTube)
+            .map_err(|e| unsaved(&e))?;
+        Ok(YoutubeImport {
+            run: run.unwrap_or(1),
+            login: login.to_owned(),
+            owner: None,
+            next_page: None,
+            pages: 0,
+            failures: 0,
+            failed_page: None,
+            read: 0,
+            liked_done: true,
+            list_done: true,
+            found: 0,
+            finished: true,
+        })
     }
 
     /// Whether there is anything of an import to bring up to date.

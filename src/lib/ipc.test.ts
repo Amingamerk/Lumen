@@ -143,6 +143,7 @@ const invokeCases: InvokeCase[] = [
   ['createPlaylist', 'createPlaylist', ['Road trip'], 'create_playlist', [{ name: 'Road trip' }], { id: 'p1' }],
   ['renamePlaylist', 'renamePlaylist', ['p1', 'New name'], 'rename_playlist', [{ id: 'p1', name: 'New name' }]],
   ['deletePlaylist', 'deletePlaylist', ['p1'], 'delete_playlist', [{ id: 'p1' }]],
+  ['pullPlaylistUpdates', 'pullPlaylistUpdates', ['p1'], 'pull_playlist_updates', [{ id: 'p1' }], { added: 2, signingIn: false }],
   ['addToPlaylist', 'addToPlaylist', ['p1', 'track-1'], 'add_to_playlist', [{ id: 'p1', trackId: 'track-1' }]],
   [
     'removeFromPlaylist',
@@ -167,6 +168,15 @@ const invokeCases: InvokeCase[] = [
     'setYtdlpAutoUpdate',
     [false],
     'set_ytdlp_auto_update',
+    [{ enabled: false }],
+    false,
+  ],
+  ['getAutoUpdateLibrary', 'getAutoUpdateLibrary', [], 'get_auto_update_library', undefined, true],
+  [
+    'setAutoUpdateLibrary',
+    'setAutoUpdateLibrary',
+    [false],
+    'set_auto_update_library',
     [{ enabled: false }],
     false,
   ],

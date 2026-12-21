@@ -60,7 +60,7 @@ const SAVE_FAILED: &str = "Lumen could not save the SoundCloud sign-in";
 /// SoundCloud as the app runs it.
 pub type Client = SoundCloud<WindowsStore, HttpTransport, SystemClock>;
 
-type Importer = Import<WindowsStore, HttpTransport, SystemClock>;
+pub(super) type Importer = Import<WindowsStore, HttpTransport, SystemClock>;
 
 /// The SoundCloud account behind the commands.
 pub struct SoundCloudHandle {
@@ -91,7 +91,12 @@ impl SoundCloudHandle {
         &self.service
     }
 
-    fn import(&self) -> Result<&Arc<Importer>, IpcError> {
+    /// The import, if there is a library to import into.
+    pub(super) fn shared_import(&self) -> Option<Arc<Importer>> {
+        self.import.clone()
+    }
+
+    pub(super) fn import(&self) -> Result<&Arc<Importer>, IpcError> {
         let problem = || "there is no library to import into".to_owned();
         self.import
             .as_ref()

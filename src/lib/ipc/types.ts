@@ -38,6 +38,17 @@ export interface IgnoredPlaylist {
   ignoredAt: number;
 }
 
+/** What pulling the new songs of one imported playlist did. */
+export interface PullPlaylistResult {
+  /** How many songs were new here and added at its end. */
+  added: number;
+  /**
+   * Spotify has to be signed in again first: its login window is open, and the
+   * playlist is pulled once the user is in.
+   */
+  signingIn: boolean;
+}
+
 /** Why a service will not stream a song: `refused` covers DRM and the rest. */
 export type Unplayable = 'preview' | 'blocked' | 'refused' | 'gone';
 

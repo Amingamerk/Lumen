@@ -60,6 +60,7 @@
   const audioDeviceId = `${uid}-audio-device`;
   const privateSessionId = `${uid}-private-session`;
   const ytdlpId = `${uid}-ytdlp`;
+  const libraryUpdateId = `${uid}-library-update`;
   const trayId = `${uid}-tray`;
   const logsId = `${uid}-logs`;
   const diagnosticsId = `${uid}-diagnostics`;
@@ -220,6 +221,38 @@
       {#if disconnectAllError}
         <p class="text-sm" role="alert">Could not disconnect every service: {disconnectAllError}</p>
       {/if}
+    </div>
+  </section>
+
+  <section class="mt-9" aria-labelledby="settings-library-updates">
+    <h2 id="settings-library-updates" class="shelf-title mb-2">Library updates</h2>
+    <div class="setting">
+      <div>
+        <label for="{libraryUpdateId}-switch" class="setting-label font-semibold">
+          Update library in the background
+        </label>
+        <p id="{libraryUpdateId}-detail" class="text-ink-faint mt-1 text-sm">
+          Every few hours Lumen adds new liked songs and new playlists from the services you have
+          imported, one service at a time. Nothing is ever removed, and a playlist you already have
+          is only read again when you pull new songs on its page. Spotify is skipped unless it is
+          signed in.
+        </p>
+      </div>
+      <input
+        id="{libraryUpdateId}-switch"
+        type="checkbox"
+        role="switch"
+        class="setting-switch"
+        aria-describedby="{libraryUpdateId}-detail"
+        checked={updates.libraryAutoUpdate ?? true}
+        disabled={updates.libraryAutoUpdate === null}
+        onchange={async (event) => {
+          const toggle = event.currentTarget;
+          await updates.setLibraryAutoUpdate(toggle.checked);
+          // A refused change leaves the store as it was; the box follows it.
+          toggle.checked = updates.libraryAutoUpdate ?? true;
+        }}
+      />
     </div>
   </section>
 

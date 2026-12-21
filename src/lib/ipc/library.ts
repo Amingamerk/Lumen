@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import type { PlayList } from './player';
 import type {
   IgnoredPlaylist,
+  PullPlaylistResult,
   PlaylistSummary,
   SourceKind,
   TrackRow,
@@ -124,6 +125,11 @@ export interface LibraryBridge {
   createPlaylist(name: string): Promise<PlaylistSummary>;
   renamePlaylist(id: string, name: string): Promise<void>;
   deletePlaylist(id: string): Promise<void>;
+  /**
+   * Reads the playlist again at its service and adds only the songs it does not
+   * hold. Nothing is ever taken out. Answers once it is done.
+   */
+  pullPlaylistUpdates(id: string): Promise<PullPlaylistResult>;
   addToPlaylist(id: string, trackId: string): Promise<void>;
   /** Takes out the entry at `position`, if it still holds the song. */
   removeFromPlaylist(id: string, position: number, trackId: string): Promise<void>;
@@ -179,6 +185,7 @@ export const libraryBridge: LibraryBridge = {
   createPlaylist: (name) => invoke<PlaylistSummary>('create_playlist', { name }),
   renamePlaylist: (id, name) => invoke('rename_playlist', { id, name }),
   deletePlaylist: (id) => invoke('delete_playlist', { id }),
+  pullPlaylistUpdates: (id) => invoke<PullPlaylistResult>('pull_playlist_updates', { id }),
   addToPlaylist: (id, trackId) => invoke('add_to_playlist', { id, trackId }),
   removeFromPlaylist: (id, position, trackId) =>
     invoke('remove_from_playlist', { id, position, trackId }),

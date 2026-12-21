@@ -17,14 +17,14 @@ fn entry(n: u32) -> Value {
     }}})
 }
 
-fn contents(songs: &[u32]) -> String {
+pub(super) fn contents(songs: &[u32]) -> String {
     let items: Vec<Value> = songs.iter().map(|&n| entry(n)).collect();
     json!({"data": {"playlistV2": {"__typename": "Playlist",
         "content": {"totalCount": songs.len(), "items": items}}}})
     .to_string()
 }
 
-fn listed(n: u32, name: &str, revision: &str) -> Value {
+pub(super) fn listed(n: u32, name: &str, revision: &str) -> Value {
     json!({"item": {"data": {
         "__typename": "Playlist",
         "uri": format!("spotify:playlist:{}", id(n)),
@@ -45,13 +45,13 @@ fn counted(n: u32, songs: usize) -> Value {
     }}})
 }
 
-fn list(items: Vec<Value>) -> String {
+pub(super) fn list(items: Vec<Value>) -> String {
     json!({"data": {"me": {"libraryV3": {"totalCount": items.len(), "items": items}}}}).to_string()
 }
 
 impl Fixture {
     /// Imports three liked songs and the playlists 1 and 2.
-    async fn imported(&self) {
+    pub(super) async fn imported(&self) {
         self.log_in();
         self.token_flow();
         self.page(3, &[1, 2, 3]);
@@ -62,14 +62,14 @@ impl Fixture {
         assert_eq!(self.state(), ImportState::Done);
     }
 
-    fn entries_of(&self, n: u32) -> Vec<String> {
+    pub(super) fn entries_of(&self, n: u32) -> Vec<String> {
         let playlist = format!("spotify-{}", id(n));
         let slice = self.library.playlist_slice(&playlist, 0, 200).unwrap();
         slice.tracks.into_iter().map(|row| row.title).collect()
     }
 
     /// The query names asked since `from` requests.
-    fn asked_since(&self, from: usize) -> Vec<String> {
+    pub(super) fn asked_since(&self, from: usize) -> Vec<String> {
         self.http.bodies()[from..]
             .iter()
             .filter_map(|body| serde_json::from_str::<Value>(body).ok())
@@ -77,7 +77,7 @@ impl Fixture {
             .collect()
     }
 
-    fn changes(&self) -> Option<UpdateChanges> {
+    pub(super) fn changes(&self) -> Option<UpdateChanges> {
         self.spotify.status().changes
     }
 
@@ -115,17 +115,18 @@ async fn one_new_like_reads_one_page_and_goes_on_top() {
 }
 
 #[tokio::test]
-async fn only_new_and_changed_playlists_are_read() {
+async fn only_new_playlists_are_read() {
     let f = fixture();
     f.imported().await;
+    let before = f.entries_of(2);
     let sent = f.http.sent();
     f.page(3, &[1, 2, 3]);
+    // Two has another revision, which only pulling it reads.
     f.ok(list(vec![
         listed(1, "One renamed", "a"),
         listed(2, "Two", "b"),
         listed(3, "Three", "a"),
     ]));
-    f.ok(contents(&[5, 6]));
     f.ok(contents(&[7]));
 
     f.spotify.update().await;
@@ -133,21 +134,16 @@ async fn only_new_and_changed_playlists_are_read() {
     assert_eq!(f.state(), ImportState::Done);
     assert_eq!(
         f.asked_since(sent),
-        [
-            "fetchLibraryTracks",
-            "libraryV3",
-            "fetchPlaylistContents",
-            "fetchPlaylistContents"
-        ]
+        ["fetchLibraryTracks", "libraryV3", "fetchPlaylistContents"]
     );
-    assert_eq!(f.entries_of(2), ["Song 5", "Song 6"]);
+    assert_eq!(f.entries_of(2), before);
     assert_eq!(f.entries_of(3), ["Song 7"]);
     assert_eq!(f.library.playlists().unwrap()[0].name, "One renamed");
     assert_eq!(
         f.changes(),
         Some(UpdateChanges {
             songs: 0,
-            playlists: 3
+            playlists: 2
         })
     );
 }
@@ -489,7 +485,7 @@ async fn an_import_asked_for_while_the_update_login_is_open_takes_it_over() {
 }
 
 #[tokio::test]
-async fn without_a_revision_the_song_count_tells_whether_a_playlist_changed() {
+async fn without_a_revision_an_update_still_reads_no_playlist_it_has() {
     let f = fixture();
     f.log_in();
     f.token_flow();
@@ -507,12 +503,14 @@ async fn without_a_revision_the_song_count_tells_whether_a_playlist_changed() {
     assert_eq!(f.state(), ImportState::Done);
     assert_eq!(f.asked_since(sent), ["fetchLibraryTracks", "libraryV3"]);
 
+    // A song count that changed does not make an update read the playlist.
+    let sent = f.http.sent();
     f.page(3, &[1, 2, 3]);
     f.ok(list(vec![counted(1, 2)]));
-    f.ok(contents(&[4, 5]));
     f.spotify.update().await;
 
-    assert_eq!(f.entries_of(1), ["Song 4", "Song 5"]);
+    assert_eq!(f.asked_since(sent), ["fetchLibraryTracks", "libraryV3"]);
+    assert_eq!(f.entries_of(1), ["Song 4"]);
 }
 
 #[tokio::test]

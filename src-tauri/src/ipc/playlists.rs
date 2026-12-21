@@ -7,10 +7,14 @@ use uuid::Uuid;
 use super::blocking;
 use super::library::{LibraryHandle, find_track};
 use super::player::PlayerHandle;
+use super::soundcloud::SoundCloudHandle;
+use super::spotify::{self, SpotifyHandle};
+use super::youtube_import::YoutubeImportHandle;
 use super::{EventSink, IpcError, SharedState, lock};
 use crate::catalog::SourceKind;
 use crate::catalog::{Track, TrackSlice};
 use crate::library::{IgnoredPlaylist, PlaylistSummary};
+use crate::sources::youtube::in_background;
 use crate::state::Route;
 
 /// Event sent after a playlist is made, renamed, removed or changed. Mirrored
@@ -173,6 +177,76 @@ pub(super) fn open_and_notify(
         sink.navigation_changed(&navigation)?;
     }
     Ok(())
+}
+
+/// What pulling the new songs of an imported playlist did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullPlaylistResult {
+    /// How many songs were new here and went to the end of the playlist.
+    pub added: usize,
+    /// Spotify has to be signed in again first: its login window is open, and
+    /// the playlist is pulled as soon as the user is in.
+    pub signing_in: bool,
+}
+
+const NOT_IMPORTED: &str = "only a playlist imported from a service can pull new songs";
+const NO_SERVICE: &str = "there is no library to import into";
+
+/// Reads one imported playlist again at its service, through that service's
+/// paced client, and adds only the songs it does not hold. Nothing is ever
+/// taken out. The sidebar and the open page follow the playlists event.
+#[tauri::command]
+pub async fn pull_playlist_updates<R: Runtime>(
+    app: AppHandle<R>,
+    library: State<'_, LibraryHandle>,
+    youtube: State<'_, YoutubeImportHandle>,
+    soundcloud: State<'_, SoundCloudHandle>,
+    spotify: State<'_, SpotifyHandle>,
+    id: String,
+) -> Result<PullPlaylistResult, IpcError> {
+    let handle = library.inner().clone();
+    let asked = id.clone();
+    let (kind, before) = blocking(move || {
+        let library = handle.library()?;
+        let imported = library
+            .imported_playlist(&asked)?
+            .ok_or_else(|| IpcError::Pull(NOT_IMPORTED.to_owned()))?;
+        Ok((imported.kind, library.playlist_entry_count(&asked)?))
+    })
+    .await?;
+    let missing = || IpcError::Pull(NO_SERVICE.to_owned());
+    let pulled = match kind {
+        SourceKind::YouTube => {
+            let import = youtube.shared().ok_or_else(missing)?;
+            in_background(import.pull_playlist(&id)).await
+        }
+        SourceKind::SoundCloud => {
+            let import = soundcloud.shared_import().ok_or_else(missing)?;
+            in_background(import.pull_playlist(&id)).await
+        }
+        SourceKind::Spotify => {
+            let service = spotify.shared().ok_or_else(missing)?;
+            // Spotify forgets its sign-in when no work is left: ask for it.
+            if service.needs_login_to_update() {
+                spotify::sign_in_to_pull(app, spotify.inner(), service, &id)?;
+                return Ok(PullPlaylistResult {
+                    added: 0,
+                    signing_in: true,
+                });
+            }
+            // The user asking is what ends a pause.
+            service.resume();
+            in_background(service.pull_playlist(&id)).await
+        }
+    };
+    pulled.map_err(IpcError::Pull)?;
+    let handle = library.inner().clone();
+    let after = blocking(move || Ok(handle.library()?.playlist_entry_count(&id)?)).await?;
+    Ok(PullPlaylistResult {
+        added: after.saturating_sub(before),
+        signing_in: false,
+    })
 }
 
 /// Every playlist, to start from.
@@ -508,6 +582,19 @@ mod tests {
 
         assert!(view.playlists.is_empty());
         assert!(create_and_notify(&handle, "Mix", &RecordingSink::default()).is_err());
+    }
+
+    #[test]
+    fn the_result_of_a_pull_serializes_for_the_ui() {
+        let result = PullPlaylistResult {
+            added: 3,
+            signing_in: false,
+        };
+
+        assert_eq!(
+            serde_json::to_value(result).unwrap(),
+            json!({ "added": 3, "signingIn": false })
+        );
     }
 
     #[test]
