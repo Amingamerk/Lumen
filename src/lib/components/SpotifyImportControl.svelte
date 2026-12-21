@@ -135,7 +135,15 @@
   {#if showMatching && matching && matching.total > 0}
     <div class="mt-6" role="status">
       <p>{formatNumber(matching.matched)} of {formatNumber(matching.total)} matched</p>
-      {#if matching.state === 'coolingDown'}
+      {#if matching.state === 'matching'}
+        <p class="matching-live"><span class="matching-dot" aria-hidden="true"></span>Matching in background...</p>
+      {:else if matching.state === 'done'}
+        <p>
+          Matching complete{matching.matched < matching.total
+            ? ` - ${formatNumber(matching.total - matching.matched)} unmatched`
+            : ''}
+        </p>
+      {:else if matching.state === 'coolingDown'}
         <p>Matching goes on after {formatClock(matching.untilMs)}.</p>
       {:else if matching.state === 'waiting'}
         <p>Matching waits: {matching.message}.</p>
