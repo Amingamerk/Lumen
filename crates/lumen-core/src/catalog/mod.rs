@@ -79,7 +79,7 @@ pub struct SourceRef {
 }
 
 impl SourceRef {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn youtube(video: &str) -> Self {
         Self {
             kind: SourceKind::YouTube,
@@ -87,7 +87,7 @@ impl SourceRef {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn soundcloud(id: &str) -> Self {
         Self {
             kind: SourceKind::SoundCloud,
@@ -251,7 +251,7 @@ pub struct Catalog {
     tracks: Vec<Track>,
     /// How many of `tracks`, from the front, the tests' stand-in Recommender may
     /// pick. The generated Tracks after them are only listed in their playlist.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     recommendable: usize,
     /// Where each Track sits in `tracks`.
     positions: HashMap<Uuid, usize>,
@@ -273,7 +273,7 @@ impl Catalog {
             .map(|(at, t)| (t.id, at))
             .collect();
         Self {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             recommendable: tracks.len(),
             tracks,
             positions,
@@ -293,18 +293,18 @@ impl Catalog {
     }
 
     /// A catalog holding only these Tracks.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn of(tracks: Vec<Track>) -> Self {
         Self::new(tracks, Vec::new())
     }
 
     /// The Tracks the stand-in Recommender may pick from.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn recommendable(&self) -> &[Track] {
         &self.tracks[..self.recommendable]
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
     }

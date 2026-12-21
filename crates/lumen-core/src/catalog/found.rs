@@ -83,7 +83,7 @@ pub struct Results {
 }
 
 impl Results {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn of_songs(songs: Vec<Track>) -> Self {
         Self {
             songs,
