@@ -330,11 +330,11 @@
   }
 
   .stage[data-view='discover'] .beam {
-    left: -400px;
+    left: -330px;
   }
 
   .stage[data-view='library'] .beam {
-    left: -540px;
+    left: -390px;
   }
 
   @media (prefers-reduced-motion: no-preference) {
