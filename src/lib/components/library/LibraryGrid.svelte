@@ -37,6 +37,12 @@
     onopenplaylist,
     onartist,
   }: Props = $props();
+
+  /** On the whole library the liked lists lead the Playlists grid instead of standing alone. */
+  const folded = $derived(kind === 'all');
+  const playlistTiles = $derived<(LikedItem | PlaylistItem)[]>(
+    folded ? [...shownLiked, ...shownPlaylists] : shownPlaylists,
+  );
 </script>
 
 {#snippet likedTile(item: LikedItem)}
@@ -108,7 +114,15 @@
   </span>
 {/snippet}
 
-{#if shownLiked.length}
+{#snippet mixedTile(item: LikedItem | PlaylistItem)}
+  {#if item.kind === 'liked'}
+    {@render likedTile(item)}
+  {:else}
+    {@render playlistTile(item)}
+  {/if}
+{/snippet}
+
+{#if shownLiked.length && !folded}
   <LibraryCollectionSection
     id="library-liked-songs"
     title={kind === 'liked' ? 'Imported liked songs' : 'Liked songs'}
@@ -129,15 +143,25 @@
   </LibraryCollectionSection>
 {/if}
 
-{#if (kind === 'all' || kind === 'playlists') && shownPlaylists.length}
+{#if (kind === 'all' || kind === 'playlists') && playlistTiles.length}
   <LibraryCollectionSection
     id="library-playlists"
     title="Playlists"
-    items={shownPlaylists}
+    items={playlistTiles}
     {view}
-    card={playlistTile}
+    card={mixedTile}
   >
-    {#snippet listRow(item: PlaylistItem)}
+    {#snippet listRow(item: LikedItem | PlaylistItem)}
+      {#if item.kind === 'liked'}
+        <button
+          type="button"
+          class="nav-link library-item"
+          aria-label={itemLabel(item)}
+          onclick={() => onopenliked(item)}
+        >
+          {@render rowFace(item)}
+        </button>
+      {:else}
       <a
         class="nav-link library-item"
         href="#playlist/{item.id}"
@@ -150,6 +174,7 @@
       >
         {@render rowFace(item)}
       </a>
+      {/if}
     {/snippet}
   </LibraryCollectionSection>
 {/if}

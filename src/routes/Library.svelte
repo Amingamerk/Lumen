@@ -251,7 +251,7 @@
 
 <div class="page library">
   <div class="library-head">
-    <h1 class="page-title">Library</h1>
+    <h1 class="library-title">Library</h1>
     <LibraryUpdates part="action" progress={source === null} services={updateServices} />
   </div>
   <LibraryUpdates part="status" progress={source === null} services={updateServices} />
@@ -400,6 +400,15 @@
 </div>
 
 <style>
+  /* The page title at the same scale as Home and Discover, not the hero's size. */
+  .library-title {
+    font-family: var(--font-display);
+    font-size: 2rem;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+  }
+
   .library-head {
     display: flex;
     align-items: center;

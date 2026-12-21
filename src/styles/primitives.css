@@ -284,10 +284,11 @@
     color: var(--color-lume-hi);
   }
 
-  /* The ring goes around the whole field, icon included. */
+  /* One crisp accent hairline with a soft glow, around the whole field, icon included. */
   .search-field:has(input:focus-visible) {
-    outline: 2px solid var(--color-lume-hi);
-    outline-offset: 2px;
+    box-shadow:
+      inset 0 0 0 1px var(--color-lume-hi),
+      0 0 0 3px color-mix(in srgb, var(--color-lume) 22%, transparent);
   }
 
   .search-field > input {

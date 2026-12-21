@@ -123,17 +123,9 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    padding: 12px;
+    padding: 4px 12px 12px;
+    background: var(--color-night);
     user-select: none;
-  }
-
-  .brand {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 8px 0 12px 10px;
   }
 
   .sidebar-rule {
@@ -207,14 +199,19 @@
 
   /* Keep the three primary sidebar filter chips on one row without orphan wrap. */
   .sidebar .library-chips {
+    flex-wrap: nowrap;
     gap: 5px;
     padding-inline: 0;
   }
 
   .sidebar .library-chips .chip {
+    flex: 1 1 0;
+    justify-content: center;
+    min-width: 0;
     height: 26px;
-    padding-inline: 8px;
+    padding-inline: 6px;
     font-size: var(--text-table);
+    white-space: nowrap;
   }
 
   /* The name search on the left, the sort order on the right. */
@@ -546,6 +543,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+    padding-top: 12px;
   }
 
   .home-greeting {

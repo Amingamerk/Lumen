@@ -93,12 +93,16 @@ describe('palette', () => {
   it('uses the light accent for every focus ring and keeps contrast over translucent surfaces', () => {
     const focusRules = [
       /(?:^|\n)\s*:focus-visible\s*\{([^}]*)\}/,
-      /\.search-field:has\(input:focus-visible\)\s*\{([^}]*)\}/,
       /\.chip:has\(input:focus-visible\)\s*\{([^}]*)\}/,
     ];
     for (const pattern of focusRules) {
       expect(ruleBody(pattern)).toMatch(/outline:\s*2px solid var\(--color-lume-hi\);/);
     }
+
+    // The search field draws a 1px accent hairline with a soft glow instead of an outline.
+    expect(ruleBody(/\.search-field:has\(input:focus-visible\)\s*\{([^}]*)\}/)).toMatch(
+      /inset 0 0 0 1px var\(--color-lume-hi\)/,
+    );
 
     // The current place is selected, not tinted: lume stays on its icon only.
     expect(ruleBody(/\.nav-link\[aria-current='page'\]\s*\{([^}]*)\}/)).toMatch(
