@@ -151,13 +151,12 @@ Memory use stays low because all of the heavy work runs in Rust: networking, str
 | Storage | SQLite through `rusqlite`; sessions in Windows Credential Manager (`keyring-core`) |
 | Media keys | `souvlaki` (SMTC) |
 
-The code is a Cargo workspace with three crates:
+The code is a Cargo workspace with two crates:
 
 | Crate | What it is |
 |---|---|
 | [`crates/lumen-core`](crates/lumen-core) | Platform-neutral core, tested on Windows and Linux |
 | [`src-tauri`](src-tauri) | The Windows desktop app |
-| [`crates/lumen-server`](crates/lumen-server) | *Preview:* a headless server for a home Linux box. It exposes your library over the OpenSubsonic API, so iPhone apps such as Amperfy can browse it over Tailscale. Streaming to the phone is not built yet ([setup guide](docs/homelab-setup.md), parts of which describe planned features; [design](docs/design/homelab-mobile.md)). |
 
 The full specification is in [docs/PROJECT.md](docs/PROJECT.md), and the architecture decisions are in [docs/adr/](docs/adr/README.md).
 
