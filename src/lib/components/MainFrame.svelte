@@ -29,8 +29,8 @@
 </script>
 
 <main id="main" class="stage" tabindex="-1" data-view={view}>
-  {#if view === 'home'}
-    <!-- Home's header glow: the light the app is named after. -->
+  {#if view === 'home' || view === 'discover' || view === 'library'}
+    <!-- The light the app is named after; one element, so it glides between pages. -->
     <div class="beam" aria-hidden="true"></div>
   {/if}
   <div bind:this={scroller} class="scroller main-scroller" data-scroller>
