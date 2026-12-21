@@ -196,4 +196,28 @@ describe('Discover layout', () => {
     expect(seeds.querySelectorAll('.seed-tile .seed-art')).toHaveLength(2);
     expect(seeds.querySelector('.seed-kicker')?.textContent).toBe('Mix');
   });
+
+  it('opens a track context menu on right-click with queue, radio, and like actions', async () => {
+    const { bridge, second } = listener();
+    await openDiscover(bridge);
+    const picks = within(await region('Picked from your likes'));
+    const card = picks
+      .getByRole('button', { name: new RegExp(`^Play ${second.title}`) })
+      .closest('.card');
+    if (!card) throw new Error('expected TrackCard element');
+
+    await fireEvent.contextMenu(card);
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByRole('menuitem', { name: 'Play next' })).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: 'Add to queue' })).toBeTruthy();
+    expect(
+      within(menu).getByRole('menuitem', { name: `Start radio from ${second.title}` }),
+    ).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: 'Like' })).toBeTruthy();
+
+    await fireEvent.click(within(menu).getByRole('menuitem', { name: 'Play next' }));
+    await waitFor(() =>
+      expect(bridge.commands).toContainEqual(['queueTrack', second.id, 'next']),
+    );
+  });
 });

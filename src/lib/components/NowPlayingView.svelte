@@ -499,7 +499,7 @@
     grid-template-columns: minmax(0, 1fr) clamp(320px, 34%, 440px);
     gap: clamp(16px, 3vw, 40px);
     position: relative;
-    height: calc(100dvh - var(--player-height) - var(--topbar-height) - 48px);
+    height: calc(100dvh - var(--player-height) - var(--topbar-height) - var(--stage-inset));
     min-height: 320px;
     color: var(--color-ink);
   }

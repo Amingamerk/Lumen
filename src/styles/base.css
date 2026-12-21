@@ -5,6 +5,8 @@
     --caption-height: 32px;
     --caption-width: 46px;
     --player-height: 92px;
+    /* Vertical breathing room inside the docked Now Playing stage. */
+    --stage-inset: 48px;
     /* The side padding of a page; headers and column names bleed across it. */
     --page-pad: 24px;
     /* Stacking ladder: every layered region uses a named token. */
