@@ -25,7 +25,7 @@ describe('app shell', () => {
     }
     // Search lives in the top bar only.
     expect(sidebar().queryByRole('link', { name: 'Search' })).toBeNull();
-    expect(within(screen.getByRole('main')).getByRole('search')).toBeTruthy();
+    expect(within(screen.getByRole('banner')).getByRole('search')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Player' })).toBeTruthy();
     expect(screen.getByRole('main')).toBeTruthy();
   });

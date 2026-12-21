@@ -16,7 +16,8 @@ const main = () => within(screen.getByRole('main'));
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const title = () => main().queryByRole('heading', { level: 1 })?.textContent?.trim();
 const shows = (name: string) => waitFor(() => expect(title()).toMatch(titled(name)));
-const box = () => main().getByRole<HTMLInputElement>('searchbox');
+const topbar = () => within(screen.getByRole('banner'));
+const box = () => topbar().getByRole<HTMLInputElement>('searchbox');
 const type = (value: string) => fireEvent.input(box(), { target: { value } });
 const button = (name: string) => screen.getByRole('button', { name });
 const off = (name: string) => button(name).getAttribute('aria-disabled') === 'true';
@@ -24,16 +25,55 @@ const go = (name: 'Home' | 'Search' | 'Library') =>
   name === 'Search' ? showSearch() : fireEvent.click(sidebar().getByRole('link', { name }));
 
 describe('top bar', () => {
-  it('is in the main view on every page', async () => {
-    await openApp();
+  it('belongs to the window, not to a page, and is the very same bar on every page', async () => {
+    const { container } = await openApp();
+    const bar = topbar().getByRole('search').closest('.topbar-row') as HTMLElement;
+    const field = box();
+    expect(screen.getByRole('main').contains(bar)).toBe(false);
+    expect(container.querySelector('.shell > .shell-top')?.contains(bar)).toBe(true);
 
     for (const page of ['Home', 'Library', 'Search'] as const) {
       await go(page);
       await shows(page);
-      expect(box()).toBeTruthy();
-      expect(main().getByRole('button', { name: 'Go back' })).toBeTruthy();
-      expect(main().getByRole('button', { name: 'Settings' })).toBeTruthy();
+      expect(box()).toBe(field);
+      expect(bar.isConnected).toBe(true);
+      expect(topbar().getByRole('button', { name: 'Go back' })).toBeTruthy();
+      expect(topbar().getByRole('button', { name: 'Settings' })).toBeTruthy();
     }
+  });
+
+  it('keeps its place with the Queue open and shut', async () => {
+    const { bridge, container } = await openApp();
+    const bar = () => container.querySelector('.shell > .shell-top') as HTMLElement;
+    const before = bar();
+
+    bridge.emit({
+      route: { view: 'home' },
+      queueOpen: true,
+      canGoBack: false,
+      canGoForward: false,
+      revision: 1,
+    });
+    await screen.findByRole('complementary', { name: 'Queue' });
+
+    expect(bar()).toBe(before);
+    expect(before.contains(box())).toBe(true);
+  });
+
+  it('shows the shortcut in an empty field, and a clear button once it holds something', async () => {
+    await openApp();
+    const hint = () => topbar().queryByText('Ctrl F');
+    expect(hint()).toBeTruthy();
+    expect(topbar().queryByRole('button', { name: 'Clear search' })).toBeNull();
+
+    await type('har');
+    await shows('Search');
+    expect(hint()).toBeNull();
+
+    await fireEvent.click(topbar().getByRole('button', { name: 'Clear search' }));
+    expect(box().value).toBe('');
+    expect(document.activeElement).toBe(box());
+    expect(hint()).toBeTruthy();
   });
 
   it('walks back and forward through the pages that were shown', async () => {
@@ -83,7 +123,7 @@ describe('top bar', () => {
     expect(field.value).toBe('har');
     expect(bridge.searches).toEqual([]);
 
-    await fireEvent.submit(main().getByRole('search'));
+    await fireEvent.submit(topbar().getByRole('search'));
     await waitFor(() => expect(bridge.searches).toEqual([{ query: 'har', filter: 'all' }]));
   });
 
@@ -93,7 +133,7 @@ describe('top bar', () => {
     await openApp(bridge);
 
     await type('har');
-    await fireEvent.submit(main().getByRole('search'));
+    await fireEvent.submit(topbar().getByRole('search'));
 
     await waitFor(() => expect(bridge.searches).toEqual([{ query: 'har', filter: 'youtube' }]));
   });
@@ -101,7 +141,7 @@ describe('top bar', () => {
   it('only opens Search on Enter in an empty field elsewhere', async () => {
     const { bridge } = await openApp();
 
-    await fireEvent.submit(main().getByRole('search'));
+    await fireEvent.submit(topbar().getByRole('search'));
     await shows('Search');
 
     expect(bridge.searches).toEqual([]);
@@ -123,23 +163,22 @@ describe('top bar', () => {
     await waitFor(() => expect(box().value).toBe('lamp'));
   });
 
-  it('takes the tint of a playlist header, washes the page in it, and drops both on a plain page', async () => {
+  it('washes the page in the tint of a playlist header, leaves the top bar alone, and drops the wash on a plain page', async () => {
     const { container } = await openApp();
-    const bar = () => container.querySelector('.topbar') as HTMLElement;
-    expect(bar().getAttribute('data-tone')).toBeNull();
+    const wash = () => container.querySelector('.page-wash');
+    expect(wash()).toBeNull();
 
     await fireEvent.click(sidebar().getByRole('link', { name: 'Night shift, playlist' }));
     await shows('Night shift');
-    await waitFor(() => expect(bar().getAttribute('data-tone')).not.toBeNull());
-    expect(bar().getAttribute('data-tone')).toBe(
+    await waitFor(() => expect(wash()?.getAttribute('data-tone')).not.toBeNull());
+    expect(wash()?.getAttribute('data-tone')).toBe(
       container.querySelector('.hero')?.getAttribute('data-tone'),
     );
-    const wash = () => container.querySelector('.page-wash');
-    expect(wash()?.getAttribute('data-tone')).toBe(bar().getAttribute('data-tone'));
+    // The window's chrome keeps its own colour, whatever the page wears.
+    expect(container.querySelector('.shell-top [data-tone], .shell-top[data-tone]')).toBeNull();
 
     await go('Home');
-    await waitFor(() => expect(bar().getAttribute('data-tone')).toBeNull());
-    expect(wash()).toBeNull();
+    await waitFor(() => expect(wash()).toBeNull());
   });
 });
 

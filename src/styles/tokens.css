@@ -5,7 +5,8 @@
  * selected, lume is the one accent. Iris, lume and ember are stops of the logo
  * gradient (violet, pink, orange); the gradient is for the logo and Home's glow.
  * Radius: only on content. Cards, covers, fields and filter chips 6px, rows 4px,
- * buttons round. The regions of the window have square corners.
+ * buttons round. The regions of the window have square corners; the top bar and
+ * the player bar are cut off from them by a hairline, the edge colour, not a shadow.
  * Spacing is Tailwind's 4px grid.
  */
 @theme static {

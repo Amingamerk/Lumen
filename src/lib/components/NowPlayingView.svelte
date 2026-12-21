@@ -499,7 +499,7 @@
 {/if}
 
 <style>
-  /* Fills the stage under the top bar: cover centred, panel docked right. */
+  /* Fills the stage under the window's top bar: cover centred, panel docked right. */
   .now-playing-view {
     display: grid;
     grid-template-columns: minmax(0, 1fr) clamp(320px, 34%, 440px);
@@ -524,9 +524,10 @@
     min-width: 0;
     min-height: 0;
     padding: 16px 20px;
-    border-left: 1px solid var(--color-edge);
     border-radius: var(--radius-card);
     background: color-mix(in oklab, var(--color-night) 55%, transparent);
+    /* A hairline all round, so the rounded corners are drawn, not cut. */
+    box-shadow: inset 0 0 0 1px var(--color-edge);
   }
 
   /* Wide: cover and title sit dead centre, the dock docks right. */
@@ -598,7 +599,6 @@
 
     .now-playing-dock {
       min-height: 420px;
-      border-left: 0;
     }
   }
 
