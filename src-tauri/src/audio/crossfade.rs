@@ -14,12 +14,18 @@ use std::time::Duration;
 use libmpv2::{Format, Mpv};
 
 use crate::sync::lock;
-use lumen_core::audio::{deck_volume, fade_levels, fade_progress, ramp_length};
+use lumen_core::audio::{can_crossfade, deck_volume, fade_levels, fade_progress, ramp_length};
 
 use super::mpv::{load_into, new_mpv};
 
 /// The deck that plays now. A crossfade swaps the incoming deck in for it.
 pub(super) type Primary = Arc<RwLock<Arc<Mpv>>>;
+
+/// The deck that plays now. Every reader of [`Primary`] goes through this, so
+/// a lock poisoned by a panic elsewhere is read the same way everywhere.
+pub(super) fn current(primary: &Primary) -> Arc<Mpv> {
+    Arc::clone(&primary.read().unwrap_or_else(|e| e.into_inner()))
+}
 
 /// How often the runner looks at the outgoing song and sets the volumes.
 const TICK: Duration = Duration::from_millis(25);
@@ -68,6 +74,8 @@ pub(crate) struct Snapshot {
     pub volumes: (f64, Option<f64>),
     /// The audio filter chain of the outgoing and of the incoming deck.
     pub filters: (String, Option<String>),
+    /// Whether the outgoing and the incoming deck are paused.
+    pub paused: (bool, Option<bool>),
 }
 
 impl Crossfade {
@@ -110,6 +118,16 @@ impl Crossfade {
                 .primary_deck()
                 .set_property("volume", f64::from(volume));
         }
+    }
+
+    /// Pauses the player and calls a fade off. Both are done under the lock a
+    /// fade steps by, and in this order: the runner never meets a playing song
+    /// with no fade, and so never starts a new fade or wakes the incoming deck
+    /// in between.
+    pub fn pause(&self) {
+        let mut state = lock(&self.state);
+        let _ = self.primary_deck().set_property("pause", true);
+        self.abort(&mut state);
     }
 
     /// Calls a fade off, as a pause or a seek does: the outgoing song is back at
@@ -169,6 +187,21 @@ impl Crossfade {
     /// and let go of, and the outgoing song is back at the user's volume.
     pub fn cancel(&self) {
         let mut state = lock(&self.state);
+        self.cancel_locked(&mut state);
+    }
+
+    /// [`cancel`](Self::cancel) for a load: the outgoing song is paused before
+    /// it is given back its volume. Otherwise it would be heard at the full
+    /// volume for the moment until the load pauses it.
+    pub fn cancel_for_load(&self) {
+        let mut state = lock(&self.state);
+        if state.ramp.is_some() {
+            let _ = self.primary_deck().set_property("pause", true);
+        }
+        self.cancel_locked(&mut state);
+    }
+
+    fn cancel_locked(&self, state: &mut State) {
         state.generation += 1;
         if state.ramp.take().is_some() {
             let _ = self
@@ -199,7 +232,7 @@ impl Crossfade {
     }
 
     fn primary_deck(&self) -> Arc<Mpv> {
-        Arc::clone(&self.primary.read().unwrap_or_else(|e| e.into_inner()))
+        current(&self.primary)
     }
 
     /// Sets both decks for the progress of the fade.
@@ -291,14 +324,16 @@ impl Crossfade {
         let (Some(position), Some(duration)) = (read("time-pos"), read("duration")) else {
             return true;
         };
-        let remaining =
-            Duration::try_from_secs_f64((duration - position).max(0.0)).unwrap_or(Duration::ZERO);
+        let remaining = duration_of(duration - position);
         let secs = Duration::from_secs(u64::from(state.secs));
         if state.ramp.is_none() {
             // A paused song does not run out, and a fade begins with the last
             // `secs` of it.
             let paused = primary.get_property::<bool>("pause").unwrap_or(true);
-            if paused || remaining > secs {
+            // A seek in progress has not landed: where the song is now is not
+            // where it will be.
+            let seeking = primary.get_property::<bool>("seeking").unwrap_or(false);
+            if paused || seeking || remaining > secs {
                 return true;
             }
             let Some(length) = ramp_length(state.secs, remaining) else {
@@ -307,6 +342,17 @@ impl Crossfade {
             // Nothing is open on a deck whose song failed to load.
             if deck.get_property::<String>("path").is_err() {
                 return false;
+            }
+            // The incoming song must be long enough to be faded into, as the
+            // outgoing one was to be faded out of: else it would end on a deck
+            // nobody listens to. It is loaded gaplessly at its turn instead.
+            // Its length is not known until it has opened: look again then.
+            match deck.get_property::<f64>("duration") {
+                Err(_) => return true,
+                Ok(incoming) if !can_crossfade(state.secs, duration_of(incoming)) => {
+                    return false;
+                }
+                Ok(_) => {}
             }
             state.ramp = Some(Ramp {
                 length,
@@ -334,6 +380,7 @@ impl Crossfade {
         let state = lock(&self.state);
         let volume = |mpv: &Mpv| mpv.get_property::<f64>("volume").unwrap_or(f64::NAN);
         let chain = |mpv: &Mpv| mpv.get_property::<String>("af").unwrap_or_default();
+        let paused = |mpv: &Mpv| mpv.get_property::<bool>("pause").unwrap_or(false);
         Snapshot {
             deck: state.deck.is_some(),
             ramping: state.ramp.is_some(),
@@ -345,8 +392,16 @@ impl Crossfade {
                 chain(&self.primary_deck()),
                 state.deck.as_deref().map(chain),
             ),
+            paused: (
+                paused(&self.primary_deck()),
+                state.deck.as_deref().map(paused),
+            ),
         }
     }
+}
+
+fn duration_of(seconds: f64) -> Duration {
+    Duration::try_from_secs_f64(seconds.max(0.0)).unwrap_or(Duration::ZERO)
 }
 
 /// Silences a deck at once and lets go of it where it does not hold anything

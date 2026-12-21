@@ -15,7 +15,7 @@ use libmpv2::{Format, Mpv, mpv_end_file_reason};
 
 use lumen_core::audio::{can_crossfade, clamp_crossfade_secs};
 
-use super::crossfade::{Crossfade, Primary, retire};
+use super::crossfade::{Crossfade, Primary, current, retire};
 use super::local::local_path;
 use super::mpv_events::{Timeline, time, translate};
 use super::{AudioDevice, Engine, EngineError, EngineEvent, Equalizer, Media, audio_filter};
@@ -139,7 +139,7 @@ impl MpvEngine {
 
     /// The deck that plays now.
     fn mpv(&self) -> Arc<Mpv> {
-        Arc::clone(&self.primary.read().unwrap_or_else(|e| e.into_inner()))
+        current(&self.primary)
     }
 
     /// Sets the whole `af` chain from both settings. mpv rebuilds the filters
@@ -238,8 +238,7 @@ impl MpvShutdown {
     pub fn shut_down(&self) {
         self.crossfade.cancel();
         // mpv refuses only when it is already shutting down.
-        let deck = Arc::clone(&self.primary.read().unwrap_or_else(|e| e.into_inner()));
-        let _ = deck.command("quit", &[]);
+        let _ = current(&self.primary).command("quit", &[]);
     }
 }
 
@@ -247,7 +246,10 @@ impl Engine for MpvEngine {
     fn load(&mut self, media: &Media, start: Duration) -> Result<(), EngineError> {
         // `loadfile` clears mpv's playlist, and so what was to follow.
         self.next = None;
-        self.unstage();
+        self.staged = None;
+        // Paused first: the deck fading out must not come back to the full
+        // volume while it still plays.
+        self.crossfade.cancel_for_load();
         self.open(media, start).inspect_err(|_| {
             // Nothing may keep playing under a track that failed.
             let _ = self.mpv().command("stop", &[]);
@@ -256,7 +258,8 @@ impl Engine for MpvEngine {
     }
 
     fn stop(&mut self) {
-        // mpv refuses only when it is shutting down.
+        // mpv refuses only when it is shutting down. Stopped before the fade is
+        // cancelled, so its volume comes back to a deck that plays nothing.
         let _ = self.mpv().command("stop", &[]);
         self.forget();
     }
@@ -295,6 +298,9 @@ impl Engine for MpvEngine {
         self.next.is_some()
     }
 
+    /// Must only run on the events thread, inside the handling of
+    /// [`EngineEvent::Ended`]: the primary deck is swapped here, and
+    /// [`MpvEvents`] then never waits on a deck that was let go of.
     fn follow_next(&mut self) -> bool {
         if let Some(staged) = self.staged.take() {
             // The incoming deck takes over only now that the player goes on to
@@ -323,9 +329,10 @@ impl Engine for MpvEngine {
         // A fade is called off by a pause. The song that follows is still
         // staged, and fades in over what is left of this one once it plays on.
         if !playing {
-            self.crossfade.abort_fade();
+            self.crossfade.pause();
+            return;
         }
-        let _ = self.mpv().set_property("pause", !playing);
+        let _ = self.mpv().set_property("pause", false);
     }
 
     fn seek(&mut self, position: Duration) {
@@ -417,6 +424,11 @@ impl MpvEngine {
         self.crossfade.snapshot()
     }
 
+    /// The deck that plays now, for a test that watches it from another thread.
+    pub fn primary_deck(&self) -> Arc<Mpv> {
+        self.mpv()
+    }
+
     pub fn is_staged(&self) -> bool {
         self.staged.is_some()
     }
@@ -480,7 +492,7 @@ impl MpvEvents {
 
     /// The deck that plays now.
     fn mpv(&self) -> Arc<Mpv> {
-        Arc::clone(&self.primary.read().unwrap_or_else(|e| e.into_inner()))
+        current(&self.primary)
     }
 
     fn look(&mut self, timeout: f64) -> Step {
