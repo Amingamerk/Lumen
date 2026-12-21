@@ -637,7 +637,7 @@ impl Rig {
             grace: GRACE,
         };
         let seed = self.library.track(Uuid::from_u128(10)).unwrap().unwrap();
-        related_of(services, Arc::clone(&self.library), seed)
+        related_of(services, Arc::clone(&self.library), seed, || true)
             .await
             .unwrap()
     }
@@ -738,5 +738,25 @@ async fn signed_out_of_youtube_the_library_answers_and_nothing_is_sent() {
     let rows = rig.related().await;
 
     assert!(!rows.is_empty());
+    assert_eq!(rig.sent(), (0, 0));
+}
+
+#[tokio::test]
+async fn a_stale_related_request_sends_nothing() {
+    let rig = rig(1);
+    rig.seed(true, true);
+    rig.transport.answer(ok(RADIO));
+    rig.cloud_transport.answer(cloud_answer(RELATED));
+    let services = Services {
+        youtube: Arc::clone(&rig.youtube),
+        soundcloud: Arc::clone(&rig.soundcloud),
+        grace: GRACE,
+    };
+    let seed = rig.library.track(Uuid::from_u128(10)).unwrap().unwrap();
+
+    related_of(services, Arc::clone(&rig.library), seed, || false)
+        .await
+        .unwrap();
+
     assert_eq!(rig.sent(), (0, 0));
 }

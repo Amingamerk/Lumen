@@ -3,6 +3,7 @@
 //! `recs`, the player and the source.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -119,20 +120,30 @@ pub async fn get_related_tracks(
         soundcloud: Arc::clone(soundcloud.service()),
         grace: GRACE,
     };
-    related_of(services, shared, seed).await
+    // The tab asks for one seed at a time: a newer ask makes this one stale.
+    let turn = RELATED_TURN.fetch_add(1, Ordering::SeqCst) + 1;
+    related_of(services, shared, seed, move || {
+        RELATED_TURN.load(Ordering::SeqCst) == turn
+    })
+    .await
 }
+
+/// The latest request of the Related tab.
+static RELATED_TURN: AtomicU64 = AtomicU64::new(0);
 
 /// How many related songs the tab lists at most.
 const RELATED_ROWS: usize = 50;
 
 /// The songs like `seed`, ranked as a radio's are, without `seed`. The answers
 /// the services kept come first and, if there is one, nothing is sent. Without
-/// any, each service that knows the seed is asked, through its own pacing.
+/// any, each service that knows the seed is asked, through its own pacing,
+/// unless `wanted` says the tab has moved on.
 /// Whatever fails or is not signed in leaves the library's own picks.
 async fn related_of<Y: Source + 'static, S: Source + 'static>(
     services: Services<Y, S>,
     library: Arc<Library>,
     seed: Track,
+    wanted: impl Fn() -> bool + Clone + Send + Sync + 'static,
 ) -> Result<Vec<TrackRow>, IpcError> {
     let youtube = reference(&seed, SourceKind::YouTube);
     let soundcloud = reference(&seed, SourceKind::SoundCloud);
@@ -151,8 +162,8 @@ async fn related_of<Y: Source + 'static, S: Source + 'static>(
     };
     let offered = match kept {
         (None, None) => {
-            let youtube = ask(services.youtube, youtube, || true);
-            let soundcloud = ask(services.soundcloud, soundcloud, || true);
+            let youtube = ask(services.youtube, youtube, wanted.clone());
+            let soundcloud = ask(services.soundcloud, soundcloud, wanted);
             let (youtube, soundcloud) = hear(youtube, soundcloud, services.grace).await;
             let songs = |heard| match heard {
                 Heard::Songs(songs) => songs,

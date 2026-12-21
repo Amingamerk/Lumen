@@ -82,6 +82,7 @@ impl AudioSettingsHandle {
         player: &PlayerHandle,
         library: Option<&Library>,
         name: &str,
+        announce: impl FnOnce(&str),
     ) -> Result<String, IpcError> {
         let _turn = lock(&self.saving);
         let target = name.trim();
@@ -98,14 +99,24 @@ impl AudioSettingsHandle {
                 ));
             }
         }
-        player.with(|p| p.set_audio_device(target)).map_err(|_| {
-            IpcError::AudioDevice("Could not switch audio output device".to_owned())
-        })?;
+        // Saved first: a failed save leaves the live device as it was. The
+        // announcement goes out before the turn ends, so two switches reach the
+        // window in the order they happened.
+        let previous = self.audio_device();
         if let Some(library) = library {
             library.set_setting(AUDIO_DEVICE_SETTING, target)?;
         }
+        if player.with(|p| p.set_audio_device(target)).is_err() {
+            if let Some(library) = library {
+                let _ = library.set_setting(AUDIO_DEVICE_SETTING, &previous);
+            }
+            return Err(IpcError::AudioDevice(
+                "Could not switch audio output device".to_owned(),
+            ));
+        }
         let applied = target.to_owned();
         *lock(&self.audio_device) = applied.clone();
+        announce(&applied);
         Ok(applied)
     }
 }
@@ -194,10 +205,12 @@ pub async fn set_audio_device<R: Runtime>(
         player.inner().clone(),
         library.inner().clone(),
     );
-    let applied =
-        blocking(move || settings.set_device_in(&player, Some(library.library()?), &name)).await?;
-    let _ = app.emit(AUDIO_DEVICE_CHANGED, &applied);
-    Ok(applied)
+    blocking(move || {
+        settings.set_device_in(&player, Some(library.library()?), &name, |applied| {
+            let _ = app.emit(AUDIO_DEVICE_CHANGED, applied);
+        })
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -272,7 +285,7 @@ mod tests {
         assert_eq!(settings.audio_device(), "auto");
 
         let chosen = settings
-            .set_device_in(&player, Some(&library), "wasapi/{headphones}")
+            .set_device_in(&player, Some(&library), "wasapi/{headphones}", |_| {})
             .unwrap();
         assert_eq!(chosen, "wasapi/{headphones}");
         assert_eq!(
@@ -306,12 +319,71 @@ mod tests {
         let (player, _) = fake_player(sample_devices());
         let settings = AudioSettingsHandle::default();
 
-        assert!(settings.set_device_in(&player, Some(&library), "").is_err());
         assert!(
             settings
-                .set_device_in(&player, Some(&library), "wasapi/{missing}")
+                .set_device_in(&player, Some(&library), "", |_| {})
+                .is_err()
+        );
+        assert!(
+            settings
+                .set_device_in(&player, Some(&library), "wasapi/{missing}", |_| {})
                 .is_err()
         );
         assert_eq!(settings.audio_device(), "auto");
+    }
+
+    #[test]
+    fn the_device_change_is_announced_while_the_switch_still_holds_its_turn() {
+        let (library, _) = memory();
+        let (player, engine) = fake_player(sample_devices());
+        let settings = AudioSettingsHandle::default();
+        let mut seen = Vec::new();
+
+        settings
+            .set_device_in(&player, Some(&library), "wasapi/{speakers}", |name| {
+                seen.push((
+                    name.to_owned(),
+                    settings.saving.try_lock().is_err(),
+                    library.setting(AUDIO_DEVICE_SETTING).unwrap(),
+                    engine.fake().audio_device.clone(),
+                ));
+            })
+            .unwrap();
+
+        let speakers = "wasapi/{speakers}".to_owned();
+        assert_eq!(
+            seen,
+            [(
+                speakers.clone(),
+                true,
+                Some(speakers.clone()),
+                Some(speakers)
+            )]
+        );
+    }
+
+    #[test]
+    fn a_refused_switch_announces_nothing_and_keeps_the_saved_device() {
+        let (library, _) = memory();
+        let (player, engine) = fake_player(sample_devices());
+        let settings = AudioSettingsHandle::default();
+        settings
+            .set_device_in(&player, Some(&library), "wasapi/{speakers}", |_| {})
+            .unwrap();
+        engine.fake().refuse_audio_device = true;
+        let mut announced = false;
+
+        let refused =
+            settings.set_device_in(&player, Some(&library), "wasapi/{headphones}", |_| {
+                announced = true;
+            });
+
+        assert!(refused.is_err());
+        assert!(!announced);
+        assert_eq!(settings.audio_device(), "wasapi/{speakers}");
+        assert_eq!(
+            library.setting(AUDIO_DEVICE_SETTING).unwrap().as_deref(),
+            Some("wasapi/{speakers}")
+        );
     }
 }
