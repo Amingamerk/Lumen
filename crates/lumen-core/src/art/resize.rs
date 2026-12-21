@@ -40,9 +40,19 @@ fn turn_for(source: &[u8]) -> Option<std::sync::MutexGuard<'static, ()>> {
     (pixels > LARGE_PIXELS).then(large_turn)
 }
 
+/// Small thumbnails resize fast with a triangle filter; the big picture keeps
+/// a sharper one.
+fn filter_for(px: u32) -> FilterType {
+    if px <= 300 {
+        FilterType::Triangle
+    } else {
+        FilterType::CatmullRom
+    }
+}
+
 /// A square picture at the pixels of `size`.
 fn scaled(from: &impl GenericImageView<Pixel = Rgb<u8>>, size: Size) -> RgbImage {
-    imageops::resize(from, size.px(), size.px(), FilterType::Lanczos3)
+    imageops::resize(from, size.px(), size.px(), filter_for(size.px()))
 }
 
 /// Decodes a picture within the limits.
@@ -77,7 +87,7 @@ pub fn full(source: &[u8]) -> Result<Vec<u8>, ArtError> {
     let scaled = if target == side {
         square.to_image()
     } else {
-        imageops::resize(&*square, target, target, FilterType::Lanczos3)
+        imageops::resize(&*square, target, target, filter_for(target))
     };
     drop(picture);
     let mut jpeg = Vec::new();
@@ -246,5 +256,12 @@ mod tests {
         assert!(large.recv_timeout(Duration::from_millis(500)).is_err());
         drop(under_way);
         assert_eq!(large.recv_timeout(Duration::from_secs(20)), Ok(true));
+    }
+
+    #[test]
+    fn filter_for_uses_triangle_for_thumbnails_and_catmull_rom_for_full() {
+        assert_eq!(filter_for(Size::Small.px()), FilterType::Triangle);
+        assert_eq!(filter_for(Size::Large.px()), FilterType::Triangle);
+        assert_eq!(filter_for(Size::Full.px()), FilterType::CatmullRom);
     }
 }
