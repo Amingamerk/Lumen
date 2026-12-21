@@ -5,8 +5,6 @@ mod ipc;
 mod logging;
 mod lyrics;
 mod media;
-mod recs;
-mod resolver;
 mod shell;
 pub mod sleep_timer;
 mod sources;
@@ -14,7 +12,7 @@ mod startup;
 
 pub use lumen_core::paths;
 pub(crate) use lumen_core::{
-    art, catalog, guard, library, matching, queue, release, secrets, state, sync,
+    art, catalog, guard, library, matching, queue, recs, release, resolver, secrets, state, sync,
 };
 
 use startup::Failure;

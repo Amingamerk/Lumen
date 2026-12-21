@@ -42,7 +42,7 @@ impl LibraryRecommender {
     }
 
     /// Reads the library again, now.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn refresh(&self) {
         read(&self.library, &self.copy);
     }

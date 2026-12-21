@@ -462,7 +462,10 @@ async fn a_run_hands_the_v8_flags_down_to_the_processes_it_starts() {
 /// does for a flag it does not know. Guards a new Deno version.
 #[tokio::test]
 async fn the_bundled_deno_takes_the_v8_flags_in_silence() {
-    let sidecars = Sidecars::bundled();
+    // The sidecars the fetch script puts in the app crate's folder.
+    let sidecars = Sidecars::bundled(Some(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/binaries"),
+    ));
     let deno = sidecars.deno().expect("the pinned sidecars are fetched");
 
     let output = sidecars

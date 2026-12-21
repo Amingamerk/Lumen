@@ -81,9 +81,10 @@ struct Running {
 
 impl Sidecars {
     /// Beside the app, where a build puts them: yt-dlp unpacked in its own
-    /// folder, Deno as one file. A development build also looks in the source
-    /// tree, where Deno has Tauri's target-triple name.
-    pub fn bundled() -> Self {
+    /// folder, Deno as one file. A development build also looks in `source_tree`
+    /// (the app crate's `binaries` folder), where Deno has Tauri's target-triple
+    /// name; a release build passes none.
+    pub fn bundled(source_tree: Option<PathBuf>) -> Self {
         let mut places = Vec::new();
         if let Some(dir) = std::env::current_exe()
             .ok()
@@ -94,13 +95,12 @@ impl Sidecars {
             #[cfg(unix)]
             places.push((dir, ""));
         }
-        #[cfg(all(debug_assertions, windows))]
-        places.push((
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries"),
-            "-x86_64-pc-windows-msvc.exe",
-        ));
-        #[cfg(all(debug_assertions, unix))]
-        places.push((Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries"), ""));
+        if let Some(dir) = source_tree {
+            #[cfg(windows)]
+            places.push((dir, "-x86_64-pc-windows-msvc.exe"));
+            #[cfg(unix)]
+            places.push((dir, ""));
+        }
         Self {
             places,
             ..Self::default()
@@ -237,6 +237,28 @@ impl Sidecars {
         let before = running.pids.len();
         running.pids.retain(|known| *known != pid);
         before != running.pids.len()
+    }
+}
+
+/// A shared yt-dlp runs as the one it points to.
+impl<T: YtDlp> YtDlp for Arc<T> {
+    fn deno(&self) -> Result<PathBuf, ResolveError> {
+        (**self).deno()
+    }
+
+    fn run(
+        &self,
+        args: Vec<OsString>,
+    ) -> impl Future<Output = Result<ProcessOutput, ResolveError>> + Send {
+        (**self).run(args)
+    }
+
+    fn report(&self, ran: Option<&Path>, health: Health) {
+        (**self).report(ran, health);
+    }
+
+    fn shut_down(&self) {
+        (**self).shut_down();
     }
 }
 
@@ -412,6 +434,10 @@ async fn read(pipe: Option<impl AsyncRead + Unpin>) -> Vec<u8> {
     bytes
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 #[path = "process_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "process_unix_tests.rs"]
+mod unix_tests;

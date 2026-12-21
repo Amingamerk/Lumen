@@ -159,7 +159,7 @@ fn bundled_binary_version(name: &str) -> String {
         name: String,
         version: String,
     }
-    serde_json::from_str::<Manifest>(include_str!("../../../../scripts/pinned-binaries.json"))
+    serde_json::from_str::<Manifest>(include_str!("../../../../../scripts/pinned-binaries.json"))
         .ok()
         .and_then(|manifest| {
             manifest

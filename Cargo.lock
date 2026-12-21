@@ -2576,16 +2576,13 @@ name = "lumen"
 version = "1.5.0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
  "image",
  "libmpv2",
  "lumen-core",
  "regex",
  "reqwest",
- "rusqlite",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "souvlaki",
  "tauri",
  "tauri-build",
@@ -2594,14 +2591,11 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "tracing-appender",
- "tracing-subscriber",
  "url",
  "uuid",
  "webview2-com",
  "windows",
  "windows-core",
- "zip",
 ]
 
 [[package]]
@@ -2622,14 +2616,18 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
  "time",
  "tokio",
  "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
  "url",
  "uuid",
  "windows-native-keyring-store",
+ "zip",
 ]
 
 [[package]]

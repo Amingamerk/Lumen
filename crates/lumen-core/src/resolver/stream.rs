@@ -74,7 +74,7 @@ impl StreamInfo {
     }
 
     /// A stream for the tests of modules that take a [`Resolver`](super::Resolver).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn fake(url: &str, expires_at: u64) -> Self {
         Self {
             url: url.to_owned(),

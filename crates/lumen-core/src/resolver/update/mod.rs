@@ -135,12 +135,8 @@ pub fn version_in_use(
     }
 }
 
-#[cfg(test)]
-pub(crate) fn write_test_record(
-    dir: &Path,
-    installed: Option<(&str, &str)>,
-    rejected: Option<&str>,
-) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn write_test_record(dir: &Path, installed: Option<(&str, &str)>, rejected: Option<&str>) {
     let record = Record {
         installed: installed.map(|(version, sha256)| Installed {
             version: version.to_owned(),
@@ -152,8 +148,8 @@ pub(crate) fn write_test_record(
     record.save(&dir.join(RECORD)).unwrap();
 }
 
-#[cfg(test)]
-pub(crate) fn sha256_for_test(path: &Path) -> String {
+#[cfg(any(test, feature = "test-support"))]
+pub fn sha256_for_test(path: &Path) -> String {
     sha256_of(path).unwrap()
 }
 

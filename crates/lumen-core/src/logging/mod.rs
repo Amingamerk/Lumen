@@ -57,12 +57,10 @@ impl Logs {
         &self.0.dir
     }
 
-    /// Makes the folder if it is missing and shows it in the file explorer.
-    pub fn open_folder(&self) -> io::Result<()> {
-        show_folder(&self.0.dir, |dir| {
-            // Not waited for: the explorer's exit code says nothing about success.
-            logs_folder_command(dir).spawn().map(drop)
-        })
+    /// Makes the folder if it is missing and hands it to `show`, the platform's
+    /// way of showing a folder (the Windows desktop uses the file explorer).
+    pub fn show_folder_with(&self, show: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+        show_folder(&self.0.dir, show)
     }
 
     /// Called once this is known to be the only instance: from here the files
@@ -291,12 +289,6 @@ impl<W: Write> Write for ScrubbingWriter<W> {
     fn flush(&mut self) -> io::Result<()> {
         self.0.flush()
     }
-}
-
-fn logs_folder_command(dir: &Path) -> std::process::Command {
-    let mut command = std::process::Command::new(crate::shell::explorer());
-    command.arg(dir);
-    command
 }
 
 fn show_folder(dir: &Path, show: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
