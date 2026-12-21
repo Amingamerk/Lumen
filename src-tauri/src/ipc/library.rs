@@ -17,6 +17,7 @@ use crate::library::{
     Backups, HOME_SONGS, HistoryChange, HistoryWriter, Library, LibraryArtist, LibraryError,
     LikeChange, ListeningStats, Opened, QueueSnapshot, SavedQueueWriter, StatsRange,
 };
+use crate::paths::AppPaths;
 use crate::recs::SharedCopy;
 use crate::sources::youtube::SystemClock;
 
@@ -217,14 +218,19 @@ fn open_library_with(
 
 /// Opens the library and starts writing history to it. A file that cannot be
 /// used is reported through the commands and left as it is.
-pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool, keep: bool) -> anyhow::Result<()> {
-    let data_dir = app.path().app_local_data_dir()?;
-    let backups = super::backups::folder_for(list, &data_dir);
+pub fn start<R: Runtime>(
+    app: &AppHandle<R>,
+    list: bool,
+    keep: bool,
+    paths: &AppPaths,
+) -> anyhow::Result<()> {
+    let data_dir = &paths.data_dir;
+    let backups = super::backups::folder_for(list, &paths.backup_dir);
     let mut backup_problem = None;
     let handle = match open_library_with(
         list,
         keep,
-        &data_dir,
+        data_dir,
         &std::env::temp_dir(),
         backups.as_ref(),
     ) {

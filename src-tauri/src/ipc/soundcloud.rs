@@ -13,6 +13,7 @@ use super::library::{self, LibraryHandle};
 use super::login_window::{LoginWindow, Profile, Settled, Watched};
 use super::{IpcError, MAIN_WINDOW, lock, login_window, playlists, search};
 use crate::catalog::TrackSlice;
+use crate::paths::AppPaths;
 use crate::secrets::WindowsStore;
 use crate::sources::soundcloud::{
     CREDENTIAL_SERVICE, Import, ImportStatus, LIST_CREDENTIAL_SERVICE, LoginAttempt, PageIdentity,
@@ -107,8 +108,8 @@ impl SoundCloudHandle {
 /// Takes up the stored session and the saved gate state. Sends nothing to
 /// SoundCloud. A `--list` run has a stored session of its own, so it never
 /// touches the user's.
-pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
-    let gate_file = app.path().app_local_data_dir()?.join(GATE_FILE);
+pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool, paths: &AppPaths) -> anyhow::Result<()> {
+    let gate_file = paths.data_dir.join(GATE_FILE);
     let sink = app.clone();
     let service = Client::new(
         WindowsStore::new(credential_service(list)),
