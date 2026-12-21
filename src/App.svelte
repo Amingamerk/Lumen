@@ -291,9 +291,22 @@
   onMount(() => {
     let stopFullscreen: (() => void) | undefined;
     let gone = false;
+    /** An event that comes in while the state is being read is newer than the answer. */
+    let heard = false;
     Promise.resolve()
-      .then(() => tauriBridge.onWindowFullscreenChanged((on) => (fullscreen = on)))
+      .then(() =>
+        tauriBridge.onWindowFullscreenChanged((on) => {
+          heard = true;
+          fullscreen = on;
+        }),
+      )
       .then((stop) => (gone ? stop() : (stopFullscreen = stop)))
+      // After subscribing, so a change in between is not lost: the window may already be
+      // fullscreen when the page loads (a reload while fullscreen).
+      .then(() => tauriBridge.isWindowFullscreen())
+      .then((on) => {
+        if (!gone && !heard) fullscreen = on;
+      })
       .catch(() => {});
     const disconnect = connectAppStores(stores, updateReport);
     return () => {
@@ -382,6 +395,7 @@
           {sidebarShown}
           ontogglesidebar={() => (sidebarShown = !sidebarShown)}
           {fullscreen}
+          mini={mini.on}
           ontogglefullscreen={() => setFullscreen(!fullscreen)}
           onqueue={queueTrack}
           onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}

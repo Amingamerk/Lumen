@@ -90,7 +90,7 @@ pub trait Engine: Send {
     /// normalization: changing one never undoes the other.
     fn set_equalizer(&mut self, _equalizer: &Equalizer) {}
     /// Sets the crossfade, in seconds (`0` is off, held to
-    /// [`super::MAX_CROSSFADE_SECS`]): with it on, the engine lets the media taken
+    /// `MAX_CROSSFADE_SECS`): with it on, the engine lets the media taken
     /// with [`Self::set_next`] fade in over the end of the current one. It
     /// changes nothing of what is loaded now.
     fn set_crossfade(&mut self, _secs: u8) {}

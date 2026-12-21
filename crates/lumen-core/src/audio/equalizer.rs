@@ -62,7 +62,9 @@ impl Equalizer {
     pub fn sanitized(mut self) -> Self {
         for band in &mut self.bands {
             *band = if band.is_finite() {
-                ((band.clamp(-BAND_LIMIT_DB, BAND_LIMIT_DB)) * 10.0).round() / 10.0
+                let rounded = ((band.clamp(-BAND_LIMIT_DB, BAND_LIMIT_DB)) * 10.0).round() / 10.0;
+                // A cut that rounds to nothing is 0, not -0.
+                if rounded == 0.0 { 0.0 } else { rounded }
             } else {
                 0.0
             };
@@ -92,7 +94,8 @@ impl Equalizer {
 }
 
 /// The bands of a named preset.
-pub fn preset_bands(name: &str) -> Option<[f32; BAND_COUNT]> {
+#[cfg(test)]
+fn preset_bands(name: &str) -> Option<[f32; BAND_COUNT]> {
     PRESETS.iter().find(|(n, _)| *n == name).map(|(_, b)| *b)
 }
 
@@ -179,6 +182,66 @@ mod tests {
         assert_eq!(eq.bands, [12.0, -12.0, 0.0, 0.0, 1.3, 0.0]);
         let chain = audio_filter(false, &on([99.0, -99.0, 0.0, 0.0, 0.0, 0.0]));
         assert!(chain.contains("g=12") && chain.contains("g=-12"), "{chain}");
+    }
+
+    #[test]
+    fn a_gain_that_rounds_to_nothing_is_zero_without_a_sign() {
+        let eq = on([-0.04, -0.0, 0.04, 0.0, -0.0, -0.01]).sanitized();
+        assert!(
+            eq.bands.iter().all(|gain| gain.is_sign_positive()),
+            "{eq:?}"
+        );
+        assert_eq!(eq.bands, [0.0; BAND_COUNT]);
+        assert!(!eq.to_setting().contains("-0"), "{}", eq.to_setting());
+    }
+
+    /// A band gain as the frontend's source writes it: `4`, `4.5`, `-1.5`.
+    fn as_typescript(gain: f32) -> String {
+        gain.to_string()
+    }
+
+    #[test]
+    fn the_frontend_table_has_the_same_presets_and_frequencies() {
+        const FRONTEND: &str = include_str!("../../../../src/lib/equalizer.ts");
+
+        let label = |frequency: u32| {
+            if frequency >= 1_000 {
+                format!("{} kHz", f64::from(frequency) / 1_000.0)
+            } else {
+                format!("{frequency} Hz")
+            }
+        };
+        let labels: Vec<String> = BAND_FREQUENCIES
+            .iter()
+            .map(|frequency| format!("'{}'", label(*frequency)))
+            .collect();
+        let bands = format!("EQUALIZER_BANDS = [{}] as const", labels.join(", "));
+        assert!(FRONTEND.contains(&bands), "{bands}");
+
+        let limit = format!("EQUALIZER_LIMIT_DB = {BAND_LIMIT_DB}");
+        assert!(FRONTEND.contains(&limit), "{limit}");
+
+        // The rows in the frontend's list, in order, and no others.
+        let rows: Vec<String> = PRESETS
+            .iter()
+            .map(|(name, bands)| {
+                let gains: Vec<String> = bands.iter().map(|g| as_typescript(*g)).collect();
+                format!("{{ name: '{name}', bands: [{}] }},", gains.join(", "))
+            })
+            .collect();
+        let list = FRONTEND
+            .split("EQUALIZER_PRESETS")
+            .nth(1)
+            .and_then(|rest| rest.split("\n];").next())
+            .expect("the frontend lists the presets");
+        let found: Vec<&str> = list
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("{ name:"))
+            .collect();
+        assert_eq!(found, rows);
+        assert!(FRONTEND.contains(&format!("PRESET_FLAT = '{PRESET_FLAT}'")));
+        assert!(FRONTEND.contains(&format!("PRESET_CUSTOM = '{PRESET_CUSTOM}'")));
     }
 
     #[test]

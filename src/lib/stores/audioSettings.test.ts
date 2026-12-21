@@ -70,6 +70,31 @@ describe('audio settings store equalizer', () => {
     expect(store.equalizer?.bands[0]).toBe(3);
   });
 
+  it('sends a drag at most about ten times a second, shows every step, and sends the last value', async () => {
+    vi.useFakeTimers();
+    try {
+      const bridge = fakeBridge();
+      const store = new AudioSettingsStore(bridge);
+      await store.connect();
+      const edits: Promise<void>[] = [];
+      for (let step = 1; step <= 9; step += 1) {
+        edits.push(store.setEqualizer({ ...rock, bands: [step, 0, 0, 0, 0, 0] }));
+        // The screen follows at once, whatever was sent.
+        expect(store.equalizer?.bands[0]).toBe(step);
+        await vi.advanceTimersByTimeAsync(10);
+      }
+      await vi.advanceTimersByTimeAsync(300);
+      await Promise.all(edits);
+      const sent = bridge.commands.map(([, eq]) => (eq as typeof rock).bands[0]);
+      expect(sent[0]).toBe(1);
+      expect(sent.at(-1)).toBe(9);
+      expect(sent.length).toBeLessThanOrEqual(3);
+      expect(store.equalizer?.bands[0]).toBe(9);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('goes back to what Rust confirmed when it refuses an edit', async () => {
     const bridge = fakeBridge();
     const store = new AudioSettingsStore(bridge);

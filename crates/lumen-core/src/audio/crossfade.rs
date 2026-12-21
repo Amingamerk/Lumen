@@ -20,8 +20,10 @@ pub fn crossfade_from_setting(raw: Option<&str>) -> u8 {
         .map_or(0, clamp_crossfade_secs)
 }
 
-/// Whether a song of `duration` is long enough to be faded out of: at least
-/// twice the crossfade, so the fade in and the fade out never meet.
+/// Whether a song of `duration` is long enough to be faded out of or into: at
+/// least twice the crossfade, so its own fade in and fade out never meet. The
+/// engine asks it of the outgoing song when the next one is staged, and of the
+/// incoming one when the fade would begin.
 pub fn can_crossfade(secs: u8, duration: Duration) -> bool {
     let secs = clamp_crossfade_secs(secs);
     secs > 0 && duration >= Duration::from_secs(u64::from(secs) * 2)

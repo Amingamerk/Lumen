@@ -48,6 +48,12 @@ describe('equalizer helpers', () => {
     expect(withBand(base, 0, -99).bands[0]).toBe(-12);
   });
 
+  it('holds a band that is not a number flat and never stores -0', () => {
+    expect(withBand(base, 1, Number.NaN).bands[1]).toBe(0);
+    expect(withBand(base, 1, Number.POSITIVE_INFINITY).bands[1]).toBe(0);
+    expect(Object.is(withBand(base, 1, -0).bands[1], 0)).toBe(true);
+  });
+
   it('resets to Flat and keeps the switch', () => {
     expect(reset(base)).toEqual({ enabled: true, preset: 'Flat', bands: [0, 0, 0, 0, 0, 0] });
   });

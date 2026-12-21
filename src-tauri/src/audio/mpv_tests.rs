@@ -3,7 +3,7 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -928,7 +928,7 @@ fn turning_the_crossfade_off_hands_a_staged_file_over_gaplessly() {
 fn pausing_calls_the_fade_off_and_it_begins_again_on_play() {
     let scratch = Scratch::new("xfade-pause");
     let first = scratch.tone("first.wav", Duration::from_millis(4_000));
-    let next = scratch.tone("next.wav", Duration::from_millis(3_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(5_000));
     let (mut engine, mut events) = engine();
     engine.set_volume(60);
     crossfading_before(&mut engine, &mut events, 2, &first, &next);
@@ -957,7 +957,7 @@ fn pausing_calls_the_fade_off_and_it_begins_again_on_play() {
 fn a_seek_calls_the_fade_off_without_a_second_voice() {
     let scratch = Scratch::new("xfade-seek");
     let first = scratch.tone("first.wav", Duration::from_millis(4_000));
-    let next = scratch.tone("next.wav", Duration::from_millis(3_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(5_000));
     let (mut engine, mut events) = engine();
     engine.set_volume(70);
     crossfading_before(&mut engine, &mut events, 2, &first, &next);
@@ -979,7 +979,7 @@ fn a_seek_calls_the_fade_off_without_a_second_voice() {
 fn a_load_a_stop_or_taking_the_next_back_ends_the_fade_for_good() {
     let scratch = Scratch::new("xfade-cancel");
     let first = scratch.tone("first.wav", Duration::from_millis(4_000));
-    let next = scratch.tone("next.wav", Duration::from_millis(3_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(5_000));
     let other = scratch.tone("other.wav", Duration::from_millis(3_000));
     for how in 0..3 {
         let (mut engine, mut events) = engine();
@@ -1010,7 +1010,7 @@ fn a_load_a_stop_or_taking_the_next_back_ends_the_fade_for_good() {
 fn the_volume_set_during_a_fade_scales_both_decks() {
     let scratch = Scratch::new("xfade-volume");
     let first = scratch.tone("first.wav", Duration::from_millis(7_000));
-    let next = scratch.tone("next.wav", Duration::from_millis(3_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(6_000));
     let (mut engine, mut events) = engine();
     engine.set_volume(100);
     crossfading_before(&mut engine, &mut events, 3, &first, &next);
@@ -1031,6 +1031,96 @@ fn the_volume_set_during_a_fade_scales_both_decks() {
     until(&mut events, EngineEvent::Loaded);
     // The incoming deck ends at the volume that was set.
     assert!((engine.crossfade_snapshot().volumes.0 - 40.0).abs() < 0.5);
+}
+
+#[test]
+fn skipping_during_a_fade_never_gives_the_outgoing_song_its_full_volume_back_while_it_plays() {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    let scratch = Scratch::new("xfade-skip-blip");
+    let first = scratch.tone("first.wav", Duration::from_millis(8_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(9_000));
+    let other = scratch.tone("other.wav", Duration::from_millis(3_000));
+    let (mut engine, mut events) = engine();
+    crossfading_before(&mut engine, &mut events, 4, &first, &next);
+    wait_for("the outgoing song to be well into its fade", || {
+        let seen = engine.crossfade_snapshot();
+        seen.ramping && seen.volumes.0 < 60.0
+    });
+
+    // Watches the deck from the side, as fast as it can, while it is skipped.
+    let deck = engine.primary_deck();
+    let done = Arc::new(AtomicBool::new(false));
+    let blips = Arc::new(AtomicU32::new(0));
+    let watcher = {
+        let (done, blips) = (Arc::clone(&done), Arc::clone(&blips));
+        thread::spawn(move || {
+            while !done.load(Ordering::SeqCst) {
+                let paused = deck.get_property::<bool>("pause").unwrap_or(true);
+                let volume = deck.get_property::<f64>("volume").unwrap_or(0.0);
+                if !paused && volume > 95.0 {
+                    blips.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        })
+    };
+    // Loaded but not set playing: that is the caller's next step, and it is
+    // meant to be at the full volume.
+    engine
+        .load(&Media::File(other.clone()), Duration::ZERO)
+        .unwrap();
+    done.store(true, Ordering::SeqCst);
+    watcher.join().unwrap();
+
+    assert_eq!(blips.load(Ordering::SeqCst), 0);
+    let seen = engine.crossfade_snapshot();
+    assert!(!seen.ramping && !seen.deck, "{seen:?}");
+}
+
+#[test]
+fn pausing_during_a_fade_leaves_both_decks_paused_and_no_new_fade() {
+    let scratch = Scratch::new("xfade-pause-both");
+    let first = scratch.tone("first.wav", Duration::from_millis(5_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(5_000));
+    let (mut engine, mut events) = engine();
+    crossfading_before(&mut engine, &mut events, 2, &first, &next);
+    wait_for("the fade to begin", || is_fading(&engine));
+
+    engine.set_playing(false);
+
+    // Many runner ticks later it is still so.
+    for _ in 0..12 {
+        let seen = engine.crossfade_snapshot();
+        assert!(!seen.ramping, "{seen:?}");
+        assert_eq!(seen.paused, (true, Some(true)), "{seen:?}");
+        assert_eq!(seen.volumes.1, Some(0.0), "{seen:?}");
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[test]
+fn an_incoming_song_too_short_to_fade_into_is_gone_on_to_with_no_gap_and_no_fade() {
+    let scratch = Scratch::new("xfade-short-incoming");
+    let first = scratch.tone("first.wav", Duration::from_millis(6_000));
+    // Long enough to be faded out of, but under twice the 2 s crossfade.
+    let next = scratch.tone("next.wav", Duration::from_millis(3_000));
+    let (mut engine, mut events) = engine();
+    crossfading_before(&mut engine, &mut events, 2, &first, &next);
+    assert!(engine.is_staged());
+
+    // The deck is let go of when the fade would have begun, never faded in.
+    wait_for("the deck to be built", || engine.crossfade_snapshot().deck);
+    let mut faded = false;
+    wait_for("the short deck to be let go of", || {
+        let seen = engine.crossfade_snapshot();
+        faded |= seen.ramping;
+        !seen.deck
+    });
+    assert!(!faded);
+
+    until(&mut events, EngineEvent::Ended);
+    // Nothing was swapped in: the player loads the song at its turn.
+    assert!(!engine.follow_next());
 }
 
 #[test]
