@@ -118,7 +118,6 @@ impl MpvEngine {
         let epoch: Arc<AtomicU64> = Arc::default();
         let events = MpvEvents {
             primary: Arc::clone(&primary),
-            crossfade: Arc::clone(&crossfade),
             timeline: Arc::clone(&timeline),
             epoch: Arc::clone(&epoch),
         };
@@ -197,18 +196,6 @@ impl MpvEngine {
     fn unstage(&mut self) {
         self.staged = None;
         self.crossfade.cancel();
-    }
-
-    /// Starts the crossfade over for the song that is staged, as when a fade
-    /// that began has to be called off but the song still follows.
-    fn restage(&mut self) {
-        let Some(staged) = self.staged.clone() else {
-            return;
-        };
-        self.crossfade.cancel();
-        if !self.crossfade.arm(staged.target, staged.headers) {
-            self.staged = None;
-        }
     }
 
     /// Forgets the media. mpv has been told to stop.
@@ -310,12 +297,13 @@ impl Engine for MpvEngine {
 
     fn follow_next(&mut self) -> bool {
         if let Some(staged) = self.staged.take() {
-            // The incoming deck took over as the old one ended, or the song
-            // is loaded at its turn.
-            if !self.crossfade.take_promoted() {
+            // The incoming deck takes over only now that the player goes on to
+            // the song. Otherwise it is let go of, and the song is loaded.
+            let Some(old) = self.crossfade.promote() else {
                 self.crossfade.cancel();
                 return false;
-            }
+            };
+            retire(old);
             self.current = Some(staged.target);
             self.begin(Timeline::opening_at(Duration::ZERO));
             return true;
@@ -334,8 +322,8 @@ impl Engine for MpvEngine {
     fn set_playing(&mut self, playing: bool) {
         // A fade is called off by a pause. The song that follows is still
         // staged, and fades in over what is left of this one once it plays on.
-        if !playing && self.crossfade.fading() {
-            self.restage();
+        if !playing {
+            self.crossfade.abort_fade();
         }
         let _ = self.mpv().set_property("pause", !playing);
     }
@@ -343,9 +331,7 @@ impl Engine for MpvEngine {
     fn seek(&mut self, position: Duration) {
         // A fade is called off by a seek, and begins again if the seek lands
         // within the last seconds.
-        if self.crossfade.fading() {
-            self.restage();
-        }
+        self.crossfade.abort_fade();
         self.timeline().position = position;
         let _ = self
             .mpv()
@@ -354,9 +340,7 @@ impl Engine for MpvEngine {
 
     fn set_volume(&mut self, volume: u8) {
         // During a fade both decks follow the volume from the fade's own steps.
-        if !self.crossfade.set_volume(volume) {
-            let _ = self.mpv().set_property("volume", i64::from(volume));
-        }
+        self.crossfade.set_volume(volume);
     }
 
     fn set_crossfade(&mut self, secs: u8) {
@@ -447,7 +431,6 @@ impl MpvEngine {
 /// What mpv reports. One thread reads it.
 pub struct MpvEvents {
     primary: Primary,
-    crossfade: Arc<Crossfade>,
     timeline: Arc<Mutex<Timeline>>,
     epoch: Arc<AtomicU64>,
 }
@@ -509,7 +492,6 @@ impl MpvEvents {
             return Step::Shutdown;
         }
         let redirect = matches!(event, Ok(Event::EndFile(mpv_end_file_reason::Redirect)));
-        let ended = matches!(event, Ok(Event::EndFile(mpv_end_file_reason::Eof)));
         if matches!(event, Ok(Event::PlaybackRestart)) {
             self.read_timeline();
         }
@@ -518,11 +500,6 @@ impl MpvEvents {
             Some(report) => {
                 if redirect {
                     let _ = mpv.command("stop", &[]);
-                }
-                // A song that runs out while the next one is faded in leaves
-                // that one playing: its deck is the player from here on.
-                if ended && let Some(old) = self.crossfade.promote() {
-                    retire(old);
                 }
                 Step::Event(report)
             }

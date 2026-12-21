@@ -24,6 +24,10 @@ pub(super) type Primary = Arc<RwLock<Arc<Mpv>>>;
 /// How often the runner looks at the outgoing song and sets the volumes.
 const TICK: Duration = Duration::from_millis(25);
 
+/// How much further from the end than the fade began the outgoing song may be
+/// found before the fade is called off: it was sought back.
+const ABORT_SLACK: Duration = Duration::from_millis(250);
+
 /// How far along the fade is.
 #[derive(Debug, Clone, Copy)]
 struct Ramp {
@@ -44,8 +48,6 @@ struct State {
     deck: Option<Arc<Mpv>>,
     /// Set while the two are being faded.
     ramp: Option<Ramp>,
-    /// The incoming deck became the player; [`Crossfade::take_promoted`] says so.
-    promoted: bool,
 }
 
 pub(super) struct Crossfade {
@@ -64,6 +66,8 @@ pub(crate) struct Snapshot {
     pub ramping: bool,
     /// mpv's volume of the outgoing and of the incoming deck.
     pub volumes: (f64, Option<f64>),
+    /// The audio filter chain of the outgoing and of the incoming deck.
+    pub filters: (String, Option<String>),
 }
 
 impl Crossfade {
@@ -81,7 +85,6 @@ impl Crossfade {
                 device: None,
                 deck: None,
                 ramp: None,
-                promoted: false,
             }),
         })
     }
@@ -94,20 +97,41 @@ impl Crossfade {
         lock(&self.state).secs = secs;
     }
 
-    pub fn fading(&self) -> bool {
-        lock(&self.state).ramp.is_some()
-    }
-
-    /// Takes the user's volume. While a fade runs it sets both decks, and says
-    /// so; otherwise the caller sets the player.
-    pub fn set_volume(&self, volume: u8) -> bool {
+    /// Takes the user's volume and sets the player, or both decks while a fade
+    /// runs. Under the lock a fade steps by, so a change never overwrites a
+    /// fade that has just begun.
+    pub fn set_volume(&self, volume: u8) {
         let mut state = lock(&self.state);
         state.volume = volume;
         if state.ramp.is_some() {
             self.apply_levels(&state);
-            return true;
+        } else {
+            let _ = self
+                .primary_deck()
+                .set_property("volume", f64::from(volume));
         }
-        false
+    }
+
+    /// Calls a fade off, as a pause or a seek does: the outgoing song is back at
+    /// the user's volume, and the incoming deck waits silent, paused at its
+    /// start, for the fade to begin again.
+    pub fn abort_fade(&self) {
+        let mut state = lock(&self.state);
+        self.abort(&mut state);
+    }
+
+    fn abort(&self, state: &mut State) {
+        if state.ramp.take().is_none() {
+            return;
+        }
+        let _ = self
+            .primary_deck()
+            .set_property("volume", f64::from(state.volume));
+        if let Some(deck) = &state.deck {
+            let _ = deck.set_property("volume", 0.0_f64);
+            let _ = deck.set_property("pause", true);
+            let _ = deck.command("seek", &["0", "absolute"]);
+        }
     }
 
     pub fn set_filters(&self, chain: &str) {
@@ -146,7 +170,6 @@ impl Crossfade {
     pub fn cancel(&self) {
         let mut state = lock(&self.state);
         state.generation += 1;
-        state.promoted = false;
         if state.ramp.take().is_some() {
             let _ = self
                 .primary_deck()
@@ -157,16 +180,15 @@ impl Crossfade {
         }
     }
 
-    /// The outgoing song ended while the two were faded: the incoming deck
-    /// takes its place as the player, and the old one is let go of. `None` if
-    /// no fade was under way.
+    /// The outgoing song ended while the two were faded, and the player goes on
+    /// to the next one: the incoming deck takes the place of the player, and the
+    /// old deck is handed back to be let go of. `None` if no fade was under way.
     pub fn promote(&self) -> Option<Arc<Mpv>> {
         let mut state = lock(&self.state);
         state.ramp?;
         let deck = state.deck.take()?;
         state.generation += 1;
         state.ramp = None;
-        state.promoted = true;
         let _ = deck.set_property("volume", f64::from(state.volume));
         // Its clock is read from here on. mpv answers an observation with the
         // current value.
@@ -174,11 +196,6 @@ impl Crossfade {
         let _ = deck.observe_property("duration", Format::Double, 2);
         let mut primary = self.primary.write().unwrap_or_else(|e| e.into_inner());
         Some(std::mem::replace(&mut *primary, deck))
-    }
-
-    /// Whether the incoming deck became the player since the last ask.
-    pub fn take_promoted(&self) -> bool {
-        std::mem::take(&mut lock(&self.state).promoted)
     }
 
     fn primary_deck(&self) -> Arc<Mpv> {
@@ -206,6 +223,13 @@ impl Crossfade {
             if state.generation != generation {
                 retire(deck);
                 return;
+            }
+            // What changed while the deck was being built.
+            if !state.filters.is_empty() {
+                let _ = deck.set_property("af", state.filters.as_str());
+            }
+            if let Some(device) = &state.device {
+                let _ = deck.set_property("audio-device", device.as_str());
             }
             state.deck = Some(deck);
         }
@@ -293,6 +317,12 @@ impl Crossfade {
             let _ = deck.set_property("pause", false);
             return true;
         }
+        // A seek or a pause that came between two looks calls the fade off.
+        let paused = primary.get_property::<bool>("pause").unwrap_or(true);
+        if paused || remaining > secs + ABORT_SLACK {
+            self.abort(state);
+            return true;
+        }
         if let Some(ramp) = &mut state.ramp {
             ramp.progress = fade_progress(ramp.length, remaining);
         }
@@ -304,12 +334,17 @@ impl Crossfade {
     pub fn snapshot(&self) -> Snapshot {
         let state = lock(&self.state);
         let volume = |mpv: &Mpv| mpv.get_property::<f64>("volume").unwrap_or(f64::NAN);
+        let chain = |mpv: &Mpv| mpv.get_property::<String>("af").unwrap_or_default();
         Snapshot {
             deck: state.deck.is_some(),
             ramping: state.ramp.is_some(),
             volumes: (
                 volume(&self.primary_deck()),
                 state.deck.as_deref().map(volume),
+            ),
+            filters: (
+                chain(&self.primary_deck()),
+                state.deck.as_deref().map(chain),
             ),
         }
     }
