@@ -543,4 +543,24 @@ describe('NowPlayingView Lyrics tab availability', () => {
     expect(ontogglefullscreen).toHaveBeenCalledOnce();
     expect(onclose).not.toHaveBeenCalled();
   });
+  it('survives a quick switch from one song to another and back', async () => {
+    const { player } = open();
+    const [a, b] = tracks();
+    const play = (track: TrackRow) =>
+      (player.state = playerState({ current: { key: 3, track, autoplay: false, alone: false } }));
+    const withArt = { ...b, hasArt: true };
+
+    play(withArt);
+    await waitFor(() =>
+      expect(screen.getByTestId('now-playing-backdrop').querySelectorAll('img').length).toBe(2),
+    );
+    play(a);
+    await waitFor(() => {
+      const srcs = [...screen.getByTestId('now-playing-backdrop').querySelectorAll('img')].map((img) =>
+        img.getAttribute('src'),
+      );
+      expect(srcs.at(-1)).toContain(encodeURIComponent(a.id));
+      expect(new Set(srcs).size).toBe(srcs.length);
+    });
+  });
 });

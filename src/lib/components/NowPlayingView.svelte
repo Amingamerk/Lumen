@@ -214,10 +214,11 @@
       return;
     }
     untrack(() => {
-      if (layers[layers.length - 1] !== id) layers = [...layers, id];
+      if (layers[layers.length - 1] !== id) layers = [...layers.filter((x) => x !== id), id];
     });
     const timer = setTimeout(() => {
       layers = layers.slice(-1);
+      layerFailed = layerFailed.filter((x) => layers.includes(x));
     }, CROSSFADE_MS);
     return () => clearTimeout(timer);
   });
@@ -635,7 +636,9 @@
   }
 
   .now-playing-view[data-fullscreen] .now-playing-backdrop {
-    inset: -24px calc(-1 * var(--page-pad)) calc(-40px - var(--player-height));
+    /* Pinned to the screen, so it adds no scrollable overflow to the stage. */
+    position: fixed;
+    inset: 0;
   }
 
   .now-playing-backdrop::after {
