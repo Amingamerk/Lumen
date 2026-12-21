@@ -73,7 +73,7 @@
   {#if problem}
     <p class="text-ink-soft text-[15px]" role="alert">That did not work. Details: {problem}</p>
   {:else if busy}
-    <p class="text-ink-soft text-[15px]" role="status">Asking…</p>
+    <p class="text-ink-soft text-[15px]" role="status">Searching…</p>
   {:else if found?.length === 0}
     <p class="text-ink-soft text-[15px]" role="status">No songs found.</p>
   {/if}

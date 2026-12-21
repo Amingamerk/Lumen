@@ -4,15 +4,25 @@ import type {
   Bridge,
   LibraryArtist,
   LibrarySummary,
+  ListeningStats,
   PlayList,
   SourceKind,
+  StatsRange,
   TrackRow,
   TrackSlice,
 } from '../ipc';
 import { TrackWindow } from './trackWindow.svelte';
 
 /** The tabs of the Library page. */
-export type LibraryPart = 'collections' | 'liked' | 'recent' | 'spotify' | 'soundcloud' | 'youtube' | 'review';
+export type LibraryPart =
+  | 'collections'
+  | 'liked'
+  | 'recent'
+  | 'stats'
+  | 'spotify'
+  | 'soundcloud'
+  | 'youtube'
+  | 'review';
 
 /** Maximum number of track IDs cached as having known like state. */
 export const MAX_KNOWN_LIKES = 5000;
@@ -30,6 +40,8 @@ export class LibraryStore {
   revision = $state.raw(0);
   /** The artists of the songs kept; `null` until asked for. */
   artists = $state.raw<LibraryArtist[] | null>(null);
+  /** Session-only private listening mode mirrored from Rust. */
+  privateSession = $state.raw(false);
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
   failedAt = $state.raw(0);
@@ -47,6 +59,8 @@ export class LibraryStore {
   readonly #inFlight = new Set<string>();
   /** So only the latest ask for the artists is taken. */
   #artistAsks = 0;
+  /** So an earlier snapshot does not overwrite a newer private session change. */
+  #privateChanges = 0;
   /** The newest library event heard of. */
   #seen = 0;
 
@@ -57,6 +71,7 @@ export class LibraryStore {
   /** Starts mirroring. Resolves with a function that stops it. */
   async connect(): Promise<() => void> {
     const stops: (() => void)[] = [];
+    const privateSeq = this.#privateChanges;
     try {
       // Listen first, so a change made while the summary is in flight still arrives.
       stops.push(await this.#bridge.onLikesChanged((change) => this.#likes(change)));
@@ -67,16 +82,44 @@ export class LibraryStore {
           this.revision += 1;
         }),
       );
-      const summary = await this.#bridge.getLibrarySummary();
+      stops.push(
+        await this.#bridge.onPrivateSessionChanged((enabled) => {
+          this.#privateChanges += 1;
+          this.privateSession = enabled;
+        }),
+      );
+      const [summary, privateSession] = await Promise.all([
+        this.#bridge.getLibrarySummary(),
+        this.#bridge.getPrivateSession(),
+      ]);
       // A summary older than an event already heard is not newer news.
       if (summary.revision >= this.#seen) {
         this.summary = summary;
         this.#seen = summary.revision;
       }
+      if (privateSeq === this.#privateChanges) {
+        this.privateSession = privateSession;
+      }
     } catch (error) {
       setFailure(this, error);
     }
     return () => stops.forEach((stop) => stop());
+  }
+
+  /** Turns session-only private listening mode on or off in Rust. */
+  async setPrivateSession(enabled: boolean): Promise<void> {
+    this.#privateChanges += 1;
+    try {
+      this.privateSession = await this.#bridge.setPrivateSession(enabled);
+      this.error = null;
+    } catch (error) {
+      setFailure(this, error);
+    }
+  }
+
+  /** Fetches cross-service listening stats aggregated in SQLite. */
+  listeningStats(range: StatsRange): Promise<ListeningStats> {
+    return this.#bridge.getListeningStats(range);
   }
 
   /** Asks Rust for the artists again, when a view shows them. */

@@ -1,7 +1,7 @@
 //! The play log's way into the library: a thread of its own does the writing,
 //! so playback never waits for a database.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -29,6 +29,7 @@ enum Job {
 
 pub struct HistoryWriter {
     next: AtomicU64,
+    private_session: Arc<AtomicBool>,
     jobs: Mutex<Sender<Job>>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
@@ -36,8 +37,19 @@ pub struct HistoryWriter {
 impl HistoryWriter {
     /// Starts the writer. `changed` hears of each play that starts, on the
     /// writer's thread.
+    #[cfg(test)]
     pub fn start(
         library: Arc<Library>,
+        changed: impl Fn(HistoryChange) + Send + 'static,
+    ) -> Result<Self, LibraryError> {
+        Self::start_with_private_flag(library, Arc::new(AtomicBool::new(false)), changed)
+    }
+
+    /// Starts the writer, skipping play history writes whenever `private_session`
+    /// is `true`.
+    pub fn start_with_private_flag(
+        library: Arc<Library>,
+        private_session: Arc<AtomicBool>,
         changed: impl Fn(HistoryChange) + Send + 'static,
     ) -> Result<Self, LibraryError> {
         let next = AtomicU64::new(library.next_play_id()?);
@@ -75,6 +87,7 @@ impl HistoryWriter {
             })?;
         Ok(Self {
             next,
+            private_session,
             jobs: Mutex::new(jobs),
             thread: Mutex::new(Some(thread)),
         })
@@ -113,6 +126,9 @@ impl HistoryWriter {
 
 impl PlayLog for HistoryWriter {
     fn started(&self, track: &Track, started_at_ms: u64) -> PlayId {
+        if self.private_session.load(Ordering::SeqCst) {
+            return 0;
+        }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         self.send(Job::Begin {
             id,
@@ -123,6 +139,9 @@ impl PlayLog for HistoryWriter {
     }
 
     fn ended(&self, play: PlayId, listened: Duration, reason: EndReason) {
+        if play == 0 {
+            return;
+        }
         self.send(Job::End {
             id: play,
             listened,
@@ -189,5 +208,42 @@ mod tests {
 
         assert_eq!(writer.started(&song(2), START_MS), 42);
         assert!(writer.finish());
+    }
+
+    #[test]
+    fn private_session_skips_new_plays_while_still_closing_earlier_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, _) = library_at(&dir.path().join("lumen.db"));
+        let library = Arc::new(library);
+        let private = Arc::new(AtomicBool::new(false));
+        let writer = HistoryWriter::start_with_private_flag(
+            Arc::clone(&library),
+            Arc::clone(&private),
+            |_| {},
+        )
+        .unwrap();
+
+        let first = writer.started(&song(1), START_MS);
+        private.store(true, Ordering::SeqCst);
+        // Play started before private session still closes cleanly.
+        writer.ended(first, Duration::from_secs(20), EndReason::Finished);
+
+        // Play started during private session is skipped entirely.
+        let skipped = writer.started(&song(2), START_MS + 25_000);
+        assert_eq!(skipped, 0);
+        private.store(false, Ordering::SeqCst);
+        writer.ended(skipped, Duration::from_secs(15), EndReason::Finished);
+
+        // Play started after private session resumes normal logging.
+        let third = writer.started(&song(3), START_MS + 45_000);
+        writer.ended(third, Duration::from_secs(10), EndReason::Skipped);
+        assert!(writer.finish());
+
+        let plays = library.plays();
+        assert_eq!(plays.len(), 2);
+        assert_eq!(plays[0].track_id, song(1).id);
+        assert_eq!(plays[0].listened_ms, 20_000);
+        assert_eq!(plays[1].track_id, song(3).id);
+        assert_eq!(plays[1].listened_ms, 10_000);
     }
 }

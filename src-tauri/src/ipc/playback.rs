@@ -15,12 +15,10 @@ use super::{EventSink, IpcError};
 use crate::audio::Media;
 use crate::catalog::{SourceRef, TrackRow};
 use crate::guard;
+use crate::paths::AppPaths;
 use crate::resolver::{ByService, Resolver, Sidecars, SoundCloudResolver, YtDlpResolver, jar_dir};
 use crate::secrets::WindowsStore;
 use crate::sources::youtube::{HttpTransport, SystemClock};
-
-/// yt-dlp's cache, in the app's local data folder.
-const CACHE_FOLDER: &str = "yt-dlp-cache";
 
 type YouTubeResolver =
     YtDlpResolver<Sidecars, SystemClock, WindowsStore, HttpTransport, SystemClock>;
@@ -30,8 +28,8 @@ pub type AppResolver =
     ByService<YouTubeResolver, SoundCloudResolver<WindowsStore, HttpTransport, SystemClock>>;
 
 /// Sets the resolver up, which sweeps leftover cookie files. Runs nothing.
-pub fn start<R: Runtime>(app: &AppHandle<R>) -> anyhow::Result<()> {
-    let cache = app.path().app_local_data_dir()?.join(CACHE_FOLDER);
+pub fn start<R: Runtime>(app: &AppHandle<R>, paths: &AppPaths) -> anyhow::Result<()> {
+    let cache = paths.cache_dir.clone();
     let youtube = Arc::clone(app.state::<AccountHandle>().youtube());
     let mut youtube_resolver = YouTubeResolver::new(
         Sidecars::bundled(),

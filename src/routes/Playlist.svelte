@@ -2,7 +2,9 @@
 <script lang="ts">
   import { SOURCE_NAMES } from '../lib/sources';
   import MusicNotesIcon from 'phosphor-svelte/lib/MusicNotesIcon';
+  import ArrowsClockwiseIcon from 'phosphor-svelte/lib/ArrowsClockwiseIcon';
   import DotsThreeIcon from 'phosphor-svelte/lib/DotsThreeIcon';
+  import EyeSlashIcon from 'phosphor-svelte/lib/EyeSlashIcon';
   import PencilSimpleIcon from 'phosphor-svelte/lib/PencilSimpleIcon';
   import PlayIcon from 'phosphor-svelte/lib/PlayIcon';
   import ShuffleIcon from 'phosphor-svelte/lib/ShuffleIcon';
@@ -35,9 +37,11 @@
     shuffle: boolean;
     onshuffle: () => void;
     onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
+    /** Tells the user something short, as a notice over the app. */
+    onsay: (message: string) => void;
   }
 
-  let { playlists, library, id, matched, shuffle, onshuffle, onqueue }: Props = $props();
+  let { playlists, library, id, matched, shuffle, onshuffle, onqueue, onsay }: Props = $props();
 
   const playlist = $derived(playlists.find(id));
   const headerTint = new HeaderTint((trackId) => library.artworkColor(trackId));
@@ -91,19 +95,50 @@
     renaming = false;
   }
 
+  let pulling = $state(false);
+
+  /** Reads the playlist at its service and adds what is new; nothing is taken out. */
+  async function pull() {
+    if (pulling) return;
+    pulling = true;
+    try {
+      const result = await playlists.pull(id);
+      if (result === null) return;
+      if (result.signingIn) {
+        onsay('Sign in to Spotify in the window that opened; the new songs are added after');
+      } else {
+        onsay(
+          result.added === 0
+            ? 'Already up to date'
+            : `Added ${countLabel(result.added, 'new song', 'new songs')}`,
+        );
+      }
+    } finally {
+      pulling = false;
+    }
+  }
+
   const menu = new MenuState();
 
-  /** An imported playlist is its service's: here it can only be deleted. */
+  /** Every playlist is the user's to change here, imported ones too. */
   function openMenu(event: MouseEvent) {
     if (!playlist) return;
     const items: MenuItem[] = [
-      ...(playlist.importedFrom
-        ? []
-        : [{ label: 'Rename', Icon: PencilSimpleIcon, onselect: () => void startRenaming() }]),
+      { label: 'Rename', Icon: PencilSimpleIcon, onselect: () => void startRenaming() },
+      { label: 'Hide playlist', Icon: EyeSlashIcon, onselect: () => void playlists.setHidden(id, true) },
       { label: 'Delete playlist', Icon: TrashIcon, onselect: () => (confirming = true) },
     ];
     menu.show(event, playlist.name, items);
   }
+
+  // The sidebar menu asks for Rename or Delete before it opens this page.
+  $effect(() => {
+    const request = playlists.requested;
+    if (!request || request.id !== id || !playlist) return;
+    playlists.requested = null;
+    if (request.action === 'rename') void startRenaming();
+    else confirming = true;
+  });
 </script>
 
 {#if playlist}
@@ -177,6 +212,14 @@
           </IconButton>
         </Tooltip>
       {/if}
+      {#if playlist.importedFrom}
+        <Tooltip label="Add songs {SOURCE_NAMES[playlist.importedFrom]} has added since">
+          <Button variant="ghost" disabled={pulling} onclick={() => void pull()}>
+            <ArrowsClockwiseIcon size={18} aria-hidden="true" />
+            {pulling ? 'Pulling…' : 'Pull new songs'}
+          </Button>
+        </Tooltip>
+      {/if}
       <Tooltip label="More">
         <IconButton
           label="More options for {playlist.name}"
@@ -188,8 +231,19 @@
         </IconButton>
       </Tooltip>
       {#if confirming}
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="text-ink-soft">Delete this playlist?</span>
+        <!-- Escape is a shortcut: Keep it is the keyboard route. -->
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <div
+          class="flex flex-wrap items-center gap-2"
+          role="group"
+          aria-label="Confirm playlist deletion"
+          onkeydown={(event) => event.key === 'Escape' && (confirming = false)}
+        >
+          <span class="text-ink-soft">
+            Delete this playlist?{#if playlist.importedFrom}
+              Updates from {SOURCE_NAMES[playlist.importedFrom]} will skip it until you restore it in
+              Settings.{/if}
+          </span>
           <Button
             aria-label="Delete the playlist {playlist.name}"
             onclick={() => void playlists.remove(id)}
@@ -213,7 +267,8 @@
 
     {#if playlist.trackCount === 0 && playlist.importedFrom}
       <EmptyState Icon={MusicNotesIcon} title="No songs here">
-        It had no songs Lumen can import. Change it on {SOURCE_NAMES[playlist.importedFrom]} and import again.
+        It had no songs Lumen can import. Press the plus on a song in the search results or your
+        library to put one here.
       </EmptyState>
     {:else if playlist.trackCount === 0}
       <EmptyState Icon={MusicNotesIcon} title="No songs here yet">
@@ -230,9 +285,8 @@
           onlike={(trackId) => void library.toggle(trackId)}
           {onqueue}
           onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
-          onremove={playlist.importedFrom
-            ? undefined
-            : (position, row) => void playlists.removeEntry(id, position, row.id)}
+          onremove={(position, row) => void playlists.removeEntry(id, position, row.id)}
+          onmove={(position, row, to) => void playlists.moveEntry(id, position, to, row.id)}
         />
       </section>
     {/if}

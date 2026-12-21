@@ -3,6 +3,8 @@ import ListPlusIcon from 'phosphor-svelte/lib/ListPlusIcon';
 import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
 import BroadcastIcon from 'phosphor-svelte/lib/BroadcastIcon';
 import HeartIcon from 'phosphor-svelte/lib/HeartIcon';
+import ArrowDownIcon from 'phosphor-svelte/lib/ArrowDownIcon';
+import ArrowUpIcon from 'phosphor-svelte/lib/ArrowUpIcon';
 import XIcon from 'phosphor-svelte/lib/XIcon';
 import MusicNotesIcon from 'phosphor-svelte/lib/MusicNotesIcon';
 import { playableSources, SOURCE_NAMES } from './sources';
@@ -19,6 +21,9 @@ export interface TrackMenuOptions {
   isLiked?: boolean;
   onlike?: () => void;
   onremove?: () => void;
+  /** Move the song one place up or down its playlist. Left out when it cannot move that way. */
+  onmoveup?: () => void;
+  onmovedown?: () => void;
   /** What the remove item says; the default fits a playlist. */
   removeLabel?: string;
   /** Plays on one source. Only a list that honours the source passes it, else the "Play on" items are left out. */
@@ -26,7 +31,7 @@ export interface TrackMenuOptions {
 }
 
 export function buildTrackMenuItems(opts: TrackMenuOptions): MenuItem[] {
-  const { track, playable = true, connected = true, onqueue, onadd, radio, isLiked, onlike, onremove, removeLabel = 'Remove from playlist', onplay } = opts;
+  const { track, playable = true, connected = true, onqueue, onadd, radio, isLiked, onlike, onremove, onmoveup, onmovedown, removeLabel = 'Remove from playlist', onplay } = opts;
   const items: MenuItem[] = [];
   const choosable = playable ? playableSources(track, connected) : [];
 
@@ -78,6 +83,12 @@ export function buildTrackMenuItems(opts: TrackMenuOptions): MenuItem[] {
       Icon: PlusIcon,
       onselect: onadd,
     });
+  }
+  if (onmoveup) {
+    libraryActions.push({ label: 'Move up', Icon: ArrowUpIcon, onselect: onmoveup });
+  }
+  if (onmovedown) {
+    libraryActions.push({ label: 'Move down', Icon: ArrowDownIcon, onselect: onmovedown });
   }
   if (onremove) {
     libraryActions.push({

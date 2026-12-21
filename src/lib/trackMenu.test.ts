@@ -16,6 +16,16 @@ describe('buildTrackMenuItems', () => {
     expect(labels(ignored)).toEqual([]);
   });
 
+  it('offers to move a song up or down only the ways it can go', () => {
+    const track = tracks()[0];
+
+    expect(
+      labels(buildTrackMenuItems({ track, onmoveup: () => {}, onmovedown: () => {} })),
+    ).toEqual(['Move up', 'Move down']);
+    expect(labels(buildTrackMenuItems({ track, onmovedown: () => {} }))).toEqual(['Move down']);
+    expect(labels(buildTrackMenuItems({ track }))).toEqual([]);
+  });
+
   it('says what the remove item removes from', () => {
     const track = tracks()[0];
 

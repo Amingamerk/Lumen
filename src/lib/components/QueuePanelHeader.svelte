@@ -48,7 +48,7 @@
   {#if view === 'next' && upcoming > 0}
     <button
       type="button"
-      class="chip"
+      class="btn btn-secondary btn-sm"
       onclick={(event) => {
         releasePointerFocus(event);
         void player.clearQueue();
@@ -60,7 +60,7 @@
   {#if playedCount > 0}
     <button
       type="button"
-      class="chip"
+      class="btn btn-secondary btn-sm"
       onclick={(event) => {
         releasePointerFocus(event);
         onToggleView();

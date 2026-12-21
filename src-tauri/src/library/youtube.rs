@@ -379,8 +379,11 @@ impl Library {
     }
 }
 
+/// Queues a playlist to read, unless the user deleted it.
 const QUEUE: &str = "INSERT OR IGNORE INTO youtube_queue
-    (youtube_id, ordinal, name, cover_url, marker) VALUES (?1, ?2, ?3, ?4, ?5)";
+    (youtube_id, ordinal, name, cover_url, marker)
+    SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (
+        SELECT 1 FROM ignored_playlists WHERE kind = 'youtube' AND remote_id = ?1)";
 
 /// A new import from the start, in place of the `last` one.
 fn start_over(
@@ -697,7 +700,7 @@ mod tests {
     }
 
     #[test]
-    fn a_playlist_is_written_with_its_last_page_and_is_read_only() {
+    fn a_playlist_is_written_with_its_last_page_and_can_be_changed() {
         let (library, _) = memory();
         let stored = listed(&library, &["PL9"]);
         assert_eq!((stored.found, stored.finished), (1, false));
@@ -720,19 +723,12 @@ mod tests {
         let summary = library.playlist(&wrote).unwrap();
         assert_eq!(summary.imported_from, Some(SourceKind::YouTube));
         assert_eq!(summary.name, "Mix PL9");
-        for refused in [
-            library.rename_playlist(&wrote, "Mine").map(drop),
-            library.add_to_playlist(&wrote, &song(2)).map(drop),
-            library
-                .remove_from_playlist(&wrote, 0, song(1).id)
-                .map(drop),
-        ] {
-            assert!(
-                matches!(refused, Err(LibraryError::ReadOnly)),
-                "{refused:?}"
-            );
-        }
+        // It is the user's to change here, like any playlist.
+        library.rename_playlist(&wrote, "Mine").unwrap();
+        library.add_to_playlist(&wrote, &song(2)).unwrap();
+        assert!(library.remove_from_playlist(&wrote, 0, song(1).id).unwrap());
         library.delete_playlist(&wrote).unwrap();
+        assert_eq!(library.ignored_playlists().unwrap().len(), 1);
     }
 
     #[test]
@@ -750,7 +746,8 @@ mod tests {
         let again = write(&[read(2), read(1)]);
 
         assert_eq!(first, again);
-        assert_eq!(titles(&library, &again), ["Song 2", "Song 1"]);
+        // The songs it holds stay as they are; only new ones would be added.
+        assert_eq!(titles(&library, &again), ["Song 1", "Song 2"]);
         assert_eq!(library.playlists().unwrap().len(), 1);
     }
 

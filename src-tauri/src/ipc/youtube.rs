@@ -6,6 +6,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use super::account::{self, AccountHandle};
 use super::{IpcError, MAIN_WINDOW};
+use crate::paths::AppPaths;
 use crate::secrets::WindowsStore;
 use crate::sources::youtube::{
     Account, CREDENTIAL_SERVICE, HttpTransport, ServiceStatus, SystemClock, YouTube,
@@ -22,8 +23,8 @@ pub type Service = YouTube<WindowsStore, HttpTransport, SystemClock>;
 
 /// Takes up the saved gate state and starts passing status changes to the UI.
 /// Sends nothing to YouTube.
-pub fn start<R: Runtime>(app: &AppHandle<R>) -> anyhow::Result<()> {
-    let state_file = app.path().app_local_data_dir()?.join(STATE_FILE);
+pub fn start<R: Runtime>(app: &AppHandle<R>, paths: &AppPaths) -> anyhow::Result<()> {
+    let state_file = paths.data_dir.join(STATE_FILE);
     let announcer = app.clone();
     let service = Arc::new(Service::new(
         Account::new(WindowsStore::new(CREDENTIAL_SERVICE)),

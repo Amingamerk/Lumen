@@ -342,8 +342,11 @@ impl Library {
     }
 }
 
+/// Queues a playlist to read, unless the user deleted it.
 const QUEUE: &str = "INSERT OR IGNORE INTO spotify_queue
-    (spotify_id, ordinal, name, cover_url, marker) VALUES (?1, ?2, ?3, ?4, ?5)";
+    (spotify_id, ordinal, name, cover_url, marker)
+    SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (
+        SELECT 1 FROM ignored_playlists WHERE kind = 'spotify' AND remote_id = ?1)";
 
 fn count(conn: &Connection) -> Result<usize, LibraryError> {
     let count: i64 = conn.query_row("SELECT COUNT(*) FROM spotify_likes", [], |row| row.get(0))?;

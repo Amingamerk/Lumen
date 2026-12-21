@@ -148,4 +148,36 @@ describe('previewBridge', () => {
     expect(positions[positions.length - 1].revision).toBe(last().revision);
     expect(positions[positions.length - 1].positionMs).toBeGreaterThanOrEqual(60_000);
   });
+
+  it('supports sleep timer presets and audio settings in preview mode', async () => {
+    vi.useFakeTimers();
+    bridge = previewBridge();
+    const { last } = watch();
+    expect(await bridge.getLoudnessNormalization()).toBe(false);
+    expect(await bridge.setLoudnessNormalization(true)).toBe(true);
+    expect((await bridge.getAudioDevices()).length).toBeGreaterThan(0);
+
+    await bridge.setSleepTimer({ kind: 'duration', minutes: 15 });
+    expect((await bridge.getSleepTimer()).kind).toBe('until');
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    expect(last().status).toBe('paused');
+    expect((await bridge.getSleepTimer()).kind).toBe('off');
+  });
+
+  it('provides synced lyrics, listening stats, and private session in preview mode', async () => {
+    bridge = previewBridge();
+    const currentId = (await bridge.getPlayerState()).current?.track.id ?? 'track-1';
+    const lyrics = await bridge.getLyrics(currentId);
+    expect(lyrics.status).toBe('synced');
+    expect(lyrics.synced.length).toBeGreaterThan(0);
+
+    const stats = await bridge.getListeningStats('week');
+    expect(stats.totalPlays).toBeGreaterThan(0);
+    expect(stats.services).toHaveLength(3);
+    expect(stats.topTracks.length).toBeGreaterThan(0);
+
+    expect(await bridge.getPrivateSession()).toBe(false);
+    expect(await bridge.setPrivateSession(true)).toBe(true);
+    expect(await bridge.getPrivateSession()).toBe(true);
+  });
 });

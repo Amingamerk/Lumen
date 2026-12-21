@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import {
   fakeBridge,
@@ -307,5 +307,60 @@ describe('the liked cover', () => {
 
     const heart = document.querySelector('.library-cover .liked-cover svg');
     expect(heart?.getAttribute('width')).toBe('18');
+  });
+
+  it('opens the Stats tab from Library and shows listening stats', async () => {
+    const { bridge } = openFull();
+    bridge.listeningStatsByRange = {
+      week: {
+        range: 'week',
+        totalPlays: 7,
+        totalListenedMs: 1_200_000,
+        uniqueTracks: 4,
+        services: [
+          { source: 'youtube', plays: 5, listenedMs: 900_000 },
+          { source: 'soundcloud', plays: 2, listenedMs: 300_000 },
+          { source: 'spotify', plays: 0, listenedMs: 0 },
+        ],
+        topTracks: [],
+        topArtists: [],
+      },
+    };
+
+    await fireEvent.click(screen.getByRole('radio', { name: 'Stats' }));
+
+    expect(await screen.findByText('Across services')).toBeTruthy();
+    expect(screen.getByText('7')).toBeTruthy();
+  });
+});
+
+describe('the Library header', () => {
+  it('keeps the view tabs apart from the source filters', () => {
+    openFull();
+
+    const tabs = screen.getByRole('group', { name: 'Show your library' });
+    expect(tabs.classList.contains('library-tabs')).toBe(true);
+    expect(within(tabs).getAllByRole('radio').map((r) => r.getAttribute('value'))).toEqual([
+      'all',
+      'playlists',
+      'artists',
+      'liked',
+      'stats',
+    ]);
+    const filters = screen.getByRole('group', { name: 'Filter by source' });
+    expect(tabs.contains(filters)).toBe(false);
+    expect(within(filters).getAllByRole('button').map((b) => b.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+      'YouTube Music',
+      'SoundCloud',
+      'Spotify',
+    ]);
+  });
+
+  it('puts Update all in the heading row, and the update progress below it', () => {
+    openFull();
+
+    const head = screen.getByRole('heading', { level: 1, name: 'Library' }).parentElement as HTMLElement;
+    expect(head.classList.contains('library-head')).toBe(true);
+    expect(within(head).getByRole('button', { name: 'Update all' })).toBeTruthy();
   });
 });

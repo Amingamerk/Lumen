@@ -1,6 +1,5 @@
 use super::*;
 use crate::catalog::SourceRef;
-use crate::library::LibraryError;
 use crate::library::testing::{library_at, mark_soundcloud, memory, reopen, song};
 use crate::library::{Match, MatchScores};
 
@@ -151,15 +150,11 @@ fn a_playlist_is_written_once_all_its_songs_are_read_and_is_read_only() {
     assert_eq!(titles(&library, &wrote), ["Song 1", "Song 3", "Song 1"]);
     let summary = library.playlist(&wrote).unwrap();
     assert_eq!(summary.imported_from, Some(SourceKind::SoundCloud));
-    for refused in [
-        library.rename_playlist(&wrote, "Mine").map(drop),
-        library.add_to_playlist(&wrote, &song(2)).map(drop),
-    ] {
-        assert!(
-            matches!(refused, Err(LibraryError::ReadOnly)),
-            "{refused:?}"
-        );
-    }
+    // It is the user's to change here, like any playlist.
+    library.rename_playlist(&wrote, "Mine").unwrap();
+    library.add_to_playlist(&wrote, &song(2)).unwrap();
+    assert_eq!(library.playlist(&wrote).unwrap().name, "Mine");
+    assert_eq!(library.playlist(&wrote).unwrap().track_count, 4);
 }
 
 #[test]
@@ -186,7 +181,8 @@ fn a_new_import_writes_a_playlist_again_in_place_without_asking_for_known_songs(
     let again = read(&["2", "1"], &[]);
 
     assert_eq!(first, again);
-    assert_eq!(titles(&library, &again), ["Song 2", "Song 1"]);
+    // The songs it holds stay as they are; only new ones would be added.
+    assert_eq!(titles(&library, &again), ["Song 1", "Song 2"]);
     assert_eq!(library.playlists().unwrap().len(), 1);
 }
 

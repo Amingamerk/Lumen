@@ -691,3 +691,61 @@ fn the_events_end_when_the_engine_is_dropped() {
     }
     waiter.join().unwrap();
 }
+
+#[test]
+fn loudness_normalization_toggles_cleanly_with_seeking_and_gapless() {
+    let scratch = Scratch::new("loudnorm");
+    let first = scratch.tone("first.wav", Duration::from_secs(3));
+    let next = scratch.tone("next.wav", Duration::from_millis(800));
+    let (mut engine, mut events) = engine();
+
+    // Off by default.
+    assert_eq!(engine.option_text_of("af"), "");
+
+    engine.set_loudness_normalization(true);
+    assert!(
+        engine.option_text_of("af").contains("dynaudnorm"),
+        "expected dynaudnorm filter, got {:?}",
+        engine.option_text_of("af")
+    );
+
+    play(&mut engine, &first);
+    until(&mut events, EngineEvent::Loaded);
+    assert!(engine.set_next(Some(&Media::File(next))));
+
+    // Seeking near the end with normalization enabled must not stall.
+    engine.seek(Duration::from_millis(2_400));
+    until(&mut events, EngineEvent::Ended);
+
+    // Gapless handover continues cleanly with the filter active.
+    assert!(engine.follow_next());
+    until(&mut events, EngineEvent::Loaded);
+    // Toggling off mid-playback clears the filter and finishes cleanly.
+    engine.set_loudness_normalization(false);
+    assert_eq!(engine.option_text_of("af"), "");
+    let rest = until(&mut events, EngineEvent::Ended);
+    assert!(!rest.contains(&EngineEvent::Failed), "{rest:?}");
+}
+
+#[test]
+fn lists_audio_devices_and_sets_audio_device_property() {
+    let (mut engine, _events) = engine();
+
+    let devices = engine.audio_devices();
+    assert!(
+        devices.iter().any(|d| d.name == "auto"),
+        "expected 'auto' in audio-device-list, got {devices:?}"
+    );
+    assert!(
+        devices.iter().all(|d| !d.description.is_empty()),
+        "every device needs a description: {devices:?}"
+    );
+
+    engine.set_audio_device("auto").unwrap();
+    assert_eq!(engine.option_text_of("audio-device"), "auto");
+    assert_eq!(engine.set_audio_device(""), Err(EngineError::Unplayable));
+    assert_eq!(
+        engine.set_audio_device("bad\ndevice"),
+        Err(EngineError::Unplayable)
+    );
+}

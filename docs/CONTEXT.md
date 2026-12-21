@@ -25,8 +25,9 @@ A playlist is an ordered list of Tracks that someone put together; an album is a
 **Collection** is the word for either one: both are shown as cards. Sample playlists and albums exist as test and `--list` fixtures; live albums, artists and playlists also open from Search on the hit page (`HitPage`). What the user sees in their library are **local playlists**: made, renamed and deleted by the user,
 stored in the library, listed in the sidebar and in the Library view, and opened on the playlist route.
 An **imported playlist** is a local playlist copied from Spotify, SoundCloud or YouTube Music, marked as such, with that
-service's name, cover and order. A re-import writes it again in place. It is read-only: it can be deleted, but not renamed, and its
-songs cannot be added to or removed. One removed on the service stays.
+service's name, cover and order. The user may rename it, add, remove and reorder its songs, hide it, or delete it, all
+inside Lumen only. A re-import only appends songs it has not seen and keeps a name the user chose and the hidden choice.
+A deleted imported playlist is **ignored**: updates skip it until Settings restores it. One removed on the service stays.
 
 A playlist holds **entries**, each a place in the list that points to a Track. The same Track added twice is two
 entries, and removing one moves the later ones up. Deleting a playlist removes its entries and nothing else: the
@@ -360,20 +361,29 @@ goes on where it stopped for the same account, and starts over for another one.
 
 ### Update
 Once a service has been imported, **Update** (in its part of the Library) and **Update all** bring the library in step
-without reading everything again; **Import again**, in the menu beside Update, is the full import. An update runs only
-when asked, never by itself, and only for the account the last import was made with. It reads the liked songs from the
-newest until a page ends in songs that import already listed, and puts the new ones on top of that service's list, in
-the service's order. It then reads the list of playlists, and reads only the playlists that are new or changed: by
-Spotify's revision id (or else its song count, where the list gives one), on SoundCloud by the song count and the time
-of the last change, and on YouTube Music by the line under the playlist's name that counts its songs. A playlist whose
-listing says none of these is read again (a capped count, such as "5,000+ songs", says none). One that could not be
-read is left alone until its listing changes, or, where its listing says none of these, for 7 days;
-**Import again** tries it at once. A new name needs no read. A playlist gone from the service keeps its local copy, and songs unliked since stay: an update does
-not see removals further down, and on YouTube Music not a change that leaves a playlist's song count as it was. A
+without reading everything again; **Import again**, in the menu beside Update, is the full import. An update runs when
+asked, or by itself in the background (see below), and only for the account the last import was made with. It reads the
+liked songs from the newest until a page ends in songs that import already listed, and puts the new ones on top of that
+service's list, in the service's order. It then reads the list of playlists, and reads only the playlists that are new:
+listed by the service, not imported yet and not ignored. A playlist already imported is not read again by an update
+(that is **Pull new songs**, below); its new name or cover, taken from the list with no further request, is written
+unless the user chose the name. One that could not be read is left alone until its listing changes, or, where its listing
+says nothing that changes, for 7 days; **Import again** tries it at once. A playlist gone from the service keeps its local
+copy, and songs unliked since stay: an update does not see removals. A
 reply of an unknown shape writes nothing, and the new liked songs are written in one step, so a cancelled or failed
 update leaves none half done. It can be updated once an import has read all the liked songs and nothing of it is left
 unfinished. One that stops in its playlists is gone on with like an import. A notice says what changed
 ("12 new liked songs, 2 playlists updated" or "Already up to date").
+
+**Pull new songs** is on the page of an imported playlist. It reads that one playlist again at its service, through the
+same paced client as an update, and adds only the songs the playlist does not hold, at its end. Nothing is ever taken
+out: a song the user removed stays out, a name the user chose stays, and a hidden playlist stays hidden. Spotify forgets
+its sign-in when no work is left, so there the login window opens first and the playlist is pulled once the user is in.
+
+**Update in the background** (Settings, on by default) runs an update by itself 20 seconds after start and then every
+three hours, one service at a time with a pause between, for each service that was imported and is signed in. It never
+opens a login window, so Spotify, which forgets its sign-in, is mostly left out, and it leaves out a service that is
+cooling down, paused, expired or already running.
 
 Account: SoundCloud and YouTube Music name the account, and another one is refused. Spotify's replies do not, so where
 the last import listed three or more liked songs, the ones read have to end, within the first five pages, in three of

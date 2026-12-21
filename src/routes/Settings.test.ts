@@ -3,7 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeBridge, serviceStatus, soundcloudStatus, spotifyImport, spotifyPlayback } from '../lib/testing';
 import { AccountStore } from '../lib/stores/account.svelte';
 import { AboutStore } from '../lib/stores/about.svelte';
+import { AudioSettingsStore } from '../lib/stores/audioSettings.svelte';
+import { LibraryStore } from '../lib/stores/library.svelte';
 import { LogsStore } from '../lib/stores/logs.svelte';
+import { PlaylistsStore } from '../lib/stores/playlists.svelte';
 import { SoundcloudStore } from '../lib/stores/soundcloud.svelte';
 import { SpotifyStore } from '../lib/stores/spotify.svelte';
 import { SpotifyPlaybackStore } from '../lib/stores/spotifyPlayback.svelte';
@@ -34,9 +37,45 @@ function open(bridge = fakeBridge()) {
   void backups.connect({ say: (m) => said.push(m), warn: (m) => said.push(`warn: ${m}`) });
   const logs = new LogsStore(bridge);
   const about = new AboutStore(bridge);
-  render(Settings, { account, youtube, soundcloud, spotify, spotifyAccount, updates, tray, backups, logs, about });
+  const audioSettings = new AudioSettingsStore(bridge);
+  audioSettings.loudnessNormalization = false;
+  audioSettings.audioDevice = 'auto';
+  audioSettings.audioDevices = bridge.audioDevices;
+  const library = new LibraryStore(bridge);
+  const playlists = new PlaylistsStore(bridge);
+  render(Settings, {
+    account,
+    audioSettings,
+    youtube,
+    soundcloud,
+    spotify,
+    spotifyAccount,
+    updates,
+    tray,
+    backups,
+    logs,
+    about,
+    playlists,
+    get privateSession() {
+      return library.privateSession;
+    },
+    onprivatesession: (enabled) => library.setPrivateSession(enabled),
+  });
   const accounts = screen.getByRole('region', { name: 'Accounts' });
-  return { bridge, accounts, account, soundcloud, spotifyAccount, updates, tray, said, logs };
+  return {
+    bridge,
+    accounts,
+    account,
+    audioSettings,
+    library,
+    soundcloud,
+    spotifyAccount,
+    updates,
+    tray,
+    said,
+    logs,
+    playlists,
+  };
 }
 
 describe('Settings', () => {
@@ -78,6 +117,25 @@ describe('Settings', () => {
       const region = screen.getByRole('region', { name });
       expect(within(region).getByRole('heading', { level: 2, name })).toBeTruthy();
     }
+  });
+
+  it('lists hidden and deleted imported playlists, each with a way back', async () => {
+    const bridge = fakeBridge();
+    bridge.lists[0].hidden = true;
+    bridge.ignored = [{ kind: 'spotify', remoteId: 'abc', name: 'Road trip', ignoredAt: 5 }];
+    open(bridge);
+
+    const unhide = await screen.findByRole('button', { name: 'Show Night shift again' });
+    expect((await screen.findByText('Road trip')).textContent).toContain('Road trip');
+    await fireEvent.click(unhide);
+    await fireEvent.click(screen.getByRole('button', { name: 'Import Road trip again' }));
+
+    expect(bridge.commands).toEqual([
+      ['setPlaylistHidden', 'night-shift', false],
+      ['unignorePlaylist', 'spotify', 'abc'],
+    ]);
+    expect(await screen.findByText('No playlists are hidden.')).toBeTruthy();
+    expect(await screen.findByText('No imported playlists were deleted.')).toBeTruthy();
   });
 
   it('shows every service connection under Accounts', () => {
@@ -185,6 +243,22 @@ describe('Settings', () => {
       ['setYtdlpAutoUpdate', false],
       ['setYtdlpAutoUpdate', true],
     ]);
+  });
+
+  it('turns the background library update off and on, and shows it on by default', async () => {
+    const { bridge, updates } = open();
+    const section = screen.getByRole('region', { name: 'Library updates' });
+    const toggle = within(section).getByRole('switch', {
+      name: 'Update library in the background',
+    });
+    await waitFor(() => expect(updates.libraryAutoUpdate).toBe(true));
+    expect((toggle as HTMLInputElement).checked).toBe(true);
+
+    await fireEvent.click(toggle);
+
+    expect(bridge.commands).toContainEqual(['setAutoUpdateLibrary', false]);
+    expect(updates.libraryAutoUpdate).toBe(false);
+    expect((toggle as HTMLInputElement).checked).toBe(false);
   });
 
   it('turns keeping Lumen in the tray off and on under Playback', async () => {
@@ -344,6 +418,65 @@ describe('Settings', () => {
     const playback = screen.getByRole('region', { name: 'Playback' });
     await fireEvent.click(within(playback).getByText('Update yt-dlp automatically'));
     expect(bridge.commands).toContainEqual(['setYtdlpAutoUpdate', false]);
+  });
+
+  it('toggles loudness normalization and reverts on failure under Playback', async () => {
+    const { bridge, audioSettings } = open();
+    const playback = screen.getByRole('region', { name: 'Playback' });
+    const toggle = within(playback).getByRole<HTMLInputElement>('switch', {
+      name: 'Normalize loudness',
+    });
+    expect(toggle.checked).toBe(false);
+    expect(playback.textContent).toContain('YouTube Music and SoundCloud');
+
+    await fireEvent.click(toggle);
+    expect(bridge.commands).toEqual([['setLoudnessNormalization', true]]);
+    expect(audioSettings.loudnessNormalization).toBe(true);
+    expect(toggle.checked).toBe(true);
+
+    bridge.failCommands = 'the library is not open';
+    await fireEvent.click(toggle);
+    await waitFor(() => expect(audioSettings.error).toBe('the library is not open'));
+    expect(audioSettings.loudnessNormalization).toBe(true);
+    expect(toggle.checked).toBe(true);
+  });
+
+  it('selects an audio output device and reverts when Rust refuses', async () => {
+    const { bridge, audioSettings } = open();
+    const playback = screen.getByRole('region', { name: 'Playback' });
+    const select = within(playback).getByRole<HTMLSelectElement>('combobox', {
+      name: 'Audio output device',
+    });
+    expect(select.value).toBe('auto');
+
+    await fireEvent.change(select, { target: { value: 'wasapi/{headphones}' } });
+    expect(bridge.commands).toEqual([['setAudioDevice', 'wasapi/{headphones}']]);
+    expect(audioSettings.audioDevice).toBe('wasapi/{headphones}');
+
+    bridge.failCommands = 'device unplugged';
+    await fireEvent.change(select, { target: { value: 'wasapi/{speakers}' } });
+    await waitFor(() => expect(audioSettings.error).toBe('device unplugged'));
+    expect(audioSettings.audioDevice).toBe('wasapi/{headphones}');
+    expect(select.value).toBe('wasapi/{headphones}');
+  });
+
+  it('toggles session-only private session under Playback', async () => {
+    const { bridge, library } = open();
+    const playback = screen.getByRole('region', { name: 'Playback' });
+    const toggle = within(playback).getByRole<HTMLInputElement>('switch', {
+      name: 'Private session',
+    });
+    expect(toggle.checked).toBe(false);
+
+    await fireEvent.click(toggle);
+    expect(bridge.commands).toEqual([['setPrivateSession', true]]);
+    expect(library.privateSession).toBe(true);
+    expect(toggle.checked).toBe(true);
+
+    await fireEvent.click(toggle);
+    expect(bridge.commands).toContainEqual(['setPrivateSession', false]);
+    expect(library.privateSession).toBe(false);
+    expect(toggle.checked).toBe(false);
   });
 
   it('focuses safe Cancel and closes on Escape for Disconnect all services', async () => {

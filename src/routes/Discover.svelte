@@ -11,28 +11,26 @@
   import { MenuState } from '../lib/components/ui/menu.svelte';
   import Chip from '../lib/components/ui/Chip.svelte';
   import Shelf from '../lib/components/ui/Shelf.svelte';
-  import SongShelf, { type ShelfSong } from '../lib/components/ui/SongShelf.svelte';
   import type { QueuePlacement, SourceFilter, SourceKind, TrackRow } from '../lib/ipc';
+  import { usePlayback } from '../lib/playback';
   import { useRadio } from '../lib/radio';
   import { SOURCE_NAMES } from '../lib/sources';
+  import { buildTrackMenuItems } from '../lib/trackMenu';
   import type { CatalogStore } from '../lib/stores/catalog.svelte';
   import type { LibraryStore } from '../lib/stores/library.svelte';
-  import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
 
   interface Props {
     catalog: CatalogStore;
     library: LibraryStore;
-    playlists: PlaylistsStore;
-    /** The id of the song that is playing. */
-    playing?: string | null;
     onopen: (id: string) => void;
-    onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
+    onqueue?: (trackId: string, placement: QueuePlacement, title: string) => void;
   }
 
-  let { catalog, library, playlists, playing = null, onopen, onqueue }: Props = $props();
+  let { catalog, library, onopen, onqueue }: Props = $props();
 
   onMount(() => void catalog.openDiscover());
 
+  const connected = usePlayback();
   const startRadio = useRadio();
   const seedMenu = new MenuState();
   const CHIPS: { value: SourceFilter; label: string }[] = [
@@ -63,22 +61,30 @@
       chosenSource,
     );
   }
-
-  function songs(cards: TrackRow[]): ShelfSong[] {
-    return cards.map((track) => ({
-      id: track.id,
-      title: track.title,
-      meta: track.artists.join(', '),
-      hasArt: track.hasArt,
-      track,
-    }));
-  }
 </script>
 
 {#snippet trackCards(cards: TrackRow[])}
   {#each cards as track, position (track.id)}
+    {@const isConnected = connected()}
+    {@const playable = !(track.unmatched === true && !isConnected) && !track.unplayable}
     <li class="min-w-0">
-      <TrackCard {track} onplay={() => play(cards, position)} />
+      <TrackCard
+        {track}
+        onplay={() => play(cards, position)}
+        onmenu={() =>
+          buildTrackMenuItems({
+            track,
+            playable,
+            connected: isConnected,
+            onqueue: onqueue
+              ? (placement, title) => onqueue(track.id, placement, title)
+              : undefined,
+            radio: startRadio,
+            isLiked: library.isLiked(track.id),
+            onlike: () => void library.toggle(track.id),
+            onplay: (chosenSource) => play(cards, position, chosenSource),
+          })}
+      />
     </li>
   {/each}
 {/snippet}
@@ -137,13 +143,14 @@
                 ])}
               >
                 <span class="seed-art">
-                  <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} />
+                  <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} size={300} />
                 </span>
                 <span class="seed-text">
+                  <span class="seed-kicker">Mix</span>
                   <span class="seed-title">{track.title}</span>
                   <span class="seed-artist">{artists}</span>
                 </span>
-                <BroadcastIcon size={18} class="seed-icon" aria-hidden="true" />
+                <BroadcastIcon size={22} class="seed-icon" aria-hidden="true" />
               </button>
             </li>
           {/each}
@@ -152,29 +159,15 @@
     {/if}
 
     {#each found.because as row (row.seed + row.tracks[0]?.id)}
-      <SongShelf
-        title="Because you played {row.seed}"
-        songs={songs(row.tracks)}
-        {playing}
-        {library}
-        {onqueue}
-        onadd={(track) => playlists.choose({ trackId: track.id, title: track.title })}
-        onplay={(_, position, chosenSource) => play(row.tracks, position, chosenSource)}
-        onplayall={() => play(row.tracks, 0)}
-      />
+      <Shelf title="Because you played {row.seed}" onplayall={() => play(row.tracks, 0)}>
+        {@render trackCards(row.tracks)}
+      </Shelf>
     {/each}
 
     {#if found.forYou.length}
-      <SongShelf
-        title="Picked from your likes"
-        songs={songs(found.forYou)}
-        {playing}
-        {library}
-        {onqueue}
-        onadd={(track) => playlists.choose({ trackId: track.id, title: track.title })}
-        onplay={(_, position, chosenSource) => play(found.forYou, position, chosenSource)}
-        onplayall={() => play(found.forYou, 0)}
-      />
+      <Shelf title="Picked from your likes" onplayall={() => play(found.forYou, 0)}>
+        {@render trackCards(found.forYou)}
+      </Shelf>
     {/if}
 
     {#if found.playlists.length}

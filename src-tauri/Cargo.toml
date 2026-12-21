@@ -1,6 +1,6 @@
 [package]
 name = "lumen"
-version = "1.4.0"
+version = "1.5.0"
 description = "Lightweight Windows desktop music player"
 edition = "2024"
 publish = false
@@ -24,6 +24,7 @@ hmac = "0.13"
 httpdate = "1"
 # Decodes and resizes artwork; only the formats the image hosts send.
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+lumen-core = { path = "../crates/lumen-core" }
 # The `keyring` project's core and Windows store, used directly: `keyring`'s own
 # `Entry` cannot set a credential's persistence.
 keyring-core = "1"
@@ -65,21 +66,22 @@ uuid = { version = "1", features = ["serde", "v4", "v5"] }
 # Tauri's webview uses.
 webview2-com = "0.39"
 windows-core = "0.62"
-windows-native-keyring-store = "1"
 # Empties the media overlay, which `souvlaki` cannot, and names the app there;
 # the version `souvlaki` uses.
 windows = { version = "0.62", features = ["Media", "System_Profile", "Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # Unpacks a yt-dlp update; only the compression its archives use.
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
+[target.'cfg(windows)'.dependencies]
+# The `keyring` project's Windows store, used directly: `keyring`'s own
+# `Entry` cannot set a credential's persistence.
+windows-native-keyring-store = "1"
+
+[target.'cfg(unix)'.dependencies]
+# AEAD-encrypted secret storage for headless Linux deployments without keyring.
+chacha20poly1305 = { version = "0.10", features = ["std"] }
+
 [dev-dependencies]
+lumen-core = { path = "../crates/lumen-core", features = ["test-support"] }
 # A clock the tests can pause, so a timer needs no real wait.
 tokio = { version = "1", features = ["test-util"] }
-
-# The lean settings the Milestone 0 RAM baseline was measured with, minus
-# `panic = "abort"`: unwinding must stay on so RAII cleanup guards run.
-[profile.release]
-codegen-units = 1
-lto = true
-opt-level = "s"
-strip = true

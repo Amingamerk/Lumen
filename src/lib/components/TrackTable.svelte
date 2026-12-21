@@ -55,9 +55,14 @@
     onqueue?: (trackId: string, placement: QueuePlacement, title: string) => void;
     /** Called with a row's position and song. Without it, rows have no remove button. */
     onremove?: (position: number, track: TrackRow) => void;
+    /**
+     * Called with a row's position and song, and the place it should move to.
+     * Without it, the row menu has no "Move up" and "Move down".
+     */
+    onmove?: (position: number, track: TrackRow, to: number) => void;
   }
 
-  let { tracks, labelledby, compact = false, bySource = true, onplay, liked, onlike, onadd, onqueue, onremove }: Props = $props();
+  let { tracks, labelledby, compact = false, bySource = true, onplay, liked, onlike, onadd, onqueue, onremove, onmove }: Props = $props();
 
   const connected = usePlayback();
   const radio = useRadio();
@@ -190,6 +195,9 @@
           isLiked: liked ? liked(track.id) : undefined,
           onlike: onlike ? () => onlike(track.id) : undefined,
           onremove: onremove ? () => onremove(position, track) : undefined,
+          onmoveup: onmove && position > 0 ? () => onmove(position, track, position - 1) : undefined,
+          onmovedown:
+            onmove && position < total - 1 ? () => onmove(position, track, position + 1) : undefined,
           onplay: bySource ? (source) => onplay(position, source) : undefined,
         }) : [])}
       >

@@ -344,16 +344,19 @@ describe('an imported playlist', () => {
     ).toBeTruthy();
   });
 
-  it('can be deleted, after asking, but not renamed or have songs removed', async () => {
+  it('can be renamed, have songs removed, and be deleted after asking', async () => {
     const bridge = await openIt();
     await main().findAllByRole('button', { name: /to a playlist$/ });
 
-    expect(noButton(/from this playlist$/)).toBeNull();
+    await fireEvent.click(button('Remove Track 1 from this playlist'));
     await fireEvent.click(button('More options for Night shift'));
-    expect(main().queryByRole('menuitem', { name: /rename/i })).toBeNull();
+    expect(main().getByRole('menuitem', { name: /rename/i })).toBeTruthy();
     await fireEvent.click(main().getByRole('menuitem', { name: 'Delete playlist' }));
     await fireEvent.click(button('Delete the playlist Night shift'));
-    expect(bridge.commands).toEqual([['deletePlaylist', 'night-shift']]);
+    expect(bridge.commands).toEqual([
+      ['removeFromPlaylist', 'night-shift', 0, 'n1'],
+      ['deletePlaylist', 'night-shift'],
+    ]);
   });
 
   it('says why it is empty', async () => {
@@ -361,11 +364,12 @@ describe('an imported playlist', () => {
     bridge.lists[0].entries = [];
     await openIt(bridge);
 
+    // It is the user's to fill here, like any playlist.
     expect(main().getByText(/no songs Lumen can import/)).toBeTruthy();
-    expect(main().queryByText(/Press the plus/)).toBeNull();
+    expect(main().getByText(/Press the plus/)).toBeTruthy();
   });
 
-  it('is not offered when a song is added to a playlist', async () => {
+  it('is offered when a song is added to a playlist', async () => {
     const bridge = imported();
     bridge.lists.push({ id: 'mine', name: 'Mine', entries: [] });
     await openIt(bridge);
@@ -375,7 +379,7 @@ describe('an imported playlist', () => {
 
     const picker = within(await screen.findByRole('dialog'));
     expect(picker.getByRole('button', { name: /^Mine/ })).toBeTruthy();
-    expect(picker.queryByRole('button', { name: /^Night shift/ })).toBeNull();
+    expect(picker.getByRole('button', { name: /^Night shift/ })).toBeTruthy();
   });
 
   it('does not slow the sidebar down when there are many', async () => {

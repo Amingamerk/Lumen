@@ -63,6 +63,7 @@ lumen/
 │  │  ├─ main.rs         binary entrypoint
 │  │  ├─ lib.rs          app setup, commands, plugin/protocol wiring
 │  │  ├─ shell.rs        safe Windows shell executable paths
+│  │  ├─ paths.rs        app folder locations (data, cache, backups, bin)
 │  │  ├─ guard.rs        keeps long-running loops and ticketed tasks safe across panics
 │  │  ├─ sync.rs         poison-tolerant mutex helper
 │  │  ├─ ipc/            Tauri commands and event emitters

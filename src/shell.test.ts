@@ -3,7 +3,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import { appStores, fakeBridge, showSearch, titled } from './lib/testing';
+import { appStores, fakeBridge, playerState, showSearch, titled } from './lib/testing';
 
 async function openApp(bridge = fakeBridge()) {
   bridge.accountStatus = 'connected';
@@ -185,5 +185,71 @@ describe('panels', () => {
     await waitFor(() => expect(handle('Resize the right panel')).toBeTruthy());
     expect(shell(container).getAttribute('data-right')).toBe('open');
     expect(screen.getByRole('complementary', { name: 'Queue' })).toBeTruthy();
+  });
+});
+
+describe('Settings toggle', () => {
+  it('goes back to the page before when Settings is pressed again', async () => {
+    const { bridge } = await openApp();
+    await go('Library');
+    await shows('Library');
+
+    await fireEvent.click(button('Settings'));
+    await shows('Settings');
+    await fireEvent.click(button('Settings'));
+
+    await shows('Library');
+    expect(bridge.commands.at(-1)).toEqual(['goBack']);
+  });
+});
+
+describe('Now Playing in the shell', () => {
+  async function openPlaying() {
+    const { bridge } = await openApp();
+    bridge.emitPlayer(playerState());
+    const bar = within(screen.getByRole('region', { name: 'Player' }));
+    await fireEvent.click(await bar.findByRole('button', { name: 'Now playing view' }));
+    return { bridge, view: await screen.findByRole('dialog', { name: 'Now playing view' }) };
+  }
+
+  it('shows inside the stage, between the top bar and the player bar', async () => {
+    const { view } = await openPlaying();
+
+    expect(screen.getByRole('main').contains(view)).toBe(true);
+    expect(screen.getByRole('region', { name: 'Player' })).toBeTruthy();
+    expect(box()).toBeTruthy();
+  });
+
+  it('tucks the sidebar away, and pulls it out and in from the top-left button', async () => {
+    await openPlaying();
+    const shell = document.querySelector('.shell') as HTMLElement;
+    expect(shell.dataset.left).toBe('hidden');
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Pull out the sidebar' }));
+    expect(shell.dataset.left).toBeUndefined();
+    expect(sidebar().getByRole('link', { name: 'Library' })).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Tuck the sidebar away' }));
+    expect(shell.dataset.left).toBe('hidden');
+  });
+
+  it('closes when a sidebar destination is chosen, and leaves normal pages alone', async () => {
+    await openPlaying();
+    await fireEvent.click(screen.getByRole('button', { name: 'Pull out the sidebar' }));
+
+    await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Now playing view' })).toBeNull());
+    await shows('Library');
+    expect((document.querySelector('.shell') as HTMLElement).dataset.left).toBeUndefined();
+  });
+
+  it('closes when the top bar goes elsewhere', async () => {
+    await openPlaying();
+
+    await fireEvent.click(button('Settings'));
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Now playing view' })).toBeNull());
+    await shows('Settings');
   });
 });

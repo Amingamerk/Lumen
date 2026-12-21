@@ -42,6 +42,8 @@ impl<E: Engine> Player<E> {
             listen: None,
             end_reason: None,
             log_closed: false,
+            stop_after_track: false,
+            sleep_ended: false,
         }
     }
 
@@ -401,6 +403,55 @@ impl<E: Engine> Player<E> {
         self.set_volume(i64::from(self.volume).saturating_add(delta))
     }
 
+    pub fn set_loudness_normalization(&mut self, enabled: bool) {
+        self.engine.set_loudness_normalization(enabled);
+    }
+
+    pub fn audio_devices(&self) -> Vec<AudioDevice> {
+        self.engine.audio_devices()
+    }
+
+    pub fn set_audio_device(&mut self, name: &str) -> Result<(), EngineError> {
+        self.engine.set_audio_device(name)
+    }
+
+    /// Arms or disarms stopping playback at the end of the current track.
+    pub fn set_stop_after_track(&mut self, stop: bool) {
+        self.stop_after_track = stop;
+        if stop {
+            self.review_handover();
+        }
+    }
+
+    /// Returns whether the sleep timer just paused playback at the end of a track.
+    pub fn take_sleep_ended(&mut self) -> bool {
+        std::mem::take(&mut self.sleep_ended)
+    }
+
+    /// Adjusts only the engine's output volume (used during sleep-timer fade-out)
+    /// without altering the user's logical volume setting.
+    pub fn set_engine_volume(&mut self, volume: u8) {
+        self.engine.set_volume(volume.min(100));
+    }
+
+    /// Restores the engine's output volume to the user's normal volume setting.
+    pub fn restore_engine_volume(&mut self) {
+        self.engine.set_volume(self.volume);
+    }
+
+    /// Pauses playback for the sleep timer and immediately restores the engine's
+    /// volume to the user's normal setting so the next play or launch is never muted.
+    pub fn pause_for_sleep(&mut self) -> Option<PlayerState> {
+        if self.playing {
+            self.set_playing(false);
+            self.engine.set_volume(self.volume);
+            Some(self.commit())
+        } else {
+            self.engine.set_volume(self.volume);
+            None
+        }
+    }
+
     /// See [`Queue::move_before`].
     pub fn move_queue_entry(
         &mut self,
@@ -490,6 +541,12 @@ impl<E: Engine> Player<E> {
                 }
                 if self.recoverable() && self.ended_early() {
                     self.drop_failed(self.reached());
+                } else if self.stop_after_track {
+                    self.stop_after_track = false;
+                    self.sleep_ended = true;
+                    self.end_listen(EndReason::Finished);
+                    self.set_playing(false);
+                    self.phase = Phase::Ended;
                 } else if self.repeats_song() {
                     self.replay();
                 } else if self.direct.is_some() && !self.is_queued() {

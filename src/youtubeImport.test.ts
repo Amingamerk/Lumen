@@ -77,7 +77,7 @@ describe('the YouTube Music import', () => {
     expect(await main().findByText('Harbor Lights')).toBeTruthy();
   });
 
-  it('marks an imported playlist and lets it only be deleted', async () => {
+  it('marks an imported playlist and lets it be renamed, hidden or deleted here', async () => {
     const bridge = fakeBridge();
     bridge.lists[0].importedFrom = 'youtube';
     render(App, { props: appStores(bridge) });
@@ -89,8 +89,9 @@ describe('the YouTube Music import', () => {
 
     expect(await main().findByText('Playlist from YouTube Music')).toBeTruthy();
     await fireEvent.click(button(/^More options for/));
-    expect(main().queryByRole('menuitem', { name: 'Rename' })).toBeNull();
-    expect(main().getByRole('menuitem', { name: 'Delete playlist' })).toBeTruthy();
+    for (const name of ['Rename', 'Hide playlist', 'Delete playlist']) {
+      expect(main().getByRole('menuitem', { name })).toBeTruthy();
+    }
   });
 
   it('says why when Rust has no import', async () => {

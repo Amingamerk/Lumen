@@ -24,6 +24,20 @@ function open() {
   return { opener, onclose, ...view };
 }
 
+describe('PlaylistPicker', () => {
+  it('lists an imported playlist too', () => {
+    const view = render(PlaylistPicker, {
+      title: 'Low Tide',
+      playlists: [...playlists, { id: 'c', name: 'Road trip', trackCount: 9, importedFrom: 'spotify' }],
+      onchoose: vi.fn(),
+      oncreate: vi.fn(),
+      onclose: vi.fn(),
+    } as never);
+
+    expect(view.getByRole('button', { name: /Road trip/ })).toBeTruthy();
+  });
+});
+
 describe('PlaylistPicker focus', () => {
   it('takes the focus in and keeps Tab inside', async () => {
     const { getByRole, getByLabelText } = open();

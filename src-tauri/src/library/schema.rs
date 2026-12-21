@@ -353,6 +353,41 @@ const STEPS: &[&str] = &[
     CREATE INDEX IF NOT EXISTS playlist_entries_by_track ON playlist_entries (track_id);
     CREATE INDEX IF NOT EXISTS spotify_staging_by_track ON spotify_staging (track_id);
     ",
+    // 24: Cached LRCLIB lyrics (both found and negative not-found entries with
+    // TTL) and an index on history.started_at for ranged listening stats.
+    "
+    CREATE TABLE IF NOT EXISTS lyrics_cache (
+        track_id TEXT PRIMARY KEY NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('found', 'instrumental', 'not_found')),
+        synced_lrc TEXT,
+        plain_lyrics TEXT,
+        fetched_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS history_by_started ON history (started_at DESC);
+    ",
+    // 25: Local care of playlists, imported ones too. `hidden` keeps a playlist
+    // out of the sidebar and the lists; `locally_renamed` stops an update from
+    // writing a service's name over the user's. A deleted imported playlist is
+    // remembered in `ignored_playlists` so no update brings it back, and a song
+    // the user took out of an imported playlist in `removed_playlist_entries`
+    // so no update puts it back.
+    "
+    ALTER TABLE playlists ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE playlists ADD COLUMN locally_renamed INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE ignored_playlists (
+        kind TEXT NOT NULL,
+        remote_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        ignored_at INTEGER NOT NULL,
+        PRIMARY KEY (kind, remote_id)
+    ) STRICT;
+    CREATE TABLE removed_playlist_entries (
+        playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+        track_id TEXT NOT NULL,
+        PRIMARY KEY (playlist_id, track_id)
+    ) STRICT;
+    ",
 ];
 
 /// The version a fresh database ends at.
@@ -610,5 +645,59 @@ mod tests {
              VALUES (1, 1, 'l', 0, 0, 1, 1, 0, 0, 0);",
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_version_23_library_keeps_its_history_and_gains_the_lyrics_cache() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        make_at(&conn, 23);
+        conn.execute_batch(
+            "INSERT INTO tracks (id, title, artists, duration_ms) VALUES ('t', 'T', '[]', 1);
+             INSERT INTO history (id, track_id, started_at, listened_ms, end_reason)
+             VALUES (1, 't', 1000, 500, 'finished');",
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+
+        let kept: i64 = conn
+            .query_row("SELECT COUNT(*) FROM history", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(kept, 1);
+        conn.execute_batch(
+            "INSERT INTO lyrics_cache (track_id, status, synced_lrc, plain_lyrics, fetched_at, expires_at)
+             VALUES ('t', 'found', '[00:01.00]Hello', 'Hello', 1000, 2000);",
+        )
+        .unwrap();
+        let status: String = conn
+            .query_row(
+                "SELECT status FROM lyrics_cache WHERE track_id = 't'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(status, "found");
+    }
+
+    #[test]
+    fn a_version_24_library_keeps_its_playlists_shown_and_gains_hiding_and_ignoring() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        make_at(&conn, 24);
+        conn.execute_batch(
+            "INSERT INTO playlists (id, name, spotify_id) VALUES ('p', 'Mix', '9');",
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+
+        let kept: (String, i64, i64, i64) = conn
+            .query_row(
+                "SELECT name, hidden, locally_renamed, (SELECT COUNT(*) FROM ignored_playlists)
+                 FROM playlists",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(kept, ("Mix".to_owned(), 0, 0, 0));
     }
 }

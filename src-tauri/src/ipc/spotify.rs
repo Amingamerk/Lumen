@@ -8,6 +8,7 @@ use super::library::{self, LibraryHandle};
 use super::login_window::{LoginWindow, Profile, Settled, Watched};
 use super::{IpcError, MAIN_WINDOW, lock, login_window, matching, playlists};
 use crate::catalog::TrackSlice;
+use crate::paths::AppPaths;
 use crate::secrets::WindowsStore;
 use crate::sources::spotify::{
     CREDENTIAL_SERVICE, ImportState, ImportStatus, LIST_CREDENTIAL_SERVICE, LoginAttempt,
@@ -79,8 +80,8 @@ impl SpotifyHandle {
 /// Sets the import up and goes on with one an earlier run left unfinished. A
 /// `--list` run has a throwaway library and a stored session of its own, so it
 /// never touches the user's.
-pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
-    let gate_file = app.path().app_local_data_dir()?.join(GATE_FILE);
+pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool, paths: &AppPaths) -> anyhow::Result<()> {
+    let gate_file = paths.data_dir.join(GATE_FILE);
     let service = library::open_shared(app).map(|library| {
         let sink = app.clone();
         let written = app.clone();
@@ -191,6 +192,25 @@ fn sign_in<R: Runtime>(
     Ok(())
 }
 
+/// Opens the login window, or shows the one already open, for a pull of the
+/// playlist `local` that follows the sign-in.
+pub(super) fn sign_in_to_pull<R: Runtime>(
+    app: AppHandle<R>,
+    handle: &SpotifyHandle,
+    service: Arc<Service>,
+    local: &str,
+) -> Result<(), IpcError> {
+    let _opening = lock(&handle.opening);
+    if let Some(window) = app.get_webview_window(LOGIN_WINDOW) {
+        service.retarget_pull_login(local);
+        return Ok(login_window::focus(&window)?);
+    }
+    let attempt = service.begin_pull_login(local);
+    open_login(&app)?;
+    tauri::async_runtime::spawn(watch_login(app, service, attempt));
+    Ok(())
+}
+
 /// Gives up on the import and forgets the sign-in.
 #[tauri::command]
 pub async fn cancel_spotify_import<R: Runtime>(
@@ -263,7 +283,12 @@ async fn watch_login<R: Runtime>(app: AppHandle<R>, service: Arc<Service>, attem
     if stored {
         // A new sign-in is what an expired one waited for.
         matching::go_on(&app);
-        if service.updating() {
+        if let Some(local) = service.take_pull_target() {
+            // How it ended is shown as the import state; the reason is logged.
+            if let Err(reason) = in_background(service.pull_playlist_after_login(&local)).await {
+                tracing::warn!("could not pull {local} after the sign-in: {reason}");
+            }
+        } else if service.updating() {
             service.update().await;
         } else {
             service.run().await;

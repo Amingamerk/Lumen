@@ -8,6 +8,7 @@ use crate::sources::soundcloud::testing::{CLIENT_ID, Service, connected, ok, sta
 use crate::sources::youtube::testing::{FakeClock, FakeTransport, TempDir};
 use crate::sources::youtube::{GateView, PauseReason, Response};
 
+mod pull;
 mod update;
 
 const NOW: u64 = 1_700_000_000_000;
@@ -201,7 +202,8 @@ async fn a_second_import_adds_nothing_twice_and_updates_playlists_in_place() {
     f.import.run().await;
 
     assert_eq!(f.liked(), ["Song 4", "Song 1", "Song 2"]);
-    assert_eq!(f.entries("soundcloud-9"), ["Song 5", "Song 1"]);
+    // An update only adds: the songs it holds stay, and Song 1 is not added twice.
+    assert_eq!(f.entries("soundcloud-9"), ["Song 1", "Song 5", "Song 6"]);
     assert_eq!(f.library.playlists().unwrap().len(), 1);
     assert_eq!(f.state(), ImportState::Done);
     assert_eq!(f.transport.sent(), 8);

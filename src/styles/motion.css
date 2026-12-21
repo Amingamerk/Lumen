@@ -19,6 +19,12 @@
       color var(--duration-hover) var(--ease-glide);
   }
 
+  .btn:active:not(:disabled),
+  .icon-btn:active:not(:disabled),
+  .chip:active:not(:disabled) {
+    scale: 0.97;
+  }
+
   .setting-switch {
     transition:
       background-color var(--duration-hover) var(--ease-glide),

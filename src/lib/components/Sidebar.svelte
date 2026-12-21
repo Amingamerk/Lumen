@@ -1,13 +1,16 @@
 <!--
   The library panel: the logo, Home, Discover and Library, "New playlist", then the
-  library's lists and artists with their filters. Collapsed, it is a rail of icons
-  and covers.
+  library's lists and artists with their filters. Now Playing tucks it away whole
+  and pulls it out again; there is no icon rail.
 -->
 <script lang="ts">
   import ArrowsDownUpIcon from 'phosphor-svelte/lib/ArrowsDownUpIcon';
   import BooksIcon from 'phosphor-svelte/lib/BooksIcon';
   import CheckIcon from 'phosphor-svelte/lib/CheckIcon';
   import CompassIcon from 'phosphor-svelte/lib/CompassIcon';
+  import EyeSlashIcon from 'phosphor-svelte/lib/EyeSlashIcon';
+  import PencilSimpleIcon from 'phosphor-svelte/lib/PencilSimpleIcon';
+  import TrashIcon from 'phosphor-svelte/lib/TrashIcon';
   import HeartIcon from 'phosphor-svelte/lib/HeartIcon';
   import HouseIcon from 'phosphor-svelte/lib/HouseIcon';
   import { tick, untrack } from 'svelte';
@@ -35,7 +38,6 @@
   import ContextMenu from './ui/ContextMenu.svelte';
   import IconButton from './ui/IconButton.svelte';
   import { MenuState } from './ui/menu.svelte';
-  import Tooltip from './ui/Tooltip.svelte';
   import VirtualRows from './VirtualRows.svelte';
 
   interface Props {
@@ -45,8 +47,6 @@
     onnavigate: (route: Route) => void;
     /** Makes a playlist with this name and opens it. */
     oncreate: (name: string) => void;
-    collapsed: boolean;
-    ontoggle: () => void;
     liked: LikedCounts;
     /** `null` until asked for and answered. */
     artists: LibraryArtist[] | null;
@@ -55,6 +55,12 @@
     onartist: (name: string) => void;
     /** Opens the Library tab that holds a list of liked songs. */
     onliked: (part: LibraryPart) => void;
+    /** Hides a playlist. Without it, the playlists have no menu. */
+    onhide?: (playlistId: string) => void;
+    /** Opens a playlist to rename it. */
+    onrename?: (playlistId: string) => void;
+    /** Opens a playlist to confirm deleting it. */
+    ondelete?: (playlistId: string) => void;
   }
 
   let {
@@ -62,13 +68,14 @@
     route,
     onnavigate,
     oncreate,
-    collapsed,
-    ontoggle,
     liked,
     artists,
     onwantartists,
     onartist,
     onliked,
+    onhide,
+    onrename,
+    ondelete,
   }: Props = $props();
 
   const destinations = [
@@ -89,9 +96,9 @@
   let filtering = $state(false);
   let typed = $state('');
   const sortMenu = new MenuState();
+  const itemMenu = new MenuState();
 
-  /** The rail has no filters, so it shows the lists unfiltered. */
-  const shownKind = $derived(collapsed ? null : kind);
+  const shownKind = $derived(kind);
 
   // Artists have no date of their own: they come by name unless counted.
   const sorts = $derived<LibrarySort[]>(
@@ -116,7 +123,6 @@
   const shownSource = $derived(source && sources.includes(source) ? source : null);
 
   const items = $derived.by(() => {
-    if (collapsed) return ofKind;
     const wanted = typed.trim().toLocaleLowerCase();
     return ofKind.filter(
       (item) =>
@@ -157,7 +163,6 @@
   let createButton = $state<HTMLButtonElement>();
 
   async function startNaming() {
-    if (collapsed) ontoggle();
     naming = true;
     await tick();
     box?.focus();
@@ -234,25 +239,15 @@
       <CoverArt title={item.name} trackId={item.cover} />
     {/if}
   </span>
-  {#if !collapsed}
-    <span class="flex min-w-0 flex-col">
+  <span class="flex min-w-0 flex-col">
       <span class="text-ink truncate font-semibold">{item.name}</span>
       <span class="text-ink-faint truncate text-[13px]">{itemLine(item)}</span>
-    </span>
-  {/if}
+  </span>
 {/snippet}
 
-<nav class="sidebar scroller" aria-label="Main" data-rail={collapsed ? '' : undefined}>
+<nav class="sidebar scroller" aria-label="Main">
   <div class="brand" data-titlebar>
-    <BrandMark compact={collapsed} />
-    <Tooltip label={collapsed ? 'Expand' : 'Collapse'}>
-      <IconButton
-        label={collapsed ? 'Expand the library panel' : 'Collapse the library panel'}
-        onclick={ontoggle}
-      >
-        <ChromeIcon name="panel" />
-      </IconButton>
-    </Tooltip>
+    <BrandMark />
   </div>
 
   <ul class="flex flex-col gap-1">
@@ -263,13 +258,11 @@
           class="nav-link h-11 gap-3 text-[15px] font-semibold"
           href="#{view}"
           draggable="false"
-          title={collapsed ? label : undefined}
-          aria-label={collapsed ? label : undefined}
           aria-current={current ? 'page' : undefined}
           onclick={(event) => open(event, { view })}
         >
           <Icon size={24} weight={current ? 'fill' : 'regular'} aria-hidden="true" />
-          {#if !collapsed}{label}{/if}
+          {label}
         </a>
       </li>
     {/each}
@@ -277,7 +270,7 @@
 
   <div class="sidebar-rule"></div>
   <h2 id="library-list-title" class="sr-only">{listName}</h2>
-  {#if naming && !collapsed}
+  {#if naming}
     <form class="mb-3 shrink-0 px-1 py-0.5" onsubmit={finishNaming}>
       <input
         bind:this={box}
@@ -298,66 +291,62 @@
       bind:this={createButton}
       type="button"
       class="new-playlist"
-      title={collapsed ? 'New playlist' : undefined}
-      aria-label={collapsed ? 'New playlist' : undefined}
       onclick={startNaming}
     >
       <ChromeIcon name="plus" />
-      {#if !collapsed}New playlist{/if}
+      New playlist
     </button>
   {/if}
 
-  {#if !collapsed}
-    <div class="library-chips" role="group" aria-label="Filter your library">
-      {#each KINDS as { value, label } (value)}
-        <Chip selected={kind === value} onselect={() => pickKind(value)}>{label}</Chip>
-      {/each}
-      {#each sources as value (value)}
-        <Chip selected={shownSource === value} onselect={() => pickSource(value)}>
-          {SOURCE_NAMES[value]}
-        </Chip>
-      {/each}
-    </div>
+  <div class="library-chips" role="group" aria-label="Filter your library">
+    {#each KINDS as { value, label } (value)}
+      <Chip selected={kind === value} onselect={() => pickKind(value)}>{label}</Chip>
+    {/each}
+    {#each sources as value (value)}
+      <Chip selected={shownSource === value} onselect={() => pickSource(value)}>
+        {SOURCE_NAMES[value]}
+      </Chip>
+    {/each}
+  </div>
 
-    <div class="library-tools">
-      <IconButton
-        label="Search your library"
-        size="sm"
-        aria-expanded={filtering}
-        onclick={() => void toggleFiltering()}
-      >
-        <ChromeIcon name="searchSmall" />
-      </IconButton>
-      {#if filtering}
-        <input
-          bind:this={nameFilter}
-          bind:value={typed}
-          class="library-search"
-          type="text"
-          name="library-search"
-          aria-label="Name in your library"
-          placeholder="Name…"
-          autocomplete="off"
-          spellcheck="false"
-          oninput={toTop}
-          onkeydown={(event) => event.key === 'Escape' && void toggleFiltering()}
-        />
-      {/if}
-      <button
-        type="button"
-        class="library-sort"
-        aria-haspopup="menu"
-        onclick={(event) => {
-          releasePointerFocus(event);
-          showSorts(event);
-        }}
-      >
-        <span class="sr-only">Sort:</span>
-        {SORT_NAMES[shownSort]}
-        <ChromeIcon name="sort" />
-      </button>
-    </div>
-  {/if}
+  <div class="library-tools">
+    <IconButton
+      label="Search your library"
+      size="sm"
+      aria-expanded={filtering}
+      onclick={() => void toggleFiltering()}
+    >
+      <ChromeIcon name="searchSmall" />
+    </IconButton>
+    {#if filtering}
+      <input
+        bind:this={nameFilter}
+        bind:value={typed}
+        class="library-search"
+        type="text"
+        name="library-search"
+        aria-label="Name in your library"
+        placeholder="Name…"
+        autocomplete="off"
+        spellcheck="false"
+        oninput={toTop}
+        onkeydown={(event) => event.key === 'Escape' && void toggleFiltering()}
+      />
+    {/if}
+    <button
+      type="button"
+      class="library-sort"
+      aria-haspopup="menu"
+      onclick={(event) => {
+        releasePointerFocus(event);
+        showSorts(event);
+      }}
+    >
+      <span class="sr-only">Sort:</span>
+      {SORT_NAMES[shownSort]}
+      <ChromeIcon name="sort" />
+    </button>
+  </div>
 
   <div bind:this={list} class="scroller playlist-nav" data-scroller>
     {#if items.length}
@@ -388,6 +377,33 @@
               draggable="false"
               title={item.name}
               aria-label={itemLabel(item)}
+              {...item.kind === 'playlists' && onhide
+                ? itemMenu.handler(item.name, [
+                    ...(onrename
+                      ? [
+                          {
+                            label: 'Rename',
+                            Icon: PencilSimpleIcon,
+                            onselect: () => onrename(item.id),
+                          },
+                        ]
+                      : []),
+                    {
+                      label: 'Hide playlist',
+                      Icon: EyeSlashIcon,
+                      onselect: () => onhide(item.id),
+                    },
+                    ...(ondelete
+                      ? [
+                          {
+                            label: 'Delete playlist',
+                            Icon: TrashIcon,
+                            onselect: () => ondelete(item.id),
+                          },
+                        ]
+                      : []),
+                  ])
+                : {}}
               aria-current={item.kind === 'playlists' &&
               route?.view === 'playlist' &&
               route.id === item.id
@@ -407,11 +423,15 @@
           {/if}
         {/snippet}
       </VirtualRows>
-    {:else if nothing && !collapsed}
+    {:else if nothing}
       <p class="text-ink-faint px-3 py-2">{nothing}</p>
     {/if}
   </div>
 </nav>
+
+{#if itemMenu.open}
+  <ContextMenu {...itemMenu.open} onclose={() => itemMenu.close()} />
+{/if}
 
 {#if sortMenu.open}
   <ContextMenu {...sortMenu.open} onclose={() => sortMenu.close()} />

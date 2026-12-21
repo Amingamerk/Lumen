@@ -90,7 +90,7 @@ describe('Opening a search hit', () => {
     const bridge = await openSearch();
     bridge.pages.a1 = albumPage({ status: 'blocked', tracks: [] });
     await fireEvent.click(main().getByRole('link', { name: 'Open Night Market' }));
-    await screen.findByRole('heading', { name: 'YouTube Music is not asked right now' });
+    await screen.findByRole('heading', { name: 'YouTube Music is paused or disconnected' });
 
     await fireEvent.click(main().getByRole('button', { name: 'Open Settings' }));
 
@@ -228,13 +228,13 @@ describe('Opening a search hit', () => {
     const bridge = await openSearch();
     bridge.pages.a1 = albumPage({ status: 'blocked', tracks: [] });
     await fireEvent.click(main().getByRole('link', { name: 'Open Night Market' }));
-    await screen.findByRole('heading', { name: 'YouTube Music is not asked right now' });
+    await screen.findByRole('heading', { name: 'YouTube Music is paused or disconnected' });
     expect(screen.getByRole('main').textContent).toContain('Settings says why.');
     expect(screen.getByRole('main').textContent).not.toContain('sidebar');
 
     await fireEvent.click(screen.getByRole('button', { name: 'Back to search' }));
     await fireEvent.click(main().getByRole('link', { name: 'Open Night Market' }));
-    await screen.findByRole('heading', { name: 'YouTube Music is not asked right now' });
+    await screen.findByRole('heading', { name: 'YouTube Music is paused or disconnected' });
     // Rust holds the failure; only a click asks the service again.
     expect(bridge.hitPageRetries).toEqual([false, false]);
 

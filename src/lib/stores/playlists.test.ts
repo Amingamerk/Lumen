@@ -67,6 +67,48 @@ describe('PlaylistsStore', () => {
     expect(playlists.playlists).toEqual([]);
   });
 
+  it('hides and shows a playlist, and keeps the list of hidden ones', async () => {
+    const { bridge, playlists } = setUp();
+    await playlists.connect();
+    await playlists.loadManaged();
+    expect(playlists.hidden).toEqual([]);
+
+    await playlists.setHidden('night-shift', true);
+
+    expect(playlists.playlists).toEqual([]);
+    expect(playlists.hidden?.map((p) => p.name)).toEqual(['Night shift']);
+    await playlists.setHidden('night-shift', false);
+    expect(playlists.playlists?.map((p) => p.name)).toEqual(['Night shift']);
+    expect(playlists.hidden).toEqual([]);
+    expect(bridge.commands).toEqual([
+      ['setPlaylistHidden', 'night-shift', true],
+      ['setPlaylistHidden', 'night-shift', false],
+    ]);
+  });
+
+  it('restores a deleted imported playlist', async () => {
+    const { bridge, playlists } = setUp();
+    bridge.ignored = [{ kind: 'youtube', remoteId: 'PL9', name: 'Mix', ignoredAt: 3 }];
+    await playlists.loadManaged();
+    expect(playlists.ignored).toHaveLength(1);
+
+    const [gone] = playlists.ignored ?? [];
+    await playlists.restoreIgnored(gone);
+
+    expect(bridge.commands).toEqual([['unignorePlaylist', 'youtube', 'PL9']]);
+    expect(playlists.ignored).toEqual([]);
+  });
+
+  it('moves an entry through Rust', async () => {
+    const { bridge, playlists } = setUp();
+    await playlists.connect();
+
+    await playlists.moveEntry('night-shift', 0, 1, 'n1');
+
+    expect(bridge.commands).toEqual([['movePlaylistEntry', 'night-shift', 0, 1, 'n1']]);
+    expect(bridge.lists[0].entries.map((row) => row.id)).toEqual(['n2', 'n1']);
+  });
+
   it('says why Rust refused, and keeps what it has', async () => {
     const { playlists } = setUp();
     await playlists.connect();
@@ -116,5 +158,26 @@ describe('PlaylistsStore', () => {
     stop();
 
     expect(bridge.playlistListeners).toBe(0);
+  });
+
+  it('pulls new songs for a playlist and says how many came', async () => {
+    const { bridge, playlists } = setUp();
+    bridge.pullAdded = 3;
+    await playlists.connect();
+
+    expect(await playlists.pull('night-shift')).toEqual({ added: 3, signingIn: false });
+
+    expect(bridge.commands).toEqual([['pullPlaylistUpdates', 'night-shift']]);
+    expect(playlists.error).toBeNull();
+  });
+
+  it('says nothing came and why when a pull fails', async () => {
+    const { bridge, playlists } = setUp();
+    await playlists.connect();
+    bridge.failCommands = 'Spotify needs a new sign-in';
+
+    expect(await playlists.pull('night-shift')).toBeNull();
+
+    expect(playlists.error).toBe('Spotify needs a new sign-in');
   });
 });

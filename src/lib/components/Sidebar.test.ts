@@ -15,7 +15,6 @@ function summary(
 interface Options {
   playlists?: PlaylistSummary[] | null;
   route?: Route;
-  collapsed?: boolean;
   liked?: Partial<LikedCounts>;
   artists?: LibraryArtist[] | null;
 }
@@ -23,13 +22,11 @@ interface Options {
 function open({
   playlists = [summary('night-shift', 'Night shift')],
   route = { view: 'home' },
-  collapsed = false,
   liked = {},
   artists = null,
 }: Options = {}) {
   const onnavigate = vi.fn();
   const oncreate = vi.fn();
-  const ontoggle = vi.fn();
   const onwantartists = vi.fn();
   const onartist = vi.fn();
   const onliked = vi.fn();
@@ -38,8 +35,6 @@ function open({
     route,
     onnavigate,
     oncreate,
-    collapsed,
-    ontoggle,
     liked: { lumen: 0, spotify: 0, soundcloud: 0, youtube: 0, ...liked },
     artists,
     onwantartists,
@@ -60,7 +55,6 @@ function open({
     view,
     onnavigate,
     oncreate,
-    ontoggle,
     onwantartists,
     onartist,
     onliked,
@@ -230,24 +224,12 @@ describe('Sidebar', () => {
     expect(rows()).toEqual(['Alpha, playlist', 'Beta, playlist']);
   });
 
-  it('keeps names on its icons when collapsed, and hides the filters', async () => {
-    const { nav, link, press, ontoggle } = open({ collapsed: true });
+  it('has no collapse button and no icon rail', () => {
+    const { nav } = open();
 
-    expect(link('Home').textContent?.trim()).toBe('');
-    expect(link('Night shift, playlist').textContent).not.toContain('Playlist ·');
-    expect(within(nav()).queryByRole('button', { name: 'Artists' })).toBeNull();
-
-    await press('Expand the library panel');
-
-    expect(ontoggle).toHaveBeenCalled();
-  });
-
-  it('opens up to name a new playlist from the rail', async () => {
-    const { press, ontoggle } = open({ collapsed: true });
-
-    await press('New playlist');
-
-    expect(ontoggle).toHaveBeenCalled();
+    expect(within(nav()).queryByRole('button', { name: /collapse|expand/i })).toBeNull();
+    expect(nav().hasAttribute('data-rail')).toBe(false);
+    expect(within(nav()).getByRole('button', { name: 'Artists' })).toBeTruthy();
   });
 
   it('marks the open playlist as the current page', () => {
@@ -316,5 +298,35 @@ describe('Sidebar', () => {
     expect(oncreate).not.toHaveBeenCalled();
     expect(screen.queryByRole('textbox', { name: 'Name of the new playlist' })).toBeNull();
     expect(screen.getByRole('button', { name: 'New playlist' })).toBeTruthy();
+  });
+
+  it('offers Rename and Delete on a playlist menu', async () => {
+    const onhide = vi.fn();
+    const onrename = vi.fn();
+    const ondelete = vi.fn();
+    render(Sidebar, {
+      playlists: [summary('night-shift', 'Night shift')],
+      route: { view: 'home' },
+      onnavigate: vi.fn(),
+      oncreate: vi.fn(),
+      liked: { lumen: 0, spotify: 0, soundcloud: 0, youtube: 0 },
+      artists: null,
+      onwantartists: vi.fn(),
+      onartist: vi.fn(),
+      onliked: vi.fn(),
+      onhide,
+      onrename,
+      ondelete,
+    });
+    const row = () => within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: /Night shift/ });
+
+    await fireEvent.contextMenu(row());
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+    expect(onrename).toHaveBeenCalledWith('night-shift');
+
+    await fireEvent.contextMenu(row());
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Delete playlist' }));
+    expect(ondelete).toHaveBeenCalledWith('night-shift');
+    expect(onhide).not.toHaveBeenCalled();
   });
 });

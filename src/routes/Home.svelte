@@ -193,7 +193,7 @@
       <EmptyState Icon={VinylRecordIcon} title="Welcome to Lumen">
         One library and queue across YouTube Music, SoundCloud and Spotify.
         {#snippet actions()}
-          <button type="button" class="chip" onclick={onsettings}>Connect a service</button>
+          <button type="button" class="btn btn-primary btn-md" onclick={onsettings}>Connect a service</button>
         {/snippet}
       </EmptyState>
     {:else}

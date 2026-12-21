@@ -15,7 +15,7 @@ use crate::sources::youtube::{HttpTransport, Import, SystemClock, in_background}
 /// Sent on every step of an import. Mirrored in `src/lib/ipc.ts`.
 pub const YOUTUBE_IMPORT_CHANGED: &str = "youtube-import-changed";
 
-type Importer = Import<WindowsStore, HttpTransport, SystemClock>;
+pub(super) type Importer = Import<WindowsStore, HttpTransport, SystemClock>;
 
 pub struct YoutubeImportHandle {
     /// There is none without a library to import into.
@@ -23,7 +23,12 @@ pub struct YoutubeImportHandle {
 }
 
 impl YoutubeImportHandle {
-    fn import(&self) -> Result<&Arc<Importer>, IpcError> {
+    /// The import, if there is a library to import into.
+    pub(super) fn shared(&self) -> Option<Arc<Importer>> {
+        self.import.clone()
+    }
+
+    pub(super) fn import(&self) -> Result<&Arc<Importer>, IpcError> {
         let problem = || "there is no library to import into".to_owned();
         self.import
             .as_ref()

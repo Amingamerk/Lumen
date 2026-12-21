@@ -15,7 +15,9 @@ use super::transport::Transport;
 use crate::catalog::SourceKind;
 use crate::library::{Library, LibraryError, YoutubeImport};
 use crate::secrets::SecretStore;
-use crate::sources::import::UpdateRun;
+use crate::sources::import::{
+    BUSY, GIVEN_UP, Mode, NOT_IMPORTED_HERE, PullRefused, UNFINISHED_IMPORT, UpdateRun, pullable,
+};
 use crate::sources::{ImportState, ImportStatus, PlaylistProgress};
 
 mod pages;
@@ -99,23 +101,49 @@ impl<S: SecretStore, T: Transport, C: GateClock> Import<S, T, C> {
         self.snapshot(&self.lock())
     }
 
+    /// Whether an update may start by itself: something is imported, nothing
+    /// runs, and the sign-in works and is not cooling down or paused.
+    pub fn can_update_quietly(&self) -> bool {
+        self.status().updatable && self.account.ready_login().is_ok()
+    }
+
     /// Takes up the unfinished import, or starts a new one, and runs it until it
     /// is done or something stops it. Does nothing while one runs.
     pub async fn run(&self) {
-        self.go(false).await;
+        let _ = self.go(Mode::Import).await;
     }
 
     /// Brings the library in step with what has changed since the last import,
     /// for the same account, and goes on as [`Self::run`] does.
     pub async fn update(&self) {
-        self.go(true).await;
+        let _ = self.go(Mode::Update).await;
     }
 
-    async fn go(&self, update: bool) {
+    /// Reads the playlist `local` that was imported from YouTube Music again,
+    /// through the same paced requests as an update, and adds the songs it does
+    /// not hold. Nothing is ever taken out. The error is the text to show.
+    pub async fn pull_playlist(&self, local: &str) -> Result<(), String> {
+        let playlist =
+            pullable(&self.library, SourceKind::YouTube, local).map_err(
+                |refused| match refused {
+                    PullRefused::NotImported => NOT_IMPORTED_HERE.to_owned(),
+                    PullRefused::Library(error) => unsaved(&error),
+                },
+            )?;
+        // Refused here, before the state shown to the user is touched.
+        let last = self.library.youtube_import().map_err(|e| unsaved(&e))?;
+        if last.is_some_and(|last| !last.finished) {
+            return Err(UNFINISHED_IMPORT.to_owned());
+        }
+        self.account.ready_login().map_err(why)?;
+        self.go(Mode::Pull(local.to_owned(), playlist)).await
+    }
+
+    async fn go(&self, mode: Mode) -> Result<(), String> {
         let generation = {
             let mut inner = self.lock();
             if inner.running {
-                return;
+                return Err(BUSY.to_owned());
             }
             inner.running = true;
             inner.generation += 1;
@@ -128,27 +156,30 @@ impl<S: SecretStore, T: Transport, C: GateClock> Import<S, T, C> {
                 }))
             );
             if !(inner.update.on && unfinished) {
-                inner.update = UpdateRun::new(update);
+                inner.update = UpdateRun::new(mode.is_update());
             }
             self.change(&mut inner, ImportState::Importing);
             inner.generation
         };
-        let outcome = if update {
-            self.bring_up_to_date(generation).await
-        } else {
-            self.drive(generation).await
+        let outcome = match &mode {
+            Mode::Import => self.drive(generation).await,
+            Mode::Update => self.bring_up_to_date(generation).await,
+            Mode::Pull(local, playlist) => self.pull(generation, local, playlist).await,
         };
         let mut inner = self.lock();
         // Given up meanwhile.
         if inner.generation != generation {
-            return;
+            return Err(GIVEN_UP.to_owned());
         }
         inner.running = false;
-        let state = match outcome {
+        let state = match &outcome {
             Ok(()) => ImportState::Done,
-            Err(message) => ImportState::Stopped { message },
+            Err(message) => ImportState::Stopped {
+                message: message.clone(),
+            },
         };
         self.change(&mut inner, state);
+        outcome
     }
 
     /// Gives up on the import. What it put in the library stays.
@@ -261,8 +292,10 @@ impl<S: SecretStore, T: Transport, C: GateClock> Import<S, T, C> {
                     library.store_youtube_entries(list, &page.entries, last, &after)
                 })?;
                 if let Some(id) = wrote {
-                    self.lock().update.wrote(&self.library, &id);
-                    (self.wrote_playlist)(&id);
+                    let told = self.lock().update.wrote(&self.library, &id);
+                    if told {
+                        (self.wrote_playlist)(&id);
+                    }
                 }
                 Ok(after)
             }

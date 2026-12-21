@@ -11,6 +11,7 @@ use tokio::sync::Mutex;
 use super::login_window::{LoginWindow, Profile, Watched};
 use super::spotify::{COOKIE_URL, LOGIN_URL};
 use super::{IpcError, MAIN_WINDOW, lock, login_window, search, spotify_player};
+use crate::paths::AppPaths;
 use crate::secrets::WindowsStore;
 use crate::sources::spotify::{
     AccountCheck, FreeCheck, Login, PLAYBACK_CREDENTIAL_SERVICE, PLAYBACK_LIST_CREDENTIAL_SERVICE,
@@ -108,9 +109,9 @@ fn names(list: bool) -> (&'static str, &'static str) {
 
 /// Takes up the stored account and deletes what an unfinished login left.
 /// Sends nothing to Spotify.
-pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) -> anyhow::Result<()> {
+pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool, paths: &AppPaths) -> anyhow::Result<()> {
     let (credential, folder) = names(list);
-    let profile = app.path().app_local_data_dir()?.join(folder);
+    let profile = paths.data_dir.join(folder);
     let sink = app.clone();
     let account = Arc::new(Account::new(
         WindowsStore::new(credential),

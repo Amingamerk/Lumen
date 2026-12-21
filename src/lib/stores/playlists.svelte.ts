@@ -1,6 +1,13 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { setFailure } from '../errors';
-import type { Bridge, PlaylistsChanged, PlaylistSummary, TrackRow } from '../ipc';
+import type {
+  Bridge,
+  IgnoredPlaylist,
+  PlaylistsChanged,
+  PlaylistSummary,
+  PullPlaylistResult,
+  TrackRow,
+} from '../ipc';
 import { TrackWindow } from './trackWindow.svelte';
 
 /** The song a person is choosing a playlist for. */
@@ -18,6 +25,12 @@ export class PlaylistsStore {
   playlists = $state.raw<PlaylistSummary[] | null>(null);
   /** The song being added to a playlist, while the choice is open. */
   picking = $state.raw<Pick | null>(null);
+  /** The playlists that are hidden, once Settings has asked. */
+  hidden = $state.raw<PlaylistSummary[] | null>(null);
+  /** The deleted imported playlists updates skip, once Settings has asked. */
+  ignored = $state.raw<IgnoredPlaylist[] | null>(null);
+  /** A Rename or Delete asked for from the sidebar, taken up by the playlist page. */
+  requested = $state.raw<{ id: string; action: 'rename' | 'delete' } | null>(null);
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
   failedAt = $state.raw(0);
@@ -108,6 +121,57 @@ export class PlaylistsStore {
 
   removeEntry(id: string, position: number, trackId: string): Promise<boolean> {
     return this.#send(() => this.#bridge.removeFromPlaylist(id, position, trackId));
+  }
+
+  /**
+   * Reads an imported playlist again at its service and adds only the songs it
+   * lacks. What Rust did, or `null` if it could not; the reason is on `error`.
+   * The list and the page follow Rust's event.
+   */
+  async pull(id: string): Promise<PullPlaylistResult | null> {
+    try {
+      const result = await this.#bridge.pullPlaylistUpdates(id);
+      this.error = null;
+      return result;
+    } catch (error) {
+      setFailure(this, error);
+      return null;
+    }
+  }
+
+  /** Moves the entry at `from` to the place `to`. */
+  moveEntry(id: string, from: number, to: number, trackId: string): Promise<boolean> {
+    return this.#send(() => this.#bridge.movePlaylistEntry(id, from, to, trackId));
+  }
+
+  /** Hides a playlist from the sidebar and the lists, or shows it again. */
+  async setHidden(id: string, hidden: boolean): Promise<boolean> {
+    const done = await this.#send(() => this.#bridge.setPlaylistHidden(id, hidden));
+    if (done && this.hidden !== null) await this.loadManaged();
+    return done;
+  }
+
+  /** Lets the next update import a deleted playlist again. */
+  async restoreIgnored(item: IgnoredPlaylist): Promise<boolean> {
+    const done = await this.#send(() =>
+      this.#bridge.unignorePlaylist(item.kind, item.remoteId),
+    );
+    if (done) await this.loadManaged();
+    return done;
+  }
+
+  /** Asks Rust for the hidden and the ignored playlists, to show in Settings. */
+  async loadManaged(): Promise<void> {
+    try {
+      const [hidden, ignored] = await Promise.all([
+        this.#bridge.getHiddenPlaylists(),
+        this.#bridge.getIgnoredPlaylists(),
+      ]);
+      this.hidden = hidden;
+      this.ignored = ignored;
+    } catch (error) {
+      setFailure(this, error);
+    }
   }
 
   /** Opens the choice of a playlist for this song. */

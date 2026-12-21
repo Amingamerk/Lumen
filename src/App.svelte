@@ -44,6 +44,7 @@
   const {
     about,
     store,
+    audioSettings,
     catalog,
     library,
     player,
@@ -80,8 +81,15 @@
   const route = $derived(store.navigation?.route);
   let nowPlayingOpen = $state(false);
   $effect(() => {
-    if (!player.state?.current) nowPlayingOpen = false;
+    if (!player.state?.current) closeNowPlaying();
   });
+  /** Leaving for another page, by sidebar, top bar or history, ends Now Playing. */
+  const closeNowPlaying = () => {
+    nowPlayingOpen = false;
+    sidebarPulled = false;
+  };
+  /** Now Playing hides the sidebar; this pulls it out to navigate from there. */
+  let sidebarPulled = $state(false);
   const pageKey = $derived(
     route?.view === 'playlist' || route?.view === 'hit' ? `${route.view}/${route.id}` : route?.view,
   );
@@ -149,7 +157,22 @@
   } = createAppActions(() => player, () => playlists, () => store);
 
   /** Where every service is connected; prompts elsewhere send the user here. */
-  const openSettings = () => void store.navigate({ view: 'settings' });
+  const openSettings = () => {
+    closeNowPlaying();
+    void store.navigate({ view: 'settings' });
+  };
+
+  /** The gear opens Settings, and pressed again goes back where the user was. */
+  function toggleSettings() {
+    if (route?.view !== 'settings') {
+      openSettings();
+      return;
+    }
+    // Now Playing sits over Settings: the press shows Settings itself.
+    if (nowPlayingOpen) closeNowPlaying();
+    else if (store.navigation?.canGoBack) void store.back();
+    else void store.navigate({ view: 'home' });
+  }
 
   /** How many songs each list of liked songs holds, for the library panel. */
   const liked = $derived({
@@ -161,6 +184,7 @@
 
   /** Opens one tab of the Library page. */
   function showLibrary(part: LibraryPart) {
+    closeNowPlaying();
     library.go(part);
     void store.navigate({ view: 'library' });
   }
@@ -168,6 +192,12 @@
   let searchbar = $state<TopBar>();
   /** Search and the page one of its hits opened are one visit. */
   const searching = $derived(route?.view === 'search' || route?.view === 'hit');
+
+  // Any move to another page, the back and forward buttons included, ends Now Playing.
+  $effect(() => {
+    void pageKey;
+    untrack(closeNowPlaying);
+  });
 
   // The search field is on every page, so what a visit typed is dropped when it ends.
   $effect(() => {
@@ -256,18 +286,31 @@
   <Sidebar
     playlists={playlists.playlists}
     {route}
-    onnavigate={(next) => store.navigate(next)}
+    onnavigate={(next) => {
+      closeNowPlaying();
+      return store.navigate(next);
+    }}
     oncreate={(name) => void createAndOpen(name)}
-    collapsed={panels.collapsed}
-    ontoggle={() => void panels.toggleCollapsed()}
     {liked}
     artists={library.artists}
     onwantartists={() => void library.loadArtists()}
     onartist={(name) => {
+      closeNowPlaying();
       catalog.typed = name;
       search();
     }}
     onliked={showLibrary}
+    onhide={(playlistId) => void playlists.setHidden(playlistId, true)}
+    onrename={(playlistId) => {
+      closeNowPlaying();
+      playlists.requested = { id: playlistId, action: 'rename' };
+      store.navigate({ view: 'playlist', id: playlistId });
+    }}
+    ondelete={(playlistId) => {
+      closeNowPlaying();
+      playlists.requested = { id: playlistId, action: 'delete' };
+      store.navigate({ view: 'playlist', id: playlistId });
+    }}
   />
 {/snippet}
 
@@ -284,7 +327,9 @@
         ontype={type}
         onsubmit={search}
         inSettings={route?.view === 'settings'}
-        onsettings={openSettings}
+        onsettings={toggleSettings}
+        privateSession={library.privateSession}
+        onendprivate={() => void library.setPrivateSession(false)}
       />
     {/snippet}
 
@@ -302,6 +347,24 @@
       />
     {/if}
 
+    {#if nowPlayingOpen}
+      {@const NowPlayingView = nowPlayingView.current}
+      {#if NowPlayingView}
+        <NowPlayingView
+          {player}
+          {queue}
+          {library}
+          onclose={closeNowPlaying}
+          {sidebarPulled}
+          ontogglesidebar={() => (sidebarPulled = !sidebarPulled)}
+          onqueue={queueTrack}
+          onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
+        />
+      {/if}
+    {/if}
+
+    <!-- Kept mounted behind Now Playing, so the page is as it was when it closes. -->
+    <div class="route-slot" hidden={nowPlayingOpen}>
     {#if route?.view === 'home'}
       <Home
         {catalog}
@@ -318,14 +381,7 @@
         onshowall={showLibrary}
       />
     {:else if route?.view === 'discover'}
-      <Discover
-        {catalog}
-        {library}
-        {playlists}
-        playing={player.state?.current?.track.id ?? null}
-        onopen={openPlaylist}
-        onqueue={queueTrack}
-      />
+      <Discover {catalog} {library} onopen={openPlaylist} onqueue={queueTrack} />
     {:else if route?.view === 'search'}
       <Search
         {catalog}
@@ -367,7 +423,22 @@
     {:else if route?.view === 'settings'}
       {@const Settings = settingsPage.current}
       {#if Settings}
-        <Settings {account} {youtube} {soundcloud} {spotify} {spotifyAccount} {updates} {tray} {backups} {logs} {about} />
+        <Settings
+          {account}
+          {audioSettings}
+          {youtube}
+          {soundcloud}
+          {spotify}
+          {spotifyAccount}
+          {updates}
+          {tray}
+          {backups}
+          {logs}
+          {about}
+          {playlists}
+          privateSession={library.privateSession}
+          onprivatesession={(enabled) => library.setPrivateSession(enabled)}
+        />
       {/if}
     {:else if route?.view === 'playlist'}
       {@const id = route.id}
@@ -379,6 +450,7 @@
         shuffle={player.state?.shuffle ?? false}
         onshuffle={() => void player.toggleShuffle()}
         onqueue={queueTrack}
+        onsay={(message) => player.say(message)}
       />
     {:else if route?.view === 'hit'}
       {@const id = route.id}
@@ -399,6 +471,7 @@
         />
       {/if}
     {/if}
+    </div>
   </MainFrame>
 {/snippet}
 
@@ -410,10 +483,13 @@
   <PlayerBar
     {player}
     {library}
+    {audioSettings}
     {queueOpen}
     {nowPlayingOpen}
     ontogglequeue={() => void store.toggleQueue()}
-    ontogglenowplaying={player.state?.current ? () => (nowPlayingOpen = !nowPlayingOpen) : undefined}
+    ontogglenowplaying={player.state?.current
+      ? () => (nowPlayingOpen ? closeNowPlaying() : (nowPlayingOpen = true))
+      : undefined}
   />
 {/snippet}
 
@@ -421,18 +497,12 @@
 {#if mini.on}
   <MiniPlayer {player} {mini} />
 {:else}
-  {#if nowPlayingOpen}
-    {@const NowPlayingView = nowPlayingView.current}
-    {#if NowPlayingView}
-      <NowPlayingView {player} {queue} {library} onclose={() => (nowPlayingOpen = false)} />
-    {/if}
-  {/if}
-
   <AppShell
     {panels}
     left={sidebar}
     main={mainView}
     right={queueOpen ? queuePanel : undefined}
+    leftHidden={nowPlayingOpen && !sidebarPulled}
     player={playerBar}
   />
 

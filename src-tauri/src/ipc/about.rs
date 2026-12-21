@@ -4,10 +4,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::IpcError;
 use super::playback::AppResolver;
+use crate::paths::AppPaths;
 use crate::resolver::update::{bundled_deno_version, bundled_version, version_in_use};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -60,13 +61,10 @@ fn nonempty(version: String) -> Option<String> {
 #[tauri::command]
 pub async fn get_about_info<R: Runtime>(
     app: AppHandle<R>,
-    resolver: tauri::State<'_, Arc<AppResolver>>,
+    resolver: State<'_, Arc<AppResolver>>,
+    paths: State<'_, AppPaths>,
 ) -> Result<AboutInfo, String> {
-    let update_dir = app
-        .path()
-        .app_local_data_dir()
-        .ok()
-        .map(|dir| dir.join(super::ytdlp_update::FOLDER));
+    let update_dir = Some(paths.bin_dir.clone());
     let resource_dir = app.path().resource_dir().ok();
     let resolver_prefers_updated = resolver.youtube.ytdlp().chosen_is_updated().await;
     let lumen_version = app.package_info().version.to_string();

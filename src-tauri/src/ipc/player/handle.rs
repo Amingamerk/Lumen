@@ -59,10 +59,7 @@ impl PlayerHandle {
 
     /// A player whose Queue finds its songs in `tracks`.
     #[cfg(test)]
-    pub(in crate::ipc) fn with_tracks(
-        engine: Box<dyn Engine>,
-        tracks: Box<dyn TrackLookup>,
-    ) -> Self {
+    pub(crate) fn with_tracks(engine: Box<dyn Engine>, tracks: Box<dyn TrackLookup>) -> Self {
         let handle = Self::new(engine);
         lock(&handle.player).set_tracks(tracks);
         handle
@@ -89,7 +86,7 @@ impl PlayerHandle {
 
     /// The song that waits for its stream gets one and starts.
     #[cfg(test)]
-    pub(in crate::ipc) fn open_song(&self) {
+    pub(crate) fn open_song(&self) {
         let mut player = lock(&self.player);
         let fetch = player.due_fetch().expect("a fetch is due");
         let media = Media::Stream {
@@ -338,7 +335,7 @@ impl PlayerHandle {
     }
 
     /// Asks or tells the player something that changes nothing the UI shows.
-    pub(in crate::ipc) fn with<T>(&self, act: impl FnOnce(&mut AppPlayer) -> T) -> T {
+    pub(crate) fn with<T>(&self, act: impl FnOnce(&mut AppPlayer) -> T) -> T {
         act(&mut lock(&self.player))
     }
 

@@ -142,6 +142,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
     if let Some(library) = library {
         handle.restore_modes(&library);
         handle.restore_volume(&library);
+        super::super::audio_settings::start(app, Some(&library), &handle);
         let sink = app.clone();
         let account = app.clone();
         let switch = app.clone();
@@ -157,7 +158,10 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
             Ok(None) => {}
             Err(error) => tracing::warn!("could not restore the saved queue: {error}"),
         }
+    } else {
+        super::super::audio_settings::start(app, None, &handle);
     }
+    super::super::sleep_timer::start(app);
     if let Some(path) = file {
         handle.play_file(path);
     }
@@ -218,6 +222,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
 
 /// Ends playback before the app exits, so mpv shuts down cleanly.
 pub fn stop<R: Runtime>(app: &AppHandle<R>) {
+    super::super::sleep_timer::stop(app);
     if let Some(handle) = app.try_state::<PlayerHandle>() {
         let (_, _, saved) = handle.saved_queue_snapshot();
         super::super::library::save_queue(app, saved);
@@ -319,14 +324,21 @@ fn relay_current(
     sink: &impl EventSink,
 ) -> Result<(), IpcError> {
     // The lock is released before the event goes out. The revision keeps order.
-    let heard = {
+    let (heard, sleep_ended) = {
         let mut player = lock(player);
-        current().then(|| player.on_engine_event(event)).flatten()
+        let heard = current().then(|| player.on_engine_event(event)).flatten();
+        let sleep_ended = player.take_sleep_ended();
+        (heard, sleep_ended)
     };
-    match heard {
+    // The timer is told even when the announcement fails, else it stays set.
+    let announced = match heard {
         Some(heard) => announce(&heard, sink),
         None => Ok(()),
+    };
+    if sleep_ended {
+        sink.sleep_timer_ended();
     }
+    announced
 }
 
 /// Sends what the engine found out.
@@ -445,6 +457,55 @@ mod tests {
         assert!(audio.stop(), "the event thread is still running");
         drop(handle);
     }
+    /// A window that cannot be reached, which counts the sleep timer's end.
+    #[derive(Default)]
+    struct DeafSink {
+        sleeps: Cell<usize>,
+    }
+
+    impl EventSink for DeafSink {
+        fn navigation_changed(&self, _: &NavigationState) -> Result<(), IpcError> {
+            Ok(())
+        }
+        fn player_changed(&self, _: &PlayerState) -> Result<(), IpcError> {
+            Err(IpcError::SleepTimer("window gone".to_owned()))
+        }
+        fn player_position(&self, _: &PlayerPosition) -> Result<(), IpcError> {
+            Ok(())
+        }
+        fn search_changed(&self, _: &SearchView) -> Result<(), IpcError> {
+            Ok(())
+        }
+        fn likes_changed(&self, _: &crate::ipc::library::LikesChanged) -> Result<(), IpcError> {
+            Ok(())
+        }
+        fn history_changed(&self, _: &crate::ipc::library::HistoryChanged) -> Result<(), IpcError> {
+            Ok(())
+        }
+        fn playlists_changed(
+            &self,
+            _: &crate::ipc::playlists::PlaylistsChanged,
+        ) -> Result<(), IpcError> {
+            Ok(())
+        }
+        fn sleep_timer_ended(&self) {
+            self.sleeps.set(self.sleeps.get() + 1);
+        }
+    }
+
+    #[test]
+    fn the_sleep_timer_ends_even_when_the_announcement_fails() {
+        let (handle, _) = real();
+        handle.play_file(PathBuf::from(r"C:\music\tone.wav"));
+        lock(&handle.player).set_stop_after_track(true);
+        let sink = DeafSink::default();
+
+        let result = relay_current(&handle.player, || true, EngineEvent::Ended, &sink);
+
+        assert!(result.is_err());
+        assert_eq!(sink.sleeps.get(), 1);
+    }
+
     #[test]
     fn an_event_of_a_song_the_engine_let_go_of_is_dropped() {
         let (handle, _) = real();

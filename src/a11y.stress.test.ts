@@ -144,19 +144,33 @@ describe('a11y & focus stress', () => {
     const bridge = fakeBridge();
     bridge.snapshotState = playerState({ status: 'playing', upcoming: 3, queueRevision: 1 });
     bridge.answerQueue = (offset, limit) => queueSlice(offset, limit, 3, 1);
+    const playingId = bridge.snapshotState.current?.track.id ?? '';
+    bridge.lyricsByTrack[playingId] = {
+      trackId: playingId,
+      status: 'plain',
+      synced: [],
+      plain: 'Words',
+      source: 'LRCLIB',
+    };
     const { player, queue, library } = appStores(bridge);
     player.state = bridge.snapshotState;
 
     const view = render(NowPlayingView, {
       props: { player, queue, library, onclose: () => {} },
     });
+    // Lyrics are asked for first: the tab is enabled once they are there.
+    await waitFor(() =>
+      expect((screen.getByRole('tab', { name: 'Lyrics' }) as HTMLButtonElement).disabled).toBe(false),
+    );
 
     const upNextTab = screen.getByRole('tab', { name: 'Up next' });
     const relatedTab = screen.getByRole('tab', { name: 'Related' });
+    const lyricsTab = screen.getByRole('tab', { name: 'Lyrics' });
 
     expect(upNextTab.getAttribute('aria-selected')).toBe('true');
     expect(upNextTab.getAttribute('tabindex')).toBe('0');
     expect(relatedTab.getAttribute('tabindex')).toBe('-1');
+    expect(lyricsTab.getAttribute('tabindex')).toBe('-1');
 
     upNextTab.focus();
     await fireEvent.keyDown(upNextTab, { key: 'ArrowRight' });
@@ -169,9 +183,10 @@ describe('a11y & focus stress', () => {
     expect(document.activeElement).toBe(upNextTab);
 
     await fireEvent.keyDown(upNextTab, { key: 'End' });
-    expect(relatedTab.getAttribute('aria-selected')).toBe('true');
+    expect(lyricsTab.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(lyricsTab);
 
-    await fireEvent.keyDown(relatedTab, { key: 'Home' });
+    await fireEvent.keyDown(lyricsTab, { key: 'Home' });
     expect(upNextTab.getAttribute('aria-selected')).toBe('true');
 
     view.unmount();

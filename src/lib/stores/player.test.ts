@@ -19,7 +19,9 @@ describe('player store', () => {
       'onPlayerChanged',
       'onPlayerPosition',
       'onSpotifyAdSkipped',
+      'onSleepTimerChanged',
       'getPlayerState',
+      'getSleepTimer',
     ]);
     expect(player.state?.status).toBe('idle');
   });
@@ -251,11 +253,26 @@ describe('player store', () => {
 
   it('stops listening', async () => {
     const { bridge, disconnect } = await connected();
-    expect(bridge.playerListeners).toBe(3);
+    expect(bridge.playerListeners).toBe(4);
 
     disconnect();
 
     expect(bridge.playerListeners).toBe(0);
+  });
+
+  it('mirrors sleep timer changes from Rust without polling', async () => {
+    vi.useFakeTimers();
+    const { bridge, player } = await connected();
+    expect(player.sleepTimer).toEqual({ kind: 'off' });
+
+    await player.setSleepTimer({ kind: 'endOfTrack' });
+    expect(player.sleepTimer).toEqual({ kind: 'endOfTrack' });
+
+    bridge.emitSleepTimer({ kind: 'off' });
+    expect(player.sleepTimer).toEqual({ kind: 'off' });
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(bridge.calls.filter((call) => call === 'getSleepTimer')).toHaveLength(1);
   });
 
   it('says for a few seconds that a Spotify ad was skipped, from the latest one', async () => {

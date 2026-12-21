@@ -1,15 +1,15 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
-  import AccountControl from '../lib/components/AccountControl.svelte';
+  import { onMount } from 'svelte';
+  import SettingsAbout from '../lib/components/settings/SettingsAbout.svelte';
+  import SettingsAccounts from '../lib/components/settings/SettingsAccounts.svelte';
+  import SettingsPlayback from '../lib/components/settings/SettingsPlayback.svelte';
+  import SettingsPlaylists from '../lib/components/settings/SettingsPlaylists.svelte';
   import type { AboutStore } from '../lib/stores/about.svelte';
-  import SoundcloudControl from '../lib/components/SoundcloudControl.svelte';
-  import SpotifyImportControl from '../lib/components/SpotifyImportControl.svelte';
-  import SpotifyPlaybackControl from '../lib/components/SpotifyPlaybackControl.svelte';
-  import { describeError } from '../lib/errors';
-  import { releasePointerFocus } from '../lib/focus';
   import type { AccountStore } from '../lib/stores/account.svelte';
+  import type { AudioSettingsStore } from '../lib/stores/audioSettings.svelte';
   import type { BackupsStore } from '../lib/stores/backups.svelte';
   import type { LogsStore } from '../lib/stores/logs.svelte';
+  import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
   import type { SoundcloudStore } from '../lib/stores/soundcloud.svelte';
   import type { SpotifyStore } from '../lib/stores/spotify.svelte';
   import type { SpotifyPlaybackStore } from '../lib/stores/spotifyPlayback.svelte';
@@ -20,6 +20,7 @@
   interface Props {
     about: AboutStore;
     account: AccountStore;
+    audioSettings: AudioSettingsStore;
     youtube: YoutubeStore;
     soundcloud: SoundcloudStore;
     spotify: SpotifyStore;
@@ -28,57 +29,35 @@
     tray: TrayStore;
     backups: BackupsStore;
     logs: LogsStore;
+    privateSession?: boolean;
+    onprivatesession?: (enabled: boolean) => void | Promise<void>;
+    playlists: PlaylistsStore;
   }
 
-  let { about, account, youtube, soundcloud, spotify, spotifyAccount, updates, tray, backups, logs }: Props =
-    $props();
-
-  const uid = $props.id();
-  const spotifyImportId = `${uid}-spotify-import`;
-  const ytdlpId = `${uid}-ytdlp`;
-  const trayId = `${uid}-tray`;
-  const logsId = `${uid}-logs`;
-  const diagnosticsId = `${uid}-diagnostics`;
-  let disconnectAllAsking = $state(false);
-  let disconnectAllBusy = $state(false);
-  let disconnectAllError = $state<string | null>(null);
-  let cancelDisconnectAllButton = $state<HTMLButtonElement>();
-  let disconnectAllButton = $state<HTMLButtonElement>();
-
-  $effect(() => {
-    if (disconnectAllAsking) cancelDisconnectAllButton?.focus();
-  });
-
-  async function closeDisconnectAll(refocus: boolean) {
-    disconnectAllAsking = false;
-    if (refocus) {
-      await tick();
-      disconnectAllButton?.focus();
-    }
-  }
-
-  async function disconnectAll() {
-    disconnectAllBusy = true;
-    disconnectAllError = null;
-    try {
-      const failures = await account.disconnectAllServices();
-      if (failures.length > 0) {
-        disconnectAllError = failures
-          .map(({ service, message }) => `${service}: ${message}`)
-          .join('; ');
-      }
-    } catch (error) {
-      disconnectAllError = describeError(error);
-    } finally {
-      disconnectAllBusy = false;
-    }
-  }
+  let {
+    about,
+    account,
+    audioSettings,
+    youtube,
+    soundcloud,
+    spotify,
+    spotifyAccount,
+    updates,
+    tray,
+    backups,
+    logs,
+    privateSession = false,
+    onprivatesession,
+    playlists,
+  }: Props = $props();
 
   // Asked when the page opens, so the start of the app asks nothing more.
   onMount(() => {
     void updates.connect();
     void tray.connect();
     void about.connect();
+    void audioSettings.refreshDevices();
+    void playlists.loadManaged();
     return () => about.dispose();
   });
 </script>
@@ -86,158 +65,9 @@
 <div class="page">
   <h1 class="page-title">Settings</h1>
 
-  <section class="mt-9" aria-labelledby="settings-accounts">
-    <h2 id="settings-accounts" class="shelf-title mb-2">Accounts</h2>
-    <div class="settings-accounts">
-      {#if account.status}
-        <AccountControl
-          status={account.status}
-          youtube={youtube.status}
-          onsignin={() => void account.signIn()}
-          ondisconnect={() => void account.disconnect()}
-          onresume={() => void youtube.resume()}
-        />
-      {/if}
-      {#if soundcloud.status}
-        <SoundcloudControl
-          status={soundcloud.status}
-          onlogin={() => void soundcloud.logIn()}
-          ondisconnect={() => void soundcloud.disconnect()}
-          oncheck={() => void soundcloud.check()}
-          onresume={() => void soundcloud.resume()}
-        />
-      {/if}
-      <section class="account" aria-labelledby={spotifyImportId}>
-        <h3 id={spotifyImportId} class="text-ink-soft font-semibold">Spotify import</h3>
-        <SpotifyImportControl {spotify} />
-      </section>
-      {#if spotifyAccount.status}
-        <SpotifyPlaybackControl
-          status={spotifyAccount.status}
-          webPlayback={spotifyAccount.webPlayback}
-          onwebplayback={(enabled) => spotifyAccount.setWebPlayback(enabled)}
-          onconnect={() => void spotifyAccount.logIn()}
-          ondisconnect={() => void spotifyAccount.disconnect()}
-        />
-      {/if}
-      <div class="setting-actions">
-        {#if disconnectAllAsking}
-          <!-- The group listens for Escape and focus leaving; its buttons take the keys. -->
-          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-          <div
-            role="group"
-            aria-label="Disconnect all services?"
-            class="flex flex-wrap gap-1.5"
-            onkeydown={(event) => {
-              if (event.key === 'Escape') void closeDisconnectAll(true);
-            }}
-            onfocusout={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                disconnectAllAsking = false;
-              }
-            }}
-          >
-            <button
-              type="button"
-              class="chip chip-danger"
-              disabled={disconnectAllBusy}
-              onclick={() => {
-                disconnectAllAsking = false;
-                void disconnectAll();
-              }}
-            >
-              Yes, disconnect all
-            </button>
-            <button
-              bind:this={cancelDisconnectAllButton}
-              type="button"
-              class="chip"
-              disabled={disconnectAllBusy}
-              onclick={(event) => {
-                releasePointerFocus(event);
-                void closeDisconnectAll(event.detail === 0);
-              }}
-            >
-              Cancel
-            </button>
-          </div>
-        {:else}
-          <button
-            bind:this={disconnectAllButton}
-            type="button"
-            class="chip chip-danger"
-            disabled={disconnectAllBusy}
-            onclick={(event) => {
-              releasePointerFocus(event);
-              disconnectAllError = null;
-              disconnectAllAsking = true;
-            }}
-          >
-            Disconnect all services
-          </button>
-        {/if}
-      </div>
-      {#if disconnectAllError}
-        <p class="text-sm" role="alert">Could not disconnect every service: {disconnectAllError}</p>
-      {/if}
-    </div>
-  </section>
+  <SettingsAccounts {account} {youtube} {soundcloud} {spotify} {spotifyAccount} />
 
-  <section class="mt-9" aria-labelledby="settings-playback">
-    <h2 id="settings-playback" class="shelf-title mb-2">Playback</h2>
-    <div class="setting">
-      <div>
-        <label for="{ytdlpId}-switch" class="setting-label font-semibold">
-          Update yt-dlp automatically
-        </label>
-        <p id="{ytdlpId}-detail" class="text-ink-faint mt-1 text-sm">
-          Once a day Lumen looks for a newer yt-dlp on GitHub, checks it and uses it. The bundled
-          copy stays as the fallback.
-        </p>
-      </div>
-      <input
-        id="{ytdlpId}-switch"
-        type="checkbox"
-        role="switch"
-        class="setting-switch"
-        aria-describedby="{ytdlpId}-detail"
-        checked={updates.ytdlpAutoUpdate ?? true}
-        disabled={updates.ytdlpAutoUpdate === null}
-        onchange={async (event) => {
-          const toggle = event.currentTarget;
-          await updates.setYtdlpAutoUpdate(toggle.checked);
-          // A refused change leaves the store as it was; the box follows it.
-          toggle.checked = updates.ytdlpAutoUpdate ?? true;
-        }}
-      />
-    </div>
-    <div class="setting">
-      <div>
-        <label for="{trayId}-switch" class="setting-label font-semibold">
-          Keep playing in the tray when the window is closed
-        </label>
-        <p id="{trayId}-detail" class="text-ink-faint mt-1 text-sm">
-          Closing the window leaves Lumen in the notification area, so the music goes on. Quit Lumen
-          from the tray icon's menu.
-        </p>
-      </div>
-      <input
-        id="{trayId}-switch"
-        type="checkbox"
-        role="switch"
-        class="setting-switch"
-        aria-describedby="{trayId}-detail"
-        checked={tray.closeToTray ?? true}
-        disabled={tray.closeToTray === null}
-        onchange={async (event) => {
-          const toggle = event.currentTarget;
-          await tray.setCloseToTray(toggle.checked);
-          // A refused change leaves the store as it was; the box follows it.
-          toggle.checked = tray.closeToTray ?? true;
-        }}
-      />
-    </div>
-  </section>
+  <SettingsPlayback {audioSettings} {updates} {tray} {privateSession} {onprivatesession} />
 
   <section class="mt-9" aria-labelledby="settings-backups">
     <h2 id="settings-backups" class="shelf-title mb-2">Library backups</h2>
@@ -250,93 +80,26 @@
       <div class="setting-actions">
         <button
           type="button"
-          class="chip"
+          class="btn btn-secondary btn-md"
           disabled={backups.busy}
           onclick={() => void backups.backUpNow()}
         >
           Back up now
         </button>
-        <button type="button" class="chip" onclick={() => void backups.openFolder()}>
+        <button
+          type="button"
+          class="btn btn-secondary btn-md"
+          onclick={() => void backups.openFolder()}
+        >
           Open backups folder
         </button>
       </div>
     </div>
   </section>
 
-  <section class="mt-9" aria-labelledby="settings-about">
-    <h2 id="settings-about" class="shelf-title mb-2">About</h2>
-    {#if about.info}
-      <div class="settings-about text-ink-faint text-sm" aria-label="Versions">
-        <p>Lumen {about.info.lumenVersion}</p>
-        <p>yt-dlp {about.info.ytdlpVersion} ({about.info.ytdlpSource})</p>
-        {#if about.info.denoVersion}<p>Deno {about.info.denoVersion}</p>{/if}
-      </div>
-      {#if about.info.ytdlpUpdateRejected}
-        <p class="mt-2 text-ink-faint text-sm" role="status">
-          An updated yt-dlp was rejected after repeated playback failures; the bundled version is in use.
-        </p>
-      {/if}
-      {#if about.info.licensesAvailable}
-        <div class="setting mt-4">
-          <div>
-            <p class="font-semibold">Third-party licences</p>
-            <p class="text-ink-faint mt-1 text-sm">Notices for bundled third-party software.</p>
-          </div>
-          <button
-            type="button"
-            class="chip flex-none"
-            onclick={(event) => {
-              releasePointerFocus(event);
-              void about.openLicensesFolder();
-            }}
-          >
-            Open licences folder
-          </button>
-        </div>
-      {/if}
-    {/if}
-    {#if about.error}<p class="mt-2 text-sm" role="alert">{about.error}</p>{/if}
-    <div class="setting mt-4">
-      <div>
-        <p class="font-semibold">Diagnostics</p>
-        <p id="{diagnosticsId}-detail" class="text-ink-faint mt-1 text-sm">
-          Versions, service states and the end of the log, to paste into a bug report.
-        </p>
-        <p class="mt-1 text-sm" role="status">{about.copied ? 'Copied' : ''}</p>
-      </div>
-      <button
-        type="button"
-        class="chip flex-none"
-        aria-describedby="{diagnosticsId}-detail"
-        onclick={(event) => {
-          releasePointerFocus(event);
-          void about.copyDiagnostics();
-        }}
-      >
-        Copy diagnostics
-      </button>
-    </div>
-    <div class="setting mt-4">
-      <div>
-        <p id="{logsId}-title" class="font-semibold">Logs</p>
-        <p id="{logsId}-detail" class="text-ink-faint mt-1 text-sm">
-          When something goes wrong Lumen writes it down in a few small files here. They hold no
-          passwords or cookies.
-        </p>
-      </div>
-      <button
-        type="button"
-        class="chip flex-none"
-        aria-describedby="{logsId}-detail"
-        onclick={(event) => {
-          releasePointerFocus(event);
-          void logs.openFolder();
-        }}
-      >
-        Open logs folder
-      </button>
-    </div>
-  </section>
+  <SettingsPlaylists {playlists} />
+
+  <SettingsAbout {about} {logs} />
 </div>
 
 <style>
@@ -344,25 +107,6 @@
     display: grid;
     gap: 0.75rem;
     max-width: 40rem;
-  }
-
-  .settings-about {
-    display: grid;
-    gap: 0.25rem;
-    max-width: 40rem;
-  }
-
-  .setting {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 1.5rem;
-    max-width: 40rem;
-    padding-block: 0.75rem;
-  }
-
-  .setting + .setting {
-    border-top: 1px solid var(--color-edge);
   }
 
   .setting-actions {

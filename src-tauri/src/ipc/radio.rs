@@ -3,6 +3,7 @@
 //! `recs`, the player and the source.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -17,7 +18,7 @@ use super::player::PlayerHandle;
 use super::soundcloud::SoundCloudHandle;
 use super::{EventSink, IpcError, SharedState, lock};
 use crate::audio::RadioTicket;
-use crate::catalog::{SourceKind, SourceRef, Track};
+use crate::catalog::{SourceKind, SourceRef, Track, TrackRow};
 use crate::library::Library;
 use crate::recs;
 use crate::sources::youtube::{GateError, ServiceError, in_background, inherit};
@@ -95,6 +96,105 @@ pub async fn start_radio<R: Runtime>(
     .await;
     player.with(|p| p.end_radio(ticket));
     outcome
+}
+
+/// The songs like the one `track_id`, for the Related tab. The Queue and the
+/// player are left alone, and no radio starts: the songs are only listed, and
+/// kept in the library so that they can be played, queued and liked.
+#[tauri::command]
+pub async fn get_related_tracks(
+    state: State<'_, SharedState>,
+    player: State<'_, PlayerHandle>,
+    library: State<'_, LibraryHandle>,
+    account: State<'_, AccountHandle>,
+    soundcloud: State<'_, SoundCloudHandle>,
+    track_id: Uuid,
+) -> Result<Vec<TrackRow>, IpcError> {
+    let found = lock(&state).acted_on(track_id);
+    let known = found.or_else(|| player.current_track().filter(|track| track.id == track_id));
+    let handle = library.inner().clone();
+    let shared = Arc::clone(handle.library()?);
+    let seed = blocking(move || seed_of(&handle, known, track_id)).await?;
+    let services = Services {
+        youtube: Arc::clone(account.youtube()),
+        soundcloud: Arc::clone(soundcloud.service()),
+        grace: GRACE,
+    };
+    // The tab asks for one seed at a time: a newer ask makes this one stale.
+    let turn = RELATED_TURN.fetch_add(1, Ordering::SeqCst) + 1;
+    related_of(services, shared, seed, move || {
+        RELATED_TURN.load(Ordering::SeqCst) == turn
+    })
+    .await
+}
+
+/// The latest request of the Related tab.
+static RELATED_TURN: AtomicU64 = AtomicU64::new(0);
+
+/// How many related songs the tab lists at most.
+const RELATED_ROWS: usize = 50;
+
+/// The songs like `seed`, ranked as a radio's are, without `seed`. The answers
+/// the services kept come first and, if there is one, nothing is sent. Without
+/// any, each service that knows the seed is asked, through its own pacing,
+/// unless `wanted` says the tab has moved on.
+/// Whatever fails or is not signed in leaves the library's own picks.
+async fn related_of<Y: Source + 'static, S: Source + 'static>(
+    services: Services<Y, S>,
+    library: Arc<Library>,
+    seed: Track,
+    wanted: impl Fn() -> bool + Clone + Send + Sync + 'static,
+) -> Result<Vec<TrackRow>, IpcError> {
+    let youtube = reference(&seed, SourceKind::YouTube);
+    let soundcloud = reference(&seed, SourceKind::SoundCloud);
+    let kept = {
+        let (youtube_service, soundcloud_service) = (
+            Arc::clone(&services.youtube),
+            Arc::clone(&services.soundcloud),
+        );
+        let (youtube, soundcloud) = (youtube.clone(), soundcloud.clone());
+        blocking(move || {
+            let youtube = youtube.and_then(|r| youtube_service.kept_related(&r));
+            let soundcloud = soundcloud.and_then(|r| soundcloud_service.kept_related(&r));
+            Ok((youtube, soundcloud))
+        })
+        .await?
+    };
+    let offered = match kept {
+        (None, None) => {
+            let youtube = ask(services.youtube, youtube, wanted.clone());
+            let soundcloud = ask(services.soundcloud, soundcloud, wanted);
+            let (youtube, soundcloud) = hear(youtube, soundcloud, services.grace).await;
+            let songs = |heard| match heard {
+                Heard::Songs(songs) => songs,
+                // The tab shows what there is: a failure is the radio's to tell.
+                Heard::NotAsked | Heard::Failed(_) | Heard::Late => Vec::new(),
+            };
+            recs::Offered {
+                youtube: songs(youtube),
+                soundcloud: songs(soundcloud),
+            }
+        }
+        (youtube, soundcloud) => recs::Offered {
+            youtube: youtube.unwrap_or_default(),
+            soundcloud: soundcloud.unwrap_or_default(),
+        },
+    };
+    blocking(move || {
+        let about = recs::Seed {
+            track: seed.id,
+            ..recs::Seed::default()
+        };
+        let radio = recs::radio_with_tail(&library, &[], &[], seed.id, &[], &about, &offered)?;
+        let ids: Vec<Uuid> = radio
+            .songs
+            .into_iter()
+            .filter(|&id| id != seed.id)
+            .take(RELATED_ROWS)
+            .collect();
+        Ok(library.track_rows(&ids)?)
+    })
+    .await
 }
 
 /// The song a radio starts from, as the library keeps it, with the refs its

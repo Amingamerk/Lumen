@@ -20,6 +20,7 @@ mod home;
 mod index_tests;
 mod likes;
 mod listening;
+mod lyrics;
 mod match_queue;
 mod matches;
 mod panels;
@@ -33,6 +34,7 @@ mod settings;
 mod soundcloud;
 mod spotify;
 mod spotify_gate;
+mod stats;
 mod streams;
 mod tracks;
 mod update;
@@ -45,10 +47,11 @@ pub use history::{EndReason, HistoryChange, NoLog, PlayId, PlayLog};
 pub use home::{HOME_CARDS, HOME_SONGS, HomeView};
 pub use likes::LikeChange;
 pub use listening::{LibrarySong, Listening, Play};
+pub use lyrics::{CachedLyrics, CachedLyricsStatus};
 pub use match_queue::{MatchQueue, WaitingCursor};
 pub use matches::{Match, MatchScores, SpotifyMeta, Waiting};
 pub use panels::PanelWidths;
-pub use playlists::PlaylistSummary;
+pub use playlists::{IgnoredPlaylist, PlaylistSummary};
 pub use queue_writer::{QueueSnapshot, SavedQueueWriter};
 pub use review::ReviewLimits;
 pub use saved_queue::{SavedEntry, SavedQueue};
@@ -56,9 +59,10 @@ pub use soundcloud::{
     QueuedSoundcloudPlaylist, SoundcloudImport, SoundcloudPlaylist, SoundcloudSong,
 };
 pub use spotify::{QueuedPlaylist, SpotifyImport, SpotifyPlaylist};
+pub use stats::{ListeningStats, StatsRange};
 pub use streams::StoredStream;
 pub use tracks::Owner;
-pub use update::{Listable, Listed, PlaylistContent};
+pub use update::{ImportedPlaylist, Listable, Listed, PlaylistContent};
 pub use writer::HistoryWriter;
 pub use youtube::{YoutubeEntry, YoutubeImport, YoutubePlaylist};
 
@@ -78,8 +82,6 @@ pub enum LibraryError {
     Folder(#[from] std::io::Error),
     #[error("a playlist needs a name")]
     BlankName,
-    #[error("an imported playlist cannot be changed here")]
-    ReadOnly,
     #[error("that song is not one imported from Spotify with a match to change")]
     NotImported,
     #[error("there is no playlist with the id “{id}”")]
