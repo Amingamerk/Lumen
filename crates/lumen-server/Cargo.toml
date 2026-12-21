@@ -1,0 +1,30 @@
+[package]
+name = "lumen-server"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+lumen-core = { path = "../lumen-core" }
+anyhow = "1"
+axum = "0.8"
+# Hex for `enc:` passwords and for the salted token digest.
+hex = "0.4"
+# The OpenSubsonic token is `md5(password + salt)`; MD5 is the protocol's, not a choice.
+md-5 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_urlencoded = "0.7"
+# Constant-time credential comparison.
+subtle = "2"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = "1"
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3"
+lumen-core = { path = "../lumen-core", features = ["test-support"] }
+tower = { version = "0.5", features = ["util"] }

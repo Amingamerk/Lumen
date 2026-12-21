@@ -56,32 +56,43 @@ A milestone is done when it builds, works in the real app, and RAM is within bud
 
 ## Repo layout
 
+A Cargo workspace (`Cargo.toml` at the root) with three crates. `lumen-core` holds everything platform-neutral and builds on Windows and Linux; `src-tauri` is the Windows desktop shell; `lumen-server` is the headless server. `src-tauri` re-exports the `lumen-core` modules in `lib.rs`, so `crate::library`, `crate::sources` and the rest still resolve there.
+
 ```
 lumen/
-├─ src-tauri/            Rust crate (Tauri 2 app)
-│  ├─ src/
-│  │  ├─ main.rs         binary entrypoint
-│  │  ├─ lib.rs          app setup, commands, plugin/protocol wiring
-│  │  ├─ shell.rs        safe Windows shell executable paths
+├─ Cargo.toml            workspace: crates/lumen-core, crates/lumen-server, src-tauri
+├─ crates/
+│  ├─ lumen-core/src/    platform-neutral Rust, tested on Windows and Linux CI
+│  │  ├─ lib.rs          module list
 │  │  ├─ paths.rs        app folder locations (data, cache, backups, bin)
 │  │  ├─ guard.rs        keeps long-running loops and ticketed tasks safe across panics
 │  │  ├─ sync.rs         poison-tolerant mutex helper
-│  │  ├─ ipc/            Tauri commands and event emitters
+│  │  ├─ secrets.rs      atomic two-slot secret storage (Credential Manager via keyring-core on Windows; secrets_unix.rs encrypted file store on Linux)
 │  │  ├─ state/          navigation, pages, search and catalog state
-│  │  ├─ secrets.rs      atomic two-slot Credential Manager storage (keyring-core)
-│  │  ├─ startup.rs      message box text for a start failure (libmpv missing, player, folders, window)
 │  │  ├─ catalog/        domain shapes, static fixtures (tests and `--list` seeding), views
-│  │  ├─ audio/          libmpv wrapper, engine routing, playback state, player recovery/source switching
+│  │  ├─ audio/          engine trait, playback state, fake engine (libmpv stays in src-tauri)
 │  │  ├─ queue/          queue, shuffle, repeat, pre-resolve
-│  │  ├─ sources/        Source trait, shared headers; youtube (session, gate, web client, search, radio), spotify (shared token flow, import, playback account, web player, search), soundcloud (session, client id, web client, import, radio)
-│  │  ├─ resolver/       Resolver trait, yt-dlp + Deno runs, SoundCloud resolver, cookie jar, stream cache, update/ (daily yt-dlp update)
+│  │  ├─ sources/        Source trait, shared headers; youtube (session, gate, web client, search, radio), spotify (shared token flow, import, search), soundcloud (session, client id, web client, import, radio)
+│  │  ├─ resolver/       Resolver trait, yt-dlp + Deno runs (Windows tree kill, Unix process group), SoundCloud resolver, cookie jar, stream cache, update/ (daily yt-dlp update)
 │  │  ├─ library/        SQLite (rusqlite), migrations, likes, playlists, streams, matches, radio, home, spotify gate
 │  │  ├─ matching/       Spotify -> YouTube Music / SoundCloud scoring and background matching queue
 │  │  ├─ recs/           recommendation engine (taste, radio, home rows)
 │  │  ├─ release/        daily check for a newer Lumen release on GitHub
 │  │  ├─ art/            thumbnail download, resize, disk cache
-│  │  ├─ media/          souvlaki media keys, SMTC identity
 │  │  └─ logging/        rotating log file (tracing), scrubber for secrets
+│  └─ lumen-server/src/  headless Axum server: OpenSubsonic envelope, auth, system endpoints
+├─ src-tauri/            Windows desktop app (Tauri 2)
+│  ├─ src/
+│  │  ├─ main.rs         binary entrypoint
+│  │  ├─ lib.rs          app setup, commands, plugin/protocol wiring, `lumen-core` re-exports
+│  │  ├─ shell.rs        safe Windows shell executable paths
+│  │  ├─ ipc/            Tauri commands and event emitters
+│  │  ├─ startup.rs      message box text for a start failure (libmpv missing, player, folders, window)
+│  │  ├─ logging.rs      re-exports the core log; opens the log folder in explorer.exe
+│  │  ├─ sources/spotify/ Spotify playback account and web player (WebView2)
+│  │  ├─ audio/          libmpv wrapper, engine routing, player recovery/source switching
+│  │  ├─ media/          souvlaki media keys, SMTC identity
+│  │  └─ lyrics/         lyrics lookup
 │  └─ binaries/          libmpv, yt-dlp and Deno sidecars (not committed; fetched via scripts/fetch-pinned-binaries.ps1)
 ├─ src/                  Svelte 5 app
 │  ├─ styles/            modular stylesheets (`tokens`, `base`, `primitives`, `layout`, `media`, `tracks`, `motion`) imported by `app.css`

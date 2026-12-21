@@ -7,7 +7,7 @@ import svelteConfig from './svelte.config.js';
 
 export default defineConfig(
   // Spikes are throwaway code with their own setup; .claude and claude have local notes/tests.
-  globalIgnores(['dist/', 'src-tauri/', 'spikes/', '.claude/', 'claude/']),
+  globalIgnores(['dist/', 'mobile/dist/', 'src-tauri/', 'spikes/', '.claude/', 'claude/']),
   js.configs.recommended,
   ts.configs.strict,
   svelte.configs.recommended,

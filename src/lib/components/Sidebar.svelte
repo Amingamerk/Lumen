@@ -1,5 +1,5 @@
 <!--
-  The library panel: the logo, Home, Discover and Library, "New playlist", then the
+  The library panel: Home, Discover and Library, "New playlist", then the
   library's lists and artists with their filters. Now Playing tucks it away whole
   and pulls it out again; there is no icon rail.
 -->
@@ -31,7 +31,6 @@
   } from '../libraryItems';
   import { SOURCE_NAMES } from '../sources';
   import type { LibraryPart } from '../stores/library.svelte';
-  import BrandMark from './BrandMark.svelte';
   import CoverArt from './CoverArt.svelte';
   import Chip from './ui/Chip.svelte';
   import ChromeIcon from './ui/ChromeIcon.svelte';
@@ -59,7 +58,7 @@
     onhide?: (playlistId: string) => void;
     /** Opens a playlist to rename it. */
     onrename?: (playlistId: string) => void;
-    /** Opens a playlist to confirm deleting it. */
+    /** Asks to delete one of Lumen's own playlists. Imported ones have no Delete. */
     ondelete?: (playlistId: string) => void;
   }
 
@@ -246,10 +245,6 @@
 {/snippet}
 
 <nav class="sidebar scroller" aria-label="Main">
-  <div class="brand" data-titlebar>
-    <BrandMark />
-  </div>
-
   <ul class="flex flex-col gap-1">
     {#each destinations as { view, label, Icon }, order (view)}
       {@const current = route?.view === view}
@@ -299,14 +294,20 @@
   {/if}
 
   <div class="library-chips" role="group" aria-label="Filter your library">
-    {#each KINDS as { value, label } (value)}
-      <Chip selected={kind === value} onselect={() => pickKind(value)}>{label}</Chip>
-    {/each}
-    {#each sources as value (value)}
-      <Chip selected={shownSource === value} onselect={() => pickSource(value)}>
-        {SOURCE_NAMES[value]}
-      </Chip>
-    {/each}
+    <div class="library-chip-row">
+      {#each KINDS as { value, label } (value)}
+        <Chip selected={kind === value} onselect={() => pickKind(value)}>{label}</Chip>
+      {/each}
+    </div>
+    {#if sources.length}
+      <div class="library-chip-row">
+        {#each sources as value (value)}
+          <Chip selected={shownSource === value} onselect={() => pickSource(value)}>
+            {SOURCE_NAMES[value]}
+          </Chip>
+        {/each}
+      </div>
+    {/if}
   </div>
 
   <div class="library-tools">
@@ -393,7 +394,8 @@
                       Icon: EyeSlashIcon,
                       onselect: () => onhide(item.id),
                     },
-                    ...(ondelete
+                    // Imported playlists are hidden, not deleted.
+                    ...(ondelete && !item.from
                       ? [
                           {
                             label: 'Delete playlist',

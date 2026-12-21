@@ -10,8 +10,8 @@ use std::{fs, io};
 use serde::Serialize;
 use uuid::Uuid;
 
+use super::Login;
 use super::Session;
-use super::search::Login;
 use super::web_player::Paused;
 use crate::secrets::{SecretError, SecretStore};
 

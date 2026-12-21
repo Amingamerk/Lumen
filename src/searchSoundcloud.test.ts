@@ -34,7 +34,7 @@ async function openSearch(
   render(App, { props: appStores(bridge) });
   await screen.findByRole('link', { name: 'Night shift, playlist' });
   await showSearch();
-  await main().findByRole('searchbox');
+  await within(screen.getByRole('banner')).findByRole('searchbox');
   return bridge;
 }
 

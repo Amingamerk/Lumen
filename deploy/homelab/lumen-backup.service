@@ -1,0 +1,56 @@
+# Oneshot systemd service for daily online backups of Lumen's SQLite library.
+# Triggered by lumen-backup.timer. Safe to run while lumen-server.service is active.
+
+[Unit]
+Description=Online SQLite backup for Lumen library
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=lumen
+Group=lumen
+DynamicUser=no
+
+Environment=LUMEN_DATA_DIR=/var/lib/lumen
+Environment=LUMEN_BACKUP_RETENTION=14
+
+# Uses SQLite's online backup API (.backup) with a 10s busy timeout so backups
+# stay consistent while lumen-server is running, then prunes backups older than
+# the newest LUMEN_BACKUP_RETENTION files.
+# If your lumen-server build provides a native `lumen-server backup` subcommand,
+# you can replace this ExecStart with `/usr/local/bin/lumen-server backup`.
+ExecStart=/bin/sh -eu -c '\
+  umask 077; \
+  db="${LUMEN_DATA_DIR}/library.db"; \
+  backup_dir="${LUMEN_DATA_DIR}/backups"; \
+  retention="${LUMEN_BACKUP_RETENTION:-14}"; \
+  if [ ! -f "$db" ]; then echo "Lumen database not found at $db; skipping backup." >&2; exit 0; fi; \
+  mkdir -p "$backup_dir"; \
+  stamp="$(date -u +%Y%m%d-%H%M%S)"; \
+  dest="${backup_dir}/library-${stamp}.db"; \
+  sqlite3 -cmd ".timeout 10000" "$db" ".backup '\''${dest}'\''"; \
+  ls -1t "${backup_dir}"/library-*.db 2>/dev/null | tail -n "+$((retention + 1))" | xargs -r rm -f -- \
+'
+
+# Sandboxing and hardening.
+# ReadWritePaths covers /var/lib/lumen so SQLite can access WAL/SHM lock files during .backup.
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/lumen
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077

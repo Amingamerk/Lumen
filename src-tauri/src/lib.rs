@@ -1,26 +1,19 @@
 //! Lumen's Rust core. Application state lives here; the webview only renders it.
 
-mod art;
 mod audio;
 mod ipc;
-mod library;
 mod logging;
 mod lyrics;
-mod matching;
 mod media;
-mod queue;
-mod recs;
-mod release;
-mod resolver;
-mod secrets;
 mod shell;
 pub mod sleep_timer;
 mod sources;
 mod startup;
-mod state;
 
 pub use lumen_core::paths;
-pub(crate) use lumen_core::{catalog, guard, sync};
+pub(crate) use lumen_core::{
+    art, catalog, guard, library, matching, queue, recs, release, resolver, secrets, state, sync,
+};
 
 use startup::Failure;
 use tauri::{Manager, RunEvent, WindowEvent};

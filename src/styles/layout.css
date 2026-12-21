@@ -3,17 +3,31 @@
   .shell {
     display: grid;
     grid-template-areas:
+      'topbar topbar'
       'sidebar stage'
       'player player';
     grid-template-columns: minmax(var(--panel-left-min, 220px), var(--panel-left)) minmax(440px, 1fr);
-    grid-template-rows: minmax(0, 1fr) var(--player-height);
+    grid-template-rows: var(--topbar-height) minmax(0, 1fr) var(--player-height);
     height: 100dvh;
+  }
+
+  /* The window's chrome: one bar across the whole width, above every panel. It is
+     not part of any page, so nothing that happens below it can move it. */
+  .shell-top {
+    grid-area: topbar;
+    position: relative;
+    z-index: calc(var(--z-sticky) + 1);
+    min-width: 0;
+    background: var(--color-night);
+    /* A hairline instead of a shadow: no blur to paint, and it stays razor sharp. */
+    box-shadow: inset 0 -1px 0 var(--color-edge);
   }
 
   /* The right panel takes a third column. In a tight window the side panels give
      way before the main view does. */
   .shell[data-right='open'] {
     grid-template-areas:
+      'topbar topbar topbar'
       'sidebar stage queue'
       'player player player';
     grid-template-columns:
@@ -109,17 +123,9 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    padding: 12px;
+    padding: 4px 12px 12px;
+    background: var(--color-night);
     user-select: none;
-  }
-
-  .brand {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 4px 0 16px 10px;
   }
 
   .sidebar-rule {
@@ -191,16 +197,30 @@
     font-size: var(--text-meta);
   }
 
-  /* Keep the three primary sidebar filter chips on one row without orphan wrap. */
+  /* Kinds on one row, connected sources on their own row below. */
   .sidebar .library-chips {
+    flex-direction: column;
+    flex-wrap: nowrap;
     gap: 5px;
     padding-inline: 0;
   }
 
+  .library-chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    min-width: 0;
+  }
+
   .sidebar .library-chips .chip {
+    flex: 0 1 auto;
+    min-width: 0;
     height: 26px;
     padding-inline: 8px;
+    overflow: hidden;
     font-size: var(--text-table);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* The name search on the left, the sort order on the right. */
@@ -329,56 +349,52 @@
 
   .main-scroller {
     height: 100%;
-    /* What the keyboard scrolls to stops below the top bar. */
-    scroll-padding-top: var(--topbar-height);
   }
 
-  /* Stays at the top while the page scrolls under it, and fades in. */
-  .topbar {
-    position: sticky;
-    top: 0;
-    z-index: calc(var(--z-sticky) + 1);
-    isolation: isolate;
-  }
-
-  .topbar::before {
-    content: '';
-    position: absolute;
-    z-index: -1;
-    inset: 0;
-    background: var(--color-deck);
-    opacity: var(--fade, 0);
-  }
-
-  /* The colour of the page's header: see lib/pageTint.svelte.ts. */
-  .topbar[data-tone]::before {
-    background: color-mix(in oklab, var(--ground) 80%, var(--color-deck));
-  }
-
+  /*
+   * The top bar: back and forward on the left, the search field dead centre of the
+   * window, Settings and the caption buttons on the right. The two outer columns
+   * are the same width, so the field sits on the window's own middle, not on the
+   * middle of what is left between them.
+   */
   .topbar-row {
+    --topbar-side: 208px;
     display: grid;
-    /* Back and forward on the left, the search field centred and wide, the rest on the right. */
-    grid-template-columns: minmax(max-content, 1fr) minmax(0, 34rem) minmax(max-content, 1fr);
+    grid-template-columns:
+      minmax(max-content, 1fr) minmax(0, 34rem)
+      minmax(max-content, 1fr);
     align-items: center;
     gap: 16px;
-    height: var(--topbar-height);
-    padding-inline: 16px;
+    height: 100%;
     user-select: none;
+  }
+
+  .topbar-row > :first-child,
+  .topbar-row > :last-child {
+    min-width: var(--topbar-side);
   }
 
   .topbar-row > :first-child {
     justify-self: start;
+    padding-left: 16px;
   }
 
-  /* The utility corner: Settings centred on the bar's height, before the caption buttons. */
+  /* The utility corner, as tall as the bar so Settings and the caption buttons
+     share one centreline. It stops short of the caption buttons, which are laid
+     over the right edge of the window. */
   .topbar-row > :last-child {
     justify-self: end;
     height: 100%;
+    padding-right: calc(3 * var(--caption-width) + 6px);
   }
 
-  /* The stage reaches the window's top right: leave room for the caption buttons. */
-  .shell:not([data-right='open']) .topbar-row {
-    padding-right: calc(3 * var(--caption-width) + 8px);
+  /* One hairline between the app's own buttons and the window's. */
+  .topbar-rule {
+    flex: none;
+    width: 1px;
+    height: 20px;
+    margin-inline: 4px 0;
+    background: var(--color-edge);
   }
 
   /* Caption buttons: over every view and dialog, so the window can always go. */
@@ -388,6 +404,7 @@
     right: 0;
     z-index: var(--z-window);
     display: flex;
+    height: var(--caption-height);
     user-select: none;
   }
 
@@ -535,6 +552,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+    padding-top: 12px;
   }
 
   .home-greeting {
@@ -551,7 +569,7 @@
     flex-direction: column;
     gap: 12px;
     min-height: 0;
-    padding: calc(var(--caption-height) + 8px) 12px 12px;
+    padding: 16px 12px 12px;
     background: var(--color-night);
     user-select: none;
   }
@@ -561,6 +579,7 @@
   @media (max-width: 1099px) {
     .shell[data-right='open'] {
       grid-template-areas:
+        'topbar topbar'
         'sidebar stage'
         'player player';
       grid-template-columns: minmax(var(--panel-left-min, 220px), var(--panel-left)) minmax(440px, 1fr);
@@ -687,6 +706,8 @@
     gap: 16px;
     padding-inline: 16px;
     background: var(--color-night);
+    /* The same hairline as under the top bar: chrome above and below the panels. */
+    box-shadow: inset 0 1px 0 var(--color-edge);
     user-select: none;
   }
 
@@ -754,6 +775,13 @@
     border-radius: var(--radius-card);
     background: var(--color-raise);
     color: var(--color-ink-faint);
+  }
+
+  /* The play button is the one control the eye lands on: a little larger, and it
+     lifts a touch under the pointer. Transform only, so nothing is repainted. */
+  .player-centre .icon-btn-accent {
+    width: 36px;
+    height: 36px;
   }
 
   /* A button that cannot act does not light up under the pointer. */

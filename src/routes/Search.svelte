@@ -318,29 +318,24 @@
   <h1 class="page-title">Search</h1>
 
   <div class="search-filters mt-6">
-    <fieldset class="search-filter-row">
+    <fieldset class="search-filter-group">
       <legend class="sr-only">Source</legend>
-      <span class="search-filter-label" aria-hidden="true">Source</span>
-      <div class="flex flex-wrap gap-2">
-        {#each chips as { value, label } (value)}
-          <Chip name="source" {value} selected={filter === value} onselect={() => choose(value)}>
-            <span translate={value === 'all' ? undefined : 'no'}>{label}</span>
-          </Chip>
-        {/each}
-      </div>
+      {#each chips as { value, label } (value)}
+        <Chip name="source" {value} selected={filter === value} onselect={() => choose(value)}>
+          <span translate={value === 'all' ? undefined : 'no'}>{label}</span>
+        </Chip>
+      {/each}
     </fieldset>
 
     {#if typedSearch}
-      <fieldset class="search-filter-row search-type-row">
+      <span class="search-filter-divider" aria-hidden="true"></span>
+      <fieldset class="search-filter-group">
         <legend class="sr-only">Type</legend>
-        <span class="search-filter-label" aria-hidden="true">Type</span>
-        <div class="flex flex-wrap gap-2">
-          {#each kinds as { value, label } (value)}
-            <Chip name="type" {value} selected={kind === value} onselect={() => chooseKind(value)}>
-              <span>{label}</span>
-            </Chip>
-          {/each}
-        </div>
+        {#each kinds as { value, label } (value)}
+          <Chip name="type" {value} selected={kind === value} onselect={() => chooseKind(value)}>
+            <span>{label}</span>
+          </Chip>
+        {/each}
       </fieldset>
     {/if}
   </div>
@@ -443,28 +438,24 @@
 </div>
 
 <style>
+  /* Source and type chips share one wrapping row, set apart by a thin divider. */
   .search-filters {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .search-filter-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px 12px;
+    gap: 8px 14px;
   }
 
-  .search-type-row {
-    padding-top: 10px;
-    border-top: 1px solid var(--color-edge);
+  .search-filter-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 
-  .search-filter-label {
-    min-width: 3.5rem;
-    font-size: var(--text-table);
-    font-weight: 600;
-    color: var(--color-ink-faint);
+  .search-filter-divider {
+    align-self: stretch;
+    width: 1px;
+    margin-block: 4px;
+    background: var(--color-edge);
   }
 </style>

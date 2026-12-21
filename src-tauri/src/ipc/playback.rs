@@ -32,7 +32,11 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, paths: &AppPaths) -> anyhow::Result
     let cache = paths.cache_dir.clone();
     let youtube = Arc::clone(app.state::<AccountHandle>().youtube());
     let mut youtube_resolver = YouTubeResolver::new(
-        Sidecars::bundled(),
+        // A development build also looks in the source tree's sidecar folder.
+        Sidecars::bundled(
+            cfg!(debug_assertions)
+                .then(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries")),
+        ),
         SystemClock::default(),
         youtube,
         jar_dir(),

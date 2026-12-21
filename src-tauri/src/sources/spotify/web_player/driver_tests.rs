@@ -5,12 +5,12 @@ use std::time::Duration;
 
 use tokio::sync::mpsc;
 
-use super::super::gate::tests::MemoryGate;
 use super::super::page::{Action, Location, Media as PageMedia, PageState, Reading};
-use super::super::safety::{Endpoint, Seen};
 use super::super::{AdCounts, Gate, Paused, StopReason, WebEngine, web_engine};
 use super::*;
 use crate::audio::{Engine, EngineError, EngineEvent, Media};
+use crate::sources::spotify::MemoryGate;
+use crate::sources::spotify::safety::{Endpoint, Seen};
 use crate::sources::youtube::GateClock;
 use crate::sources::youtube::testing::FakeClock;
 

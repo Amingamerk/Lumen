@@ -146,7 +146,6 @@
                   <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} size={300} />
                 </span>
                 <span class="seed-text">
-                  <span class="seed-kicker">Mix</span>
                   <span class="seed-title">{track.title}</span>
                   <span class="seed-artist">{artists}</span>
                 </span>

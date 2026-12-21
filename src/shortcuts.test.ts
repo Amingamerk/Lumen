@@ -14,7 +14,8 @@ async function openApp(bridge = fakeBridge()) {
 }
 
 const main = () => within(screen.getByRole('main'));
-const searchbox = () => main().getByRole<HTMLInputElement>('searchbox');
+const searchbox = () =>
+  within(screen.getByRole('banner')).getByRole<HTMLInputElement>('searchbox');
 const row = () =>
   main().findByRole('button', { name: 'Play Harbor Lights by Mira Sol, Juno Park' });
 

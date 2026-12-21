@@ -147,7 +147,7 @@
     margin-bottom: -1px;
     padding: 10px 2px;
     border-bottom: 2px solid transparent;
-    color: var(--color-ink-faint);
+    color: var(--color-ink-soft, var(--color-ink));
     font-family: var(--font-display);
     font-size: 1rem;
     font-weight: 700;

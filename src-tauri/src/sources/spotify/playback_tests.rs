@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use super::super::search::Login;
 use super::*;
 use crate::library::testing::library_at;
 use crate::secrets::fake::MemoryStore;
-use crate::sources::spotify::session::fake::session;
+use crate::sources::spotify::Login;
+use crate::sources::spotify::testing::session;
 use crate::sources::spotify::{CREDENTIAL_SERVICE, LIST_CREDENTIAL_SERVICE, Spotify};
 use crate::sources::youtube::testing::{FakeClock, FakeTransport, TempDir};
 

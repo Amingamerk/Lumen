@@ -831,7 +831,7 @@ impl Drop for Alive<'_> {
     }
 }
 
-impl YtDlp for Arc<Ytdlp> {
+impl YtDlp for Ytdlp {
     fn deno(&self) -> Result<PathBuf, ResolveError> {
         Ok("deno.exe".into())
     }
