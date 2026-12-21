@@ -18,9 +18,9 @@ export class CatalogStore {
   home = $state.raw<HomeView | null>(null);
   /** The source chip chosen on Home. Rust filters the shelves by it. */
   homeSource = $state.raw<SourceFilter>('all');
-  /** Home's recommendation rows, as they were when this visit began. */
+  /** Home's recommendation rows. The last visit's stay until this visit's arrive. */
   recs = $state.raw<HomeRecs | null>(null);
-  /** The Discover page, as it was asked for on this visit. */
+  /** The Discover page. The last answer stays until a newer one arrives. */
   discover = $state.raw<DiscoverView | null>(null);
   /** The source chip chosen on Discover. Rust filters the sections by it. */
   discoverSource = $state.raw<SourceFilter>('all');
@@ -102,13 +102,13 @@ export class CatalogStore {
    */
   async loadRecs(): Promise<void> {
     const ask = ++this.#recAsks;
-    this.recs = null;
-    let found: HomeRecs = { because: null, more: [], rediscover: [] };
+    let found: HomeRecs | null = null;
     await this.#ask(
       () => this.#bridge.getHomeRecs(),
       (answer) => (found = answer),
     );
-    if (ask === this.#recAsks) this.recs = found;
+    // A failed ask keeps the rows there were. With none, the rows are empty, not unknown.
+    if (ask === this.#recAsks) this.recs = found ?? this.recs ?? { because: null, more: [], rediscover: [] };
   }
 
   /**
@@ -116,7 +116,6 @@ export class CatalogStore {
    * the cards stay where they are while the page is open.
    */
   openDiscover(): Promise<void> {
-    this.discover = null;
     return this.#loadDiscover();
   }
 
@@ -126,15 +125,21 @@ export class CatalogStore {
     return this.#loadDiscover();
   }
 
-  #loadDiscover(): Promise<void> {
+  async #loadDiscover(): Promise<void> {
     const ask = ++this.#discoverAsks;
     const source = this.discoverSource === 'all' ? null : this.discoverSource;
-    return this.#ask(
+    let answered = false;
+    await this.#ask(
       () => this.#bridge.getDiscover(source),
       (view) => {
+        answered = true;
         if (ask === this.#discoverAsks) this.discover = view;
       },
     );
+    // The page on show stays, so the chip goes back to the source it belongs to.
+    if (!answered && ask === this.#discoverAsks && this.discover) {
+      this.discoverSource = this.discover.source ?? 'all';
+    }
   }
 
   /**

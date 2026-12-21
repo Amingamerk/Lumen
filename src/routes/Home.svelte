@@ -118,6 +118,7 @@
       spotifyPlayback?.connected === true,
   );
   const showEmpty = $derived(empty && !source && (servicesLoaded || serviceConnected));
+  const chipsShown = $derived(!showEmpty && home !== null);
 
   /** A song with no match plays only on the Spotify playback account. */
   const waiting = (track: TrackRow) => track.unmatched === true && !connected();
@@ -170,21 +171,20 @@
 {/snippet}
 
 <div class="page home">
-  {#if !showEmpty && home}
-    <fieldset class="home-chips">
-      <legend class="sr-only">Source</legend>
-      {#each CHIPS as { value, label } (value)}
-        <Chip
-          name="home-source"
-          {value}
-          selected={catalog.homeSource === value}
-          onselect={() => void catalog.setHomeSource(value)}
-        >
-          {label}
-        </Chip>
-      {/each}
-    </fieldset>
-  {/if}
+  <!-- Hidden, not left out: the greeting does not move when the chips appear. -->
+  <fieldset class="home-chips" style:visibility={chipsShown ? null : 'hidden'} disabled={!chipsShown}>
+    <legend class="sr-only">Source</legend>
+    {#each CHIPS as { value, label } (value)}
+      <Chip
+        name="home-source"
+        {value}
+        selected={catalog.homeSource === value}
+        onselect={() => void catalog.setHomeSource(value)}
+      >
+        {label}
+      </Chip>
+    {/each}
+  </fieldset>
 
   <h1 class="home-greeting">{hello}</h1>
 
