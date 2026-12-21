@@ -329,6 +329,20 @@
     pointer-events: none;
   }
 
+  .stage[data-view='discover'] .beam {
+    left: -330px;
+  }
+
+  .stage[data-view='library'] .beam {
+    left: -390px;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .beam {
+      transition: left 450ms var(--ease-glide);
+    }
+  }
+
   .beam::after {
     content: '';
     position: absolute;

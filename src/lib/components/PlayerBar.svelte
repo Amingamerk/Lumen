@@ -1,5 +1,6 @@
 <!-- The player's controls. It shows what Rust says and asks Rust for changes. -->
 <script lang="ts">
+  import ArrowsInSimpleIcon from 'phosphor-svelte/lib/ArrowsInSimpleIcon';
   import ArrowsOutSimpleIcon from 'phosphor-svelte/lib/ArrowsOutSimpleIcon';
   import CheckIcon from 'phosphor-svelte/lib/CheckIcon';
   import MoonIcon from 'phosphor-svelte/lib/MoonIcon';
@@ -416,7 +417,11 @@
           aria-pressed={nowPlayingOpen}
           onclick={() => ontogglenowplaying()}
         >
-          <ArrowsOutSimpleIcon size={20} aria-hidden="true" />
+          {#if nowPlayingOpen}
+            <ArrowsInSimpleIcon size={20} aria-hidden="true" data-icon="arrows-in" />
+          {:else}
+            <ArrowsOutSimpleIcon size={20} aria-hidden="true" data-icon="arrows-out" />
+          {/if}
         </IconButton>
       </Tooltip>
     {/if}
