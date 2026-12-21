@@ -43,7 +43,7 @@ fn turn_for(source: &[u8]) -> Option<std::sync::MutexGuard<'static, ()>> {
 /// Small thumbnails resize fast with a triangle filter; the big picture keeps
 /// a sharper one.
 fn filter_for(px: u32) -> FilterType {
-    if px <= 256 {
+    if px <= 300 {
         FilterType::Triangle
     } else {
         FilterType::CatmullRom
@@ -256,5 +256,12 @@ mod tests {
         assert!(large.recv_timeout(Duration::from_millis(500)).is_err());
         drop(under_way);
         assert_eq!(large.recv_timeout(Duration::from_secs(20)), Ok(true));
+    }
+
+    #[test]
+    fn filter_for_uses_triangle_for_thumbnails_and_catmull_rom_for_full() {
+        assert_eq!(filter_for(Size::Small.px()), FilterType::Triangle);
+        assert_eq!(filter_for(Size::Large.px()), FilterType::Triangle);
+        assert_eq!(filter_for(Size::Full.px()), FilterType::CatmullRom);
     }
 }
