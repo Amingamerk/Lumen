@@ -66,6 +66,9 @@ pub enum GateError {
 }
 
 const SPACING: Duration = Duration::from_secs(1);
+/// Between two yt-dlp runs. One the user waits for may come [`SPACING`] after a
+/// background one; what it saves is added to the wait of the next background
+/// run, so there are no more runs over time.
 const YT_DLP_SPACING: Duration = Duration::from_secs(5);
 /// Between a request and the one that follows from its answer at once.
 pub const FOLLOW_GAP: Duration = Duration::from_millis(150);
@@ -93,22 +96,46 @@ pub struct Gate<C> {
 #[derive(Default)]
 struct Ends {
     any: Option<Duration>,
-    yt_dlp: Option<Duration>,
+    yt_dlp: Option<YtDlpEnd>,
+    /// How much of the yt-dlp spacing was taken early and not yet given back.
+    owed: Duration,
     /// The chain of the run that ended last.
     chain: Option<Chain>,
 }
 
+/// How the last yt-dlp run ended.
+#[derive(Clone, Copy)]
+struct YtDlpEnd {
+    at: Duration,
+    /// Whether nobody was waiting for it.
+    background: bool,
+}
+
 impl Ends {
-    /// The earliest time a run of `kind` may start.
-    fn earliest(&self, kind: Kind, link: Option<Link>) -> Duration {
+    /// The earliest time a run of `kind` may start. `background` says that
+    /// nobody waits for it.
+    fn earliest(&self, kind: Kind, link: Option<Link>, background: bool) -> Duration {
         let follows = matches!(link, Some(Link::Follows(chain)) if self.chain == Some(chain));
         let spacing = if follows { FOLLOW_GAP } else { SPACING };
         let after_any = self.any.map(|end| end + spacing);
-        let after_yt_dlp = self
-            .yt_dlp
-            .filter(|_| kind == Kind::YtDlp)
-            .map(|end| end + YT_DLP_SPACING);
+        let after_yt_dlp = self.yt_dlp.filter(|_| kind == Kind::YtDlp).map(|end| {
+            let spacing = match (background, end.background) {
+                (true, _) => YT_DLP_SPACING + self.owed,
+                (false, true) => SPACING,
+                (false, false) => YT_DLP_SPACING,
+            };
+            end.at + spacing
+        });
         after_any.max(after_yt_dlp).unwrap_or_default()
+    }
+
+    /// Settles what is owed as a yt-dlp run starts at `now`: a run that comes
+    /// early adds to it, and time beyond the spacing pays it off.
+    fn settle(&mut self, now: Duration) {
+        if let Some(end) = self.yt_dlp {
+            let gap = now.saturating_sub(end.at);
+            self.owed = (self.owed + YT_DLP_SPACING).saturating_sub(gap);
+        }
     }
 }
 
@@ -135,6 +162,7 @@ struct Running<'a, C: GateClock> {
     clock: &'a C,
     kind: Kind,
     link: Option<Link>,
+    lane: Option<&'a Lane>,
 }
 
 impl<C: GateClock> Drop for Running<'_, C> {
@@ -143,7 +171,11 @@ impl<C: GateClock> Drop for Running<'_, C> {
         self.ends.any = Some(now);
         self.ends.chain = self.link.map(Link::chain);
         if self.kind == Kind::YtDlp {
-            self.ends.yt_dlp = Some(now);
+            self.ends.yt_dlp = Some(YtDlpEnd {
+                at: now,
+                // The user may have come to wait for it on the way.
+                background: self.lane.is_some_and(|lane| !lane.urgent()),
+            });
         }
     }
 }
@@ -231,7 +263,7 @@ impl<C: GateClock> Gate<C> {
             }
             still_wanted()?;
             let wait = ends
-                .earliest(kind, link)
+                .earliest(kind, link, background.is_some())
                 .saturating_sub(self.clock.monotonic());
             if wait.is_zero() {
                 break ends;
@@ -249,11 +281,15 @@ impl<C: GateClock> Gate<C> {
             still_wanted()?;
             break ends;
         };
+        if kind == Kind::YtDlp {
+            ends.settle(self.clock.monotonic());
+        }
         let running = Running {
             ends: &mut ends,
             clock: &self.clock,
             kind,
             link,
+            lane: lane.as_ref(),
         };
         let (verdict, output) = work().await;
         drop(running);
@@ -690,5 +726,108 @@ mod tests {
         linked(Link::Follows(chain)).await.unwrap();
 
         assert_eq!(f.clock.slept(), [FOLLOW_GAP, SECOND, SECOND]);
+    }
+
+    /// A yt-dlp run that nobody waits for, as a resolve ahead is.
+    async fn run_behind(gate: &Gate<FakeClock>) {
+        lane::in_background(run(gate, Kind::YtDlp, Verdict::Success))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_song_the_user_waits_for_starts_soon_after_a_background_yt_dlp_run() {
+        let f = fixture();
+
+        run_behind(&f.gate).await;
+        run(&f.gate, Kind::YtDlp, Verdict::Success).await.unwrap();
+
+        assert_eq!(f.clock.slept(), [SECOND]);
+    }
+
+    #[tokio::test]
+    async fn a_pick_that_ends_a_background_yt_dlp_run_starts_soon_after_it() {
+        let f = fixture();
+        let gate = Arc::clone(&f.gate);
+        let ahead = tokio::spawn(lane::in_background(async move {
+            gate.run(
+                Kind::YtDlp,
+                || true,
+                || async {
+                    std::future::pending::<()>().await;
+                    (Verdict::Success, ())
+                },
+            )
+            .await
+        }));
+        settle().await;
+        ahead.abort();
+        assert!(ahead.await.is_err());
+
+        run(&f.gate, Kind::YtDlp, Verdict::Success).await.unwrap();
+
+        assert_eq!(f.clock.slept(), [SECOND]);
+    }
+
+    #[tokio::test]
+    async fn picks_in_a_row_stay_five_seconds_apart() {
+        let f = fixture();
+
+        run_behind(&f.gate).await;
+        for _ in 0..3 {
+            run(&f.gate, Kind::YtDlp, Verdict::Success).await.unwrap();
+        }
+
+        assert_eq!(f.clock.slept(), [SECOND, 5 * SECOND, 5 * SECOND]);
+    }
+
+    #[tokio::test]
+    async fn background_yt_dlp_runs_give_back_the_time_a_pick_took() {
+        let f = fixture();
+
+        for _ in 0..3 {
+            run_behind(&f.gate).await;
+            run(&f.gate, Kind::YtDlp, Verdict::Success).await.unwrap();
+        }
+        run_behind(&f.gate).await;
+
+        // Two runs take ten seconds of spacing, as they always did.
+        let (pick, behind) = (SECOND, 9 * SECOND);
+        assert_eq!(f.clock.slept(), [pick, behind, pick, behind, pick, behind]);
+    }
+
+    #[tokio::test]
+    async fn time_that_passes_pays_back_what_a_pick_took() {
+        let f = fixture();
+        run_behind(&f.gate).await;
+        run(&f.gate, Kind::YtDlp, Verdict::Success).await.unwrap();
+        // Two seconds more than the spacing: two of the four owed are paid.
+        f.clock.advance(7 * SECOND);
+        run(&f.gate, Kind::YtDlp, Verdict::Success).await.unwrap();
+
+        run_behind(&f.gate).await;
+
+        assert_eq!(f.clock.slept(), [SECOND, 7 * SECOND]);
+    }
+
+    #[tokio::test]
+    async fn a_background_run_the_user_came_to_wait_for_counts_as_a_pick() {
+        let f = fixture();
+        let lane = Lane::background();
+        let promote = lane.clone();
+        lane.hold(f.gate.run(
+            Kind::YtDlp,
+            || true,
+            || async move {
+                promote.promote();
+                (Verdict::Success, ())
+            },
+        ))
+        .await
+        .unwrap();
+
+        run(&f.gate, Kind::YtDlp, Verdict::Success).await.unwrap();
+
+        assert_eq!(f.clock.slept(), [5 * SECOND]);
     }
 }
