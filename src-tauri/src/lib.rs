@@ -78,11 +78,14 @@ fn build_and_run(
     stages: &startup::Stages,
     paths: Option<&paths::AppPaths>,
 ) -> Result<(), tauri::Error> {
-    let paths = paths.ok_or_else(|| {
-        tauri::Error::Anyhow(anyhow::anyhow!(
-            "there is no local app data folder for Lumen's files"
-        ))
-    })?;
+    let paths = stages.mark(
+        Failure::Folders,
+        paths.ok_or_else(|| {
+            tauri::Error::Anyhow(anyhow::anyhow!(
+                "there is no local app data folder for Lumen's files"
+            ))
+        }),
+    )?;
     let list = state::wants_list(&args);
     let keep = state::wants_kept_list(&args);
     let quit_on_close = ipc::tray::wants_quit_on_close(&args);
@@ -116,12 +119,12 @@ fn build_and_run(
             });
         })
         .manage(logs.clone())
-        .manage((*paths).clone())
+        .manage(paths.clone())
         .manage(ipc::SharedState::new(state::AppState::from_args(args)))
         .setup({
             let stages = stages.clone();
             let logs = logs.clone();
-            let paths = (*paths).clone();
+            let paths = paths.clone();
             move |app| {
                 // The single-instance plugin has run by now: a second launch has
                 // already exited, so the log's files may rotate.

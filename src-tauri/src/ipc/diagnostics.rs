@@ -195,9 +195,8 @@ pub async fn get_diagnostics<R: Runtime>(
     spotify: State<'_, SpotifyHandle>,
     playback: State<'_, SpotifyPlaybackHandle>,
     logs: State<'_, Logs>,
-    paths: State<'_, AppPaths>,
 ) -> Result<String, String> {
-    let update_dir = Some(paths.bin_dir.clone());
+    let update_dir = Some(app.state::<AppPaths>().bin_dir.clone());
     let resolver_prefers_updated = resolver.youtube.ytdlp().chosen_is_updated().await;
     let lumen_version = app.package_info().version.to_string();
     let youtube = Arc::clone(account.youtube());
