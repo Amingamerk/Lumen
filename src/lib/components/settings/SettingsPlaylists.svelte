@@ -14,6 +14,7 @@
 
 <section class="mt-9" aria-labelledby="settings-playlists">
   <h2 id="settings-playlists" class="shelf-title mb-2">Playlists</h2>
+  <div class="settings-card">
   <div class="settings-accounts">
     <p class="text-ink-faint text-sm">
       Playlists you hide or delete stay that way when Lumen updates your library. Everything here
@@ -85,6 +86,7 @@
       </RestoreDisclosure>
     {/if}
     {#if playlists.error}<p class="text-sm" role="alert">{playlists.error}</p>{/if}
+  </div>
   </div>
 </section>
 

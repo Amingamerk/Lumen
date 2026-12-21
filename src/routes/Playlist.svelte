@@ -273,3 +273,16 @@
     </EmptyState>
   </div>
 {/if}
+
+<style>
+  /* Subtle pill on hover for the round hero buttons (not the accent play button). */
+  .hero-actions :global(.icon-btn:not(.icon-btn-accent)) {
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .hero-actions :global(.icon-btn:not(.icon-btn-accent):hover),
+  .hero-actions :global(.icon-btn[aria-pressed='true']) {
+    background: color-mix(in oklab, var(--color-ink) 10%, transparent);
+    color: var(--color-ink);
+  }
+</style>

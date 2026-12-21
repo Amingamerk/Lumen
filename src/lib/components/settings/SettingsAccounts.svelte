@@ -158,6 +158,38 @@
 </section>
 
 <style>
+  /* Each service is its own card; the status reads as a dot and a word. */
+  .settings-accounts :global(.account) {
+    margin-top: 0;
+    padding: 1rem 1.25rem 1rem;
+    border: 1px solid var(--color-edge);
+    border-radius: var(--radius-card);
+    background: color-mix(in oklab, var(--color-raise) 55%, transparent);
+  }
+
+  .settings-accounts :global(.account-status) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .settings-accounts :global(.account-status)::before {
+    content: '';
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--color-ink-faint);
+  }
+
+  .settings-accounts :global(.account-status[data-status='connected'])::before {
+    background: var(--color-lume);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-lume) 22%, transparent);
+  }
+
+  .settings-accounts :global(.account-status[data-status='expired'])::before {
+    background: var(--color-ember);
+  }
+
   .settings-accounts {
     display: grid;
     gap: 0.75rem;

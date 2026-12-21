@@ -36,6 +36,7 @@
 
 <section class="mt-9" aria-labelledby="settings-library-updates">
   <h2 id="settings-library-updates" class="shelf-title mb-2">Library updates</h2>
+  <div class="settings-card">
   <div class="setting">
     <div>
       <label for="{libraryUpdateId}-switch" class="setting-label font-semibold">
@@ -63,10 +64,12 @@
       }}
     />
   </div>
+  </div>
 </section>
 
 <section class="mt-9" aria-labelledby="settings-playback">
   <h2 id="settings-playback" class="shelf-title mb-2">Playback</h2>
+  <div class="settings-card">
   <div class="setting">
     <div>
       <label for="{loudnessId}-switch" class="setting-label font-semibold">
@@ -197,6 +200,7 @@
         toggle.checked = tray.closeToTray ?? true;
       }}
     />
+  </div>
   </div>
 </section>
 
