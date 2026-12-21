@@ -1,15 +1,15 @@
 //! AEAD-encrypted file-backed [`SecretStore`] for headless Unix hosts where
 //! Windows Credential Manager and D-Bus `secret-service` are unavailable.
 
-use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::collections::{BTreeMap, HashMap};
+use std::fs::{self, File};
+use std::io::Read;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use base64::Engine as _;
-use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng};
+use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 
 use super::{SecretError, SecretStore};
@@ -21,6 +21,25 @@ const NONCE_LEN: usize = 12;
 const CREDENTIAL_NAME: &str = "lumen-master-key";
 
 type SecretMap = BTreeMap<String, BTreeMap<String, Vec<u8>>>;
+
+/// Process-wide per-path locks so separate `EncryptedFileStore` instances
+/// sharing one file serialize their read-modify-write cycles.
+static PATH_LOCKS: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn path_lock(path: &Path) -> Arc<Mutex<()>> {
+    let key = fs::canonicalize(path).unwrap_or_else(|_| {
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .map(|cwd| cwd.join(path))
+                .unwrap_or_else(|_| path.to_path_buf())
+        }
+    });
+    let mut locks = PATH_LOCKS.lock().unwrap_or_else(PoisonError::into_inner);
+    Arc::clone(locks.entry(key).or_default())
+}
 
 /// Encrypted file-backed secret store (`0600` permissions, atomic rename).
 ///
@@ -37,11 +56,22 @@ pub struct EncryptedFileStore {
 impl EncryptedFileStore {
     /// Creates a store using an explicit 32-byte master key.
     pub fn new(service: impl Into<String>, file_path: PathBuf, key: [u8; KEY_LEN]) -> Self {
+        let lock = path_lock(&file_path);
         Self {
             service: service.into(),
             file_path,
             key,
-            lock: Arc::new(Mutex::new(())),
+            lock,
+        }
+    }
+
+    /// Returns a handle scoped to another service sharing the same file and lock.
+    pub fn for_service(&self, service: impl Into<String>) -> Self {
+        Self {
+            service: service.into(),
+            file_path: self.file_path.clone(),
+            key: self.key,
+            lock: Arc::clone(&self.lock),
         }
     }
 
@@ -51,28 +81,31 @@ impl EncryptedFileStore {
         service: impl Into<String>,
         file_path: PathBuf,
     ) -> Result<Self, SecretError> {
-        let dir = std::env::var_os("CREDENTIALS_DIRECTORY").ok_or(SecretError::Store)?;
+        let dir = std::env::var_os("CREDENTIALS_DIRECTORY")
+            .filter(|val| !val.is_empty())
+            .ok_or(SecretError::Store)?;
         let key_path = PathBuf::from(dir).join(CREDENTIAL_NAME);
         let bytes = fs::read(&key_path).map_err(|_| SecretError::Store)?;
         let key = decode_key(&bytes)?;
         Ok(Self::new(service, file_path, key))
     }
 
-    /// Loads the master key from a local key file. Refuses files readable or
-    /// writable by group or others (`mode & 0o077 != 0`).
+    /// Loads the master key from a local key file. Opens once and inspects
+    /// `fstat` metadata to avoid TOCTOU, refusing non-regular files and files
+    /// readable or writable by group or others (`mode & 0o077 != 0`).
     pub fn from_key_file(
         service: impl Into<String>,
         file_path: PathBuf,
         key_path: &Path,
     ) -> Result<Self, SecretError> {
-        let mode = fs::metadata(key_path)
-            .map_err(|_| SecretError::Store)?
-            .permissions()
-            .mode();
-        if mode & 0o077 != 0 {
+        let mut file = File::open(key_path).map_err(|_| SecretError::Store)?;
+        let meta = file.metadata().map_err(|_| SecretError::Store)?;
+        if !meta.is_file() || meta.permissions().mode() & 0o077 != 0 {
             return Err(SecretError::Store);
         }
-        let bytes = fs::read(key_path).map_err(|_| SecretError::Store)?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
+            .map_err(|_| SecretError::Store)?;
         let key = decode_key(&bytes)?;
         Ok(Self::new(service, file_path, key))
     }
@@ -97,17 +130,31 @@ impl EncryptedFileStore {
         let nonce = Nonce::from_slice(&raw[nonce_start..ct_start]);
         let plaintext = self
             .cipher()
-            .decrypt(nonce, &raw[ct_start..])
+            .decrypt(
+                nonce,
+                Payload {
+                    msg: &raw[ct_start..],
+                    aad: MAGIC,
+                },
+            )
             .map_err(|_| SecretError::Store)?;
         serde_json::from_slice(&plaintext).map_err(|_| SecretError::Store)
     }
 
     fn write_map(&self, map: &SecretMap) -> Result<(), SecretError> {
+        use std::io::Write;
+
         let plaintext = serde_json::to_vec(map).map_err(|_| SecretError::Store)?;
         let nonce = ChaCha20Poly1305::generate_nonce(&mut OsRng);
         let ciphertext = self
             .cipher()
-            .encrypt(&nonce, plaintext.as_slice())
+            .encrypt(
+                &nonce,
+                Payload {
+                    msg: plaintext.as_slice(),
+                    aad: MAGIC,
+                },
+            )
             .map_err(|_| SecretError::Store)?;
 
         let mut blob = Vec::with_capacity(MAGIC.len() + NONCE_LEN + ciphertext.len());
@@ -115,34 +162,20 @@ impl EncryptedFileStore {
         blob.extend_from_slice(nonce.as_slice());
         blob.extend_from_slice(&ciphertext);
 
-        let parent = self.file_path.parent().unwrap_or_else(|| Path::new("."));
+        let parent = self
+            .file_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
         fs::create_dir_all(parent).map_err(|_| SecretError::Store)?;
 
-        let tmp_path = parent.join(format!(
-            ".{}.tmp-{}",
-            self.file_path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("secrets"),
-            std::process::id()
-        ));
-
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp_path)
+        // `NamedTempFile` uses `O_CREAT | O_EXCL` with `0600` permissions on Unix
+        // and removes the temp file automatically if dropped before `persist`.
+        let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|_| SecretError::Store)?;
+        tmp.write_all(&blob).map_err(|_| SecretError::Store)?;
+        tmp.as_file().sync_all().map_err(|_| SecretError::Store)?;
+        tmp.persist(&self.file_path)
             .map_err(|_| SecretError::Store)?;
-        if file
-            .write_all(&blob)
-            .and_then(|()| file.sync_all())
-            .and_then(|()| fs::rename(&tmp_path, &self.file_path))
-            .is_err()
-        {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(SecretError::Store);
-        }
         Ok(())
     }
 }
@@ -212,6 +245,10 @@ fn decode_key(raw: &[u8]) -> Result<[u8; KEY_LEN], SecretError> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::OpenOptions;
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
     use super::*;
 
     fn test_key(byte: u8) -> [u8; KEY_LEN] {
@@ -253,16 +290,20 @@ mod tests {
         let path = dir.path().join("secrets.enc");
         let key = test_key(9);
         let yt = EncryptedFileStore::new("youtube", path.clone(), key);
-        let sc = EncryptedFileStore::new("soundcloud", path, key);
+        let sc = yt.for_service("soundcloud");
+        let sp = EncryptedFileStore::new("spotify", path, key);
 
         yt.set("k", b"yt-val").unwrap();
         sc.set("k", b"sc-val").unwrap();
+        sp.set("k", b"sp-val").unwrap();
         assert_eq!(yt.get("k"), Ok(Some(b"yt-val".to_vec())));
         assert_eq!(sc.get("k"), Ok(Some(b"sc-val".to_vec())));
+        assert_eq!(sp.get("k"), Ok(Some(b"sp-val".to_vec())));
 
         yt.delete("k").unwrap();
         assert_eq!(yt.get("k"), Ok(None));
         assert_eq!(sc.get("k"), Ok(Some(b"sc-val".to_vec())));
+        assert_eq!(sp.get("k"), Ok(Some(b"sp-val".to_vec())));
     }
 
     #[test]
@@ -275,6 +316,7 @@ mod tests {
         let wrong = EncryptedFileStore::new("youtube", path.clone(), test_key(2));
         assert_eq!(wrong.get("k"), Err(SecretError::Store));
 
+        // Flipping header byte fails both prefix check and AAD authentication.
         let mut raw = fs::read(&path).unwrap();
         let last = raw.len() - 1;
         raw[last] ^= 0xff;
