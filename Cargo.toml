@@ -9,3 +9,29 @@ codegen-units = 1
 lto = true
 opt-level = "s"
 strip = true
+
+# Artwork decoding and encoding is hot; speed beats size for these crates.
+[profile.release.package.image]
+opt-level = 3
+
+[profile.release.package.zune-jpeg]
+opt-level = 3
+
+[profile.release.package.flate2]
+opt-level = 3
+
+[profile.release.package.miniz_oxide]
+opt-level = 3
+
+# Debug builds decode and encode thumbnails in tests; optimize those hot crates only.
+[profile.dev.package.image]
+opt-level = 2
+
+[profile.dev.package.zune-jpeg]
+opt-level = 2
+
+[profile.dev.package.flate2]
+opt-level = 2
+
+[profile.dev.package.miniz_oxide]
+opt-level = 2

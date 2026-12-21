@@ -123,7 +123,7 @@ describe('keyboard shortcuts', () => {
     try {
       await fireEvent.mouseUp(document.body, { button: 3 });
       expect(bridge.commands).toEqual([]);
-      expect(main().getByRole('heading', { level: 1 }).textContent).toBe('Library');
+      expect((await main().findByRole('heading', { level: 1 })).textContent).toBe('Library');
     } finally {
       dialog.remove();
     }

@@ -13,6 +13,26 @@ use super::{IpcError, MAIN_WINDOW};
 /// Mirrored in `src/lib/ipc/window.ts`.
 pub const MAXIMIZED_CHANGED: &str = "window-maximized-changed";
 
+/// Event sent when the main window enters (`true`) or leaves fullscreen.
+/// Mirrored in `src/lib/ipc/window.ts`.
+pub const FULLSCREEN_CHANGED: &str = "window-fullscreen-changed";
+
+/// The fullscreen state the UI was last told.
+#[derive(Default)]
+pub struct Fullscreen(AtomicBool);
+
+impl Fullscreen {
+    /// Keeps `now`; answers it only when it differs from what was kept.
+    fn changed(&self, now: bool) -> Option<bool> {
+        (self.0.swap(now, Ordering::SeqCst) != now).then_some(now)
+    }
+
+    /// Records the window's actual state without emitting.
+    fn sync(&self, now: bool) {
+        self.0.store(now, Ordering::SeqCst);
+    }
+}
+
 /// The maximized state the UI was last told.
 #[derive(Default)]
 pub struct Maximized(AtomicBool);
@@ -57,10 +77,68 @@ fn emit<R: Runtime>(app: &tauri::AppHandle<R>, maximized: bool) {
     }
 }
 
-/// Tells the UI when a resize maximized or restored the main window.
+fn emit_fullscreen<R: Runtime>(app: &tauri::AppHandle<R>, fullscreen: bool) {
+    if let Err(error) = app.emit(FULLSCREEN_CHANGED, fullscreen) {
+        tracing::warn!("could not say the window entered or left fullscreen: {error}");
+    }
+}
+
+/// The window calls `exit_fullscreen` needs, so a fake can stand in for a window.
+trait FullscreenControl {
+    fn fullscreen(&self) -> tauri::Result<bool>;
+    fn set_fullscreen_to(&self, on: bool) -> tauri::Result<()>;
+}
+
+impl<R: Runtime> FullscreenControl for WebviewWindow<R> {
+    fn fullscreen(&self) -> tauri::Result<bool> {
+        self.is_fullscreen()
+    }
+
+    fn set_fullscreen_to(&self, on: bool) -> tauri::Result<()> {
+        self.set_fullscreen(on)
+    }
+}
+
+/// Takes a fullscreen window out of fullscreen and keeps the state to match.
+/// Answers `true` when it left fullscreen, so the caller tells the UI.
+fn exit_fullscreen<W: FullscreenControl>(window: &W, state: &Fullscreen) -> bool {
+    if !window.fullscreen().unwrap_or(false) {
+        return false;
+    }
+    if let Err(error) = window.set_fullscreen_to(false) {
+        tracing::warn!("could not leave fullscreen: {error}");
+        return false;
+    }
+    state.sync(false);
+    true
+}
+
+/// Leaves fullscreen when the window is in it (the mini player cannot be
+/// fullscreen) and tells the UI.
+pub(super) fn leave_fullscreen<R: Runtime>(window: &WebviewWindow<R>) {
+    let app = window.app_handle();
+    let Some(state) = app.try_state::<Fullscreen>() else {
+        return;
+    };
+    if exit_fullscreen(window, &state) {
+        emit_fullscreen(app, false);
+    }
+}
+
+/// Tells the UI when a resize maximized, restored or fullscreened the main window.
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     if window.label() != MAIN_WINDOW || !matches!(event, WindowEvent::Resized(_)) {
         return;
+    }
+    if let Some(fullscreen) = window.app_handle().try_state::<Fullscreen>() {
+        let now = window.is_fullscreen().unwrap_or(false);
+        if let Some(now) = fullscreen.changed(now) {
+            emit_fullscreen(window.app_handle(), now);
+        }
+        // A fullscreen window fills the screen without being maximized.
+        if now {
+            return;
+        }
     }
     let Some(state) = window.app_handle().try_state::<Maximized>() else {
         return;
@@ -133,6 +211,37 @@ pub fn start_window_drag<R: Runtime>(
     Ok(())
 }
 
+/// Enters or leaves fullscreen. The saved window place is never touched by it:
+/// see `window_state`.
+#[tauri::command]
+pub fn set_window_fullscreen<R: Runtime>(
+    window: WebviewWindow<R>,
+    mini: State<'_, MiniPlayer>,
+    state: State<'_, Fullscreen>,
+    fullscreen: bool,
+) -> Result<(), IpcError> {
+    if acts(window.label(), mini.is_on()) {
+        window.set_fullscreen(fullscreen)?;
+        if let Some(now) = state.changed(window.is_fullscreen().unwrap_or(fullscreen)) {
+            emit_fullscreen(window.app_handle(), now);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn is_window_fullscreen<R: Runtime>(
+    window: WebviewWindow<R>,
+    state: State<'_, Fullscreen>,
+) -> Result<bool, IpcError> {
+    if window.label() != MAIN_WINDOW {
+        return Ok(false);
+    }
+    let fullscreen = window.is_fullscreen()?;
+    state.sync(fullscreen);
+    Ok(fullscreen)
+}
+
 #[tauri::command]
 pub fn is_window_maximized<R: Runtime>(
     window: WebviewWindow<R>,
@@ -157,6 +266,90 @@ mod tests {
         assert_eq!(state.changed(true), Some(true));
         assert_eq!(state.changed(true), None);
         assert_eq!(state.changed(false), Some(false));
+    }
+
+    #[test]
+    fn only_a_change_of_the_fullscreen_state_is_told() {
+        let state = Fullscreen::default();
+        assert_eq!(state.changed(false), None);
+        assert_eq!(state.changed(true), Some(true));
+        assert_eq!(state.changed(true), None);
+        assert_eq!(state.changed(false), Some(false));
+    }
+
+    #[test]
+    fn syncing_fullscreen_reports_the_next_change_only() {
+        let state = Fullscreen::default();
+        state.sync(true);
+        assert_eq!(state.changed(true), None);
+        assert_eq!(state.changed(false), Some(false));
+    }
+
+    /// A window that records what was asked of it.
+    struct FakeWindow {
+        fullscreen: std::cell::Cell<bool>,
+        fails: bool,
+    }
+
+    impl FullscreenControl for FakeWindow {
+        fn fullscreen(&self) -> tauri::Result<bool> {
+            Ok(self.fullscreen.get())
+        }
+
+        fn set_fullscreen_to(&self, on: bool) -> tauri::Result<()> {
+            if self.fails {
+                return Err(tauri::Error::WindowNotFound);
+            }
+            self.fullscreen.set(on);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn leaving_fullscreen_for_the_mini_player_syncs_the_state_and_asks_to_tell_the_ui() {
+        let window = FakeWindow {
+            fullscreen: std::cell::Cell::new(true),
+            fails: false,
+        };
+        let state = Fullscreen::default();
+        state.sync(true);
+
+        assert!(exit_fullscreen(&window, &state));
+        assert!(!window.fullscreen.get());
+        // The UI is told once by the caller, so the state already says "not
+        // fullscreen" and a later resize event stays quiet.
+        assert_eq!(state.changed(false), None);
+    }
+
+    #[test]
+    fn a_window_that_is_not_fullscreen_is_left_alone() {
+        let window = FakeWindow {
+            fullscreen: std::cell::Cell::new(false),
+            fails: false,
+        };
+        let state = Fullscreen::default();
+
+        assert!(!exit_fullscreen(&window, &state));
+        assert!(!window.fullscreen.get());
+    }
+
+    #[test]
+    fn a_failed_exit_from_fullscreen_tells_nobody() {
+        let window = FakeWindow {
+            fullscreen: std::cell::Cell::new(true),
+            fails: true,
+        };
+        let state = Fullscreen::default();
+        state.sync(true);
+
+        assert!(!exit_fullscreen(&window, &state));
+        assert_eq!(state.changed(true), None);
+    }
+
+    #[test]
+    fn the_fullscreen_event_name_matches_the_frontend() {
+        assert_eq!(FULLSCREEN_CHANGED, "window-fullscreen-changed");
+        assert!(include_str!("../../../src/lib/ipc/window.ts").contains(FULLSCREEN_CHANGED));
     }
 
     #[test]

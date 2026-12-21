@@ -7,9 +7,12 @@
 -->
 <script lang="ts">
   import BroadcastIcon from 'phosphor-svelte/lib/BroadcastIcon';
+  import CornersInIcon from 'phosphor-svelte/lib/CornersInIcon';
+  import CornersOutIcon from 'phosphor-svelte/lib/CornersOutIcon';
   import ListPlusIcon from 'phosphor-svelte/lib/ListPlusIcon';
   import PauseIcon from 'phosphor-svelte/lib/PauseIcon';
   import PlayIcon from 'phosphor-svelte/lib/PlayIcon';
+  import SidebarSimpleIcon from 'phosphor-svelte/lib/SidebarSimpleIcon';
   import SkipForwardIcon from 'phosphor-svelte/lib/SkipForwardIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
   import { describeError } from '../errors';
@@ -25,6 +28,8 @@
   import type { QueueStore } from '../stores/queue.svelte';
   import CoverArt from './CoverArt.svelte';
   import LikeButton from './LikeButton.svelte';
+  import NowPlayingBackdrop from './NowPlayingBackdrop.svelte';
+  import NowPlayingCinemaControls from './NowPlayingCinemaControls.svelte';
   import LyricsPanel from './LyricsPanel.svelte';
   import RadioButton from './RadioButton.svelte';
   import ChromeIcon from './ui/ChromeIcon.svelte';
@@ -46,10 +51,27 @@
     onqueue?: (trackId: string, placement: QueuePlacement, title: string) => void;
     /** Opens the choice of a playlist for a song. */
     onadd?: (track: TrackRow) => void;
+    /** Whether the window is fullscreen: the view then is the whole screen. */
+    fullscreen?: boolean;
+    /** Enters or leaves fullscreen. Without it there is no button and F11 is left alone. */
+    ontogglefullscreen?: () => void;
+    /** Whether the window is the mini player: the backdrop then stands still. */
+    mini?: boolean;
   }
 
-  let { player, queue, library, onclose, sidebarShown = true, ontogglesidebar, onqueue, onadd }: Props =
-    $props();
+  let {
+    player,
+    queue,
+    library,
+    onclose,
+    sidebarShown = true,
+    ontogglesidebar,
+    onqueue,
+    onadd,
+    fullscreen = false,
+    ontogglefullscreen,
+    mini = false,
+  }: Props = $props();
 
   /** How many upcoming rows the view lists. */
   const UP_NEXT_ROWS = 50;
@@ -62,6 +84,7 @@
   ];
 
   let activeTab = $state<Tab>('queue');
+  let dockOpen = $state(true);
   let tabListEl = $state<HTMLElement>();
 
   const current = $derived(player.state?.current ?? null);
@@ -162,12 +185,24 @@
     };
   });
 
+  /** Escape steps back one level: a menu, then fullscreen, then the view. */
   function closeView() {
     if (relatedMenu.open) {
       relatedMenu.close();
       return;
     }
+    if (fullscreen && ontogglefullscreen) {
+      ontogglefullscreen();
+      return;
+    }
     onclose();
+  }
+
+  // Rust drives fullscreen, so the webview's own F11 is held back.
+  function onWindowKeyDown(event: KeyboardEvent) {
+    if (event.key !== 'F11' || !ontogglefullscreen || event.defaultPrevented) return;
+    event.preventDefault();
+    ontogglefullscreen();
   }
 
   /** Plays the list of related songs from this one. */
@@ -202,13 +237,19 @@
   }
 </script>
 
+<svelte:window onkeydown={onWindowKeyDown} />
+
 <div
   class="now-playing-view"
+  data-fullscreen={fullscreen ? '' : undefined}
+  data-dock-hidden={!dockOpen ? '' : undefined}
   role="dialog"
   aria-label="Now playing view"
   use:dialogFocus={{ onclose: closeView, initial: '[data-close]', trap: false }}
 >
-  {#if ontogglesidebar}
+  <NowPlayingBackdrop artId={current?.track.hasArt ? current.track.id : null} {fullscreen} {mini} />
+
+  {#if ontogglesidebar && !fullscreen}
     <div class="now-playing-sidebar-toggle">
       <Tooltip label={sidebarShown ? 'Tuck the sidebar away' : 'Pull out the sidebar'}>
         <IconButton
@@ -236,7 +277,7 @@
           void player.togglePlay();
         }}
       >
-        <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} size={300} />
+        <CoverArt title={track.title} trackId={track.hasArt ? track.id : null} size={800} />
         <span class="now-playing-cover-icon" aria-hidden="true">
           {#if isPlaying}
             <PauseIcon size={40} weight="fill" />
@@ -250,8 +291,12 @@
     {:else}
       <div class="now-playing-cover now-playing-empty">Nothing playing</div>
     {/if}
+    {#if fullscreen}
+      <NowPlayingCinemaControls {player} {library} />
+    {/if}
   </div>
 
+  {#if dockOpen}
   <div class="now-playing-dock">
     <div class="now-playing-header">
       <div bind:this={tabListEl} class="now-playing-tabs" role="tablist" aria-label="Now playing tabs">
@@ -277,6 +322,41 @@
           </button>
         {/each}
       </div>
+      <div class="now-playing-actions">
+        <Tooltip label="Hide panel">
+          <button
+            type="button"
+            class="step"
+            aria-label="Hide up next panel"
+            aria-expanded="true"
+            onclick={(event) => {
+              releasePointerFocus(event);
+              dockOpen = false;
+            }}
+          >
+            <SidebarSimpleIcon size={20} style="transform: scaleX(-1)" aria-hidden="true" />
+          </button>
+        </Tooltip>
+        {#if ontogglefullscreen}
+          <Tooltip label={fullscreen ? 'Exit fullscreen (F11)' : 'Fullscreen (F11)'}>
+            <button
+              type="button"
+              class="step"
+              aria-label={fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+              aria-pressed={fullscreen}
+              onclick={(event) => {
+                releasePointerFocus(event);
+                ontogglefullscreen();
+              }}
+            >
+              {#if fullscreen}
+                <CornersInIcon size={20} aria-hidden="true" />
+              {:else}
+                <CornersOutIcon size={20} aria-hidden="true" />
+              {/if}
+            </button>
+          </Tooltip>
+        {/if}
       <button
         type="button"
         class="step"
@@ -289,6 +369,7 @@
       >
         <XIcon size={20} aria-hidden="true" />
       </button>
+      </div>
     </div>
 
     <div
@@ -492,6 +573,56 @@
       {/if}
     </div>
   </div>
+  {:else}
+    <div class="now-playing-corner-actions">
+      <Tooltip label="Show panel">
+        <button
+          type="button"
+          class="step"
+          aria-label="Show up next panel"
+          aria-expanded="false"
+          onclick={(event) => {
+            releasePointerFocus(event);
+            dockOpen = true;
+          }}
+        >
+          <SidebarSimpleIcon size={20} style="transform: scaleX(-1)" aria-hidden="true" />
+        </button>
+      </Tooltip>
+      {#if ontogglefullscreen}
+        <Tooltip label={fullscreen ? 'Exit fullscreen (F11)' : 'Fullscreen (F11)'}>
+          <button
+            type="button"
+            class="step"
+            aria-label={fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            aria-pressed={fullscreen}
+            onclick={(event) => {
+              releasePointerFocus(event);
+              ontogglefullscreen();
+            }}
+          >
+            {#if fullscreen}
+              <CornersInIcon size={20} aria-hidden="true" />
+            {:else}
+              <CornersOutIcon size={20} aria-hidden="true" />
+            {/if}
+          </button>
+        </Tooltip>
+      {/if}
+      <button
+        type="button"
+        class="step"
+        data-close
+        aria-label="Close now playing view"
+        onclick={(event) => {
+          releasePointerFocus(event);
+          onclose();
+        }}
+      >
+        <XIcon size={20} aria-hidden="true" />
+      </button>
+    </div>
+  {/if}
 </div>
 
 {#if relatedMenu.open}
@@ -510,6 +641,37 @@
     color: var(--color-ink);
   }
 
+  .now-playing-view[data-dock-hidden] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .now-playing-view[data-fullscreen] {
+    height: calc(100dvh - var(--stage-inset));
+    padding-top: 16px;
+    padding-bottom: 16px;
+  }
+
+  .now-playing-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .now-playing-corner-actions {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 6px;
+    border-radius: 999px;
+    background: rgb(14 13 18 / 0.45);
+    backdrop-filter: blur(16px);
+    box-shadow: inset 0 0 0 1px var(--color-edge);
+  }
+
   .now-playing-sidebar-toggle {
     position: absolute;
     top: 0;
@@ -525,7 +687,8 @@
     min-height: 0;
     padding: 16px 20px;
     border-radius: var(--radius-card);
-    background: color-mix(in oklab, var(--color-night) 55%, transparent);
+    background: rgb(14 13 18 / 0.45);
+    backdrop-filter: blur(20px);
     /* A hairline all round, so the rounded corners are drawn, not cut. */
     box-shadow: inset 0 0 0 1px var(--color-edge);
   }
@@ -535,13 +698,13 @@
     flex-shrink: 0;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
+    gap: 10px;
     border-bottom: 1px solid var(--color-edge);
   }
 
   .now-playing-tabs {
     display: flex;
-    gap: 20px;
+    gap: 14px;
   }
 
   .now-playing-tab {
@@ -552,6 +715,7 @@
     font-family: var(--font-display);
     font-size: 1rem;
     font-weight: 700;
+    white-space: nowrap;
     cursor: pointer;
   }
 
@@ -599,8 +763,21 @@
     overflow: hidden;
     border-radius: var(--radius-card);
     box-shadow:
-      0 28px 56px -20px rgb(4 3 9 / 0.9),
-      0 0 80px -24px color-mix(in oklab, var(--color-lume) 45%, transparent);
+      0 40px 80px -24px rgb(4 3 9 / 0.95),
+      0 12px 32px -8px rgb(4 3 9 / 0.6),
+      0 0 100px -24px color-mix(in oklab, var(--color-lume) 45%, transparent);
+  }
+
+  .now-playing-view[data-fullscreen] .now-playing-cover {
+    width: min(100%, 480px, calc(100dvh - 330px));
+  }
+
+  .now-playing-view[data-fullscreen][data-dock-hidden] .now-playing-cover {
+    width: min(100%, 540px, calc(100dvh - 320px));
+  }
+
+  .now-playing-view[data-fullscreen] .now-playing-title {
+    font-size: 2.25rem;
   }
 
   .now-playing-cover-btn {
@@ -652,6 +829,7 @@
     text-align: center;
     text-overflow: ellipsis;
     white-space: nowrap;
+    text-shadow: 0 2px 16px rgb(4 3 9 / 0.6);
   }
 
   .now-playing-artists {
@@ -671,7 +849,7 @@
     min-height: 0;
     padding: 16px;
     border-radius: var(--radius-card);
-    background: var(--color-deck);
+    background: rgb(14 13 18 / 0.3);
   }
 
   .now-playing-more {

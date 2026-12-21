@@ -486,4 +486,117 @@ describe('NowPlayingView Lyrics tab availability', () => {
     expect(view.querySelector('.now-playing-feature .now-playing-cover')).toBeTruthy();
     expect(view.querySelector('.now-playing-dock [role="tablist"]')).toBeTruthy();
   });
+  it('asks for the big 800px cover and paints an ambient backdrop from the 64px thumbnail', async () => {
+    open();
+
+    const view = screen.getByRole('dialog', { name: 'Now playing view' });
+    const id = encodeURIComponent(tracks()[0].id);
+    await waitFor(() =>
+      expect(view.querySelector(`.now-playing-cover img[src$="/art/800/${id}"]`)).toBeTruthy(),
+    );
+    const backdrop = screen.getByTestId('now-playing-backdrop');
+    expect(backdrop.getAttribute('aria-hidden')).toBe('true');
+    expect(backdrop.querySelector(`img[src$="/art/64/${id}"]`)).toBeTruthy();
+  });
+
+  it('has no backdrop picture for a song without art', async () => {
+    const { player } = open();
+    player.state = playerState({
+      current: { key: 2, track: tracks()[1], autoplay: false, alone: false },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('now-playing-backdrop').querySelector('img')).toBeNull(),
+    );
+  });
+
+  it('toggles fullscreen with the button and F11, which the webview does not get', async () => {
+    const ontogglefullscreen = vi.fn();
+    open(() => {}, { ontogglefullscreen });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Enter fullscreen' }));
+    expect(ontogglefullscreen).toHaveBeenCalledTimes(1);
+
+    const pressed = fireEvent.keyDown(document.body, { key: 'F11' });
+    expect(await pressed).toBe(false);
+    expect(ontogglefullscreen).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves F11 alone and shows no button without a toggle', async () => {
+    open();
+
+    expect(screen.queryByRole('button', { name: /fullscreen/i })).toBeNull();
+    expect(await fireEvent.keyDown(document.body, { key: 'F11' })).toBe(true);
+  });
+
+  it('exits fullscreen on Escape before it closes, and labels the button to match', async () => {
+    const onclose = vi.fn();
+    const ontogglefullscreen = vi.fn();
+    open(onclose, { fullscreen: true, ontogglefullscreen });
+
+    expect(screen.getByRole('button', { name: 'Exit fullscreen' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Now playing view' }).hasAttribute('data-fullscreen')).toBe(
+      true,
+    );
+
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(ontogglefullscreen).toHaveBeenCalledOnce();
+    expect(onclose).not.toHaveBeenCalled();
+  });
+  it('survives a quick switch from one song to another and back', async () => {
+    const { player } = open();
+    const [a, b] = tracks();
+    const play = (track: TrackRow) =>
+      (player.state = playerState({ current: { key: 3, track, autoplay: false, alone: false } }));
+    const withArt = { ...b, hasArt: true };
+
+    play(withArt);
+    await waitFor(() =>
+      expect(screen.getByTestId('now-playing-backdrop').querySelectorAll('img').length).toBe(2),
+    );
+    play(a);
+    await waitFor(() => {
+      const srcs = [...screen.getByTestId('now-playing-backdrop').querySelectorAll('img')].map((img) =>
+        img.getAttribute('src'),
+      );
+      expect(srcs.at(-1)).toContain(encodeURIComponent(a.id));
+      expect(new Set(srcs).size).toBe(srcs.length);
+    });
+  });
+
+  it('hides and restores the right-hand dock while keeping fullscreen and close controls', async () => {
+    const onclose = vi.fn();
+    const ontogglefullscreen = vi.fn();
+    open(onclose, { fullscreen: true, ontogglefullscreen });
+
+    const dialog = screen.getByRole('dialog', { name: 'Now playing view' });
+    expect(dialog.hasAttribute('data-dock-hidden')).toBe(false);
+    expect(screen.getByRole('tab', { name: 'Up next' })).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Hide up next panel' }));
+    expect(dialog.hasAttribute('data-dock-hidden')).toBe(true);
+    expect(screen.queryByRole('tab', { name: 'Up next' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Exit fullscreen' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Close now playing view' })).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Show up next panel' }));
+    expect(dialog.hasAttribute('data-dock-hidden')).toBe(false);
+    expect(screen.getByRole('tab', { name: 'Up next' })).toBeTruthy();
+  });
+
+  it('shows inline cinema playback controls in fullscreen and wires them to the player', async () => {
+    const { bridge } = open(() => {}, { fullscreen: true });
+
+    expect(screen.getByRole('slider', { name: 'Seek' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Shuffle' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Repeat' })).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Shuffle' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Repeat' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+
+    expect(bridge.commands).toContainEqual(['toggleShuffle']);
+    expect(bridge.commands).toContainEqual(['cycleRepeat']);
+    expect(bridge.commands).toContainEqual(['togglePlay']);
+  });
 });

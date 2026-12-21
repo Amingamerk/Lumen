@@ -1,5 +1,6 @@
 import type {
   AudioDevice,
+  Equalizer,
   PlayerPosition,
   PlayerState,
   QueuePlacement,
@@ -42,6 +43,12 @@ export function createFakePlayer(ctx: FakeContext) {
     /** What `startRadio` says. */
     radioNotice: null as string | null,
     loudnessNormalization: false,
+    equalizer: {
+      enabled: false,
+      preset: 'Flat',
+      bands: [0, 0, 0, 0, 0, 0],
+    } as Equalizer,
+    crossfadeSecs: 0,
     audioDevice: 'auto',
     audioDevices: [
       { name: 'auto', description: 'Autoselect device' },
@@ -163,6 +170,31 @@ export function createFakePlayer(ctx: FakeContext) {
       await ctx.command('setLoudnessNormalization', enabled);
       part.loudnessNormalization = enabled;
       return enabled;
+    },
+    async getEqualizer(): Promise<Equalizer> {
+      ctx.calls.push('getEqualizer');
+      return { ...part.equalizer, bands: [...part.equalizer.bands] };
+    },
+    async setEqualizer(equalizer: Equalizer): Promise<Equalizer> {
+      await ctx.command('setEqualizer', equalizer);
+      // Rust clamps every band to -12..+12 dB in steps of 0.1.
+      part.equalizer = {
+        ...equalizer,
+        bands: equalizer.bands.map((gain) =>
+          Number.isFinite(gain) ? Math.round(Math.min(12, Math.max(-12, gain)) * 10) / 10 : 0,
+        ),
+      };
+      return { ...part.equalizer, bands: [...part.equalizer.bands] };
+    },
+    async getCrossfade(): Promise<number> {
+      ctx.calls.push('getCrossfade');
+      return part.crossfadeSecs;
+    },
+    async setCrossfade(secs: number): Promise<number> {
+      await ctx.command('setCrossfade', secs);
+      // Rust holds the crossfade to whole seconds from 0 to 12.
+      part.crossfadeSecs = Number.isFinite(secs) ? Math.min(12, Math.max(0, Math.round(secs))) : 0;
+      return part.crossfadeSecs;
     },
     async getAudioDevices(): Promise<AudioDevice[]> {
       ctx.calls.push('getAudioDevices');

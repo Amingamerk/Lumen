@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use super::{AudioDevice, Engine, EngineError, Media};
+use super::{AudioDevice, Engine, EngineError, Equalizer, Media};
 
 #[derive(Debug, Default)]
 pub struct Fake {
@@ -29,6 +29,8 @@ pub struct Fake {
     /// Whether it refuses what it is given to go on to.
     pub refuses_next: bool,
     pub loudness_normalization: bool,
+    pub equalizer: Equalizer,
+    pub crossfade_secs: u8,
     pub audio_devices: Vec<AudioDevice>,
     pub audio_device: Option<String>,
     pub refuse_audio_device: bool,
@@ -108,6 +110,14 @@ impl Engine for FakeEngine {
 
     fn set_loudness_normalization(&mut self, enabled: bool) {
         self.fake().loudness_normalization = enabled;
+    }
+
+    fn set_equalizer(&mut self, equalizer: &Equalizer) {
+        self.fake().equalizer = equalizer.clone();
+    }
+
+    fn set_crossfade(&mut self, secs: u8) {
+        self.fake().crossfade_secs = secs;
     }
 
     fn audio_devices(&self) -> Vec<AudioDevice> {

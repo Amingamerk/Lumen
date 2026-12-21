@@ -39,6 +39,8 @@ function open(bridge = fakeBridge()) {
   const about = new AboutStore(bridge);
   const audioSettings = new AudioSettingsStore(bridge);
   audioSettings.loudnessNormalization = false;
+  audioSettings.equalizer = { enabled: false, preset: 'Flat', bands: [0, 0, 0, 0, 0, 0] };
+  audioSettings.crossfadeSecs = 0;
   audioSettings.audioDevice = 'auto';
   audioSettings.audioDevices = bridge.audioDevices;
   const library = new LibraryStore(bridge);
@@ -452,6 +454,74 @@ describe('Settings', () => {
     await waitFor(() => expect(audioSettings.error).toBe('the library is not open'));
     expect(audioSettings.loudnessNormalization).toBe(true);
     expect(toggle.checked).toBe(true);
+  });
+
+  it('keeps loudness normalization and the equalizer apart under Playback', async () => {
+    const { bridge, audioSettings } = open();
+    const playback = screen.getByRole('region', { name: 'Playback' });
+    await fireEvent.click(within(playback).getByRole('switch', { name: 'Equalizer' }));
+    await fireEvent.click(within(playback).getByRole('switch', { name: 'Normalize loudness' }));
+    await waitFor(() => expect(audioSettings.loudnessNormalization).toBe(true));
+    expect(audioSettings.equalizer?.enabled).toBe(true);
+    expect(bridge.commands.map(([name]) => name)).toEqual([
+      'setEqualizer',
+      'setLoudnessNormalization',
+    ]);
+  });
+
+  it('turns the crossfade on at a default length, moves it from 1 to 12 s and off again', async () => {
+    const { bridge, audioSettings } = open();
+    const playback = screen.getByRole('region', { name: 'Playback' });
+    const toggle = within(playback).getByRole<HTMLInputElement>('switch', {
+      name: 'Crossfade songs',
+    });
+    expect(toggle.checked).toBe(false);
+    expect(within(playback).queryByRole('slider', { name: 'Crossfade length' })).toBeNull();
+    expect(playback.textContent).toContain('YouTube Music, SoundCloud');
+    expect(playback.textContent).toContain("not to Spotify's own web player");
+
+    await fireEvent.click(toggle);
+    expect(bridge.commands).toEqual([['setCrossfade', 5]]);
+    expect(audioSettings.crossfadeSecs).toBe(5);
+    expect(toggle.checked).toBe(true);
+
+    const slider = within(playback).getByRole<HTMLInputElement>('slider', {
+      name: 'Crossfade length',
+    });
+    expect([slider.min, slider.max, slider.step]).toEqual(['1', '12', '1']);
+    expect(slider.value).toBe('5');
+    expect(playback.textContent).toContain('5 s');
+
+    // Dragging shows the length at once and sends it on release.
+    await fireEvent.input(slider, { target: { value: '9' } });
+    expect(playback.textContent).toContain('9 s');
+    expect(bridge.commands).toHaveLength(1);
+    await fireEvent.change(slider, { target: { value: '9' } });
+    await waitFor(() => expect(audioSettings.crossfadeSecs).toBe(9));
+    expect(bridge.commands.at(-1)).toEqual(['setCrossfade', 9]);
+
+    await fireEvent.click(toggle);
+    await waitFor(() => expect(audioSettings.crossfadeSecs).toBe(0));
+    expect(bridge.commands.at(-1)).toEqual(['setCrossfade', 0]);
+    expect(within(playback).queryByRole('slider', { name: 'Crossfade length' })).toBeNull();
+
+    // On again: back at the last length.
+    await fireEvent.click(toggle);
+    await waitFor(() => expect(audioSettings.crossfadeSecs).toBe(9));
+  });
+
+  it('keeps the crossfade as it was when Rust refuses a change', async () => {
+    const { bridge, audioSettings } = open();
+    const playback = screen.getByRole('region', { name: 'Playback' });
+    const toggle = within(playback).getByRole<HTMLInputElement>('switch', {
+      name: 'Crossfade songs',
+    });
+
+    bridge.failCommands = 'the library is not open';
+    await fireEvent.click(toggle);
+    await waitFor(() => expect(audioSettings.error).toBe('the library is not open'));
+    expect(audioSettings.crossfadeSecs).toBe(0);
+    expect(toggle.checked).toBe(false);
   });
 
   it('selects an audio output device and reverts when Rust refuses', async () => {

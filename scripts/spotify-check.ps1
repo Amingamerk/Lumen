@@ -19,7 +19,7 @@ $script:CheckMaxStarts = 7
 $script:CheckMaxLicences = 8
 $script:NotConnected = 'the Spotify playback account is not connected for --list runs: start lumen.exe --list, connect Spotify playback, close it and rerun'
 
-# Public catalogue songs of spikes/7-spotify-playback/tracks.txt. The web player plays a song only under the title
+# Public catalogue songs from the Milestone 9 playback spike (docs/spikes/7-spotify-playback.md). The web player plays a song only under the title
 # the library holds, so these are the titles it shows for them (since December 2026 the first one with its remaster
 # suffix): with another, the song plays in the window but never counts as started, and the app falls back to its match.
 function Get-SpotifySongs {

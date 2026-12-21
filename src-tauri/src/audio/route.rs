@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use super::{AudioDevice, Engine, EngineError, Media};
+use super::{AudioDevice, Engine, EngineError, Equalizer, Media};
 
 pub struct RoutingEngine<L, W> {
     local: L,
@@ -87,6 +87,14 @@ impl<L: Engine, W: Engine> Engine for RoutingEngine<L, W> {
 
     fn set_loudness_normalization(&mut self, enabled: bool) {
         self.local.set_loudness_normalization(enabled);
+    }
+
+    fn set_equalizer(&mut self, equalizer: &Equalizer) {
+        self.local.set_equalizer(equalizer);
+    }
+
+    fn set_crossfade(&mut self, secs: u8) {
+        self.local.set_crossfade(secs);
     }
 
     fn audio_devices(&self) -> Vec<AudioDevice> {
@@ -262,6 +270,23 @@ mod tests {
     }
 
     #[test]
+    fn a_spotify_song_is_never_crossfaded_into_or_out_of() {
+        let mut rig = rig();
+        rig.engine.set_crossfade(8);
+        rig.engine.load(&stream(), Duration::ZERO).unwrap();
+
+        // Into the web player: libmpv is given nothing to fade into.
+        assert!(!rig.engine.set_next(Some(&spotify())));
+        assert_eq!(rig.local.fake().next, None);
+
+        // Out of it: the web player's song has no deck to fade out of.
+        rig.engine.load(&spotify(), Duration::ZERO).unwrap();
+        assert!(!rig.engine.set_next(Some(&stream())));
+        assert!(!rig.engine.follow_next());
+        assert_eq!(rig.local.fake().handed.len(), 0);
+    }
+
+    #[test]
     fn libmpv_still_goes_on_to_its_next_song() {
         let mut rig = rig();
         rig.engine.load(&stream(), Duration::ZERO).unwrap();
@@ -297,6 +322,19 @@ mod tests {
         rig.engine.set_loudness_normalization(true);
         assert!(rig.local.fake().loudness_normalization);
         assert!(!rig.web.fake().loudness_normalization);
+
+        let eq = Equalizer {
+            enabled: true,
+            preset: "Rock".to_owned(),
+            bands: [5.0, 3.0, -2.0, -1.0, 3.0, 5.0],
+        };
+        rig.engine.set_equalizer(&eq);
+        assert_eq!(rig.local.fake().equalizer, eq);
+        assert_eq!(rig.web.fake().equalizer, Equalizer::default());
+
+        rig.engine.set_crossfade(6);
+        assert_eq!(rig.local.fake().crossfade_secs, 6);
+        assert_eq!(rig.web.fake().crossfade_secs, 0);
 
         assert_eq!(rig.engine.audio_devices().len(), 2);
         rig.engine.set_audio_device("wasapi/{1}").unwrap();

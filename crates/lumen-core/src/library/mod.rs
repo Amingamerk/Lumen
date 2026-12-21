@@ -204,6 +204,7 @@ impl Library {
                     .map(|error| error.to_string())
             });
         schema::migrate(&mut conn)?;
+        conn.execute_batch("PRAGMA optimize=0x10002;")?;
         match_queue::watch(&conn)?;
         let changes = listening::Changes::default();
         changes.watch(&mut conn)?;

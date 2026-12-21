@@ -4,8 +4,6 @@
   import ErrorBanner from './lib/components/ErrorBanner.svelte';
   import MainFrame from './lib/components/MainFrame.svelte';
   import PlayerBar from './lib/components/PlayerBar.svelte';
-  import MiniPlayer from './lib/components/MiniPlayer.svelte';
-  import QueuePanel from './lib/components/QueuePanel.svelte';
   import DeletePlaylistDialog from './lib/components/DeletePlaylistDialog.svelte';
   import Sidebar from './lib/components/Sidebar.svelte';
   import Toast from './lib/components/Toast.svelte';
@@ -15,11 +13,7 @@
   import { gateCause, provideDismissals } from './lib/dismissed.svelte';
   import { lazy } from './lib/lazy.svelte';
   import { shortcutFor } from './lib/shortcuts';
-  import Discover from './routes/Discover.svelte';
   import Home from './routes/Home.svelte';
-  import Library from './routes/Library.svelte';
-  import Playlist from './routes/Playlist.svelte';
-  import Search from './routes/Search.svelte';
   import type { AppProps } from './lib/appActions';
   import { createAppActions } from './lib/appActions';
   import type { LibraryPart } from './lib/stores/library.svelte';
@@ -38,6 +32,12 @@
   const settingsPage = lazy(() => import('./routes/Settings.svelte'));
   const hitPage = lazy(() => import('./routes/HitPage.svelte'));
   const nowPlayingView = lazy(() => import('./lib/components/NowPlayingView.svelte'));
+  const discoverPage = lazy(() => import('./routes/Discover.svelte'));
+  const libraryPage = lazy(() => import('./routes/Library.svelte'));
+  const playlistPage = lazy(() => import('./routes/Playlist.svelte'));
+  const searchPage = lazy(() => import('./routes/Search.svelte'));
+  const queuePanelView = lazy(() => import('./lib/components/QueuePanel.svelte'));
+  const miniPlayerView = lazy(() => import('./lib/components/MiniPlayer.svelte'));
   const playlistPicker = lazy(() => import('./lib/components/PlaylistPicker.svelte'));
 
   let props: AppProps = $props();
@@ -82,12 +82,21 @@
   const route = $derived(store.navigation?.route);
   let nowPlayingOpen = $state(false);
   $effect(() => {
-    if (!player.state?.current) closeNowPlaying();
+    if (!player.state?.current) untrack(closeNowPlaying);
   });
-  /** Leaving for another page, by sidebar, top bar or history, ends Now Playing. */
+  /** Whether Rust has the window fullscreen; Now Playing turns the whole screen into its stage. */
+  let fullscreen = $state(false);
+  function setFullscreen(on: boolean) {
+    // Rust answers with an event; a preview or a failure leaves the window as it was.
+    void Promise.resolve()
+      .then(() => tauriBridge.setWindowFullscreen(on))
+      .catch(() => {});
+  }
+  /** Leaving for another page, by sidebar, top bar or history, ends Now Playing and fullscreen. */
   const closeNowPlaying = () => {
     nowPlayingOpen = false;
     sidebarShown = true;
+    if (untrack(() => fullscreen)) setFullscreen(false);
   };
   /** Now Playing keeps the sidebar by default; this tucks it away and pulls it out again. */
   let sidebarShown = $state(true);
@@ -279,7 +288,33 @@
   // What an update changed is told in one notice, wherever the user is.
   const updateReport = new UpdateReport((message) => player.say(message));
 
-  onMount(() => connectAppStores(stores, updateReport));
+  onMount(() => {
+    let stopFullscreen: (() => void) | undefined;
+    let gone = false;
+    /** An event that comes in while the state is being read is newer than the answer. */
+    let heard = false;
+    Promise.resolve()
+      .then(() =>
+        tauriBridge.onWindowFullscreenChanged((on) => {
+          heard = true;
+          fullscreen = on;
+        }),
+      )
+      .then((stop) => (gone ? stop() : (stopFullscreen = stop)))
+      // After subscribing, so a change in between is not lost: the window may already be
+      // fullscreen when the page loads (a reload while fullscreen).
+      .then(() => tauriBridge.isWindowFullscreen())
+      .then((on) => {
+        if (!gone && !heard) fullscreen = on;
+      })
+      .catch(() => {});
+    const disconnect = connectAppStores(stores, updateReport);
+    return () => {
+      gone = true;
+      stopFullscreen?.();
+      disconnect();
+    };
+  });
 </script>
 
 <svelte:window {onkeydown} {onmouseup} />
@@ -359,6 +394,9 @@
           onclose={closeNowPlaying}
           {sidebarShown}
           ontogglesidebar={() => (sidebarShown = !sidebarShown)}
+          {fullscreen}
+          mini={mini.on}
+          ontogglefullscreen={() => setFullscreen(!fullscreen)}
           onqueue={queueTrack}
           onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
         />
@@ -383,45 +421,54 @@
         onshowall={showLibrary}
       />
     {:else if route?.view === 'discover'}
-      <Discover {catalog} {library} onopen={openPlaylist} onqueue={queueTrack} />
+      {@const Discover = discoverPage.current}
+      {#if Discover}
+        <Discover {catalog} {library} onopen={openPlaylist} onqueue={queueTrack} />
+      {/if}
     {:else if route?.view === 'search'}
-      <Search
-        {catalog}
-        {library}
-        {playlists}
-        account={account.status}
-        youtube={youtube.status}
-        soundcloud={soundcloud.status}
-        spotifyPlayback={spotifyAccount.status}
-        onspotifyconnect={() => void spotifyAccount.logIn()}
-        onsignin={() => void account.signIn()}
-        onresume={() => void youtube.resume()}
-        onsoundcloudlogin={() => void soundcloud.logIn()}
-        onsoundcloudresume={() => void soundcloud.resume()}
-        onsettings={openSettings}
-        onplay={(trackId, source) => void player.playSearchResult(trackId, source)}
-        onqueue={queueTrack}
-        onopen={(hit) => void store.navigate({ view: 'hit', id: hit.id })}
-      />
-    {:else if route?.view === 'library'}
-      <Library
-          {playlists}
+      {@const Search = searchPage.current}
+      {#if Search}
+        <Search
+          {catalog}
           {library}
-          {spotify}
-          {soundcloudImport}
-          {youtubeImport}
+          {playlists}
           account={account.status}
+          youtube={youtube.status}
           soundcloud={soundcloud.status}
-          artists={library.artists}
-          onwantartists={() => void library.loadArtists()}
-          onartist={(name) => {
-            catalog.typed = name;
-            search();
-          }}
-          onopen={openPlaylist}
-          onqueue={queueTrack}
+          spotifyPlayback={spotifyAccount.status}
+          onspotifyconnect={() => void spotifyAccount.logIn()}
+          onsignin={() => void account.signIn()}
+          onresume={() => void youtube.resume()}
+          onsoundcloudlogin={() => void soundcloud.logIn()}
+          onsoundcloudresume={() => void soundcloud.resume()}
           onsettings={openSettings}
+          onplay={(trackId, source) => void player.playSearchResult(trackId, source)}
+          onqueue={queueTrack}
+          onopen={(hit) => void store.navigate({ view: 'hit', id: hit.id })}
         />
+      {/if}
+    {:else if route?.view === 'library'}
+      {@const Library = libraryPage.current}
+      {#if Library}
+        <Library
+            {playlists}
+            {library}
+            {spotify}
+            {soundcloudImport}
+            {youtubeImport}
+            account={account.status}
+            soundcloud={soundcloud.status}
+            artists={library.artists}
+            onwantartists={() => void library.loadArtists()}
+            onartist={(name) => {
+              catalog.typed = name;
+              search();
+            }}
+            onopen={openPlaylist}
+            onqueue={queueTrack}
+            onsettings={openSettings}
+          />
+      {/if}
     {:else if route?.view === 'settings'}
       {@const Settings = settingsPage.current}
       {#if Settings}
@@ -444,16 +491,19 @@
       {/if}
     {:else if route?.view === 'playlist'}
       {@const id = route.id}
-      <Playlist
-        {playlists}
-        {library}
-        {id}
-        matched={spotify.matching?.matched ?? 0}
-        shuffle={player.state?.shuffle ?? false}
-        onshuffle={() => void player.toggleShuffle()}
-        onqueue={queueTrack}
-        onsay={(message) => player.say(message)}
-      />
+      {@const Playlist = playlistPage.current}
+      {#if Playlist}
+        <Playlist
+          {playlists}
+          {library}
+          {id}
+          matched={spotify.matching?.matched ?? 0}
+          shuffle={player.state?.shuffle ?? false}
+          onshuffle={() => void player.toggleShuffle()}
+          onqueue={queueTrack}
+          onsay={(message) => player.say(message)}
+        />
+      {/if}
     {:else if route?.view === 'hit'}
       {@const id = route.id}
       {@const HitPage = hitPage.current}
@@ -478,7 +528,10 @@
 {/snippet}
 
 {#snippet queuePanel()}
-  <QueuePanel {player} {queue} onclose={() => void store.toggleQueue()} />
+  {@const QueuePanel = queuePanelView.current}
+  {#if QueuePanel}
+    <QueuePanel {player} {queue} onclose={() => void store.toggleQueue()} />
+  {/if}
 {/snippet}
 
 {#snippet playerBar()}
@@ -497,7 +550,10 @@
 
 <!-- The mini player is the whole window; Rust has shrunk it. -->
 {#if mini.on}
-  <MiniPlayer {player} {mini} />
+  {@const MiniPlayer = miniPlayerView.current}
+  {#if MiniPlayer}
+    <MiniPlayer {player} {mini} />
+  {/if}
 {:else}
   <AppShell
     {panels}
@@ -506,6 +562,7 @@
     main={mainView}
     right={queueOpen ? queuePanel : undefined}
     leftHidden={nowPlayingOpen && !sidebarShown}
+    immersive={nowPlayingOpen && fullscreen}
     player={playerBar}
   />
 
@@ -535,7 +592,9 @@
     {/if}
   {/if}
 
-  <WindowControls controls={windowControls} />
+  {#if !(nowPlayingOpen && fullscreen)}
+    <WindowControls controls={windowControls} />
+  {/if}
 {/if}
 
 <!-- A new notice is a new element, so it is announced again. The mini player shows it too. -->

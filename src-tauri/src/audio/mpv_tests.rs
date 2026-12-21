@@ -3,12 +3,12 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use super::mpv::{Heard, MpvEngine, MpvEvents, Step};
-use super::{Engine, EngineError, EngineEvent, Media};
+use super::{Engine, EngineError, EngineEvent, Equalizer, Media};
 
 const MARKER: &str = "SECRET-MARKER";
 /// Generous: a loaded CI machine must not fail a test that works.
@@ -728,6 +728,63 @@ fn loudness_normalization_toggles_cleanly_with_seeking_and_gapless() {
 }
 
 #[test]
+fn equalizer_and_loudness_share_one_filter_chain_without_overwriting_each_other() {
+    // mpv restarts the audio chain for every change; reading it back in the middle
+    // of that restart can leave a short file waiting, so each change settles first.
+    let settle = || thread::sleep(Duration::from_millis(250));
+    let scratch = Scratch::new("equalizer");
+    let first = scratch.tone("first.wav", Duration::from_secs(2));
+    let (mut engine, mut events) = engine();
+    let rock = Equalizer {
+        enabled: true,
+        preset: "Rock".to_owned(),
+        bands: [5.0, 0.0, 0.0, 0.0, 0.0, -3.0],
+    };
+
+    assert_eq!(engine.option_text_of("af"), "");
+    play(&mut engine, &first);
+    until(&mut events, EngineEvent::Loaded);
+    // Once audio flows: mpv restarts the audio chain on every change, which in
+    // the first milliseconds of a file can leave it waiting.
+    until(&mut events, EngineEvent::Progress);
+
+    // Live, with something playing.
+    engine.set_equalizer(&rock);
+    settle();
+    let eq_only = engine.option_text_of("af");
+    assert!(eq_only.contains("equalizer"), "{eq_only}");
+    assert!(eq_only.contains("f=60"), "{eq_only}");
+    assert!(eq_only.contains("f=15000"), "{eq_only}");
+    assert!(!eq_only.contains("dynaudnorm"), "{eq_only}");
+
+    engine.set_loudness_normalization(true);
+    settle();
+    let both = engine.option_text_of("af");
+    assert!(both.contains("equalizer"), "{both}");
+    assert!(both.contains("dynaudnorm"), "{both}");
+
+    engine.set_equalizer(&Equalizer::default());
+    settle();
+    let loud_only = engine.option_text_of("af");
+    assert!(!loud_only.contains("equalizer"), "{loud_only}");
+    assert!(loud_only.contains("dynaudnorm"), "{loud_only}");
+
+    engine.set_equalizer(&rock);
+    settle();
+    engine.set_loudness_normalization(false);
+    settle();
+    let eq_again = engine.option_text_of("af");
+    assert!(eq_again.contains("equalizer"), "{eq_again}");
+    assert!(!eq_again.contains("dynaudnorm"), "{eq_again}");
+
+    engine.set_equalizer(&Equalizer::default());
+    settle();
+    assert_eq!(engine.option_text_of("af"), "");
+    let rest = until(&mut events, EngineEvent::Ended);
+    assert!(!rest.contains(&EngineEvent::Failed), "{rest:?}");
+}
+
+#[test]
 fn lists_audio_devices_and_sets_audio_device_property() {
     let (mut engine, _events) = engine();
 
@@ -748,4 +805,447 @@ fn lists_audio_devices_and_sets_audio_device_property() {
         engine.set_audio_device("bad\ndevice"),
         Err(EngineError::Unplayable)
     );
+}
+
+// Crossfade: a second deck plays the next file over the end of the current one.
+
+/// Plays `first`, waits for it to open, sets the crossfade and stages `next`.
+fn crossfading_before(
+    engine: &mut MpvEngine,
+    events: &mut MpvEvents,
+    secs: u8,
+    first: &Path,
+    next: &Path,
+) {
+    engine.set_crossfade(secs);
+    play(engine, first);
+    until(events, EngineEvent::Loaded);
+    assert!(engine.set_next(Some(&Media::File(next.to_owned()))));
+}
+
+fn is_fading(engine: &MpvEngine) -> bool {
+    engine.crossfade_snapshot().ramping
+}
+
+#[test]
+fn fades_into_the_next_file_and_goes_on_with_it_at_the_end() {
+    let scratch = Scratch::new("xfade");
+    let first = scratch.tone("first.wav", Duration::from_millis(4_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(5_000));
+    let (mut engine, mut events) = engine();
+    crossfading_before(&mut engine, &mut events, 1, &first, &next);
+    // Held on a deck of its own, not in mpv's playlist.
+    assert!(engine.is_staged());
+    assert!(engine.option_text_of("playlist-count") == "1");
+
+    wait_for("the fade to begin", || is_fading(&engine));
+    // Equal power while it runs: the decks' amplitudes square to one.
+    let seen = engine.crossfade_snapshot();
+    let (out, incoming) = (seen.volumes.0, seen.volumes.1.unwrap());
+    let power = |volume: f64| (volume / 100.0).powi(3).powi(2);
+    assert!(
+        (power(out) + power(incoming) - 1.0).abs() < 0.05,
+        "{seen:?}"
+    );
+
+    let heard = until(&mut events, EngineEvent::Ended);
+    assert!(!heard.contains(&EngineEvent::Failed), "{heard:?}");
+    assert!(engine.follow_next());
+    assert_eq!(
+        (engine.position(), engine.duration()),
+        (Duration::ZERO, Duration::ZERO)
+    );
+    until(&mut events, EngineEvent::Loaded);
+    // The next file has been playing since the fade began, about a second.
+    assert!(near(engine.duration(), 5_000), "{:?}", engine.duration());
+    assert!(
+        engine.position() >= Duration::from_millis(600),
+        "{:?}",
+        engine.position()
+    );
+    // The old deck is gone and the new one is at the full volume.
+    let after = engine.crossfade_snapshot();
+    assert!(!after.deck && !after.ramping, "{after:?}");
+    assert!((after.volumes.0 - 100.0).abs() < 0.5, "{after:?}");
+    assert!(!engine.is_staged());
+    let rest = until(&mut events, EngineEvent::Ended);
+    assert!(!rest.contains(&EngineEvent::Failed), "{rest:?}");
+    // There was only the one.
+    assert!(!engine.follow_next());
+}
+
+#[test]
+fn a_song_too_short_for_the_crossfade_goes_on_with_no_gap_and_no_fade() {
+    let scratch = Scratch::new("xfade-short");
+    let first = scratch.tone("first.wav", Duration::from_millis(1_500));
+    let next = scratch.tone("next.wav", Duration::from_millis(1_500));
+    let (mut engine, mut events) = engine();
+    // 1.5 s is less than twice 1 s.
+    crossfading_before(&mut engine, &mut events, 1, &first, &next);
+    assert!(!engine.is_staged());
+    assert!(!engine.crossfade_snapshot().deck);
+    assert!(engine.option_text_of("playlist-count") == "2");
+
+    until(&mut events, EngineEvent::Ended);
+    assert!(engine.follow_next());
+    until(&mut events, EngineEvent::Loaded);
+    assert!(engine.position() < Duration::from_millis(400));
+}
+
+#[test]
+fn with_the_crossfade_off_the_next_file_is_gapless_as_before() {
+    let scratch = Scratch::new("xfade-off");
+    let first = scratch.tone("first.wav", Duration::from_millis(4_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(1_500));
+    let (mut engine, mut events) = engine();
+    crossfading_before(&mut engine, &mut events, 0, &first, &next);
+
+    assert!(!engine.is_staged());
+    assert!(!engine.crossfade_snapshot().deck);
+    assert!(engine.option_text_of("playlist-count") == "2");
+}
+
+#[test]
+fn turning_the_crossfade_off_hands_a_staged_file_over_gaplessly() {
+    let scratch = Scratch::new("xfade-turned-off");
+    let first = scratch.tone("first.wav", Duration::from_millis(3_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(1_500));
+    let (mut engine, mut events) = engine();
+    crossfading_before(&mut engine, &mut events, 1, &first, &next);
+    assert!(engine.is_staged());
+
+    engine.set_crossfade(0);
+
+    assert!(!engine.is_staged());
+    assert!(!engine.crossfade_snapshot().deck);
+    until(&mut events, EngineEvent::Ended);
+    assert!(engine.follow_next());
+    until(&mut events, EngineEvent::Loaded);
+    assert!(engine.position() < Duration::from_millis(400));
+}
+
+#[test]
+fn pausing_calls_the_fade_off_and_it_begins_again_on_play() {
+    let scratch = Scratch::new("xfade-pause");
+    let first = scratch.tone("first.wav", Duration::from_millis(4_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(5_000));
+    let (mut engine, mut events) = engine();
+    engine.set_volume(60);
+    crossfading_before(&mut engine, &mut events, 2, &first, &next);
+    wait_for("the fade to begin", || is_fading(&engine));
+
+    engine.set_playing(false);
+
+    let paused = engine.crossfade_snapshot();
+    assert!(!paused.ramping, "{paused:?}");
+    // What was fading out is back at the user's volume, and the incoming deck
+    // waits silent.
+    assert!((paused.volumes.0 - 60.0).abs() < 0.5, "{paused:?}");
+    assert_eq!(paused.volumes.1, Some(0.0), "{paused:?}");
+    assert!(engine.is_staged());
+    // And a pause does not start one.
+    thread::sleep(Duration::from_millis(400));
+    assert!(!is_fading(&engine));
+
+    engine.set_playing(true);
+    let heard = until(&mut events, EngineEvent::Ended);
+    assert!(!heard.contains(&EngineEvent::Failed), "{heard:?}");
+    assert!(engine.follow_next());
+}
+
+#[test]
+fn a_seek_calls_the_fade_off_without_a_second_voice() {
+    let scratch = Scratch::new("xfade-seek");
+    let first = scratch.tone("first.wav", Duration::from_millis(4_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(5_000));
+    let (mut engine, mut events) = engine();
+    engine.set_volume(70);
+    crossfading_before(&mut engine, &mut events, 2, &first, &next);
+    wait_for("the fade to begin", || is_fading(&engine));
+
+    engine.seek(Duration::ZERO);
+
+    let seen = engine.crossfade_snapshot();
+    assert!(!seen.ramping, "{seen:?}");
+    assert!((seen.volumes.0 - 70.0).abs() < 0.5, "{seen:?}");
+    assert_eq!(seen.volumes.1, Some(0.0), "{seen:?}");
+    // The song still follows, and fades in again at the end.
+    assert!(engine.is_staged());
+    until(&mut events, EngineEvent::Ended);
+    assert!(engine.follow_next());
+}
+
+#[test]
+fn a_load_a_stop_or_taking_the_next_back_ends_the_fade_for_good() {
+    let scratch = Scratch::new("xfade-cancel");
+    let first = scratch.tone("first.wav", Duration::from_millis(4_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(5_000));
+    let other = scratch.tone("other.wav", Duration::from_millis(3_000));
+    for how in 0..3 {
+        let (mut engine, mut events) = engine();
+        engine.set_volume(90);
+        crossfading_before(&mut engine, &mut events, 2, &first, &next);
+        wait_for("the fade to begin", || is_fading(&engine));
+
+        match how {
+            0 => play(&mut engine, &other),
+            1 => engine.stop(),
+            _ => assert!(!engine.set_next(None)),
+        }
+
+        let seen = engine.crossfade_snapshot();
+        assert!(!seen.ramping && !seen.deck, "{how}: {seen:?}");
+        assert!(!engine.is_staged(), "{how}");
+        if how == 2 {
+            assert!((seen.volumes.0 - 90.0).abs() < 0.5, "{seen:?}");
+        }
+        // Nothing of the old song or the cancelled fade is heard afterwards.
+        let after = during(&mut events, Duration::from_millis(600));
+        assert!(!after.contains(&EngineEvent::Failed), "{how}: {after:?}");
+        assert!(!engine.follow_next(), "{how}");
+    }
+}
+
+#[test]
+fn the_volume_set_during_a_fade_scales_both_decks() {
+    let scratch = Scratch::new("xfade-volume");
+    let first = scratch.tone("first.wav", Duration::from_millis(7_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(6_000));
+    let (mut engine, mut events) = engine();
+    engine.set_volume(100);
+    crossfading_before(&mut engine, &mut events, 3, &first, &next);
+    wait_for("the fade to begin", || is_fading(&engine));
+
+    engine.set_volume(40);
+
+    let seen = engine.crossfade_snapshot();
+    let (out, incoming) = (seen.volumes.0, seen.volumes.1.unwrap());
+    assert!(out <= 40.5 && incoming <= 40.5, "{seen:?}");
+    let power = |volume: f64| (volume / 40.0).powi(3).powi(2);
+    assert!(
+        (power(out) + power(incoming) - 1.0).abs() < 0.05,
+        "{seen:?}"
+    );
+    until(&mut events, EngineEvent::Ended);
+    assert!(engine.follow_next());
+    until(&mut events, EngineEvent::Loaded);
+    // The incoming deck ends at the volume that was set.
+    assert!((engine.crossfade_snapshot().volumes.0 - 40.0).abs() < 0.5);
+}
+
+#[test]
+fn skipping_during_a_fade_never_gives_the_outgoing_song_its_full_volume_back_while_it_plays() {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    let scratch = Scratch::new("xfade-skip-blip");
+    let first = scratch.tone("first.wav", Duration::from_millis(8_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(9_000));
+    let other = scratch.tone("other.wav", Duration::from_millis(3_000));
+    let (mut engine, mut events) = engine();
+    crossfading_before(&mut engine, &mut events, 4, &first, &next);
+    wait_for("the outgoing song to be well into its fade", || {
+        let seen = engine.crossfade_snapshot();
+        seen.ramping && seen.volumes.0 < 60.0
+    });
+
+    // Watches the deck from the side, as fast as it can, while it is skipped.
+    let deck = engine.primary_deck();
+    let done = Arc::new(AtomicBool::new(false));
+    let blips = Arc::new(AtomicU32::new(0));
+    let watcher = {
+        let (done, blips) = (Arc::clone(&done), Arc::clone(&blips));
+        thread::spawn(move || {
+            while !done.load(Ordering::SeqCst) {
+                let paused = deck.get_property::<bool>("pause").unwrap_or(true);
+                let volume = deck.get_property::<f64>("volume").unwrap_or(0.0);
+                if !paused && volume > 95.0 {
+                    blips.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        })
+    };
+    // Loaded but not set playing: that is the caller's next step, and it is
+    // meant to be at the full volume.
+    engine
+        .load(&Media::File(other.clone()), Duration::ZERO)
+        .unwrap();
+    done.store(true, Ordering::SeqCst);
+    watcher.join().unwrap();
+
+    assert_eq!(blips.load(Ordering::SeqCst), 0);
+    let seen = engine.crossfade_snapshot();
+    assert!(!seen.ramping && !seen.deck, "{seen:?}");
+}
+
+#[test]
+fn pausing_during_a_fade_leaves_both_decks_paused_and_no_new_fade() {
+    let scratch = Scratch::new("xfade-pause-both");
+    let first = scratch.tone("first.wav", Duration::from_millis(5_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(5_000));
+    let (mut engine, mut events) = engine();
+    crossfading_before(&mut engine, &mut events, 2, &first, &next);
+    wait_for("the fade to begin", || is_fading(&engine));
+
+    engine.set_playing(false);
+
+    // Many runner ticks later it is still so.
+    for _ in 0..12 {
+        let seen = engine.crossfade_snapshot();
+        assert!(!seen.ramping, "{seen:?}");
+        assert_eq!(seen.paused, (true, Some(true)), "{seen:?}");
+        assert_eq!(seen.volumes.1, Some(0.0), "{seen:?}");
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[test]
+fn an_incoming_song_too_short_to_fade_into_is_gone_on_to_with_no_gap_and_no_fade() {
+    let scratch = Scratch::new("xfade-short-incoming");
+    let first = scratch.tone("first.wav", Duration::from_millis(6_000));
+    // Long enough to be faded out of, but under twice the 2 s crossfade.
+    let next = scratch.tone("next.wav", Duration::from_millis(3_000));
+    let (mut engine, mut events) = engine();
+    crossfading_before(&mut engine, &mut events, 2, &first, &next);
+    assert!(engine.is_staged());
+
+    // The deck is let go of when the fade would have begun, never faded in.
+    wait_for("the deck to be built", || engine.crossfade_snapshot().deck);
+    let mut faded = false;
+    wait_for("the short deck to be let go of", || {
+        let seen = engine.crossfade_snapshot();
+        faded |= seen.ramping;
+        !seen.deck
+    });
+    assert!(!faded);
+
+    until(&mut events, EngineEvent::Ended);
+    // Nothing was swapped in: the player loads the song at its turn.
+    assert!(!engine.follow_next());
+}
+
+#[test]
+fn a_next_file_that_cannot_open_leaves_the_current_one_to_end_and_is_loaded_then() {
+    let scratch = Scratch::new("xfade-broken");
+    let first = scratch.tone("first.wav", Duration::from_millis(3_000));
+    let broken = scratch.write("broken.wav", b"not audio at all");
+    let (mut engine, mut events) = engine();
+    crossfading_before(&mut engine, &mut events, 1, &first, &broken);
+
+    let heard = until(&mut events, EngineEvent::Ended);
+    assert!(!heard.contains(&EngineEvent::Failed), "{heard:?}");
+    // No deck took over, so the player loads the song itself.
+    assert!(!engine.follow_next());
+    assert!(!engine.crossfade_snapshot().deck);
+}
+
+#[test]
+fn a_song_that_ended_without_the_player_going_on_to_the_next_is_not_swapped_in() {
+    let scratch = Scratch::new("xfade-no-follow");
+    let first = scratch.tone("first.wav", Duration::from_millis(3_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(5_000));
+    let other = scratch.tone("other.wav", Duration::from_millis(2_000));
+    let (mut engine, mut events) = engine();
+    crossfading_before(&mut engine, &mut events, 1, &first, &next);
+    wait_for("the fade to begin", || is_fading(&engine));
+
+    // The player heard the end and chose to repeat or to stop: it asks for
+    // nothing of the incoming deck.
+    until(&mut events, EngineEvent::Ended);
+    assert!(engine.crossfade_snapshot().deck);
+
+    play(&mut engine, &other);
+    let seen = engine.crossfade_snapshot();
+    assert!(!seen.deck && !seen.ramping, "{seen:?}");
+    until(&mut events, EngineEvent::Loaded);
+    assert!(near(engine.duration(), 2_000), "{:?}", engine.duration());
+    assert!(!engine.follow_next());
+}
+
+#[test]
+fn taking_the_next_back_after_the_end_leaves_the_player_where_it_was() {
+    let scratch = Scratch::new("xfade-take-back");
+    let first = scratch.tone("first.wav", Duration::from_millis(3_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(5_000));
+    let (mut engine, mut events) = engine();
+    crossfading_before(&mut engine, &mut events, 1, &first, &next);
+    wait_for("the fade to begin", || is_fading(&engine));
+    until(&mut events, EngineEvent::Ended);
+
+    assert!(!engine.set_next(None));
+
+    let seen = engine.crossfade_snapshot();
+    assert!(!seen.deck && !seen.ramping, "{seen:?}");
+    assert!(!engine.follow_next());
+}
+
+#[test]
+fn a_seek_back_leaves_the_incoming_deck_silent_and_the_fade_begins_again() {
+    let scratch = Scratch::new("xfade-seek-back");
+    let first = scratch.tone("first.wav", Duration::from_millis(4_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(4_000));
+    let (mut engine, mut events) = engine();
+    crossfading_before(&mut engine, &mut events, 2, &first, &next);
+    wait_for("the fade to begin", || is_fading(&engine));
+
+    engine.seek(Duration::ZERO);
+
+    let seen = engine.crossfade_snapshot();
+    assert!(!seen.ramping, "{seen:?}");
+    assert_eq!(seen.volumes.1, Some(0.0), "{seen:?}");
+    // It stays down while the song is far from its end.
+    thread::sleep(Duration::from_millis(500));
+    let later = engine.crossfade_snapshot();
+    assert!(!later.ramping, "{later:?}");
+    assert_eq!(later.volumes.1, Some(0.0), "{later:?}");
+    // And the fade runs again at the end.
+    wait_for("the fade to begin again", || is_fading(&engine));
+    until(&mut events, EngineEvent::Ended);
+    assert!(engine.follow_next());
+    until(&mut events, EngineEvent::Loaded);
+    assert!(near(engine.duration(), 4_000), "{:?}", engine.duration());
+}
+
+#[test]
+fn filters_and_device_changed_while_the_deck_is_built_reach_it() {
+    let scratch = Scratch::new("xfade-filters");
+    let first = scratch.tone("first.wav", Duration::from_millis(6_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(3_000));
+    let (mut engine, mut events) = engine();
+    engine.set_crossfade(2);
+    play(&mut engine, &first);
+    until(&mut events, EngineEvent::Loaded);
+    assert!(engine.set_next(Some(&Media::File(next))));
+
+    // Straight away: the runner is still building the deck.
+    engine.set_loudness_normalization(true);
+    engine.set_equalizer(&Equalizer {
+        enabled: true,
+        preset: "Rock".to_owned(),
+        bands: [5.0, 3.0, -2.0, -1.0, 3.0, 5.0],
+    });
+
+    wait_for("the deck", || engine.crossfade_snapshot().deck);
+    let seen = engine.crossfade_snapshot();
+    assert!(!seen.filters.0.is_empty(), "{seen:?}");
+    assert_eq!(Some(&seen.filters.0), seen.filters.1.as_ref(), "{seen:?}");
+}
+
+#[test]
+fn filters_cleared_while_the_deck_is_built_are_cleared_on_it_too() {
+    let scratch = Scratch::new("xfade-filters-cleared");
+    let first = scratch.tone("first.wav", Duration::from_millis(6_000));
+    let next = scratch.tone("next.wav", Duration::from_millis(3_000));
+    let (mut engine, mut events) = engine();
+    engine.set_crossfade(2);
+    engine.set_loudness_normalization(true);
+    play(&mut engine, &first);
+    until(&mut events, EngineEvent::Loaded);
+    assert!(engine.set_next(Some(&Media::File(next))));
+
+    // The deck was set up with the loudness filter; this takes it away.
+    engine.set_loudness_normalization(false);
+
+    wait_for("the deck", || engine.crossfade_snapshot().deck);
+    let seen = engine.crossfade_snapshot();
+    assert_eq!(Some(&seen.filters.0), seen.filters.1.as_ref(), "{seen:?}");
 }

@@ -203,6 +203,15 @@ describe('PlayerBar', () => {
     expect(ontogglenowplaying).toHaveBeenCalledTimes(1);
   });
 
+  it('shows outward arrows when the now playing view is closed and inward when open', () => {
+    const closed = open(playerState(), false, { nowPlayingOpen: false, ontogglenowplaying: vi.fn() });
+    expect(closed.button('Now playing view').querySelector('[data-icon="arrows-out"]')).not.toBeNull();
+    closed.view.unmount();
+
+    const opened = open(playerState(), false, { nowPlayingOpen: true, ontogglenowplaying: vi.fn() });
+    expect(opened.button('Now playing view').querySelector('[data-icon="arrows-in"]')).not.toBeNull();
+  });
+
   it('puts like and radio beside the song, and queue, playback tools and volume at the right end', () => {
     const { button, slider } = open(playerState());
     const order = [

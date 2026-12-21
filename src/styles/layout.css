@@ -49,6 +49,27 @@
     overflow: hidden;
   }
 
+  /* Fullscreen Now Playing: the stage fills the entire screen with no bottom bar. */
+  .shell[data-immersive],
+  .shell[data-immersive][data-right='open'],
+  .shell[data-immersive][data-left='hidden'] {
+    grid-template-areas: 'stage';
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .shell[data-immersive] .shell-top,
+  .shell[data-immersive] .shell-left,
+  .shell[data-immersive] .shell-right,
+  .shell[data-immersive] .player {
+    display: none;
+  }
+
+  .shell[data-immersive] .stage {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
   .shell-left,
   .shell-right {
     position: relative;
@@ -327,6 +348,20 @@
       transparent
     );
     pointer-events: none;
+  }
+
+  .stage[data-view='discover'] .beam {
+    left: -100px;
+  }
+
+  .stage[data-view='library'] .beam {
+    left: 60px;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .beam {
+      transition: left 450ms var(--ease-glide);
+    }
   }
 
   .beam::after {

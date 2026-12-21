@@ -65,7 +65,7 @@ describe('Spotify search', () => {
   it('has a source chip of its own that asks Rust for Spotify', async () => {
     const bridge = await openSearch('all', {});
 
-    await fireEvent.click(main().getByRole('radio', { name: 'Spotify' }));
+    await fireEvent.click(await main().findByRole('radio', { name: 'Spotify' }));
 
     expect(bridge.filterChanges).toEqual(['spotify']);
   });

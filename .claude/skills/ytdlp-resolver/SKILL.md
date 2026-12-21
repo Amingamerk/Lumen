@@ -5,7 +5,7 @@ description: Implement or modify Lumen stream resolution in src-tauri/src/resolv
 
 # yt-dlp Stream Resolver
 
-Reference for `src-tauri/src/resolver/` and sidecar binaries. Full specs live in `docs/PROJECT.md` (sections 2, 3, 3c, and 4) and `spikes/2-audio/FINDINGS.md`.
+Reference for `src-tauri/src/resolver/` and sidecar binaries. Full specs live in `docs/PROJECT.md` (sections 2, 3, 3c, and 4) and `docs/spikes/2-audio.md`.
 
 ## Sidecar bundling
 
@@ -16,7 +16,7 @@ Reference for `src-tauri/src/resolver/` and sidecar binaries. Full specs live in
 
 ## Invocation and JSON fields
 
-Always invoke with isolated flags (see `spikes/2-audio/src/resolve.rs`):
+Always invoke with isolated flags (see `crates/lumen-core/src/resolver/`):
 
 ```text
 yt-dlp -J -f bestaudio --no-playlist --ignore-config --playlist-items 1 [--user-agent <wv2-ua>] -- <url>

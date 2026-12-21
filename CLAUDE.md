@@ -102,7 +102,7 @@ lumen/
 │  ├─ lib/stores/        state mirrored from Rust events (`base`, `registry`, and domain stores)
 │  ├─ routes/            Home, Discover, Search, Library, Playlist, HitPage, Settings
 │  └─ preview/           UI preview in a normal browser on sample data (`pnpm preview:ui`, dev only)
-├─ spikes/               Milestone 0 and #79 spike records
+├─ docs/spikes/          Milestone 0 and #79 spike records (prototype code removed)
 ├─ scripts/              binary fetcher, RAM measurement (ram-run, measure-ram), milestone checks
 ├─ docs/                 PROJECT.md (spec), CONTEXT.md (glossary), ram-baseline.md, design/, adr/, agents/
 └─ .github/              CI, release workflow, PR and issue templates

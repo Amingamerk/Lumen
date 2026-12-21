@@ -32,6 +32,7 @@ mod tests {
         let id = Uuid::parse_str(ID).unwrap();
         assert_eq!(parse(&format!("/art/64/{ID}")), Some((Size::Small, id)));
         assert_eq!(parse(&format!("/art/300/{ID}")), Some((Size::Large, id)));
+        assert_eq!(parse(&format!("/art/800/{ID}")), Some((Size::Full, id)));
     }
 
     #[test]

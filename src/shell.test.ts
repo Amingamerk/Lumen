@@ -1,8 +1,9 @@
 // The shell through the whole app against the fake Rust side: the top bar's
 // history and search field, and the resizable panels.
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App.svelte';
+import { tauriBridge } from './lib/ipc';
 import { appStores, fakeBridge, playerState, showSearch, titled } from './lib/testing';
 
 async function openApp(bridge = fakeBridge()) {
@@ -223,7 +224,7 @@ describe('panels', () => {
 
     await waitFor(() => expect(handle('Resize the right panel')).toBeTruthy());
     expect(shell(container).getAttribute('data-right')).toBe('open');
-    expect(screen.getByRole('complementary', { name: 'Queue' })).toBeTruthy();
+    expect(await screen.findByRole('complementary', { name: 'Queue' })).toBeTruthy();
   });
 });
 
@@ -243,6 +244,8 @@ describe('Settings toggle', () => {
 });
 
 describe('Now Playing in the shell', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   async function openPlaying() {
     const { bridge } = await openApp();
     bridge.emitPlayer(playerState());
@@ -270,6 +273,20 @@ describe('Now Playing in the shell', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Pull out the sidebar' }));
     expect(shell.dataset.left).toBeUndefined();
+  });
+
+  it('follows a window that is already fullscreen when the page loads', async () => {
+    // The window calls go to Rust, not to the fake bridge.
+    const asked = vi.spyOn(tauriBridge, 'isWindowFullscreen').mockResolvedValue(true);
+    vi.spyOn(tauriBridge, 'onWindowFullscreenChanged').mockResolvedValue(() => {});
+    const { bridge } = await openApp();
+    bridge.emitPlayer(playerState());
+    const bar = within(screen.getByRole('region', { name: 'Player' }));
+    await fireEvent.click(await bar.findByRole('button', { name: 'Now playing view' }));
+    const view = await screen.findByRole('dialog', { name: 'Now playing view' });
+
+    await waitFor(() => expect(view.hasAttribute('data-fullscreen')).toBe(true));
+    expect(asked).toHaveBeenCalled();
   });
 
   it('closes when a sidebar destination is chosen, and leaves normal pages alone', async () => {

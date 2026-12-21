@@ -220,6 +220,24 @@ describe('SpotifyImport', () => {
     expect(await screen.findByText('2 of 3 matched')).toBeTruthy();
   });
 
+  it('says matching is complete and how many stayed unmatched', async () => {
+    open(
+      spotifyImport({ state: 'done', imported: 0, read: 3, total: 3, playlists: null, signInKept: false }),
+      { showMatching: true, matching: matching({ state: 'done', matched: 2, total: 3 }) },
+    );
+
+    expect(await screen.findByText(/Matching complete - 1 unmatched/)).toBeTruthy();
+  });
+
+  it('shows that matching is running in the background', async () => {
+    open(
+      spotifyImport({ state: 'done', imported: 0, read: 3, total: 3, playlists: null, signInKept: false }),
+      { showMatching: true, matching: matching({ state: 'matching', matched: 1, total: 3 }) },
+    );
+
+    expect(await screen.findByText('Matching in background...')).toBeTruthy();
+  });
+
   it('says nothing of matching unless asked to', () => {
     open(spotifyImport({ state: 'done', imported: 0, read: 3, total: 3 }), {
       matching: matching({ state: 'waiting', message: 'Log in to YouTube Music', total: 3 }),

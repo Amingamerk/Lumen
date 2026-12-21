@@ -558,3 +558,137 @@ async fn thirty_two_callers_for_a_color_not_yet_taken_take_it_once() {
 
     assert_eq!(cache.colors_made(), 1);
 }
+
+const GOOGLE: &str = "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj";
+const GOOGLE_FULL: &str = "https://lh3.googleusercontent.com/abc=w800-h800-l90-rj";
+const SOUNDCLOUD: &str = "https://i1.sndcdn.com/artworks-000-large.jpg";
+const SOUNDCLOUD_FULL: &str = "https://i1.sndcdn.com/artworks-000-t500x500.jpg";
+
+#[tokio::test]
+async fn thumbnails_never_fetch_or_keep_the_full_size() {
+    let host = FakeHost::default()
+        .serving(GOOGLE, Ok(picture(6, 544, 544)))
+        .serving(GOOGLE_FULL, Ok(picture(6, 800, 800)));
+    let (dir, cache) = open(&host);
+
+    cache.get(GOOGLE, Size::Small).await.unwrap();
+    cache.get(GOOGLE, Size::Large).await.unwrap();
+
+    assert_eq!(host.asked(), vec![GOOGLE.to_owned()]);
+    let names: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(names.iter().all(|name| !name.contains("-800")), "{names:?}");
+}
+
+#[tokio::test]
+async fn the_full_size_is_fetched_lazily_from_the_upgraded_address() {
+    let host = FakeHost::default()
+        .serving(GOOGLE, Ok(picture(7, 544, 544)))
+        .serving(GOOGLE_FULL, Ok(picture(7, 1_000, 1_000)));
+    let (_dir, cache) = open(&host);
+
+    let full = cache.get(GOOGLE, Size::Full).await.unwrap();
+
+    assert_eq!(dimensions(&full), (800, 800));
+    assert_eq!(host.asked(), vec![GOOGLE_FULL.to_owned()]);
+    // Kept: asking again is served from disk.
+    cache.get(GOOGLE, Size::Full).await.unwrap();
+    assert_eq!(host.asked().len(), 1);
+}
+
+#[tokio::test]
+async fn the_full_size_falls_back_to_the_original_address_when_the_upgrade_fails() {
+    let host = FakeHost::default().serving(GOOGLE, Ok(picture(8, 544, 544)));
+    let (_dir, cache) = open(&host);
+
+    let full = cache.get(GOOGLE, Size::Full).await.unwrap();
+
+    // Never stretched past what the source holds.
+    assert_eq!(dimensions(&full), (544, 544));
+    assert_eq!(
+        host.asked(),
+        vec![GOOGLE_FULL.to_owned(), GOOGLE.to_owned()]
+    );
+}
+
+#[tokio::test]
+async fn a_soundcloud_cover_is_upgraded_for_the_full_size() {
+    let host = FakeHost::default().serving(SOUNDCLOUD_FULL, Ok(picture(9, 500, 500)));
+    let (_dir, cache) = open(&host);
+
+    let full = cache.get(SOUNDCLOUD, Size::Full).await.unwrap();
+
+    assert_eq!(dimensions(&full), (500, 500));
+    assert_eq!(host.asked(), vec![SOUNDCLOUD_FULL.to_owned()]);
+}
+
+#[tokio::test]
+async fn a_source_that_is_not_upgraded_keeps_its_own_size_and_is_cut_square() {
+    // Spotify covers are 640 on a side.
+    let spotify = "https://i.scdn.co/image/abc";
+    let host = FakeHost::default()
+        .serving(spotify, Ok(picture(10, 640, 640)))
+        .serving(COVER, Ok(picture(11, 1_200, 900)));
+    let (_dir, cache) = open(&host);
+
+    let kept = cache.get(spotify, Size::Full).await.unwrap();
+    let wide = cache.get(COVER, Size::Full).await.unwrap();
+
+    assert_eq!(dimensions(&kept), (640, 640));
+    assert_eq!(dimensions(&wide), (800, 800));
+    assert_eq!(host.asked(), vec![spotify.to_owned(), COVER.to_owned()]);
+}
+
+#[tokio::test]
+async fn a_failed_full_size_does_not_block_the_thumbnails() {
+    let host = FakeHost::default().serving(GOOGLE, Ok(b"not an image".to_vec()));
+    let (_dir, cache) = open(&host);
+    assert!(matches!(
+        cache.get(GOOGLE, Size::Full).await,
+        Err(ArtError::Fetch(_) | ArtError::Decode(_))
+    ));
+    assert_eq!(
+        cache.get(GOOGLE, Size::Full).await,
+        Err(ArtError::RecentlyFailed)
+    );
+
+    // The picture is good after all: the thumbnails are not held back.
+    let _ = host.clone().serving(GOOGLE, Ok(picture(12, 544, 544)));
+    assert!(cache.get(GOOGLE, Size::Small).await.is_ok());
+}
+
+#[tokio::test]
+async fn the_full_size_counts_against_the_disk_cap() {
+    let covers: Vec<String> = (0..3)
+        .map(|n| format!("https://i.scdn.co/image/cover{n}"))
+        .collect();
+    let mut host = FakeHost::default();
+    for (n, cover) in covers.iter().enumerate() {
+        host = host.serving(cover, Ok(picture(u8::try_from(n).unwrap(), 700, 700)));
+    }
+    let measure = tempfile::tempdir().unwrap();
+    let probe = cache_in(
+        measure.path(),
+        &host,
+        &HandClock::default(),
+        CACHE_CAP_BYTES,
+    );
+    probe.get(&covers[0], Size::Full).await.unwrap();
+    let one = bytes_on_disk(measure.path());
+    let cap = one * 3 / 2;
+
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), &host, &HandClock::default(), cap);
+    for cover in &covers {
+        cache.get(cover, Size::Full).await.unwrap();
+    }
+
+    assert!(bytes_on_disk(dir.path()) <= cap);
+    host.asked.lock().unwrap().clear();
+    cache.get(&covers[2], Size::Full).await.unwrap();
+    assert_eq!(host.asked(), Vec::<String>::new());
+    cache.get(&covers[0], Size::Full).await.unwrap();
+    assert_eq!(host.asked(), vec![covers[0].clone()]);
+}

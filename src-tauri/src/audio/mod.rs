@@ -1,5 +1,6 @@
 //! Playback: the player's state and rules, over an engine that makes the sound.
 
+mod crossfade;
 mod local;
 mod mpv;
 mod mpv_events;
@@ -22,7 +23,10 @@ pub use fake_tracks::FakeTracks;
 pub use local::{file_media, play_file_arg};
 #[cfg(test)]
 pub use lumen_core::audio::FakeEngine;
-pub use lumen_core::audio::{AudioDevice, Engine, EngineError, EngineEvent, Media};
+pub use lumen_core::audio::{
+    AudioDevice, Engine, EngineError, EngineEvent, Equalizer, Media, audio_filter,
+    clamp_crossfade_secs, crossfade_from_setting,
+};
 pub use lumen_core::audio::{
     LoadingStage, NowPlaying, PlaybackStatus, PlayerEvent, PlayerPosition, PlayerState, QueueItem,
     QueueSlice, Skipped,
