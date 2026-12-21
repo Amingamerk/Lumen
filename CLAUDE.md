@@ -120,6 +120,14 @@ Keep `docs/PROJECT.md` section 6 in step with this layout.
 - Stable builds promote `dev` into `main` via a promotion PR (`dev` -> `main`), merged with a merge commit so `dev` stays an ancestor of `main` and preserves individual squash commits (closing linked issues on `main`).
 - Tickets follow the issue template: What to build, Acceptance, Blocked by. Do not start a ticket whose blockers are open.
 
+### The `homelab` branch
+
+`dev`, `main` and releases hold the Windows desktop app only. The headless server (`crates/lumen-server`), the mobile page (`mobile/`), their deployment (`deploy/`) and their docs live on the long-lived `homelab` branch, and never go into `dev` or `main`.
+
+- Homelab tickets branch from `origin/homelab`, and their PRs go into `homelab`.
+- Changes to the desktop app or `lumen-core` go into `dev` first. Merge `dev` into `homelab` to bring them over; never merge `homelab` into `dev`.
+- After such a merge, check that `crates/lumen-server`, `mobile/` and `deploy/` are still there.
+
 ## Agent docs
 
 - **Workflow** (worktrees, approvals, time limits, context hygiene, teardown): [docs/agents/workflow.md](docs/agents/workflow.md). The agents in `.claude/agents/` follow it.
