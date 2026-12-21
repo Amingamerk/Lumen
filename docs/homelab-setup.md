@@ -81,6 +81,8 @@ journalctl -u lumen-server.service -n 50 --no-pager
 curl -fsS http://127.0.0.1:4533/api/health
 ```
 
+If you are upgrading and the log says it found `lumen.db` but no `library.db`, stop the service and rename `lumen.db` in `/var/lib/lumen` to `library.db`, together with its `-wal` and `-shm` files if present.
+
 ## 4. Expose Privately with Tailscale Serve
 
 `lumen-server` binds strictly to `127.0.0.1:4533`. Do not bind it to `0.0.0.0`, do not forward router ports, and do not enable Tailscale Funnel (which exposes services to the public internet).

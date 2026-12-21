@@ -3,7 +3,6 @@
 
 use std::path::Path;
 
-use anyhow::Context;
 use lumen_core::library::Library;
 use lumen_core::sources::youtube::SystemClock;
 
@@ -13,31 +12,20 @@ const LIBRARY_FILE: &str = "library.db";
 /// What the first servers called it.
 const EARLIER_FILE: &str = "lumen.db";
 
-/// Opens the library in `data_dir`. One that an earlier server made is taken
-/// over, unless there is a `library.db` already.
+/// Opens the library in `data_dir`, making one if there is none. Refuses when
+/// only an earlier server's `lumen.db` is there: renaming it, with SQLite's own
+/// files beside it, is left to the user.
 pub fn open_in(data_dir: &Path) -> anyhow::Result<Library> {
-    take_over_earlier(data_dir).context("renaming the earlier lumen.db to library.db")?;
-    Library::open(&data_dir.join(LIBRARY_FILE), SystemClock::default())
-        .map_err(|err| anyhow::anyhow!("opening the library: {err}"))
-}
-
-fn take_over_earlier(data_dir: &Path) -> std::io::Result<()> {
-    let (from, to) = (data_dir.join(EARLIER_FILE), data_dir.join(LIBRARY_FILE));
-    if to.exists() || !from.exists() {
-        return Ok(());
-    }
-    // SQLite's own files go first: they can hold changes that are not in the
-    // library file yet, and should this stop halfway, the next start goes on.
-    for suffix in ["-wal", "-shm"] {
-        let (from, to) = (
-            format!("{EARLIER_FILE}{suffix}"),
-            format!("{LIBRARY_FILE}{suffix}"),
+    let library = data_dir.join(LIBRARY_FILE);
+    if !library.exists() && data_dir.join(EARLIER_FILE).exists() {
+        anyhow::bail!(
+            "found {EARLIER_FILE} but no {LIBRARY_FILE} in {}: stop the server and rename \
+             {EARLIER_FILE} to {LIBRARY_FILE}, together with its -wal and -shm files if present",
+            data_dir.display()
         );
-        if data_dir.join(&from).exists() {
-            std::fs::rename(data_dir.join(from), data_dir.join(to))?;
-        }
     }
-    std::fs::rename(from, to)
+    Library::open(&library, SystemClock::default())
+        .map_err(|err| anyhow::anyhow!("opening the library: {err}"))
 }
 
 #[cfg(test)]
@@ -66,31 +54,36 @@ mod tests {
     }
 
     #[test]
-    fn it_takes_over_the_library_an_earlier_server_made() {
-        let dir = tempfile::tempdir().unwrap();
-        library_with(dir.path(), "lumen.db", 3);
-
-        let library = open_in(dir.path()).unwrap();
-
-        assert_eq!(library.liked_count().unwrap(), 3);
-        assert!(dir.path().join("library.db").exists());
-        assert!(!dir.path().join("lumen.db").exists());
-    }
-
-    #[test]
-    fn changes_not_yet_written_into_the_earlier_library_come_along() {
+    fn it_refuses_to_start_on_an_earlier_library_and_touches_nothing() {
         let (live, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (library, _) = library_at(&live.path().join("lumen.db"));
         library.like(&song(1)).unwrap();
         // As a server that was killed leaves them: the like is in the -wal only.
-        for name in ["lumen.db", "lumen.db-wal"] {
+        let names = ["lumen.db", "lumen.db-wal"];
+        for name in names {
             std::fs::copy(live.path().join(name), dir.path().join(name)).unwrap();
         }
+        let bytes = || names.map(|name| std::fs::read(dir.path().join(name)).unwrap());
+        let before = bytes();
+
+        let message = open_in(dir.path()).err().expect("an error").to_string();
+
+        let folder = dir.path().display().to_string();
+        for part in ["lumen.db", "library.db", "-wal", "-shm", "stop", &folder] {
+            assert!(message.contains(part), "{part} is missing from: {message}");
+        }
+        assert_eq!(bytes(), before);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), names.len());
+    }
+
+    #[test]
+    fn it_creates_a_library_where_there_is_none() {
+        let dir = tempfile::tempdir().unwrap();
 
         let library = open_in(dir.path()).unwrap();
 
-        assert_eq!(library.liked_count().unwrap(), 1);
-        assert!(!dir.path().join("lumen.db-wal").exists());
+        assert_eq!(library.liked_count().unwrap(), 0);
+        assert!(dir.path().join("library.db").exists());
     }
 
     #[test]
