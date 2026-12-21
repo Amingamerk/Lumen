@@ -698,13 +698,13 @@
     flex-shrink: 0;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
+    gap: 10px;
     border-bottom: 1px solid var(--color-edge);
   }
 
   .now-playing-tabs {
     display: flex;
-    gap: 20px;
+    gap: 14px;
   }
 
   .now-playing-tab {
@@ -715,6 +715,7 @@
     font-family: var(--font-display);
     font-size: 1rem;
     font-weight: 700;
+    white-space: nowrap;
     cursor: pointer;
   }
 
