@@ -210,6 +210,8 @@ fn build_and_run(
             ipc::player::clear_queue,
             ipc::audio_settings::get_loudness_normalization,
             ipc::audio_settings::set_loudness_normalization,
+            ipc::audio_settings::get_equalizer,
+            ipc::audio_settings::set_equalizer,
             ipc::audio_settings::get_audio_devices,
             ipc::audio_settings::get_audio_device,
             ipc::audio_settings::set_audio_device,

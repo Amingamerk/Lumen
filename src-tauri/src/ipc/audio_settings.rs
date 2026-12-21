@@ -1,5 +1,6 @@
 //! Local playback audio settings owned by Rust and persisted in SQLite:
-//! loudness normalization (libmpv audio filter) and audio output device selection.
+//! loudness normalization and the six-band equalizer (both libmpv audio filters)
+//! and audio output device selection.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -9,10 +10,11 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use super::library::LibraryHandle;
 use super::player::PlayerHandle;
 use super::{IpcError, blocking, lock};
-use crate::audio::AudioDevice;
+use crate::audio::{AudioDevice, Equalizer};
 use crate::library::Library;
 
 const LOUDNESS_SETTING: &str = "loudness_normalization";
+const EQUALIZER_SETTING: &str = "equalizer";
 const AUDIO_DEVICE_SETTING: &str = "audio_device";
 pub const DEFAULT_AUDIO_DEVICE: &str = "auto";
 
@@ -23,6 +25,7 @@ pub const AUDIO_DEVICE_CHANGED: &str = "audio-device-changed";
 #[derive(Clone)]
 pub struct AudioSettingsHandle {
     loudness_normalization: Arc<AtomicBool>,
+    equalizer: Arc<Mutex<Equalizer>>,
     audio_device: Arc<Mutex<String>>,
     saving: Arc<Mutex<()>>,
 }
@@ -31,6 +34,7 @@ impl Default for AudioSettingsHandle {
     fn default() -> Self {
         Self {
             loudness_normalization: Arc::new(AtomicBool::new(false)),
+            equalizer: Arc::default(),
             audio_device: Arc::new(Mutex::new(DEFAULT_AUDIO_DEVICE.to_owned())),
             saving: Arc::default(),
         }
@@ -47,6 +51,10 @@ impl AudioSettingsHandle {
             .store(loudness, Ordering::SeqCst);
         player.with(|p| p.set_loudness_normalization(loudness));
 
+        let equalizer = read_equalizer(library);
+        player.with(|p| p.set_equalizer(&equalizer));
+        *lock(&self.equalizer) = equalizer;
+
         let saved_device = read_audio_device(library);
         let devices = player.with(|p| p.audio_devices());
         let chosen = resolve_restored_device(saved_device.as_deref(), &devices);
@@ -56,6 +64,10 @@ impl AudioSettingsHandle {
 
     pub fn loudness_normalization(&self) -> bool {
         self.loudness_normalization.load(Ordering::SeqCst)
+    }
+
+    pub fn equalizer(&self) -> Equalizer {
+        lock(&self.equalizer).clone()
     }
 
     pub fn audio_device(&self) -> String {
@@ -75,6 +87,24 @@ impl AudioSettingsHandle {
         player.with(|p| p.set_loudness_normalization(enabled));
         self.loudness_normalization.store(enabled, Ordering::SeqCst);
         Ok(enabled)
+    }
+
+    /// Saves and applies the equalizer, clamped to what it allows. Returns what
+    /// was applied.
+    fn set_equalizer_in(
+        &self,
+        player: &PlayerHandle,
+        library: Option<&Library>,
+        equalizer: Equalizer,
+    ) -> Result<Equalizer, IpcError> {
+        let _turn = lock(&self.saving);
+        let equalizer = equalizer.sanitized();
+        if let Some(library) = library {
+            library.set_setting(EQUALIZER_SETTING, &equalizer.to_setting())?;
+        }
+        player.with(|p| p.set_equalizer(&equalizer));
+        *lock(&self.equalizer) = equalizer.clone();
+        Ok(equalizer)
     }
 
     fn set_device_in(
@@ -125,6 +155,11 @@ fn read_loudness(library: Option<&Library>) -> bool {
     library
         .and_then(|library| library.setting(LOUDNESS_SETTING).ok().flatten())
         .is_some_and(|value| value == "on")
+}
+
+fn read_equalizer(library: Option<&Library>) -> Equalizer {
+    let raw = library.and_then(|library| library.setting(EQUALIZER_SETTING).ok().flatten());
+    Equalizer::from_setting(raw.as_deref())
 }
 
 fn read_audio_device(library: Option<&Library>) -> Option<String> {
@@ -180,6 +215,26 @@ pub async fn set_loudness_normalization(
         library.inner().clone(),
     );
     blocking(move || settings.set_loudness_in(&player, Some(library.library()?), enabled)).await
+}
+
+#[tauri::command]
+pub fn get_equalizer(settings: State<'_, AudioSettingsHandle>) -> Equalizer {
+    settings.equalizer()
+}
+
+#[tauri::command]
+pub async fn set_equalizer(
+    settings: State<'_, AudioSettingsHandle>,
+    player: State<'_, PlayerHandle>,
+    library: State<'_, LibraryHandle>,
+    equalizer: Equalizer,
+) -> Result<Equalizer, IpcError> {
+    let (settings, player, library) = (
+        settings.inner().clone(),
+        player.inner().clone(),
+        library.inner().clone(),
+    );
+    blocking(move || settings.set_equalizer_in(&player, Some(library.library()?), equalizer)).await
 }
 
 #[tauri::command]
@@ -272,6 +327,81 @@ mod tests {
         restored.restore(Some(&reopen(&path)), &player_after);
         assert!(restored.loudness_normalization());
         assert!(engine_after.fake().loudness_normalization);
+    }
+
+    fn rock() -> Equalizer {
+        Equalizer {
+            enabled: true,
+            preset: "Rock".to_owned(),
+            bands: [5.0, 3.0, -2.0, -1.0, 3.0, 5.0],
+        }
+    }
+
+    #[test]
+    fn equalizer_defaults_off_flat_and_persists_across_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lumen.db");
+        let (library, _) = library_at(&path);
+        let (player, engine) = fake_player(sample_devices());
+        let settings = AudioSettingsHandle::default();
+
+        settings.restore(Some(&library), &player);
+        assert_eq!(settings.equalizer(), Equalizer::default());
+        assert_eq!(engine.fake().equalizer, Equalizer::default());
+
+        let applied = settings
+            .set_equalizer_in(&player, Some(&library), rock())
+            .unwrap();
+        assert_eq!(applied, rock());
+        assert_eq!(settings.equalizer(), rock());
+        assert_eq!(engine.fake().equalizer, rock());
+        drop(library);
+
+        let (player_after, engine_after) = fake_player(sample_devices());
+        let restored = AudioSettingsHandle::default();
+        restored.restore(Some(&reopen(&path)), &player_after);
+        assert_eq!(restored.equalizer(), rock());
+        assert_eq!(engine_after.fake().equalizer, rock());
+    }
+
+    #[test]
+    fn equalizer_is_clamped_and_kept_apart_from_loudness() {
+        let (library, _) = memory();
+        let (player, engine) = fake_player(sample_devices());
+        let settings = AudioSettingsHandle::default();
+        settings.restore(Some(&library), &player);
+        settings
+            .set_loudness_in(&player, Some(&library), true)
+            .unwrap();
+
+        let wild = Equalizer {
+            enabled: true,
+            preset: "Custom".to_owned(),
+            bands: [40.0, -40.0, 0.0, 0.0, 0.0, 0.0],
+        };
+        let applied = settings
+            .set_equalizer_in(&player, Some(&library), wild)
+            .unwrap();
+        assert_eq!(applied.bands, [12.0, -12.0, 0.0, 0.0, 0.0, 0.0]);
+        assert!(engine.fake().loudness_normalization);
+
+        settings
+            .set_loudness_in(&player, Some(&library), false)
+            .unwrap();
+        assert_eq!(engine.fake().equalizer, applied);
+        assert!(!engine.fake().loudness_normalization);
+        assert_eq!(settings.equalizer(), applied);
+    }
+
+    #[test]
+    fn an_unreadable_saved_equalizer_restores_as_the_default() {
+        let (library, _) = memory();
+        library.set_setting(EQUALIZER_SETTING, "{broken").unwrap();
+        let (player, engine) = fake_player(sample_devices());
+        let settings = AudioSettingsHandle::default();
+        settings.restore(Some(&library), &player);
+        assert_eq!(settings.equalizer(), Equalizer::default());
+        assert_eq!(engine.fake().equalizer, Equalizer::default());
     }
 
     #[test]

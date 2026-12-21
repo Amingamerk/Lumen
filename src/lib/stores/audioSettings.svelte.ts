@@ -1,13 +1,15 @@
-import type { AudioDevice, Bridge } from '../ipc';
+import type { AudioDevice, Bridge, Equalizer } from '../ipc';
 import { FailableStore } from './base.svelte';
 
 /**
- * Local libmpv audio preferences owned by Rust: loudness normalization and
- * audio output device selection.
+ * Local libmpv audio preferences owned by Rust: loudness normalization, the
+ * six-band equalizer and audio output device selection.
  */
 export class AudioSettingsStore extends FailableStore {
   /** `null` until Rust has answered. */
   loudnessNormalization = $state.raw<boolean | null>(null);
+  /** `null` until Rust has answered. Moves at once while a band is dragged. */
+  equalizer = $state.raw<Equalizer | null>(null);
   /** Active libmpv `audio-device` name, or `null` until Rust has answered. */
   audioDevice = $state.raw<string | null>(null);
   /** Devices reported by libmpv (`audio-device-list`). */
@@ -15,6 +17,12 @@ export class AudioSettingsStore extends FailableStore {
 
   readonly #bridge: Bridge;
   #loudnessChanges = 0;
+  #equalizerChanges = 0;
+  /** What Rust last confirmed; the screen goes back to it when Rust refuses a change. */
+  #confirmedEqualizer: Equalizer | null = null;
+  /** The newest edit that is not sent yet: a drag sends at most one at a time. */
+  #pendingEqualizer: Equalizer | null = null;
+  #flushing: Promise<void> | null = null;
   #deviceChanges = 0;
 
   constructor(bridge: Bridge) {
@@ -26,18 +34,24 @@ export class AudioSettingsStore extends FailableStore {
   async connect(): Promise<() => void> {
     const loudnessSeq = this.#loudnessChanges;
     const deviceSeq = this.#deviceChanges;
+    const equalizerSeq = this.#equalizerChanges;
     let stop = () => {};
     try {
       stop = await this.#bridge.onAudioDeviceChanged((name) => {
         this.#deviceChanges += 1;
         this.audioDevice = name;
       });
-      const [loudness, device, devices] = await Promise.all([
+      const [loudness, equalizer, device, devices] = await Promise.all([
         this.#bridge.getLoudnessNormalization(),
+        this.#bridge.getEqualizer(),
         this.#bridge.getAudioDevice(),
         this.#bridge.getAudioDevices(),
       ]);
       if (loudnessSeq === this.#loudnessChanges) this.loudnessNormalization = loudness;
+      if (equalizerSeq === this.#equalizerChanges) {
+        this.#confirmedEqualizer = equalizer;
+        this.equalizer = equalizer;
+      }
       if (deviceSeq === this.#deviceChanges) this.audioDevice = device;
       this.audioDevices = devices;
     } catch (error) {
@@ -62,6 +76,38 @@ export class AudioSettingsStore extends FailableStore {
       this.error = null;
     } catch (error) {
       this.fail(error);
+    }
+  }
+
+  /**
+   * Shows the edit at once and sends it. While one edit is on its way a newer one waits
+   * and only the newest goes next, so dragging a slider never queues up stale values.
+   * A refused edit puts back what Rust last confirmed.
+   */
+  setEqualizer(next: Equalizer): Promise<void> {
+    this.#equalizerChanges += 1;
+    this.equalizer = next;
+    this.#pendingEqualizer = next;
+    this.#flushing ??= this.#flushEqualizer().finally(() => {
+      this.#flushing = null;
+    });
+    return this.#flushing;
+  }
+
+  async #flushEqualizer(): Promise<void> {
+    while (this.#pendingEqualizer) {
+      const next = this.#pendingEqualizer;
+      this.#pendingEqualizer = null;
+      try {
+        const applied = await this.#bridge.setEqualizer(next);
+        this.#confirmedEqualizer = applied;
+        if (!this.#pendingEqualizer) this.equalizer = applied;
+        this.error = null;
+      } catch (error) {
+        this.#pendingEqualizer = null;
+        this.equalizer = this.#confirmedEqualizer;
+        this.fail(error);
+      }
     }
   }
 

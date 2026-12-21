@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use super::equalizer::Equalizer;
+
 /// One audio output device reported by the local audio engine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -84,6 +86,9 @@ pub trait Engine: Send {
     fn set_volume(&mut self, volume: u8);
     /// Enables or disables loudness normalization on the local audio engine.
     fn set_loudness_normalization(&mut self, _enabled: bool) {}
+    /// Sets the equalizer on the local audio engine. It composes with loudness
+    /// normalization: changing one never undoes the other.
+    fn set_equalizer(&mut self, _equalizer: &Equalizer) {}
     /// Audio output devices reported by the local audio engine.
     fn audio_devices(&self) -> Vec<AudioDevice> {
         Vec::new()
@@ -132,6 +137,10 @@ impl<E: Engine + ?Sized> Engine for Box<E> {
 
     fn set_loudness_normalization(&mut self, enabled: bool) {
         (**self).set_loudness_normalization(enabled);
+    }
+
+    fn set_equalizer(&mut self, equalizer: &Equalizer) {
+        (**self).set_equalizer(equalizer);
     }
 
     fn audio_devices(&self) -> Vec<AudioDevice> {

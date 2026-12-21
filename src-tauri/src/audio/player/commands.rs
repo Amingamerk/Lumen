@@ -407,6 +407,10 @@ impl<E: Engine> Player<E> {
         self.engine.set_loudness_normalization(enabled);
     }
 
+    pub fn set_equalizer(&mut self, equalizer: &Equalizer) {
+        self.engine.set_equalizer(equalizer);
+    }
+
     pub fn audio_devices(&self) -> Vec<AudioDevice> {
         self.engine.audio_devices()
     }

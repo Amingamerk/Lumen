@@ -1,4 +1,5 @@
 <script lang="ts">
+  import EqualizerControl from './EqualizerControl.svelte';
   import type { AudioSettingsStore } from '../../stores/audioSettings.svelte';
   import type { TrayStore } from '../../stores/tray.svelte';
   import type { UpdatesStore } from '../../stores/updates.svelte';
@@ -96,6 +97,10 @@
       }}
     />
   </div>
+  <EqualizerControl
+    equalizer={audioSettings.equalizer}
+    onchange={(next) => void audioSettings.setEqualizer(next)}
+  />
   <div class="setting">
     <div>
       <label for="{audioDeviceId}-select" class="setting-label font-semibold">

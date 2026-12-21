@@ -11,6 +11,7 @@ describe('audio settings store', () => {
     expect(bridge.calls).toEqual([
       'onAudioDeviceChanged',
       'getLoudnessNormalization',
+      'getEqualizer',
       'getAudioDevice',
       'getAudioDevices',
     ]);
@@ -37,6 +38,45 @@ describe('audio settings store', () => {
     await store.setAudioDevice('wasapi/{speakers}');
     expect(store.audioDevice).toBe('wasapi/{speakers}');
     expect(bridge.commands).toContainEqual(['setAudioDevice', 'wasapi/{speakers}']);
+  });
+});
+
+describe('audio settings store equalizer', () => {
+  const rock = { enabled: true, preset: 'Rock', bands: [5, 3, -2, -1, 3, 5] };
+
+  it('loads the saved equalizer and persists changes through Rust', async () => {
+    const bridge = fakeBridge();
+    bridge.equalizer = { ...rock };
+    const store = new AudioSettingsStore(bridge);
+    await store.connect();
+    expect(store.equalizer).toEqual(rock);
+
+    await store.setEqualizer({ ...rock, bands: [40, -40, 0, 0, 0, 0] });
+    expect(store.equalizer?.bands).toEqual([12, -12, 0, 0, 0, 0]);
+    expect(bridge.equalizer.bands).toEqual([12, -12, 0, 0, 0, 0]);
+  });
+
+  it('sends one edit at a time and only the newest of those that wait', async () => {
+    const bridge = fakeBridge();
+    const store = new AudioSettingsStore(bridge);
+    await store.connect();
+    const first = store.setEqualizer({ ...rock, bands: [1, 0, 0, 0, 0, 0] });
+    void store.setEqualizer({ ...rock, bands: [2, 0, 0, 0, 0, 0] });
+    const last = store.setEqualizer({ ...rock, bands: [3, 0, 0, 0, 0, 0] });
+    expect(store.equalizer?.bands[0]).toBe(3);
+    await Promise.all([first, last]);
+    expect(bridge.commands.map(([, eq]) => (eq as typeof rock).bands[0])).toEqual([1, 3]);
+    expect(store.equalizer?.bands[0]).toBe(3);
+  });
+
+  it('goes back to what Rust confirmed when it refuses an edit', async () => {
+    const bridge = fakeBridge();
+    const store = new AudioSettingsStore(bridge);
+    await store.connect();
+    bridge.failCommands = 'the library is not open';
+    await store.setEqualizer(rock);
+    expect(store.error).toBe('the library is not open');
+    expect(store.equalizer).toEqual({ enabled: false, preset: 'Flat', bands: [0, 0, 0, 0, 0, 0] });
   });
 });
 

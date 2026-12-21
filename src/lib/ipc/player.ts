@@ -108,6 +108,18 @@ export interface AudioDevice {
   description: string;
 }
 
+/**
+ * The six-band equalizer Rust persists and applies in libmpv. Bands run from 60 Hz to
+ * 15 kHz, in dB from -12 to +12. Must match `lumen_core::audio::Equalizer`.
+ */
+export interface Equalizer {
+  enabled: boolean;
+  /** A preset name, or `Custom` once a band was moved by hand. */
+  preset: string;
+  /** Six gains in dB, one per band of `EQUALIZER_BANDS`. */
+  bands: number[];
+}
+
 /** Rust-owned sleep timer state mirrored through `sleep-timer-changed`. */
 export type SleepTimerState =
   | { kind: 'off' }
@@ -195,6 +207,9 @@ export interface PlayerBridge {
   toggleQueue(): Promise<void>;
   getLoudnessNormalization(): Promise<boolean>;
   setLoudnessNormalization(enabled: boolean): Promise<boolean>;
+  getEqualizer(): Promise<Equalizer>;
+  /** Saves and applies the equalizer; answers what was applied, clamped to -12..+12 dB. */
+  setEqualizer(equalizer: Equalizer): Promise<Equalizer>;
   getAudioDevices(): Promise<AudioDevice[]>;
   getAudioDevice(): Promise<string>;
   setAudioDevice(name: string): Promise<string>;
@@ -249,6 +264,8 @@ export const playerBridge: PlayerBridge = {
   getLoudnessNormalization: () => invoke<boolean>('get_loudness_normalization'),
   setLoudnessNormalization: (enabled) =>
     invoke<boolean>('set_loudness_normalization', { enabled }),
+  getEqualizer: () => invoke<Equalizer>('get_equalizer'),
+  setEqualizer: (equalizer) => invoke<Equalizer>('set_equalizer', { equalizer }),
   getAudioDevices: () => invoke<AudioDevice[]>('get_audio_devices'),
   getAudioDevice: () => invoke<string>('get_audio_device'),
   setAudioDevice: (name) => invoke<string>('set_audio_device', { name }),

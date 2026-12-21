@@ -22,7 +22,9 @@ pub use fake_tracks::FakeTracks;
 pub use local::{file_media, play_file_arg};
 #[cfg(test)]
 pub use lumen_core::audio::FakeEngine;
-pub use lumen_core::audio::{AudioDevice, Engine, EngineError, EngineEvent, Media};
+pub use lumen_core::audio::{
+    AudioDevice, Engine, EngineError, EngineEvent, Equalizer, Media, audio_filter,
+};
 pub use lumen_core::audio::{
     LoadingStage, NowPlaying, PlaybackStatus, PlayerEvent, PlayerPosition, PlayerState, QueueItem,
     QueueSlice, Skipped,
