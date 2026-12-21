@@ -198,3 +198,101 @@ async fn health_is_open_json() {
     assert_eq!(v["status"], "ok");
     assert!(v["version"].is_string());
 }
+
+struct FakeArt;
+
+impl lumen_server::cover::CoverArtSource for FakeArt {
+    fn cover<'a>(&'a self, id: &'a str, size: Option<u32>) -> lumen_server::cover::CoverFuture<'a> {
+        Box::pin(async move {
+            match id {
+                "hit" => Some(vec![0xFF, 0xD8, 0xFF, 0xE0, size.unwrap_or(0) as u8]),
+                "text" => Some(b"<html>".to_vec()),
+                _ => None,
+            }
+        })
+    }
+}
+
+fn art_app() -> Router {
+    let auth = SecretStoreAuth::new(Arc::new(MemoryStore::default()));
+    auth.save(&Credential {
+        username: "amin".into(),
+        password: "sesame".into(),
+    })
+    .unwrap();
+    lumen_server::app::router_with_art(Arc::new(auth), Some(Arc::new(FakeArt)))
+}
+
+async fn raw(app: Router, uri: &str) -> axum::response::Response {
+    app.oneshot(Request::get(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn cover_art_hit_has_safe_headers_on_both_paths() {
+    for path in ["/rest/getCoverArt", "/rest/getCoverArt.view"] {
+        let res = raw(art_app(), &format!("{path}?{AUTH}&id=hit&size=5000")).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let h = res.headers();
+        assert_eq!(h[header::CONTENT_TYPE], "image/jpeg");
+        assert_eq!(h[header::CACHE_CONTROL], "private, max-age=86400");
+        assert_eq!(h[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        // 5000 is clamped to 1024, which the fake echoes as its low byte.
+        assert_eq!(body[4], (1024u32 & 0xFF) as u8);
+    }
+}
+
+#[tokio::test]
+async fn cover_art_miss_is_error_70_without_paths() {
+    let (_, _, body) = get(
+        art_app(),
+        &format!("/rest/getCoverArt?{AUTH}&id=nope&f=json"),
+    )
+    .await;
+    let r = json_of(&body);
+    assert_eq!(r["status"], "failed");
+    assert_eq!(r["error"]["code"], 70);
+    let (_, _, body) = get(
+        art_app(),
+        &format!("/rest/getCoverArt?{AUTH}&id=text&f=json"),
+    )
+    .await;
+    assert_eq!(json_of(&body)["error"]["code"], 70);
+    // No art source at all is also a miss.
+    let (_, _, body) = get(
+        app(true),
+        &format!("/rest/getCoverArt?{AUTH}&id=hit&f=json"),
+    )
+    .await;
+    assert_eq!(json_of(&body)["error"]["code"], 70);
+}
+
+#[tokio::test]
+async fn cover_art_needs_id_and_login() {
+    let (_, _, body) = get(art_app(), &format!("/rest/getCoverArt?{AUTH}&f=json")).await;
+    assert_eq!(json_of(&body)["error"]["code"], 10);
+    let (_, _, body) = get(
+        art_app(),
+        "/rest/getCoverArt?u=amin&p=wrong&v=1.16.1&c=t&id=hit&f=json",
+    )
+    .await;
+    assert_eq!(json_of(&body)["error"]["code"], 40);
+}
+
+#[tokio::test]
+async fn form_content_type_is_case_insensitive_with_parameters() {
+    for ctype in [
+        "application/x-www-form-urlencoded",
+        "Application/X-WWW-Form-Urlencoded; charset=UTF-8",
+    ] {
+        let req = Request::post("/rest/ping")
+            .header(header::CONTENT_TYPE, ctype)
+            .body(Body::from("u=amin&p=sesame&v=1.16.1&c=t&f=json"))
+            .unwrap();
+        let (status, _, body) = send(app(true), req).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json_of(&body)["status"], "ok", "{ctype}");
+    }
+}

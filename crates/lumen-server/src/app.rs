@@ -12,6 +12,7 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 
 use crate::auth::{AuthParams, AuthProvider, verify};
+use crate::cover::{CoverArtSource, get_cover_art};
 use crate::envelope::{ApiError, Render, SERVER_VERSION, render_error, render_ok};
 
 /// Largest form body read for parameters.
@@ -20,6 +21,7 @@ const MAX_FORM_BYTES: usize = 64 * 1024;
 #[derive(Clone)]
 pub struct AppState {
     pub auth: Arc<dyn AuthProvider>,
+    pub art: Option<Arc<dyn CoverArtSource>>,
 }
 
 /// Query and form parameters of one request. The first value of a name wins.
@@ -36,13 +38,26 @@ impl Params {
 }
 
 pub fn router(auth: Arc<dyn AuthProvider>) -> Router {
-    let state = AppState { auth };
+    router_with_art(auth, None)
+}
+
+/// The router with a cover art source; without one every cover is missing.
+pub fn router_with_art(
+    auth: Arc<dyn AuthProvider>,
+    art: Option<Arc<dyn CoverArtSource>>,
+) -> Router {
+    let state = AppState { auth, art };
 
     let authed = Router::new()
         .route("/rest/ping", get(ping).post(ping))
         .route("/rest/ping.view", get(ping).post(ping))
         .route("/rest/getLicense", get(license).post(license))
         .route("/rest/getLicense.view", get(license).post(license))
+        .route("/rest/getCoverArt", get(get_cover_art).post(get_cover_art))
+        .route(
+            "/rest/getCoverArt.view",
+            get(get_cover_art).post(get_cover_art),
+        )
         .route("/rest/{*unknown}", get(not_found).post(not_found))
         .layer(middleware::from_fn_with_state(state.clone(), authenticate));
 
@@ -77,7 +92,13 @@ async fn parse_params(request: Request, next: Next) -> Response {
         .headers
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.starts_with("application/x-www-form-urlencoded"));
+        .is_some_and(|value| {
+            value.split(';').next().is_some_and(|media| {
+                media
+                    .trim()
+                    .eq_ignore_ascii_case("application/x-www-form-urlencoded")
+            })
+        });
     let body = if is_form {
         match to_bytes(body, MAX_FORM_BYTES).await {
             Ok(bytes) => {
