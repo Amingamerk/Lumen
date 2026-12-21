@@ -17,6 +17,7 @@
 
 <section class="mt-9" aria-labelledby="settings-about">
   <h2 id="settings-about" class="shelf-title mb-2">About</h2>
+  <div class="settings-card">
   {#if about.info}
     <div class="settings-about text-ink-faint text-sm" aria-label="Versions">
       <p>Lumen {about.info.lumenVersion}</p>
@@ -86,6 +87,7 @@
     >
       Open logs folder
     </button>
+  </div>
   </div>
 </section>
 

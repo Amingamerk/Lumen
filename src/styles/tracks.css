@@ -85,6 +85,18 @@
     gap: 4px;
   }
 
+  /* Song rows show only the heart until the row is hovered or focused. */
+  @media (hover: hover) {
+    .track .track-end .row-action {
+      opacity: 0;
+      transition: opacity var(--dur-fast, 120ms) ease;
+    }
+
+    .track:is(:hover, :focus-within) .track-end .row-action {
+      opacity: 1;
+    }
+  }
+
   /* Three badges close up to fit the column. */
   .track-sources:has(.badge:nth-child(3)) {
     gap: 3px;
@@ -125,14 +137,14 @@
   /* `--end`, the width of the last column, comes from the buttons a table has. */
   .track-line {
     display: grid;
-    grid-template-columns: 40px minmax(0, 1.6fr) minmax(0, 1fr) 64px var(--end);
+    grid-template-columns: 40px minmax(0, 1.6fr) minmax(0, 1fr) 76px var(--end);
     align-items: center;
     column-gap: 16px;
     padding-right: 8px;
   }
 
   .track-table[data-dated] .track-line {
-    grid-template-columns: 40px minmax(0, 1.6fr) minmax(0, 1fr) 104px 64px var(--end);
+    grid-template-columns: 40px minmax(0, 1.6fr) minmax(0, 1fr) 104px 76px var(--end);
   }
 
   /*
@@ -213,10 +225,13 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* A fixed column: the badges stand flush right, so rows line up. */
   .track-source {
     display: flex;
     justify-content: flex-end;
     gap: 4px;
+    width: 100%;
+    min-width: 0;
   }
 
   .track-row .row-action,
@@ -291,7 +306,7 @@
     }
 
     .track-table[data-dated] .track-line {
-      grid-template-columns: 40px minmax(0, 1.6fr) minmax(0, 1fr) 64px var(--end);
+      grid-template-columns: 40px minmax(0, 1.6fr) minmax(0, 1fr) 76px var(--end);
     }
   }
 
@@ -301,7 +316,7 @@
     }
 
     .track-table .track-line {
-      grid-template-columns: 40px minmax(0, 1fr) 64px var(--end);
+      grid-template-columns: 40px minmax(0, 1fr) 76px var(--end);
     }
   }
 

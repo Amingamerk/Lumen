@@ -71,7 +71,7 @@
 
   <section class="mt-9" aria-labelledby="settings-backups">
     <h2 id="settings-backups" class="shelf-title mb-2">Library backups</h2>
-    <div class="settings-accounts">
+    <div class="settings-card settings-accounts">
       <p class="text-ink-faint text-sm">
         Lumen copies your library (likes, playlists, imports and history) once a day and before it
         updates the library format, and keeps the newest seven. To restore one, close Lumen and copy
@@ -103,6 +103,15 @@
 </div>
 
 <style>
+  /* A section's rows, framed in one subtle card. */
+  :global(.settings-card) {
+    max-width: 40rem;
+    padding: 0.25rem 1.25rem;
+    border: 1px solid var(--color-edge);
+    border-radius: var(--radius-card);
+    background: color-mix(in oklab, var(--color-raise) 55%, transparent);
+  }
+
   .settings-accounts {
     display: grid;
     gap: 0.75rem;

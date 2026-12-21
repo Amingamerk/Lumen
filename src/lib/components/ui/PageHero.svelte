@@ -62,3 +62,15 @@
     {/if}
   </div>
 </header>
+
+<style>
+  /* The title steps down so it sits in proportion to the cover. */
+  :global(.hero .playlist-title) {
+    font-size: clamp(2rem, 5.5cqi, 3.75rem);
+    line-height: 1.08;
+  }
+
+  :global(.hero .playlist-title[data-long]) {
+    font-size: clamp(1.75rem, 4cqi, 2.75rem);
+  }
+</style>
