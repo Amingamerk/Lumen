@@ -21,22 +21,18 @@
   }
 
   let { panels, left, main, right, player, leftHidden = false }: Props = $props();
-
-  /** The library panel folded into its icons: 40 px covers and their padding. */
-  const RAIL = 72;
 </script>
 
 <div
   class="shell"
   data-right={right ? 'open' : undefined}
   data-left={leftHidden ? 'hidden' : undefined}
-  style:--panel-left="{panels.collapsed ? RAIL : panels.widths.left}px"
-  style:--panel-left-min={panels.collapsed ? `${RAIL}px` : undefined}
+  style:--panel-left="{panels.widths.left}px"
   style:--panel-right="{panels.widths.right}px"
 >
   <div class="shell-left" inert={leftHidden}>
     {@render left()}
-    {#if !panels.collapsed && !leftHidden}
+    {#if !leftHidden}
       <PanelResizer
         side="left"
         label="Resize the library panel"

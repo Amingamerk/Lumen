@@ -291,8 +291,6 @@
       return store.navigate(next);
     }}
     oncreate={(name) => void createAndOpen(name)}
-    collapsed={panels.collapsed}
-    ontoggle={() => void panels.toggleCollapsed()}
     {liked}
     artists={library.artists}
     onwantartists={() => void library.loadArtists()}
