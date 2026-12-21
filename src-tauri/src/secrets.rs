@@ -1,12 +1,22 @@
 //! Secrets in Windows Credential Manager. A secret larger than one credential
 //! is split into numbered chunks plus a manifest.
 
-use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
+#[cfg(windows)]
 use keyring_core::api::CredentialStoreApi;
+#[cfg(windows)]
 use keyring_core::{Entry, Error};
+#[cfg(windows)]
+use std::collections::HashMap;
+#[cfg(windows)]
 use windows_native_keyring_store::Store;
+
+#[cfg(unix)]
+#[path = "secrets_unix.rs"]
+mod unix;
+#[cfg(unix)]
+pub use unix::EncryptedFileStore;
 
 /// Windows rejects a generic credential blob above this size
 /// (`CRED_MAX_CREDENTIAL_BLOB_SIZE`).
@@ -32,10 +42,12 @@ pub trait SecretStore: Send + Sync + 'static {
 }
 
 /// Windows Credential Manager, through the `keyring` project's Windows store.
+#[cfg(windows)]
 pub struct WindowsStore {
     service: &'static str,
 }
 
+#[cfg(windows)]
 impl WindowsStore {
     pub fn new(service: &'static str) -> Self {
         Self { service }
@@ -52,6 +64,7 @@ impl WindowsStore {
 }
 
 /// The store's own errors can carry stored bytes, so they are dropped.
+#[cfg(windows)]
 impl SecretStore for WindowsStore {
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>, SecretError> {
         match self.entry(key)?.get_secret() {
@@ -463,6 +476,7 @@ mod tests {
 
     /// Writes fake bytes to the real Credential Manager under a self-test name,
     /// then removes them. Run by hand: `cargo test -- --ignored`.
+    #[cfg(windows)]
     #[test]
     #[ignore = "touches the real Windows Credential Manager"]
     fn real_credential_manager_round_trip() {
