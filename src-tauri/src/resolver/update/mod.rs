@@ -6,7 +6,14 @@
 
 mod github;
 mod record;
+#[cfg(unix)]
+mod unix;
 mod unpack;
+
+#[cfg(unix)]
+pub use unix::{
+    PROGRAM_NAME as UNIX_PROGRAM, current_linux_asset, linux_asset_name, set_executable,
+};
 
 #[cfg(test)]
 mod tests;
