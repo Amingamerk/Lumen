@@ -48,14 +48,14 @@ Times are CET.
   of the TV and embedded clients still use their built-in User-Agents (see "yt-dlp when signed in").
 
 Decision: keep the yt-dlp default clients and accept the mixed identities during extraction.
-[ADR 0003](../../docs/adr/0003-ytdlp-client-set.md).
+[ADR 0003](../adr/0003-ytdlp-client-set.md).
 
 ## Run it
 
 Needs `yt-dlp` and `deno` on `PATH`.
 
 ```powershell
-cd spikes/4-ytm-login
+# (prototype code removed) cd 4-ytm-login
 pnpm install
 pnpm tauri build --no-bundle
 .\src-tauri\target\release\ytm-login-spike.exe
@@ -202,7 +202,7 @@ From `yt_dlp/extractor/youtube` at tag 2026.11.23:
 Live check (2026-11-26): `yt-dlp defaults` resolved cleanly via `TVHTML5` (format 251 opus 128.93 kbps https,
 HTTP 206, 0 s wait, ~6 h expiry) and the stream Range request used the login User-Agent. The
 UA-consistent `web_music,web` option was compared in issue #60 (above): on a free account it gets no
-audio-only format without a PO token, so Lumen keeps the defaults ([ADR 0003](../../docs/adr/0003-ytdlp-client-set.md)).
+audio-only format without a PO token, so Lumen keeps the defaults ([ADR 0003](../adr/0003-ytdlp-client-set.md)).
 
 ## Account-safety behaviour
 

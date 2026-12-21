@@ -18,7 +18,7 @@ reqwest 0.13.5 (native TLS).
 ## Run
 
 ```powershell
-cd spikes/5-soundcloud-login
+# (prototype code removed) cd 5-soundcloud-login
 pnpm install
 pnpm tauri build --no-bundle      # or: pnpm tauri dev (has developer tools, port 1425)
 .\src-tauri\target\release\soundcloud-login-spike.exe
@@ -27,7 +27,7 @@ pnpm tauri build --no-bundle      # or: pnpm tauri dev (has developer tools, por
 Signed-out scrape on its own (2 requests today, never prints the id):
 
 ```powershell
-cd spikes/5-soundcloud-login/src-tauri
+# (prototype code removed) cd 5-soundcloud-login/src-tauri
 cargo run --example live_scrape -- "<WebView2 user agent>"
 ```
 

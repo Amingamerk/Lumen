@@ -16,7 +16,7 @@ alternative, `--extractor-args youtube:player_client=web_music,web`, uses only c
 login User-Agent.
 
 Issue #60 ran both modes with the pinned versions (yt-dlp 2026.11.23, Deno 2.9.8) on the owner's free
-account, three tracks each, paced by hand ([spike #4 findings](../../spikes/4-ytm-login/FINDINGS.md#issue-60-client-sets-compared-2026-11-27)):
+account, three tracks each, paced by hand ([spike #4 findings](../spikes/4-ytm-login.md#issue-60-client-sets-compared-2026-11-27)):
 
 | Mode | Client picked | Format | Audio only | Bitrate | Resolve | Warnings |
 |---|---|---|---|---|---|---|

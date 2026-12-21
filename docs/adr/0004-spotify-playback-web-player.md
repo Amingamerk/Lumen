@@ -9,7 +9,7 @@ Accepted, 2026-11-29. Supersedes the "Metadata only" line for Spotify in
 ## Context
 
 Lumen plays imported Spotify songs by matching them on YouTube Music (then SoundCloud). Some songs have no
-good match. Spike #79 ([findings](../../spikes/7-spotify-playback/FINDINGS.md)) played Spotify tracks in
+good match. Spike #79 ([findings](../spikes/7-spotify-playback.md)) played Spotify tracks in
 Spotify's own web player, hidden in a WebView2 window with Widevine, on a separate free account:
 
 - One track played to its natural end at about 130 kbps; playback started in 408 ms.

@@ -6,8 +6,8 @@ import ts from 'typescript-eslint';
 import svelteConfig from './svelte.config.js';
 
 export default defineConfig(
-  // Spikes are throwaway code with their own setup; .claude and claude have local notes/tests.
-  globalIgnores(['dist/', 'mobile/dist/', 'src-tauri/', 'spikes/', '.claude/', 'claude/']),
+  // Skip build output (Tauri generates JS under target/); .claude and claude have local notes/tests.
+  globalIgnores(['dist/', 'mobile/dist/', 'src-tauri/', 'target/', '.claude/', 'claude/']),
   js.configs.recommended,
   ts.configs.strict,
   svelte.configs.recommended,

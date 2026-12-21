@@ -21,19 +21,19 @@ account. The signed-in run played one whole track and stopped at the second, see
 ## Run it
 
 ```powershell
-pwsh -File spikes/7-spotify-playback/run.ps1
+pwsh -File 7-spotify-playback/run.ps1  # prototype code removed
 ```
 
 The first time it opens a login window: log in with the **separate free account**, never the main one
 (email and password; social sign-in popups may not open). The window closes by itself. Then it plays six
-tracks from [tracks.txt](tracks.txt) in a hidden window, **out loud**, for about 35 to 45 minutes including
+tracks from `tracks.txt` in a hidden window, **out loud**, for about 35 to 45 minutes including
 pacing waits and ads. Keep the PC awake and do not use that account elsewhere meanwhile. Numbers land in
 `results/` (not committed).
 
 | Option | Effect |
 |---|---|
 | `-Check` | No account: login page and one track page, nothing played |
-| `-Fake` | No account, no network: the whole sequence against [a stand-in player](ui/fake.html) |
+| `-Fake` | No account, no network: the whole sequence against a stand-in player (`ui/fake.html`) |
 | `-Tracks 4` | A shorter run (3 to 6) |
 | `-Visible` | Shows the player window, to compare with the hidden one |
 | `-ClearStop` | Lifts a saved stop after reading its results (never a running 429 cool-down) |
@@ -59,7 +59,7 @@ player state that is neither clearly a song nor clearly empty is also left alone
 
 - One window, never visible, on its own profile in `%LOCALAPPDATA%\lumen-spike-79\profile`. It is in no
   Tauri capability, so the page cannot call into Rust.
-- [player.js](js/player.js) presses the player's own buttons and reads its text. From the media element it
+- `player.js` presses the player's own buttons and reads its text. From the media element it
   reads only `paused`, `currentTime`, the error code and Chromium's decoded-byte counter (the bit rate); it
   wraps `HTMLMediaElement.play` to find that element. No keys, stream addresses or audio data are read.
 - Rust asks the page for its state twice a second (more often while timing) and emits `player-state` events.
@@ -118,7 +118,7 @@ apps; the separate change weighs that.
 ## Recommendation before the decision
 
 **Recommended no-go on memory; the owner decides.** Lumen plays at 124.0 MB
-([Milestone 4](../../docs/ram-baseline.md)). Adding the 372 MB web player measured while playing gives about
+([Milestone 4](../ram-baseline.md)). Adding the 372 MB web player measured while playing gives about
 **500 MB** against a hard cap of 200 MB. The sum is an estimate, as the two were not measured together. Go only makes sense if the owner accepts that figure while a Spotify track
 plays, and the whole-track, ad and licence results are acceptable. YouTube Music matching already plays the
 imported library within budget.

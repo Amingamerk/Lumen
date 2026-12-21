@@ -1,4 +1,4 @@
-/* Only scan the app for class names, not spikes/ or docs/. */
+/* Only scan the app for class names, not docs/. */
 @import 'tailwindcss' source('.');
 
 @import './styles/tokens.css';
