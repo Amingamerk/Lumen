@@ -12,6 +12,7 @@
   import ListPlusIcon from 'phosphor-svelte/lib/ListPlusIcon';
   import PauseIcon from 'phosphor-svelte/lib/PauseIcon';
   import PlayIcon from 'phosphor-svelte/lib/PlayIcon';
+  import SidebarSimpleIcon from 'phosphor-svelte/lib/SidebarSimpleIcon';
   import SkipForwardIcon from 'phosphor-svelte/lib/SkipForwardIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
   import { describeError } from '../errors';
@@ -28,6 +29,7 @@
   import CoverArt from './CoverArt.svelte';
   import LikeButton from './LikeButton.svelte';
   import NowPlayingBackdrop from './NowPlayingBackdrop.svelte';
+  import NowPlayingCinemaControls from './NowPlayingCinemaControls.svelte';
   import LyricsPanel from './LyricsPanel.svelte';
   import RadioButton from './RadioButton.svelte';
   import ChromeIcon from './ui/ChromeIcon.svelte';
@@ -82,6 +84,7 @@
   ];
 
   let activeTab = $state<Tab>('queue');
+  let dockOpen = $state(true);
   let tabListEl = $state<HTMLElement>();
 
   const current = $derived(player.state?.current ?? null);
@@ -239,6 +242,7 @@
 <div
   class="now-playing-view"
   data-fullscreen={fullscreen ? '' : undefined}
+  data-dock-hidden={!dockOpen ? '' : undefined}
   role="dialog"
   aria-label="Now playing view"
   use:dialogFocus={{ onclose: closeView, initial: '[data-close]', trap: false }}
@@ -287,8 +291,12 @@
     {:else}
       <div class="now-playing-cover now-playing-empty">Nothing playing</div>
     {/if}
+    {#if fullscreen}
+      <NowPlayingCinemaControls {player} {library} />
+    {/if}
   </div>
 
+  {#if dockOpen}
   <div class="now-playing-dock">
     <div class="now-playing-header">
       <div bind:this={tabListEl} class="now-playing-tabs" role="tablist" aria-label="Now playing tabs">
@@ -315,6 +323,20 @@
         {/each}
       </div>
       <div class="now-playing-actions">
+        <Tooltip label="Hide panel">
+          <button
+            type="button"
+            class="step"
+            aria-label="Hide up next panel"
+            aria-expanded="true"
+            onclick={(event) => {
+              releasePointerFocus(event);
+              dockOpen = false;
+            }}
+          >
+            <SidebarSimpleIcon size={20} style="transform: scaleX(-1)" aria-hidden="true" />
+          </button>
+        </Tooltip>
         {#if ontogglefullscreen}
           <Tooltip label={fullscreen ? 'Exit fullscreen (F11)' : 'Fullscreen (F11)'}>
             <button
@@ -551,6 +573,56 @@
       {/if}
     </div>
   </div>
+  {:else}
+    <div class="now-playing-corner-actions">
+      <Tooltip label="Show panel">
+        <button
+          type="button"
+          class="step"
+          aria-label="Show up next panel"
+          aria-expanded="false"
+          onclick={(event) => {
+            releasePointerFocus(event);
+            dockOpen = true;
+          }}
+        >
+          <SidebarSimpleIcon size={20} style="transform: scaleX(-1)" aria-hidden="true" />
+        </button>
+      </Tooltip>
+      {#if ontogglefullscreen}
+        <Tooltip label={fullscreen ? 'Exit fullscreen (F11)' : 'Fullscreen (F11)'}>
+          <button
+            type="button"
+            class="step"
+            aria-label={fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            aria-pressed={fullscreen}
+            onclick={(event) => {
+              releasePointerFocus(event);
+              ontogglefullscreen();
+            }}
+          >
+            {#if fullscreen}
+              <CornersInIcon size={20} aria-hidden="true" />
+            {:else}
+              <CornersOutIcon size={20} aria-hidden="true" />
+            {/if}
+          </button>
+        </Tooltip>
+      {/if}
+      <button
+        type="button"
+        class="step"
+        data-close
+        aria-label="Close now playing view"
+        onclick={(event) => {
+          releasePointerFocus(event);
+          onclose();
+        }}
+      >
+        <XIcon size={20} aria-hidden="true" />
+      </button>
+    </div>
+  {/if}
 </div>
 
 {#if relatedMenu.open}
@@ -569,15 +641,35 @@
     color: var(--color-ink);
   }
 
+  .now-playing-view[data-dock-hidden] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .now-playing-view[data-fullscreen] {
-    height: calc(100dvh - var(--player-height) - var(--stage-inset));
+    height: calc(100dvh - var(--stage-inset));
     padding-top: 16px;
+    padding-bottom: 16px;
   }
 
   .now-playing-actions {
     display: flex;
     align-items: center;
     gap: 4px;
+  }
+
+  .now-playing-corner-actions {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 6px;
+    border-radius: 999px;
+    background: rgb(14 13 18 / 0.45);
+    backdrop-filter: blur(16px);
+    box-shadow: inset 0 0 0 1px var(--color-edge);
   }
 
   .now-playing-sidebar-toggle {
@@ -606,13 +698,13 @@
     flex-shrink: 0;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
+    gap: 10px;
     border-bottom: 1px solid var(--color-edge);
   }
 
   .now-playing-tabs {
     display: flex;
-    gap: 20px;
+    gap: 14px;
   }
 
   .now-playing-tab {
@@ -623,6 +715,7 @@
     font-family: var(--font-display);
     font-size: 1rem;
     font-weight: 700;
+    white-space: nowrap;
     cursor: pointer;
   }
 
@@ -676,7 +769,11 @@
   }
 
   .now-playing-view[data-fullscreen] .now-playing-cover {
-    width: min(100%, 800px, calc(100dvh - var(--player-height) - 220px));
+    width: min(100%, 480px, calc(100dvh - 330px));
+  }
+
+  .now-playing-view[data-fullscreen][data-dock-hidden] .now-playing-cover {
+    width: min(100%, 540px, calc(100dvh - 320px));
   }
 
   .now-playing-view[data-fullscreen] .now-playing-title {

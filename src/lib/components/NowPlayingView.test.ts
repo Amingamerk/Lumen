@@ -563,4 +563,40 @@ describe('NowPlayingView Lyrics tab availability', () => {
       expect(new Set(srcs).size).toBe(srcs.length);
     });
   });
+
+  it('hides and restores the right-hand dock while keeping fullscreen and close controls', async () => {
+    const onclose = vi.fn();
+    const ontogglefullscreen = vi.fn();
+    open(onclose, { fullscreen: true, ontogglefullscreen });
+
+    const dialog = screen.getByRole('dialog', { name: 'Now playing view' });
+    expect(dialog.hasAttribute('data-dock-hidden')).toBe(false);
+    expect(screen.getByRole('tab', { name: 'Up next' })).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Hide up next panel' }));
+    expect(dialog.hasAttribute('data-dock-hidden')).toBe(true);
+    expect(screen.queryByRole('tab', { name: 'Up next' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Exit fullscreen' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Close now playing view' })).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Show up next panel' }));
+    expect(dialog.hasAttribute('data-dock-hidden')).toBe(false);
+    expect(screen.getByRole('tab', { name: 'Up next' })).toBeTruthy();
+  });
+
+  it('shows inline cinema playback controls in fullscreen and wires them to the player', async () => {
+    const { bridge } = open(() => {}, { fullscreen: true });
+
+    expect(screen.getByRole('slider', { name: 'Seek' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Shuffle' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Repeat' })).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Shuffle' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Repeat' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+
+    expect(bridge.commands).toContainEqual(['toggleShuffle']);
+    expect(bridge.commands).toContainEqual(['cycleRepeat']);
+    expect(bridge.commands).toContainEqual(['togglePlay']);
+  });
 });
