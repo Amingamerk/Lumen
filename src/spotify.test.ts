@@ -344,19 +344,16 @@ describe('an imported playlist', () => {
     ).toBeTruthy();
   });
 
-  it('can be renamed, have songs removed, and be deleted after asking', async () => {
+  it('can be renamed and have songs removed, but is hidden rather than deleted', async () => {
     const bridge = await openIt();
     await main().findAllByRole('button', { name: /to a playlist$/ });
 
     await fireEvent.click(button('Remove Track 1 from this playlist'));
     await fireEvent.click(button('More options for Night shift'));
     expect(main().getByRole('menuitem', { name: /rename/i })).toBeTruthy();
-    await fireEvent.click(main().getByRole('menuitem', { name: 'Delete playlist' }));
-    await fireEvent.click(button('Delete the playlist Night shift'));
-    expect(bridge.commands).toEqual([
-      ['removeFromPlaylist', 'night-shift', 0, 'n1'],
-      ['deletePlaylist', 'night-shift'],
-    ]);
+    expect(main().getByRole('menuitem', { name: 'Hide playlist' })).toBeTruthy();
+    expect(main().queryByRole('menuitem', { name: 'Delete playlist' })).toBeNull();
+    expect(bridge.commands).toEqual([['removeFromPlaylist', 'night-shift', 0, 'n1']]);
   });
 
   it('says why it is empty', async () => {

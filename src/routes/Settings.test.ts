@@ -125,6 +125,16 @@ describe('Settings', () => {
     bridge.ignored = [{ kind: 'spotify', remoteId: 'abc', name: 'Road trip', ignoredAt: 5 }];
     open(bridge);
 
+    // Both lists start folded away, with their counts.
+    const hiddenToggle = await screen.findByRole('button', { name: 'Hidden playlists (1)' });
+    const deletedToggle = screen.getByRole('button', { name: 'Deleted imported playlists (1)' });
+    expect(hiddenToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('button', { name: 'Show Night shift again' })).toBeNull();
+    expect(screen.queryByText('Road trip')).toBeNull();
+
+    await fireEvent.click(hiddenToggle);
+    await fireEvent.click(deletedToggle);
+    expect(hiddenToggle.getAttribute('aria-expanded')).toBe('true');
     const unhide = await screen.findByRole('button', { name: 'Show Night shift again' });
     expect((await screen.findByText('Road trip')).textContent).toContain('Road trip');
     await fireEvent.click(unhide);

@@ -135,7 +135,7 @@ describe('the SoundCloud import', () => {
     expect(bridge.commands).toEqual([['importFromSoundcloud'], ['cancelSoundcloudImport']]);
   });
 
-  it('marks an imported playlist and lets it be renamed, hidden or deleted here', async () => {
+  it('marks an imported playlist and lets it be renamed or hidden, not deleted', async () => {
     const bridge = fakeBridge();
     bridge.lists[0].importedFrom = 'soundcloud';
     render(App, { props: appStores(bridge) });
@@ -148,9 +148,10 @@ describe('the SoundCloud import', () => {
 
     expect(await main().findByText('Playlist from SoundCloud')).toBeTruthy();
     await fireEvent.click(button(/^More options for/));
-    for (const name of ['Rename', 'Hide playlist', 'Delete playlist']) {
+    for (const name of ['Rename', 'Hide playlist']) {
       expect(main().getByRole('menuitem', { name })).toBeTruthy();
     }
+    expect(main().queryByRole('menuitem', { name: 'Delete playlist' })).toBeNull();
   });
 
   it('says why when Rust has no import', async () => {

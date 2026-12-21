@@ -6,6 +6,7 @@
   import PlayerBar from './lib/components/PlayerBar.svelte';
   import MiniPlayer from './lib/components/MiniPlayer.svelte';
   import QueuePanel from './lib/components/QueuePanel.svelte';
+  import DeletePlaylistDialog from './lib/components/DeletePlaylistDialog.svelte';
   import Sidebar from './lib/components/Sidebar.svelte';
   import Toast from './lib/components/Toast.svelte';
   import TopBar from './lib/components/TopBar.svelte';
@@ -86,10 +87,10 @@
   /** Leaving for another page, by sidebar, top bar or history, ends Now Playing. */
   const closeNowPlaying = () => {
     nowPlayingOpen = false;
-    sidebarPulled = false;
+    sidebarShown = true;
   };
-  /** Now Playing hides the sidebar; this pulls it out to navigate from there. */
-  let sidebarPulled = $state(false);
+  /** Now Playing keeps the sidebar by default; this tucks it away and pulls it out again. */
+  let sidebarShown = $state(true);
   const pageKey = $derived(
     route?.view === 'playlist' || route?.view === 'hit' ? `${route.view}/${route.id}` : route?.view,
   );
@@ -306,11 +307,7 @@
       playlists.requested = { id: playlistId, action: 'rename' };
       store.navigate({ view: 'playlist', id: playlistId });
     }}
-    ondelete={(playlistId) => {
-      closeNowPlaying();
-      playlists.requested = { id: playlistId, action: 'delete' };
-      store.navigate({ view: 'playlist', id: playlistId });
-    }}
+    ondelete={(playlistId) => playlists.askDelete(playlistId)}
   />
 {/snippet}
 
@@ -355,8 +352,8 @@
           {queue}
           {library}
           onclose={closeNowPlaying}
-          {sidebarPulled}
-          ontogglesidebar={() => (sidebarPulled = !sidebarPulled)}
+          {sidebarShown}
+          ontogglesidebar={() => (sidebarShown = !sidebarShown)}
           onqueue={queueTrack}
           onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
         />
@@ -503,7 +500,7 @@
     left={sidebar}
     main={mainView}
     right={queueOpen ? queuePanel : undefined}
-    leftHidden={nowPlayingOpen && !sidebarPulled}
+    leftHidden={nowPlayingOpen && !sidebarShown}
     player={playerBar}
   />
 
@@ -516,6 +513,19 @@
         onchoose={(playlistId) => void addTo(playlistId)}
         oncreate={(name) => void createAndAdd(name)}
         onclose={() => playlists.stopChoosing()}
+      />
+    {/if}
+  {/if}
+
+  {#if playlists.deleting}
+    {@const doomed = playlists.find(playlists.deleting)}
+    {#if doomed}
+      <DeletePlaylistDialog
+        playlist={doomed}
+        error={playlists.error}
+        busy={playlists.removing}
+        onconfirm={() => void playlists.confirmDelete()}
+        oncancel={() => playlists.cancelDelete()}
       />
     {/if}
   {/if}

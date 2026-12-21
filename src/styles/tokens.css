@@ -27,9 +27,9 @@
   --color-ember: #f8984f;
 
   /* Source tints carry meaning (where a playlist lives). They are not accents. */
-  --color-youtube: #ffa099;
-  --color-soundcloud: #9fcdf5;
-  --color-spotify: #d6bcf7;
+  --color-youtube: #ff5c5c;
+  --color-soundcloud: #ff8533;
+  --color-spotify: #1ed760;
 
   --font-sans: 'Figtree Variable', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
   --font-display:

@@ -80,7 +80,6 @@
   let renaming = $state(false);
   let name = $state('');
   let box = $state<HTMLInputElement>();
-  let confirming = $state(false);
 
   async function startRenaming() {
     name = playlist?.name ?? '';
@@ -120,24 +119,30 @@
 
   const menu = new MenuState();
 
-  /** Every playlist is the user's to change here, imported ones too. */
+  /** Every playlist is the user's to rename or hide; only their own can be deleted. */
   function openMenu(event: MouseEvent) {
     if (!playlist) return;
     const items: MenuItem[] = [
       { label: 'Rename', Icon: PencilSimpleIcon, onselect: () => void startRenaming() },
       { label: 'Hide playlist', Icon: EyeSlashIcon, onselect: () => void playlists.setHidden(id, true) },
-      { label: 'Delete playlist', Icon: TrashIcon, onselect: () => (confirming = true) },
     ];
+    // An imported playlist is hidden, never deleted.
+    if (!playlist.importedFrom) {
+      items.push({
+        label: 'Delete playlist',
+        Icon: TrashIcon,
+        onselect: () => playlists.askDelete(id),
+      });
+    }
     menu.show(event, playlist.name, items);
   }
 
-  // The sidebar menu asks for Rename or Delete before it opens this page.
+  // The sidebar menu asks for Rename before it opens this page.
   $effect(() => {
     const request = playlists.requested;
     if (!request || request.id !== id || !playlist) return;
     playlists.requested = null;
-    if (request.action === 'rename') void startRenaming();
-    else confirming = true;
+    void startRenaming();
   });
 </script>
 
@@ -230,36 +235,6 @@
           <DotsThreeIcon size={32} weight="bold" aria-hidden="true" />
         </IconButton>
       </Tooltip>
-      {#if confirming}
-        <!-- Escape is a shortcut: Keep it is the keyboard route. -->
-        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-        <div
-          class="flex flex-wrap items-center gap-2"
-          role="group"
-          aria-label="Confirm playlist deletion"
-          onkeydown={(event) => event.key === 'Escape' && (confirming = false)}
-        >
-          <span class="text-ink-soft">
-            Delete this playlist?{#if playlist.importedFrom}
-              Updates from {SOURCE_NAMES[playlist.importedFrom]} will skip it until you restore it in
-              Settings.{/if}
-          </span>
-          <Button
-            aria-label="Delete the playlist {playlist.name}"
-            onclick={() => void playlists.remove(id)}
-          >
-            Delete it
-          </Button>
-          <!-- Takes the keyboard, so Enter keeps the playlist. -->
-          <Button
-            variant="ghost"
-            onclick={() => (confirming = false)}
-            {@attach (button: HTMLElement) => button.focus()}
-          >
-            Keep it
-          </Button>
-        </div>
-      {/if}
     </div>
     {#if menu.open}
       <ContextMenu {...menu.open} onclose={() => menu.close()} />
