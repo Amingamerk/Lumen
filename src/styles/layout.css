@@ -377,8 +377,8 @@
   }
 
   /* The stage reaches the window's top right: leave room for the caption buttons. */
-  .shell:not([data-right='open']) .topbar-row {
-    padding-right: calc(3 * var(--caption-width) + 8px);
+  .shell:not([data-right='open']) .topbar-row > :last-child {
+    padding-right: calc(3 * var(--caption-width) - 8px);
   }
 
   /* Caption buttons: over every view and dialog, so the window can always go. */
@@ -551,7 +551,7 @@
     flex-direction: column;
     gap: 12px;
     min-height: 0;
-    padding: calc(var(--caption-height) + 8px) 12px 12px;
+    padding: var(--topbar-height) 12px 12px;
     background: var(--color-night);
     user-select: none;
   }
