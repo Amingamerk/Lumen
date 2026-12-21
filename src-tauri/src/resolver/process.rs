@@ -3,6 +3,7 @@
 
 use std::ffi::OsString;
 use std::future::Future;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -20,6 +21,7 @@ const TIMEOUT: Duration = Duration::from_secs(90);
 /// `--version` answers at once; a copy that does not is not used.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(60);
 /// No console window for a child process.
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub struct ProcessOutput {
@@ -87,13 +89,18 @@ impl Sidecars {
             .ok()
             .and_then(|exe| Some(exe.parent()?.to_owned()))
         {
+            #[cfg(windows)]
             places.push((dir, ".exe"));
+            #[cfg(unix)]
+            places.push((dir, ""));
         }
-        #[cfg(debug_assertions)]
+        #[cfg(all(debug_assertions, windows))]
         places.push((
             Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries"),
             "-x86_64-pc-windows-msvc.exe",
         ));
+        #[cfg(all(debug_assertions, unix))]
+        places.push((Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries"), ""));
         Self {
             places,
             ..Self::default()
@@ -109,9 +116,13 @@ impl Sidecars {
     }
 
     fn bundled_ytdlp(&self) -> Option<PathBuf> {
+        #[cfg(windows)]
+        const NAME: &str = "yt-dlp.exe";
+        #[cfg(unix)]
+        const NAME: &str = "yt-dlp";
         self.places
             .iter()
-            .map(|(dir, _)| dir.join("yt-dlp").join("yt-dlp.exe"))
+            .map(|(dir, _)| dir.join("yt-dlp").join(NAME))
             .find(|path| path.is_file())
     }
 
@@ -172,7 +183,10 @@ impl Sidecars {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        #[cfg(windows)]
         command.creation_flags(CREATE_NO_WINDOW);
+        #[cfg(unix)]
+        command.process_group(0);
         let mut child;
         // Declared after the child, so it is dropped first: the tree can only
         // be walked while its root is alive.
@@ -349,6 +363,7 @@ impl Drop for Tree<'_> {
 }
 
 /// Windows refuses to replace a file that is still open or running.
+#[cfg(windows)]
 fn in_use(error: &std::io::Error) -> bool {
     const ERROR_ACCESS_DENIED: i32 = 5;
     const ERROR_SHARING_VIOLATION: i32 = 32;
@@ -358,7 +373,13 @@ fn in_use(error: &std::io::Error) -> bool {
     )
 }
 
+#[cfg(unix)]
+fn in_use(_error: &std::io::Error) -> bool {
+    false
+}
+
 /// Returns once the tree is gone.
+#[cfg(windows)]
 fn kill_tree(pid: u32) {
     // By full path, so nothing else named taskkill can run in its place.
     let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
@@ -368,6 +389,17 @@ fn kill_tree(pid: u32) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
+        .status();
+}
+
+/// Signals the entire process group created with `process_group(0)`.
+#[cfg(unix)]
+fn kill_tree(pid: u32) {
+    let _ = std::process::Command::new("kill")
+        .args(["-9", "--", &format!("-{pid}")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .status();
 }
 
