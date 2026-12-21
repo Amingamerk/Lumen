@@ -2,22 +2,20 @@
 
 mod audio;
 mod ipc;
-mod library;
 mod logging;
 mod lyrics;
-mod matching;
 mod media;
 mod recs;
-mod release;
 mod resolver;
 mod shell;
 pub mod sleep_timer;
 mod sources;
 mod startup;
-mod state;
 
 pub use lumen_core::paths;
-pub(crate) use lumen_core::{art, catalog, guard, queue, secrets, sync};
+pub(crate) use lumen_core::{
+    art, catalog, guard, library, matching, queue, release, secrets, state, sync,
+};
 
 use startup::Failure;
 use tauri::{Manager, RunEvent, WindowEvent};

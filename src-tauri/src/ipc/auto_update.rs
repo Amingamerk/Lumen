@@ -5,7 +5,6 @@
 //! opens a login window and leaves out a service that is cooling down, paused,
 //! expired or busy.
 
-use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -15,14 +14,13 @@ use tauri::{AppHandle, Manager, Runtime, State};
 use super::IpcError;
 use super::blocking;
 use super::library::{self, LibraryHandle};
-use super::soundcloud::{self, SoundCloudHandle};
-use super::spotify::{self, SpotifyHandle};
+use super::soundcloud::SoundCloudHandle;
+use super::spotify::SpotifyHandle;
 use super::switch::KeptSwitch;
-use super::youtube_import::{self, YoutubeImportHandle};
+use super::youtube_import::YoutubeImportHandle;
 use crate::guard;
 use crate::library::Library;
-use crate::sources::background::{Quiet, Round};
-use crate::sources::youtube::in_background;
+use crate::sources::background::Round;
 
 /// The switch is kept in the library under this setting.
 const SETTING: KeptSwitch = KeptSwitch("auto_update_library");
@@ -57,36 +55,6 @@ impl AutoUpdateHandle {
         SETTING.keep(library, enabled)?;
         self.enabled.store(enabled, Ordering::SeqCst);
         Ok(enabled)
-    }
-}
-
-impl Quiet for youtube_import::Importer {
-    fn ready(&self) -> bool {
-        self.can_update_quietly()
-    }
-
-    fn update(&self) -> impl Future<Output = ()> + Send {
-        in_background(Self::update(self))
-    }
-}
-
-impl Quiet for soundcloud::Importer {
-    fn ready(&self) -> bool {
-        self.can_update_quietly()
-    }
-
-    fn update(&self) -> impl Future<Output = ()> + Send {
-        in_background(Self::update(self))
-    }
-}
-
-impl Quiet for spotify::Service {
-    fn ready(&self) -> bool {
-        self.can_update_quietly()
-    }
-
-    fn update(&self) -> impl Future<Output = ()> + Send {
-        in_background(Self::update(self))
     }
 }
 
