@@ -3,15 +3,17 @@
   import { UNPLAYABLE } from '../format';
   import CoverArt from './CoverArt.svelte';
   import Card from './ui/Card.svelte';
+  import type { MenuItem } from './ui/menu.svelte';
   import UnmatchedLabel from './UnmatchedLabel.svelte';
   import { usePlayback } from '../playback';
 
   interface Props {
     track: TrackRow;
     onplay: () => void;
+    onmenu?: MenuItem[] | (() => MenuItem[]);
   }
 
-  let { track, onplay }: Props = $props();
+  let { track, onplay, onmenu }: Props = $props();
   const artists = $derived(track.artists.join(', '));
   const connected = usePlayback();
   // A song with no match plays only on the Spotify playback account.
@@ -22,6 +24,7 @@
   title={track.title}
   label="Play {track.title}, {artists}"
   {onplay}
+  {onmenu}
   off={waiting || !!track.unplayable}
   data-unmatched={waiting || undefined}
   data-unplayable={track.unplayable}

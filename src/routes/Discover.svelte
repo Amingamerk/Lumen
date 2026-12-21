@@ -11,24 +11,26 @@
   import { MenuState } from '../lib/components/ui/menu.svelte';
   import Chip from '../lib/components/ui/Chip.svelte';
   import Shelf from '../lib/components/ui/Shelf.svelte';
-  import type { SourceFilter, SourceKind, TrackRow } from '../lib/ipc';
+  import type { QueuePlacement, SourceFilter, SourceKind, TrackRow } from '../lib/ipc';
+  import { usePlayback } from '../lib/playback';
   import { useRadio } from '../lib/radio';
   import { SOURCE_NAMES } from '../lib/sources';
+  import { buildTrackMenuItems } from '../lib/trackMenu';
   import type { CatalogStore } from '../lib/stores/catalog.svelte';
   import type { LibraryStore } from '../lib/stores/library.svelte';
-  import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
 
   interface Props {
     catalog: CatalogStore;
     library: LibraryStore;
-    playlists?: PlaylistsStore;
     onopen: (id: string) => void;
+    onqueue?: (trackId: string, placement: QueuePlacement, title: string) => void;
   }
 
-  let { catalog, library, onopen }: Props = $props();
+  let { catalog, library, onopen, onqueue }: Props = $props();
 
   onMount(() => void catalog.openDiscover());
 
+  const connected = usePlayback();
   const startRadio = useRadio();
   const seedMenu = new MenuState();
   const CHIPS: { value: SourceFilter; label: string }[] = [
@@ -63,8 +65,26 @@
 
 {#snippet trackCards(cards: TrackRow[])}
   {#each cards as track, position (track.id)}
+    {@const isConnected = connected()}
+    {@const playable = !(track.unmatched === true && !isConnected) && !track.unplayable}
     <li class="min-w-0">
-      <TrackCard {track} onplay={() => play(cards, position)} />
+      <TrackCard
+        {track}
+        onplay={() => play(cards, position)}
+        onmenu={() =>
+          buildTrackMenuItems({
+            track,
+            playable,
+            connected: isConnected,
+            onqueue: onqueue
+              ? (placement, title) => onqueue(track.id, placement, title)
+              : undefined,
+            radio: startRadio,
+            isLiked: library.isLiked(track.id),
+            onlike: () => void library.toggle(track.id),
+            onplay: (chosenSource) => play(cards, position, chosenSource),
+          })}
+      />
     </li>
   {/each}
 {/snippet}

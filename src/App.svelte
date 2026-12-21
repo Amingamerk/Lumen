@@ -383,7 +383,7 @@
         onshowall={showLibrary}
       />
     {:else if route?.view === 'discover'}
-      <Discover {catalog} {library} onopen={openPlaylist} />
+      <Discover {catalog} {library} onopen={openPlaylist} onqueue={queueTrack} />
     {:else if route?.view === 'search'}
       <Search
         {catalog}
