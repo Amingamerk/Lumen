@@ -14,10 +14,9 @@
   import PlayIcon from 'phosphor-svelte/lib/PlayIcon';
   import SkipForwardIcon from 'phosphor-svelte/lib/SkipForwardIcon';
   import XIcon from 'phosphor-svelte/lib/XIcon';
-  import { artUrl } from '../art';
   import { describeError } from '../errors';
   import type { LyricsState } from './LyricsPanel.svelte';
-  import { onMount, untrack } from 'svelte';
+  import { untrack } from 'svelte';
   import { dialogFocus, releasePointerFocus } from '../focus';
   import { formatDuration, UNPLAYABLE } from '../format';
   import type { QueuePlacement, TrackRow, TrackLyrics } from '../ipc';
@@ -28,6 +27,7 @@
   import type { QueueStore } from '../stores/queue.svelte';
   import CoverArt from './CoverArt.svelte';
   import LikeButton from './LikeButton.svelte';
+  import NowPlayingBackdrop from './NowPlayingBackdrop.svelte';
   import LyricsPanel from './LyricsPanel.svelte';
   import RadioButton from './RadioButton.svelte';
   import ChromeIcon from './ui/ChromeIcon.svelte';
@@ -53,6 +53,8 @@
     fullscreen?: boolean;
     /** Enters or leaves fullscreen. Without it there is no button and F11 is left alone. */
     ontogglefullscreen?: () => void;
+    /** Whether the window is the mini player: the backdrop then stands still. */
+    mini?: boolean;
   }
 
   let {
@@ -66,6 +68,7 @@
     onadd,
     fullscreen = false,
     ontogglefullscreen,
+    mini = false,
   }: Props = $props();
 
   /** How many upcoming rows the view lists. */
@@ -199,38 +202,6 @@
     ontogglefullscreen();
   }
 
-  /**
-   * The ambient backdrop: the cached 64px thumbnail of each song, blown up and blurred.
-   * A new song's layer fades in over the old one, which is dropped once it is covered.
-   */
-  const CROSSFADE_MS = 800;
-  let layers = $state<string[]>([]);
-  let layerFailed = $state<string[]>([]);
-  const artId = $derived(current?.track.hasArt ? current.track.id : null);
-  $effect(() => {
-    const id = artId;
-    if (!id) {
-      layers = [];
-      return;
-    }
-    untrack(() => {
-      if (layers[layers.length - 1] !== id) layers = [...layers.filter((x) => x !== id), id];
-    });
-    const timer = setTimeout(() => {
-      layers = layers.slice(-1);
-      layerFailed = layerFailed.filter((x) => layers.includes(x));
-    }, CROSSFADE_MS);
-    return () => clearTimeout(timer);
-  });
-
-  /** The drift stands still while the window is hidden. */
-  let hidden = $state(typeof document !== 'undefined' && document.hidden);
-  onMount(() => {
-    const sync = () => (hidden = document.hidden);
-    document.addEventListener('visibilitychange', sync);
-    return () => document.removeEventListener('visibilitychange', sync);
-  });
-
   /** Plays the list of related songs from this one. */
   function playRelated(songs: TrackRow[], at: number) {
     void library.play({ kind: 'row', ids: songs.map((song) => song.id) }, at, songs[at].id);
@@ -272,19 +243,7 @@
   aria-label="Now playing view"
   use:dialogFocus={{ onclose: closeView, initial: '[data-close]', trap: false }}
 >
-  <div class="now-playing-backdrop" class:paused={hidden} aria-hidden="true" data-testid="now-playing-backdrop">
-    {#each layers as id (id)}
-      {#if !layerFailed.includes(id)}
-        <img
-          class="now-playing-backdrop-art"
-          src={artUrl(id, 64)}
-          alt=""
-          draggable="false"
-          onerror={() => (layerFailed = [...layerFailed, id])}
-        />
-      {/if}
-    {/each}
-  </div>
+  <NowPlayingBackdrop artId={current?.track.hasArt ? current.track.id : null} {fullscreen} {mini} />
 
   {#if ontogglesidebar && !fullscreen}
     <div class="now-playing-sidebar-toggle">
@@ -619,76 +578,6 @@
     display: flex;
     align-items: center;
     gap: 4px;
-  }
-
-  /* Full bleed over the stage, behind the page padding, and dark enough for any cover. */
-  .now-playing-backdrop {
-    position: absolute;
-    z-index: -1;
-    inset: -8px calc(-1 * var(--page-pad)) -40px;
-    overflow: hidden;
-    background: radial-gradient(
-      ellipse at 30% 30%,
-      color-mix(in oklab, var(--color-lume) 22%, var(--color-deck)),
-      var(--color-deck) 70%
-    );
-    pointer-events: none;
-  }
-
-  .now-playing-view[data-fullscreen] .now-playing-backdrop {
-    /* Pinned to the screen, so it adds no scrollable overflow to the stage. */
-    position: fixed;
-    inset: 0;
-  }
-
-  .now-playing-backdrop::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background:
-      radial-gradient(ellipse at 50% 45%, transparent 0%, rgb(8 7 12 / 0.55) 100%),
-      rgb(8 7 12 / 0.25);
-  }
-
-  .now-playing-backdrop-art {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    transform: scale(1.35);
-    filter: blur(60px) saturate(1.5) brightness(0.45);
-    will-change: transform, opacity;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .now-playing-backdrop-art {
-      animation:
-        backdrop-in 800ms var(--ease-glide) both,
-        backdrop-drift 40s ease-in-out infinite alternate;
-    }
-
-    .now-playing-backdrop.paused .now-playing-backdrop-art {
-      animation-play-state: running, paused;
-    }
-  }
-
-  @keyframes backdrop-in {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
-  }
-
-  @keyframes backdrop-drift {
-    from {
-      transform: translate3d(-2%, -1.5%, 0) scale(1.35);
-    }
-    to {
-      transform: translate3d(2%, 1.5%, 0) scale(1.35);
-    }
   }
 
   .now-playing-sidebar-toggle {
