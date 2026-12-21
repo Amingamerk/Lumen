@@ -16,11 +16,28 @@
 
   const uid = $props.id();
   const loudnessId = `${uid}-loudness`;
+  const crossfadeId = `${uid}-crossfade`;
   const audioDeviceId = `${uid}-audio-device`;
   const privateSessionId = `${uid}-private-session`;
   const ytdlpId = `${uid}-ytdlp`;
   const libraryUpdateId = `${uid}-library-update`;
   const trayId = `${uid}-tray`;
+
+  const MIN_CROSSFADE = 1;
+  const MAX_CROSSFADE = 12;
+  const DEFAULT_CROSSFADE = 5;
+
+  const crossfadeSecs = $derived(audioSettings.crossfadeSecs ?? 0);
+  const crossfadeOn = $derived(crossfadeSecs > 0);
+  /** The length while the slider is dragged, before it is sent. */
+  let draft = $state<number | null>(null);
+  /** What the switch brings back after it was turned off. */
+  let lastSecs = $state(DEFAULT_CROSSFADE);
+  $effect(() => {
+    if (crossfadeSecs > 0) lastSecs = crossfadeSecs;
+  });
+  const shownSecs = $derived(draft ?? (crossfadeOn ? crossfadeSecs : lastSecs));
+  const fill = $derived(((shownSecs - MIN_CROSSFADE) / (MAX_CROSSFADE - MIN_CROSSFADE)) * 100);
 
   const deviceOptions = $derived.by(() => {
     const list =
@@ -101,6 +118,59 @@
     equalizer={audioSettings.equalizer}
     onchange={(next) => void audioSettings.setEqualizer(next)}
   />
+  <div class="setting">
+    <div class="crossfade">
+      <label for="{crossfadeId}-switch" class="setting-label font-semibold">
+        Crossfade songs
+      </label>
+      <p id="{crossfadeId}-detail" class="text-ink-faint mt-1 text-sm">
+        Fades the end of a song into the start of the next. Applies to YouTube Music, SoundCloud
+        and matched Spotify tracks, not to Spotify's own web player.
+      </p>
+      {#if crossfadeOn}
+        <div class="crossfade-length">
+          <input
+            type="range"
+            class="slider"
+            aria-label="Crossfade length"
+            aria-valuetext="{shownSecs} s"
+            min={MIN_CROSSFADE}
+            max={MAX_CROSSFADE}
+            step="1"
+            value={shownSecs}
+            style:--fill="{fill}%"
+            oninput={(event) => (draft = Number(event.currentTarget.value))}
+            onchange={async (event) => {
+              const slider = event.currentTarget;
+              draft = Number(slider.value);
+              await audioSettings.setCrossfadeSecs(draft);
+              draft = null;
+              // A refused change leaves the store as it was; the slider follows it.
+              slider.value = String(audioSettings.crossfadeSecs ?? shownSecs);
+            }}
+          />
+          <output class="crossfade-value text-ink-soft text-sm" aria-hidden="true">
+            {shownSecs} s
+          </output>
+        </div>
+      {/if}
+    </div>
+    <input
+      id="{crossfadeId}-switch"
+      type="checkbox"
+      role="switch"
+      class="setting-switch"
+      aria-describedby="{crossfadeId}-detail"
+      checked={crossfadeOn}
+      disabled={audioSettings.crossfadeSecs === null}
+      onchange={async (event) => {
+        const toggle = event.currentTarget;
+        await audioSettings.setCrossfadeSecs(toggle.checked ? lastSecs : 0);
+        // A refused change leaves the store as it was; the box follows it.
+        toggle.checked = (audioSettings.crossfadeSecs ?? 0) > 0;
+      }}
+    />
+  </div>
   <div class="setting">
     <div>
       <label for="{audioDeviceId}-select" class="setting-label font-semibold">
@@ -217,6 +287,24 @@
     gap: 1.5rem;
     max-width: 40rem;
     padding-block: 0.75rem;
+  }
+
+  .crossfade {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .crossfade-length {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 0.75rem;
+  }
+
+  .crossfade-value {
+    min-width: 2.5rem;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
   }
 
   .setting + .setting {

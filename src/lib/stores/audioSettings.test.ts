@@ -12,6 +12,7 @@ describe('audio settings store', () => {
       'onAudioDeviceChanged',
       'getLoudnessNormalization',
       'getEqualizer',
+      'getCrossfade',
       'getAudioDevice',
       'getAudioDevices',
     ]);
@@ -99,5 +100,45 @@ describe('audio settings store races', () => {
     await connecting;
 
     expect(store.audioDevice).toBe('wasapi/{newer}');
+  });
+});
+
+describe('audio settings store crossfade', () => {
+  it('loads the saved crossfade and persists changes through Rust', async () => {
+    const bridge = fakeBridge();
+    bridge.crossfadeSecs = 6;
+    const store = new AudioSettingsStore(bridge);
+    expect(store.crossfadeSecs).toBeNull();
+    await store.connect();
+    expect(store.crossfadeSecs).toBe(6);
+
+    await store.setCrossfadeSecs(9);
+    expect(store.crossfadeSecs).toBe(9);
+    expect(bridge.crossfadeSecs).toBe(9);
+    expect(bridge.commands).toContainEqual(['setCrossfade', 9]);
+  });
+
+  it('shows what Rust applied, held to 0 through 12 seconds', async () => {
+    const bridge = fakeBridge();
+    const store = new AudioSettingsStore(bridge);
+    await store.connect();
+
+    await store.setCrossfadeSecs(40);
+    expect(store.crossfadeSecs).toBe(12);
+    await store.setCrossfadeSecs(0);
+    expect(store.crossfadeSecs).toBe(0);
+  });
+
+  it('keeps what it had when Rust refuses', async () => {
+    const bridge = fakeBridge();
+    bridge.crossfadeSecs = 4;
+    const store = new AudioSettingsStore(bridge);
+    await store.connect();
+
+    bridge.failCommands = 'the library is not open';
+    await store.setCrossfadeSecs(8);
+
+    expect(store.crossfadeSecs).toBe(4);
+    expect(store.error).toBe('the library is not open');
   });
 });

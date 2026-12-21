@@ -210,6 +210,10 @@ export interface PlayerBridge {
   getEqualizer(): Promise<Equalizer>;
   /** Saves and applies the equalizer; answers what was applied, clamped to -12..+12 dB. */
   setEqualizer(equalizer: Equalizer): Promise<Equalizer>;
+  /** Seconds the end of a song fades into the next one; 0 is off. */
+  getCrossfade(): Promise<number>;
+  /** Saves and applies the crossfade; answers what was applied, held to 0..12 seconds. */
+  setCrossfade(secs: number): Promise<number>;
   getAudioDevices(): Promise<AudioDevice[]>;
   getAudioDevice(): Promise<string>;
   setAudioDevice(name: string): Promise<string>;
@@ -266,6 +270,8 @@ export const playerBridge: PlayerBridge = {
     invoke<boolean>('set_loudness_normalization', { enabled }),
   getEqualizer: () => invoke<Equalizer>('get_equalizer'),
   setEqualizer: (equalizer) => invoke<Equalizer>('set_equalizer', { equalizer }),
+  getCrossfade: () => invoke<number>('get_crossfade'),
+  setCrossfade: (secs) => invoke<number>('set_crossfade', { secs }),
   getAudioDevices: () => invoke<AudioDevice[]>('get_audio_devices'),
   getAudioDevice: () => invoke<string>('get_audio_device'),
   setAudioDevice: (name) => invoke<string>('set_audio_device', { name }),

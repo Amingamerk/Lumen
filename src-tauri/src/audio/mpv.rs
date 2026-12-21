@@ -5,7 +5,7 @@
 //! messages hold Stream URLs.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 use crate::sync::lock;
 use std::time::{Duration, Instant};
@@ -13,6 +13,9 @@ use std::time::{Duration, Instant};
 use libmpv2::events::Event;
 use libmpv2::{Format, Mpv, mpv_end_file_reason};
 
+use lumen_core::audio::{can_crossfade, clamp_crossfade_secs};
+
+use super::crossfade::{Crossfade, Primary, retire};
 use super::local::local_path;
 use super::mpv_events::{Timeline, time, translate};
 use super::{AudioDevice, Engine, EngineError, EngineEvent, Equalizer, Media, audio_filter};
@@ -47,6 +50,13 @@ const OPTIONS: &[(&str, &str)] = &[
     ("audio-client-name", "Lumen"),
 ];
 
+/// A song a crossfade is to fade into.
+#[derive(Clone)]
+struct Staged {
+    target: String,
+    headers: Vec<(String, String)>,
+}
+
 /// How a command to mpv went.
 type Done = libmpv2::Result<()>;
 
@@ -56,7 +66,12 @@ type Done = libmpv2::Result<()>;
 pub struct MpvStartError(#[from] libmpv2::Error);
 
 pub struct MpvEngine {
-    mpv: Arc<Mpv>,
+    /// The deck that plays. A crossfade swaps another in for it.
+    primary: Primary,
+    crossfade: Arc<Crossfade>,
+    /// The song held for a crossfade, in place of `next`: it is not in mpv's
+    /// playlist, as mpv would go on to it at once, but on a deck of its own.
+    staged: Option<Staged>,
     timeline: Arc<Mutex<Timeline>>,
     /// Counts the media: a load, a stop and a gapless handover each begin
     /// another. Changed and stamped under the timeline lock only.
@@ -89,25 +104,27 @@ impl MpvEngine {
     }
 
     fn start(extra: &[(&str, &str)]) -> Result<(Self, MpvEvents), MpvStartError> {
-        let mpv = Mpv::with_initializer(|init| {
-            for (name, value) in OPTIONS.iter().chain(extra) {
-                init.set_option(name, *value)?;
-            }
-            Ok(())
-        })?;
+        let mpv = new_mpv(extra)?;
         mpv.observe_property("time-pos", Format::Double, 1)?;
         mpv.observe_property("duration", Format::Double, 2)?;
         let user_agent = mpv.get_property::<String>("user-agent")?;
-        let mpv = Arc::new(mpv);
+        let primary: Primary = Arc::new(RwLock::new(Arc::new(mpv)));
+        let owned = extra
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        let crossfade = Crossfade::new(Arc::clone(&primary), owned, user_agent.clone());
         let timeline = Arc::default();
         let epoch: Arc<AtomicU64> = Arc::default();
         let events = MpvEvents {
-            mpv: Arc::clone(&mpv),
+            primary: Arc::clone(&primary),
             timeline: Arc::clone(&timeline),
             epoch: Arc::clone(&epoch),
         };
         let engine = Self {
-            mpv,
+            primary,
+            crossfade,
+            staged: None,
             timeline,
             epoch,
             user_agent,
@@ -120,70 +137,43 @@ impl MpvEngine {
         Ok((engine, events))
     }
 
+    /// The deck that plays now.
+    fn mpv(&self) -> Arc<Mpv> {
+        Arc::clone(&self.primary.read().unwrap_or_else(|e| e.into_inner()))
+    }
+
     /// Sets the whole `af` chain from both settings. mpv rebuilds the filters
     /// at once, also for what is playing.
     fn apply_audio_filters(&mut self) {
         let chain = audio_filter(self.loudness, &self.equalizer);
-        if chain != self.filters && self.mpv.set_property("af", chain.as_str()).is_ok() {
+        if chain != self.filters && self.mpv().set_property("af", chain.as_str()).is_ok() {
+            self.crossfade.set_filters(&chain);
             self.filters = chain;
         }
     }
 
     fn open(&mut self, media: &Media, start: Duration) -> Result<(), EngineError> {
         let (target, headers) = source(media)?;
-        self.apply(&target, headers, start)
+        self.begin(Timeline::opening_at(start));
+        load_into(&self.mpv(), &self.user_agent, &target, headers, start)
             .map_err(|_| EngineError::Unplayable)?;
         self.current = Some(target);
         Ok(())
     }
 
-    fn apply(&self, target: &str, headers: &[(String, String)], start: Duration) -> Done {
-        self.apply_headers(headers)?;
-        self.mpv.set_property("pause", true)?;
-        self.set_start(start)?;
-        self.begin(Timeline::opening_at(start));
-        self.mpv.command("loadfile", &[target])
-    }
-
     /// Puts `media` behind what is playing. The headers and the start hold for
     /// whatever mpv opens from now on; what is open keeps its own.
     fn append(&self, target: &str, headers: &[(String, String)]) -> Done {
-        self.apply_headers(headers)?;
-        self.set_start(Duration::ZERO)?;
-        self.mpv.command("loadfile", &[target, "append"])
-    }
-
-    fn apply_headers(&self, headers: &[(String, String)]) -> Done {
-        let is_agent = |name: &str| name.eq_ignore_ascii_case("user-agent");
-        let agent = headers
-            .iter()
-            .find(|(name, _)| is_agent(name))
-            .map_or(self.user_agent.as_str(), |(_, value)| value);
-        self.mpv.set_property("user-agent", agent)?;
-        self.mpv
-            .command("change-list", &["http-header-fields", "clr", ""])?;
-        // One at a time: values may contain commas.
-        for (name, value) in headers.iter().filter(|(name, _)| !is_agent(name)) {
-            let field = format!("{name}: {value}");
-            self.mpv
-                .command("change-list", &["http-header-fields", "append", &field])?;
-        }
-        Ok(())
-    }
-
-    fn set_start(&self, start: Duration) -> Done {
-        let start_at = if start.is_zero() {
-            "none".to_owned()
-        } else {
-            seconds(start)
-        };
-        self.mpv.set_property("start", start_at.as_str())
+        let mpv = self.mpv();
+        apply_headers(&mpv, &self.user_agent, headers)?;
+        set_start(&mpv, Duration::ZERO)?;
+        mpv.command("loadfile", &[target, "append"])
     }
 
     /// Whether mpv is still on what it was last told to play: it has not gone
     /// past its end.
     fn still_on_current(&self) -> bool {
-        let playing = self.mpv.get_property::<String>("path").ok();
+        let playing = self.mpv().get_property::<String>("path").ok();
         self.current.is_some() && playing == self.current
     }
 
@@ -194,14 +184,23 @@ impl MpvEngine {
     /// yet, `playlist-clear` keeps the dropped song as the current one. The
     /// window is tiny, and the next load replaces it.
     fn take_back_next(&mut self) {
+        self.unstage();
         if self.next.take().is_some() {
             // mpv refuses only when it is shutting down.
-            let _ = self.mpv.command("playlist-clear", &[]);
+            let _ = self.mpv().command("playlist-clear", &[]);
         }
+    }
+
+    /// Lets go of a song held for a crossfade, and of the deck it was given.
+    /// What fades out is back at the user's volume.
+    fn unstage(&mut self) {
+        self.staged = None;
+        self.crossfade.cancel();
     }
 
     /// Forgets the media. mpv has been told to stop.
     fn forget(&mut self) {
+        self.unstage();
         self.current = None;
         self.next = None;
         self.begin(Timeline::default());
@@ -222,17 +221,25 @@ impl MpvEngine {
     /// Ends [`MpvEvents`] without dropping the engine. Whoever reads the events
     /// can then let go of the player that owns it.
     pub fn shutdown_handle(&self) -> MpvShutdown {
-        MpvShutdown(Arc::clone(&self.mpv))
+        MpvShutdown {
+            primary: Arc::clone(&self.primary),
+            crossfade: Arc::clone(&self.crossfade),
+        }
     }
 }
 
 /// Tells mpv to quit, so its event thread can end.
-pub struct MpvShutdown(Arc<Mpv>);
+pub struct MpvShutdown {
+    primary: Primary,
+    crossfade: Arc<Crossfade>,
+}
 
 impl MpvShutdown {
     pub fn shut_down(&self) {
+        self.crossfade.cancel();
         // mpv refuses only when it is already shutting down.
-        let _ = self.0.command("quit", &[]);
+        let deck = Arc::clone(&self.primary.read().unwrap_or_else(|e| e.into_inner()));
+        let _ = deck.command("quit", &[]);
     }
 }
 
@@ -240,16 +247,17 @@ impl Engine for MpvEngine {
     fn load(&mut self, media: &Media, start: Duration) -> Result<(), EngineError> {
         // `loadfile` clears mpv's playlist, and so what was to follow.
         self.next = None;
+        self.unstage();
         self.open(media, start).inspect_err(|_| {
             // Nothing may keep playing under a track that failed.
-            let _ = self.mpv.command("stop", &[]);
+            let _ = self.mpv().command("stop", &[]);
             self.forget();
         })
     }
 
     fn stop(&mut self) {
         // mpv refuses only when it is shutting down.
-        let _ = self.mpv.command("stop", &[]);
+        let _ = self.mpv().command("stop", &[]);
         self.forget();
     }
 
@@ -258,7 +266,25 @@ impl Engine for MpvEngine {
         let Some((target, headers)) = media.and_then(|media| source(media).ok()) else {
             return false;
         };
-        if !self.still_on_current() || self.append(&target, headers).is_err() {
+        if !self.still_on_current() {
+            return false;
+        }
+        // A song long enough is faded out of; a short one, or none at all with
+        // the crossfade off, is gone on from with no gap, as before.
+        if can_crossfade(self.crossfade.secs(), self.timeline().duration) {
+            let staged = Staged {
+                target: target.clone(),
+                headers: headers.to_vec(),
+            };
+            if self
+                .crossfade
+                .arm(staged.target.clone(), staged.headers.clone())
+            {
+                self.staged = Some(staged);
+                return true;
+            }
+        }
+        if self.append(&target, headers).is_err() {
             return false;
         }
         self.next = Some(target);
@@ -270,6 +296,18 @@ impl Engine for MpvEngine {
     }
 
     fn follow_next(&mut self) -> bool {
+        if let Some(staged) = self.staged.take() {
+            // The incoming deck takes over only now that the player goes on to
+            // the song. Otherwise it is let go of, and the song is loaded.
+            let Some(old) = self.crossfade.promote() else {
+                self.crossfade.cancel();
+                return false;
+            };
+            retire(old);
+            self.current = Some(staged.target);
+            self.begin(Timeline::opening_at(Duration::ZERO));
+            return true;
+        }
         let Some(next) = self.next.take() else {
             return false;
         };
@@ -282,18 +320,41 @@ impl Engine for MpvEngine {
     // mpv refuses these only when nothing is loaded, and then there is nothing
     // to change: a failure of the media itself arrives as an event.
     fn set_playing(&mut self, playing: bool) {
-        let _ = self.mpv.set_property("pause", !playing);
+        // A fade is called off by a pause. The song that follows is still
+        // staged, and fades in over what is left of this one once it plays on.
+        if !playing {
+            self.crossfade.abort_fade();
+        }
+        let _ = self.mpv().set_property("pause", !playing);
     }
 
     fn seek(&mut self, position: Duration) {
+        // A fade is called off by a seek, and begins again if the seek lands
+        // within the last seconds.
+        self.crossfade.abort_fade();
         self.timeline().position = position;
         let _ = self
-            .mpv
+            .mpv()
             .command("seek", &[&seconds(position), "absolute+exact"]);
     }
 
     fn set_volume(&mut self, volume: u8) {
-        let _ = self.mpv.set_property("volume", i64::from(volume));
+        // During a fade both decks follow the volume from the fade's own steps.
+        self.crossfade.set_volume(volume);
+    }
+
+    fn set_crossfade(&mut self, secs: u8) {
+        self.crossfade.set_secs(clamp_crossfade_secs(secs));
+        // A song staged for a fade that is now off, or too long for the fade
+        // now asked for, is gone on to with no gap instead.
+        if let Some(staged) = self.staged.clone()
+            && !can_crossfade(self.crossfade.secs(), self.timeline().duration)
+        {
+            self.unstage();
+            if self.append(&staged.target, &staged.headers).is_ok() {
+                self.next = Some(staged.target);
+            }
+        }
     }
 
     fn set_loudness_normalization(&mut self, enabled: bool) {
@@ -307,7 +368,7 @@ impl Engine for MpvEngine {
     }
 
     fn audio_devices(&self) -> Vec<AudioDevice> {
-        let Ok(raw) = self.mpv.get_property::<String>("audio-device-list") else {
+        let Ok(raw) = self.mpv().get_property::<String>("audio-device-list") else {
             return Vec::new();
         };
         serde_json::from_str(&raw).unwrap_or_default()
@@ -317,9 +378,11 @@ impl Engine for MpvEngine {
         if name.is_empty() || name.contains(['\0', '\r', '\n']) {
             return Err(EngineError::Unplayable);
         }
-        self.mpv
+        self.mpv()
             .set_property("audio-device", name)
-            .map_err(|_| EngineError::Unplayable)
+            .map_err(|_| EngineError::Unplayable)?;
+        self.crossfade.set_device(name);
+        Ok(())
     }
 
     fn position(&self) -> Duration {
@@ -335,28 +398,39 @@ impl Drop for MpvEngine {
     /// Ends [`MpvEvents`], which holds another reference to mpv. In the app the
     /// event thread keeps the engine alive, so it ends through [`MpvShutdown`].
     fn drop(&mut self) {
-        let _ = self.mpv.command("quit", &[]);
+        self.crossfade.cancel();
+        let _ = self.mpv().command("quit", &[]);
     }
 }
 
 #[cfg(test)]
 impl MpvEngine {
     pub fn option_text_of(&self, property: &str) -> String {
-        self.mpv.get_property(property).unwrap()
+        self.mpv().get_property(property).unwrap()
     }
 
     pub fn option_text(&self, option: &str) -> String {
         self.option_text_of(&format!("options/{option}"))
     }
 
+    pub fn crossfade_snapshot(&self) -> super::crossfade::Snapshot {
+        self.crossfade.snapshot()
+    }
+
+    pub fn is_staged(&self) -> bool {
+        self.staged.is_some()
+    }
+
     pub fn option_number(&self, option: &str) -> f64 {
-        self.mpv.get_property(&format!("options/{option}")).unwrap()
+        self.mpv()
+            .get_property(&format!("options/{option}"))
+            .unwrap()
     }
 }
 
 /// What mpv reports. One thread reads it.
 pub struct MpvEvents {
-    mpv: Arc<Mpv>,
+    primary: Primary,
     timeline: Arc<Mutex<Timeline>>,
     epoch: Arc<AtomicU64>,
 }
@@ -404,8 +478,14 @@ impl MpvEvents {
         self.look(timeout.as_secs_f64())
     }
 
+    /// The deck that plays now.
+    fn mpv(&self) -> Arc<Mpv> {
+        Arc::clone(&self.primary.read().unwrap_or_else(|e| e.into_inner()))
+    }
+
     fn look(&mut self, timeout: f64) -> Step {
-        let Some(event) = self.mpv.wait_event(timeout) else {
+        let mpv = self.mpv();
+        let Some(event) = mpv.wait_event(timeout) else {
             return Step::Quiet;
         };
         if matches!(event, Ok(Event::Shutdown)) {
@@ -419,7 +499,7 @@ impl MpvEvents {
         match report {
             Some(report) => {
                 if redirect {
-                    let _ = self.mpv.command("stop", &[]);
+                    let _ = mpv.command("stop", &[]);
                 }
                 Step::Event(report)
             }
@@ -442,7 +522,8 @@ impl MpvEvents {
     /// Reads where the media is as it opens. The observed values can have
     /// passed while it was still opening, and mpv repeats none of them.
     fn read_timeline(&self) {
-        let read = |name| self.mpv.get_property::<f64>(name).ok().and_then(time);
+        let mpv = self.mpv();
+        let read = |name| mpv.get_property::<f64>(name).ok().and_then(time);
         let (position, duration) = (read("time-pos"), read("duration"));
         let mut timeline = lock(&self.timeline);
         if timeline.opening {
@@ -455,6 +536,55 @@ impl MpvEvents {
             timeline.duration = duration;
         }
     }
+}
+
+/// A libmpv set up as Lumen plays: for the player and for a crossfade's deck.
+pub(super) fn new_mpv(extra: &[(&str, &str)]) -> libmpv2::Result<Mpv> {
+    Mpv::with_initializer(|init| {
+        for (name, value) in OPTIONS.iter().chain(extra) {
+            init.set_option(name, *value)?;
+        }
+        Ok(())
+    })
+}
+
+/// Opens `target` on `mpv`, paused at `start`.
+pub(super) fn load_into(
+    mpv: &Mpv,
+    user_agent: &str,
+    target: &str,
+    headers: &[(String, String)],
+    start: Duration,
+) -> Done {
+    apply_headers(mpv, user_agent, headers)?;
+    mpv.set_property("pause", true)?;
+    set_start(mpv, start)?;
+    mpv.command("loadfile", &[target])
+}
+
+fn apply_headers(mpv: &Mpv, user_agent: &str, headers: &[(String, String)]) -> Done {
+    let is_agent = |name: &str| name.eq_ignore_ascii_case("user-agent");
+    let agent = headers
+        .iter()
+        .find(|(name, _)| is_agent(name))
+        .map_or(user_agent, |(_, value)| value);
+    mpv.set_property("user-agent", agent)?;
+    mpv.command("change-list", &["http-header-fields", "clr", ""])?;
+    // One at a time: values may contain commas.
+    for (name, value) in headers.iter().filter(|(name, _)| !is_agent(name)) {
+        let field = format!("{name}: {value}");
+        mpv.command("change-list", &["http-header-fields", "append", &field])?;
+    }
+    Ok(())
+}
+
+fn set_start(mpv: &Mpv, start: Duration) -> Done {
+    let start_at = if start.is_zero() {
+        "none".to_owned()
+    } else {
+        seconds(start)
+    };
+    mpv.set_property("start", start_at.as_str())
 }
 
 /// What mpv is told to open, and the headers to fetch it with.

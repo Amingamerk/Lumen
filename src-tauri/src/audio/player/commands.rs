@@ -411,6 +411,10 @@ impl<E: Engine> Player<E> {
         self.engine.set_equalizer(equalizer);
     }
 
+    pub fn set_crossfade(&mut self, secs: u8) {
+        self.engine.set_crossfade(secs);
+    }
+
     pub fn audio_devices(&self) -> Vec<AudioDevice> {
         self.engine.audio_devices()
     }
