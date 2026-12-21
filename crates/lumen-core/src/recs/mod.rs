@@ -11,7 +11,7 @@ mod discover;
 mod home;
 mod live;
 mod radio;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod stand_in;
 mod taste;
 
@@ -20,7 +20,7 @@ pub use discover::rows as discover_rows;
 pub use home::{Logins, rows as home_rows};
 pub use live::LibraryRecommender;
 pub use radio::{Offered, Seed, pick_with_tail as radio_with_tail, refill_with_tail};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub use stand_in::StaticRecommender;
 use taste::WEIGHTS;
 

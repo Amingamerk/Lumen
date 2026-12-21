@@ -25,7 +25,7 @@ use tokio::sync::oneshot;
 use args::{CLIENTS, Paths, watch_url, ytdlp_args};
 use jar::CookieJarFile;
 pub use jar::default_dir as jar_dir;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub use process::ProcessOutput;
 pub use process::{Health, Sidecars, YtDlp};
 pub use soundcloud::SoundCloudResolver;
@@ -606,8 +606,8 @@ where
 }
 
 /// A stand-in for a resolver, for the tests of the modules that use one.
-#[cfg(test)]
-pub(crate) mod testing {
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing {
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicUsize, Ordering};
 

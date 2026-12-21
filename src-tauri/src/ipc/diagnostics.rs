@@ -42,7 +42,7 @@ static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
 /// Shows the log folder. The webview only asks; it never opens a path itself.
 #[tauri::command]
 pub fn open_logs_folder(logs: State<'_, Logs>) -> Result<(), IpcError> {
-    Ok(logs.open_folder()?)
+    Ok(crate::logging::open_folder(&logs)?)
 }
 
 /// All the report says about a service.

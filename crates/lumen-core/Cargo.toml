@@ -7,7 +7,7 @@ publish = false
 [features]
 default = []
 # Exposes test helper constructors to dependent crates' test suites.
-test-support = ["dep:tempfile"]
+test-support = []
 
 [dependencies]
 # Reads the config block in the Spotify web player page.
@@ -27,20 +27,27 @@ rusqlite = { version = "0.43.0", features = ["backup", "bundled", "hooks"] }
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Checks a downloaded yt-dlp against the checksum its release lists.
+sha2 = "0.10"
 # The artwork cache key, a hash of the image address; with `hmac`, the Spotify
 # web player's TOTP and the web client's `SAPISIDHASH`.
 sha1 = "0.11"
 thiserror = "2"
-# The temporary folders of the test helpers; always built on Unix, where the
-# encrypted secret file needs it too.
-tempfile = { version = "3", optional = true }
+# The temporary cookie file of a yt-dlp run, removed when its guard drops; the
+# encrypted secret file on Unix and the test helpers' folders use it too.
+tempfile = "3"
 # The calendar date in the web client's version.
 time = "0.3"
-tokio = { version = "1", features = ["io-util", "macros", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+# The log file: events, their formatting and the thread that writes them.
 tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
 # The web address type the clients use.
 url = "2"
 uuid = { version = "1", features = ["serde", "v4", "v5"] }
+# Unpacks a yt-dlp update; only the compression its archives use.
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # No cookie store or retries of its own. The TLS stack follows the platform: the
 # Windows one (SChannel) and the Windows system proxy as the login window uses
@@ -61,10 +68,6 @@ reqwest = { version = "0.13", default-features = false, features = ["gzip", "htt
 [target.'cfg(unix)'.dependencies]
 # AEAD-encrypted secret storage for headless Linux deployments without keyring.
 chacha20poly1305 = { version = "0.10", features = ["std"] }
-# The encrypted file store writes through a temporary file.
-tempfile = "3"
 
 [dev-dependencies]
-# The temporary folders the library, artwork and secret store tests write in.
-tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "test-util", "time"] }

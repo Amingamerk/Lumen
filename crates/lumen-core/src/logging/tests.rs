@@ -122,17 +122,6 @@ fn a_launch_that_has_not_been_released_leaves_the_live_log_alone() {
 }
 
 #[test]
-fn the_logs_folder_opener_uses_explorer_from_system_root() {
-    let command = logs_folder_command(Path::new("logs"));
-    let program = Path::new(command.get_program());
-    let windows =
-        std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-
-    assert!(program.is_absolute(), "{program:?}");
-    assert_eq!(program, windows.join("explorer.exe"));
-}
-
-#[test]
 fn the_folder_is_made_and_shown() {
     let dir = tempfile::tempdir().unwrap();
     let logs = dir.path().join("logs");

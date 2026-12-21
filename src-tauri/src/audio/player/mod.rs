@@ -23,6 +23,8 @@ mod entries;
 pub(crate) use entries::SNAPSHOTS;
 mod handover;
 mod history;
+#[cfg(test)]
+mod library_recommender_tests;
 mod modes;
 mod on_demand;
 mod radio;
