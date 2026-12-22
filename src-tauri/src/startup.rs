@@ -77,6 +77,34 @@ pub fn classify(stages: &Stages, in_setup: bool) -> Failure {
     }
 }
 
+/// The code Lumen exits with when its setup fails.
+pub const EXIT_CODE: i32 = 1;
+
+/// Tells of a failed start: `write_down` first, as the user may end Lumen while
+/// the box waits, then the box through `show`. A `--list` run is scripted, so
+/// it gets no box: one would wait for nobody.
+pub fn report(
+    failure: Failure,
+    list: bool,
+    identifier: &str,
+    write_down: impl FnOnce(),
+    show: impl FnOnce(&str),
+) {
+    write_down();
+    if !list {
+        show(&message(failure, identifier));
+    }
+}
+
+/// Reports a failed setup and ends Lumen. Tauri panics on a setup error, so the
+/// error must not get back to it: `exit` is not expected to return.
+pub fn end_on_failure<E>(result: Result<(), E>, report: impl FnOnce(E), exit: impl FnOnce(i32)) {
+    if let Err(error) = result {
+        report(error);
+        exit(EXIT_CODE);
+    }
+}
+
 /// Fails with [`Failure::Libmpv`] if the library cannot be loaded.
 pub fn require_libmpv(load: impl FnOnce() -> bool) -> Result<(), Failure> {
     if load() { Ok(()) } else { Err(Failure::Libmpv) }
@@ -182,5 +210,64 @@ mod tests {
     fn libmpv_that_cannot_be_loaded_is_a_failure() {
         assert_eq!(require_libmpv(|| false), Err(Failure::Libmpv));
         assert_eq!(require_libmpv(|| true), Ok(()));
+    }
+
+    #[test]
+    fn a_failed_start_is_written_down_before_its_box_waits() {
+        for failure in ALL {
+            let steps = std::cell::RefCell::new(Vec::new());
+
+            report(
+                failure,
+                false,
+                "dev.lumen.player",
+                || steps.borrow_mut().push("log".to_owned()),
+                |text| steps.borrow_mut().push(text.to_owned()),
+            );
+
+            assert_eq!(
+                steps.into_inner(),
+                ["log".to_owned(), message(failure, "dev.lumen.player")]
+            );
+        }
+    }
+
+    #[test]
+    fn a_list_run_is_written_down_and_shows_no_box() {
+        let mut written = false;
+        let mut shown = false;
+
+        report(
+            Failure::Folders,
+            true,
+            "dev.lumen.player",
+            || written = true,
+            |_| shown = true,
+        );
+
+        assert!(written);
+        assert!(!shown);
+    }
+
+    #[test]
+    fn a_failed_setup_is_reported_and_then_ends_lumen_with_an_error() {
+        let steps = std::cell::RefCell::new(Vec::new());
+
+        end_on_failure(
+            Err("boom"),
+            |error| steps.borrow_mut().push(error.to_owned()),
+            |code| steps.borrow_mut().push(format!("exit {code}")),
+        );
+
+        assert_eq!(steps.into_inner(), ["boom", "exit 1"]);
+    }
+
+    #[test]
+    fn a_setup_that_worked_reports_nothing_and_goes_on() {
+        let mut ended = false;
+
+        end_on_failure(Ok::<(), &str>(()), |_| panic!("reported"), |_| ended = true);
+
+        assert!(!ended);
     }
 }
