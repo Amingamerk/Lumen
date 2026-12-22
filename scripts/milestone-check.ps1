@@ -571,9 +571,9 @@ try {
     Invoke-Check 3 'Add to queue, play next, remove, reorder' {
         if ((Get-Player).Title -cne (Title 5)) { Start-Row 5 }
         $null = Wait-Playing 5
-        Wait-Quiet
-        # Paused, so that editing the queue asks for no streams.
+        # Paused, so that editing the queue asks for no streams, and before the wait, which can outlast a short song.
         Press-Player 'Pause'; Wait-Button 'Play' 'pause'
+        Wait-Quiet
         Open-Playlist
         Press-Named "Add $(Title 2) to the queue"; Assert-Queue 6, 7, 8, 2 'add to queue'
         Press-Named "Queue $(Title 1) to play next"; Assert-Queue 1, 6, 7, 8, 2 'play next'
