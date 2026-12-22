@@ -1530,3 +1530,172 @@ async fn a_song_that_steps_in_does_not_lose_another_songs_isrc_hits() {
 fn id(n: u32) -> Uuid {
     Uuid::from_u128(u128::from(n))
 }
+
+/// The first minute after a start.
+mod launch {
+    use tokio::time::{Instant, sleep};
+
+    use super::*;
+    use crate::sources::launch::LAUNCH_WAIT;
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    /// As the app starts it.
+    fn launched(mut f: Fixture) -> Fixture {
+        f.matcher = f.restarted_matcher().waiting_after_launch();
+        f
+    }
+
+    /// The replies that match the one song.
+    fn one_match(f: &Fixture) {
+        f.tokens();
+        f.metadata(None);
+        f.found("videosong01");
+    }
+
+    fn nothing_sent(f: &Fixture) {
+        let sent = [&f.spotify_http, &f.youtube_http, &f.soundcloud_http];
+        assert_eq!(sent.map(FakeTransport::sent), [0, 0, 0]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nothing_is_sent_for_the_first_minute() {
+        let f = launched(fixture(1));
+        one_match(&f);
+        let started = Instant::now();
+
+        tokio::join!(f.matcher.run(), async {
+            sleep(LAUNCH_WAIT - SECOND).await;
+            nothing_sent(&f);
+            // The counts are all that is said: nothing is being matched.
+            assert_eq!(f.state(), MatchState::Idle);
+        });
+
+        assert_eq!(started.elapsed(), LAUNCH_WAIT);
+        assert_eq!(f.video(1).as_deref(), Some("videosong01"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_song_the_user_picks_is_searched_at_once_and_not_again() {
+        let f = launched(fixture(1));
+        f.found("videosong01");
+        f.tokens();
+
+        tokio::join!(f.matcher.run(), async {
+            sleep(10 * SECOND).await;
+            assert!(f.matcher.match_now(id(1), || true).await);
+            assert_eq!(f.youtube_http.sent(), 1);
+        });
+
+        assert_eq!(f.youtube_http.sent(), 1);
+        assert_eq!(f.spotify_http.sent(), 0);
+        assert_eq!(f.state(), MatchState::Done);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn resume_matching_or_something_the_user_started_goes_on_at_once() {
+        for button in [true, false] {
+            let f = launched(fixture(1));
+            one_match(&f);
+            let started = Instant::now();
+
+            tokio::join!(f.matcher.run(), async {
+                sleep(10 * SECOND).await;
+                if button {
+                    f.matcher.user_resumes();
+                } else {
+                    f.matcher.end_launch_wait();
+                }
+            });
+
+            assert_eq!(started.elapsed(), 10 * SECOND, "button {button}");
+            assert_eq!(f.video(1).as_deref(), Some("videosong01"));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_needs_a_sign_in_is_said_at_once_and_the_sign_in_goes_on_at_once() {
+        let f = launched(signed_out(1));
+        let started = Instant::now();
+        f.matcher.run().await;
+        assert_eq!(started.elapsed(), Duration::ZERO);
+        assert_eq!(f.state(), waits(SIGN_IN));
+
+        sleep(10 * SECOND).await;
+        one_match(&f);
+        f.sign_in();
+        assert!(f.matcher.youtube_changed());
+        f.matcher.run().await;
+
+        assert_eq!(started.elapsed(), 10 * SECOND);
+        assert_eq!(f.video(1).as_deref(), Some("videosong01"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_goes_on_without_a_forgotten_spotify_sign_in_still_waits() {
+        let f = launched(fixture(1));
+        f.found("videosong01");
+        let started = Instant::now();
+
+        tokio::join!(f.matcher.run(), async {
+            sleep(10 * SECOND).await;
+            f.spotify.cancel().unwrap();
+            f.matcher.resume();
+            sleep(LAUNCH_WAIT - 11 * SECOND).await;
+            nothing_sent(&f);
+        });
+
+        assert_eq!(started.elapsed(), LAUNCH_WAIT);
+        assert_eq!(f.video(1).as_deref(), Some("videosong01"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_soundcloud_search_waits_too_also_without_youtube_music() {
+        let f = with_soundcloud(1);
+        f.library
+            .give_up_matching(&imported(1).sources[0].id)
+            .unwrap();
+        f.youtube.account().disconnect(|_| {}).unwrap();
+        f.soundcloud_http
+            .answer(ok(soundcloud_fake::search_reply(vec![])));
+        let f = launched(f);
+
+        tokio::join!(f.matcher.run(), async {
+            sleep(LAUNCH_WAIT - SECOND).await;
+            nothing_sent(&f);
+        });
+
+        assert_eq!(f.soundcloud_http.sent(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn with_nothing_to_match_the_run_ends_at_once() {
+        let f = launched(fixture(0));
+        let started = Instant::now();
+
+        f.matcher.run().await;
+
+        assert_eq!(started.elapsed(), Duration::ZERO);
+        nothing_sent(&f);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn closing_within_the_minute_leaves_the_songs_for_the_next_start_to_wait_for() {
+        let f = launched(fixture(1));
+        tokio::select! {
+            () = f.matcher.run() => unreachable!("closed before it ran"),
+            () = sleep(30 * SECOND) => {}
+        }
+        let f = launched(f);
+        one_match(&f);
+        let started = Instant::now();
+
+        tokio::join!(f.matcher.run(), async {
+            sleep(LAUNCH_WAIT - SECOND).await;
+            nothing_sent(&f);
+        });
+
+        assert_eq!(started.elapsed(), LAUNCH_WAIT);
+        assert_eq!(f.video(1).as_deref(), Some("videosong01"));
+    }
+}

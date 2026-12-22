@@ -8,6 +8,7 @@ use crate::catalog::{Hit, Results, SearchKind, SourceRef, Track};
 pub mod background;
 pub mod headers;
 pub mod import;
+pub mod launch;
 pub mod soundcloud;
 pub mod spotify;
 pub mod youtube;

@@ -7,6 +7,7 @@ use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, Url, WebviewWindow};
 
 use super::login_window::{LoginWindow, Profile};
+use super::matching;
 use super::youtube::Service;
 use super::{IpcError, MAIN_WINDOW, lock, login_window, playback, search};
 use crate::secrets::SecretError;
@@ -201,6 +202,7 @@ fn store<R: Runtime>(app: &AppHandle<R>, attempt: LoginAttempt, session: &Sessio
     // If this fails, the user can still close the window by hand.
     let _ = close_login(app);
     if next == AfterLogin::Verify {
+        matching::end_launch_wait(app);
         // The outcome reaches the UI as a status event.
         tauri::async_runtime::spawn(async move { youtube.verify().await });
     }

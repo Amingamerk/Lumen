@@ -15,6 +15,7 @@ use crate::secrets::{ChunkedSecret, SecretError, SecretStore};
 use crate::sources::import::{
     BUSY, Mode, NOT_IMPORTED_HERE, PullRefused, UNFINISHED_IMPORT, UpdateRun, pullable,
 };
+use crate::sources::launch::LAUNCH_WAIT;
 use crate::sources::youtube::{Gate, GateClock, GateView, Transport};
 
 mod import;
@@ -35,6 +36,8 @@ const COOLING_DOWN: &str = "Spotify asked Lumen to slow down; try again later";
 /// cool-down.
 const SLOWED_DOWN: &str = "Spotify asked Lumen to slow down 3 times; try again later";
 const LIBRARY_UNREADABLE: &str = "Lumen could not read its library";
+/// Said of an unfinished import while the launch's start of it waits.
+const GOES_ON_AFTER_LAUNCH: &str = "Lumen goes on with it a minute after it starts";
 
 /// Where the import stands. The wire shape is mirrored in `src/lib/ipc.ts`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -53,7 +56,8 @@ pub enum ImportState {
     /// The gate is paused: only the user resumes it.
     Paused,
     /// A request failed, or Spotify asked too often to slow down. Nothing is
-    /// retried until the user asks, or the app is started again.
+    /// retried until the user asks, or the app is started again. Also the
+    /// unfinished import of a start that still waits out [`LAUNCH_WAIT`].
     Stopped {
         message: String,
     },
@@ -143,6 +147,8 @@ struct Inner {
     cool_downs: u32,
     /// The playlist to pull once the login that is open is complete.
     pull_target: Option<String>,
+    /// How many runs have been asked for.
+    started: u64,
     /// How many runs have ended, and the generation of the latest one.
     ended: u64,
     ended_generation: u64,
@@ -192,6 +198,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                 update: UpdateRun::default(),
                 cool_downs: 0,
                 pull_target: None,
+                started: 0,
                 ended: 0,
                 ended_generation: 0,
                 revision: 0,
@@ -250,6 +257,26 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     /// was going ends with it: how that run ended is the user's to answer.
     pub async fn run(&self) {
         self.go(Mode::Import).await;
+    }
+
+    /// The launch's own start of an import an earlier run left unfinished: it
+    /// waits out [`LAUNCH_WAIT`], and stays away if the user has started,
+    /// cancelled or signed in meanwhile.
+    pub async fn resume_at_launch(&self) {
+        let before = self.asked();
+        if !self.restore() {
+            return;
+        }
+        tokio::time::sleep(LAUNCH_WAIT).await;
+        if self.asked() == before {
+            self.run().await;
+        }
+    }
+
+    /// Moves with every run, sign-in and cancel.
+    fn asked(&self) -> (u64, u64) {
+        let inner = self.lock();
+        (inner.generation, inner.started)
     }
 
     /// Brings the library in step with what has changed since the last import,
@@ -322,6 +349,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             let mut inner = self.lock();
             // Before the turn is waited for: matching may look meanwhile.
             inner.updating |= update;
+            inner.started += 1;
             inner.ended
         };
         let mut turn = self.turn.lock().await;
