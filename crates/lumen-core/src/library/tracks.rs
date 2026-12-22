@@ -449,6 +449,90 @@ mod tests {
     }
 
     #[test]
+    fn rows_read_together_are_the_rows_read_one_by_one() {
+        let (library, _) = memory();
+        let matched = |from: u128, to: SourceRef| {
+            library.keep(&with(from, &[spot(from)])).unwrap();
+            let found = Match {
+                from: spot(from),
+                to,
+                scores: scores(0.0),
+            };
+            library.keep_match(&found).unwrap();
+        };
+        library.keep(&song(1)).unwrap();
+        library.keep(&with(2, &[cloud(2)])).unwrap();
+        let barred = mark_soundcloud(&library, 3);
+        matched(4, tube(4));
+        matched(5, cloud(3));
+        library.keep(&with(6, &[spot(6)])).unwrap();
+        library.give_up_matching(&spot(6).id).unwrap();
+        library.keep(&with(7, &[spot(7)])).unwrap();
+        // 9 is a song the library has not, and the first one is asked twice.
+        let ids = [1, 2, 3, 4, 5, 6, 7, 9, 1].map(Uuid::from_u128);
+        assert_eq!(barred.id, ids[2]);
+
+        let together = library.find_rows(&ids);
+
+        let one_by_one: Vec<Option<TrackRow>> = ids
+            .iter()
+            .map(|&id| {
+                let track = library.track(id).unwrap()?;
+                Some(TrackRow {
+                    unplayable: library.unplayable(&track).unwrap(),
+                    ..TrackRow::from(&track)
+                })
+            })
+            .collect();
+        assert_eq!(together, one_by_one);
+        let marks: Vec<Option<(bool, bool)>> = together
+            .iter()
+            .map(|row| row.as_ref().map(|r| (r.unmatched, r.unplayable.is_some())))
+            .collect();
+        let (plain, waits, not_streamed) = (
+            Some((false, false)),
+            Some((true, false)),
+            Some((false, true)),
+        );
+        assert_eq!(
+            marks,
+            [
+                plain,
+                plain,
+                not_streamed,
+                plain,
+                not_streamed,
+                waits,
+                waits,
+                None,
+                plain
+            ]
+        );
+    }
+
+    #[test]
+    fn a_song_that_cannot_be_read_is_left_out_of_a_list_by_itself() {
+        let (library, _) = memory();
+        for n in 1..=3 {
+            library.keep(&song(n)).unwrap();
+        }
+        library
+            .conn()
+            .execute(
+                "UPDATE track_sources SET source_id = CAST(X'fffe' AS TEXT) WHERE track_id = ?1",
+                [Uuid::from_u128(2).to_string()],
+            )
+            .unwrap();
+        assert!(library.track(Uuid::from_u128(2)).is_err());
+
+        let rows = library.find_rows(&[1, 2, 3].map(Uuid::from_u128));
+
+        let found: Vec<Option<Uuid>> = rows.iter().map(|row| row.as_ref().map(|r| r.id)).collect();
+        let [one, three] = [1, 3].map(Uuid::from_u128);
+        assert_eq!(found, [Some(one), None, Some(three)]);
+    }
+
+    #[test]
     fn a_playlist_that_holds_a_song_twice_lists_it_twice() {
         let (library, _) = memory();
         let list = library.create_playlist("Twice").unwrap();

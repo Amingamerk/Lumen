@@ -7,11 +7,9 @@ use super::super::{EventSink, IpcError, lock};
 use super::AppPlayer;
 #[cfg(test)]
 use crate::audio::EngineEvent;
-#[cfg(test)]
-use crate::audio::QueueSlice;
 use crate::audio::{
     DEFAULT_VOLUME, Engine, Media, Placement, PlaybackStatus, Player, PlayerError, PlayerState,
-    RadioContext, RadioTicket, RefillTicket, TrackLookup, file_media,
+    QueueSlice, RadioContext, RadioTicket, RefillTicket, TrackLookup, file_media,
 };
 use crate::catalog::{SourceKind, SourceRef, Track, TrackRow, Unplayable};
 use crate::library::{Library, PlayLog, QueueSnapshot, SavedQueue};
@@ -226,6 +224,10 @@ impl TrackLookup for LibraryTracks {
         (self.match_first)(tracks);
     }
 
+    fn rows(&self, ids: &[Uuid]) -> Vec<Option<TrackRow>> {
+        self.library.find_rows(ids)
+    }
+
     fn unplayable(&self, track: &Track) -> Option<Unplayable> {
         self.library.unplayable(track).ok().flatten()
     }
@@ -414,9 +416,17 @@ impl PlayerHandle {
         command(self, sink, |p| Ok(p.clear_queue()))
     }
 
-    #[cfg(test)]
+    /// The upcoming entries of a window. The player is held only while they are
+    /// taken from the Queue: the library reads their rows after that.
     pub fn queue_slice(&self, offset: usize, limit: usize) -> QueueSlice {
-        lock(&self.player).queue_slice(offset, limit)
+        let window = lock(&self.player).queue_window(offset, limit);
+        window.read()
+    }
+
+    /// As [`Self::queue_slice`], for the entries played before the current one.
+    pub fn history_slice(&self, offset: usize, limit: usize) -> QueueSlice {
+        let window = lock(&self.player).history_window(offset, limit);
+        window.read()
     }
 
     /// Shows `row` as loading and announces it, for the play command of

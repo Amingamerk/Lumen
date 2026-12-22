@@ -447,11 +447,7 @@ impl<E: Engine> Player<E> {
 
     /// An entry's key, row and autoplay mark.
     fn row(&self, entry: &Entry) -> Option<(u32, TrackRow, bool)> {
-        let track = self.find(entry.track)?;
-        let row = TrackRow {
-            unplayable: self.tracks.unplayable(&track),
-            ..TrackRow::from(&track)
-        };
+        let row = self.tracks.row(entry.track)?;
         Some((entry.key, row, entry.autoplay))
     }
 }

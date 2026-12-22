@@ -22,6 +22,20 @@ pub trait TrackLookup: Send + Sync {
         None
     }
 
+    /// The row a list shows for the song `id`, `None` for a song not known.
+    fn row(&self, id: Uuid) -> Option<TrackRow> {
+        let track = self.track(id)?;
+        Some(TrackRow {
+            unplayable: self.unplayable(&track),
+            ..TrackRow::from(&track)
+        })
+    }
+
+    /// [`Self::row`] for each of `ids`, in their order.
+    fn rows(&self, ids: &[Uuid]) -> Vec<Option<TrackRow>> {
+        ids.iter().map(|&id| self.row(id)).collect()
+    }
+
     /// What plays `track` inside its own service's web player, if that service
     /// has one.
     fn web_media(&self, _: &Track) -> Option<Media> {
@@ -81,6 +95,40 @@ pub struct NoTracks;
 impl TrackLookup for NoTracks {
     fn track(&self, _: Uuid) -> Option<Track> {
         None
+    }
+}
+
+/// Some consecutive entries of the Queue as they were at one moment. Their
+/// songs are not read yet.
+pub struct SliceRead {
+    queue_revision: u64,
+    offset: usize,
+    total: usize,
+    entries: Vec<Entry>,
+    tracks: Arc<dyn TrackLookup>,
+}
+
+impl SliceRead {
+    /// Reads the rows. It asks the library, so the player is let go of first.
+    /// An entry whose song is not known is left out.
+    pub fn read(self) -> QueueSlice {
+        let ids: Vec<Uuid> = self.entries.iter().map(|entry| entry.track).collect();
+        let rows = self.tracks.rows(&ids);
+        let items = self.entries.into_iter().zip(rows);
+        QueueSlice {
+            queue_revision: self.queue_revision,
+            offset: self.offset,
+            total: self.total,
+            items: items
+                .filter_map(|(entry, row)| {
+                    Some(QueueItem {
+                        key: entry.key,
+                        track: row?,
+                        autoplay: entry.autoplay,
+                    })
+                })
+                .collect(),
+        }
     }
 }
 
@@ -382,28 +430,35 @@ impl<E: Engine> Player<E> {
         cleared.then(|| self.commit())
     }
 
-    /// Up to `limit` entries before the current one, the latest first.
-    pub fn history_slice(&self, offset: usize, limit: usize) -> QueueSlice {
+    /// Up to `limit` entries before the current one, the latest first (never
+    /// more than [`MAX_SLICE`]).
+    pub fn history_window(&self, offset: usize, limit: usize) -> SliceRead {
         let history = self.queue.history();
-        QueueSlice {
+        self.slice_read(history.iter().rev(), history.len(), offset, limit)
+    }
+
+    /// The window of `entries`, `total` in all, that starts at `offset`.
+    pub(super) fn slice_read<'a>(
+        &self,
+        entries: impl Iterator<Item = &'a Entry>,
+        total: usize,
+        offset: usize,
+        limit: usize,
+    ) -> SliceRead {
+        let window = entries.skip(offset).take(limit.min(MAX_SLICE));
+        SliceRead {
             queue_revision: self.queue.revision(),
             offset,
-            total: history.len(),
-            items: history
-                .iter()
-                .rev()
-                .skip(offset)
-                .take(limit.min(MAX_SLICE))
-                .filter_map(|entry| {
-                    let (key, track, autoplay) = self.row(entry)?;
-                    Some(QueueItem {
-                        key,
-                        track,
-                        autoplay,
-                    })
-                })
-                .collect(),
+            total,
+            entries: window.copied().collect(),
+            tracks: Arc::clone(&self.tracks),
         }
+    }
+
+    /// [`Self::history_window`], read at once.
+    #[cfg(test)]
+    pub fn history_slice(&self, offset: usize, limit: usize) -> QueueSlice {
+        self.history_window(offset, limit).read()
     }
 
     /// The Track of an entry, as the library holds it.
