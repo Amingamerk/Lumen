@@ -84,6 +84,7 @@
   let nowPlayingOpen = $state(false);
   /** Whether the name to save the Queue under is being asked for. */
   let savingQueue = $state(false);
+  let queueBeingSaved = $state(false);
   $effect(() => {
     if (!player.state?.current) untrack(closeNowPlaying);
   });
@@ -560,7 +561,11 @@
       {player}
       {queue}
       onclose={() => void store.toggleQueue()}
-      onsave={() => (savingQueue = true)}
+      onsave={() => {
+        // An older failure is not this dialog's to show.
+        playlists.error = null;
+        savingQueue = true;
+      }}
     />
   {/if}
 {/snippet}
@@ -614,9 +619,12 @@
     {@const PlaylistPicker = playlistPicker.current}
     {#if PlaylistPicker}
       <PlaylistPicker
-        oncreate={(name) => {
-          savingQueue = false;
-          void saveQueue(name);
+        error={playlists.error}
+        busy={queueBeingSaved}
+        oncreate={async (name) => {
+          queueBeingSaved = true;
+          if (await saveQueue(name)) savingQueue = false;
+          queueBeingSaved = false;
         }}
         onclose={() => (savingQueue = false)}
       />

@@ -17,10 +17,22 @@
     onchoose?: (playlistId: string) => void;
     /** Makes a playlist holding the song, or the Queue. */
     oncreate: (name: string) => void;
+    /** Why the last try failed, if it did. */
+    error?: string | null;
+    /** Whether Rust is making the playlist right now: nothing more is sent, and it stays open. */
+    busy?: boolean;
     onclose: () => void;
   }
 
-  let { title, playlists = null, onchoose, oncreate, onclose }: Props = $props();
+  let {
+    title,
+    playlists = null,
+    onchoose,
+    oncreate,
+    error = null,
+    busy = false,
+    onclose,
+  }: Props = $props();
 
   const song = $derived(title !== undefined);
 
@@ -28,14 +40,16 @@
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (name.trim()) oncreate(name);
+    if (!busy && name.trim()) oncreate(name);
   }
 </script>
 
 <Dialog
   title={song ? `Add “${title}” to a playlist` : 'Save queue as playlist'}
   initial={song ? 'button, input' : 'input'}
-  {onclose}
+  onclose={() => {
+    if (!busy) onclose();
+  }}
 >
   {#if playlists?.length}
     <ul class="picker-list scroller">
@@ -74,7 +88,7 @@
       spellcheck="false"
       bind:value={name}
     />
-    <button type="submit" class="chip" disabled={!name.trim()}>
+    <button type="submit" class="chip" disabled={busy || !name.trim()}>
       {#if song}
         <PlusIcon size={16} aria-hidden="true" />
         <span class="ml-1">Make and add</span>
@@ -83,4 +97,5 @@
       {/if}
     </button>
   </form>
+  {#if error}<p class="text-ember text-[15px]" role="alert">{error}</p>{/if}
 </Dialog>

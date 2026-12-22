@@ -40,9 +40,11 @@ export function createAppActions(
     playlists.stopChoosing();
   }
 
-  async function saveQueue(name: string) {
+  /** Whether it was saved; if not, the reason is on the playlists store. */
+  async function saveQueue(name: string): Promise<boolean> {
     const made = await getPlaylists().saveQueue(name);
     if (made) getPlayer().say(`Saved the queue as “${made.name}”`);
+    return made !== null;
   }
 
   async function addTo(playlistId: string) {

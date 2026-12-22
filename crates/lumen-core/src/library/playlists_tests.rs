@@ -39,8 +39,8 @@ fn a_playlist_is_covered_by_its_first_song_with_a_picture() {
     assert_eq!(summary[0].cover_track, Some(drawn.id));
 }
 
-use crate::catalog::{SourceKind, Track};
-use crate::library::{Library, SpotifyImport};
+use crate::catalog::{SourceKind, SourceRef, Track};
+use crate::library::{Library, SpotifyImport, SpotifyMeta};
 
 fn spotify(name: &str) -> SpotifyPlaylist {
     SpotifyPlaylist {
@@ -610,4 +610,26 @@ fn a_playlist_of_songs_that_fails_leaves_nothing_behind() {
     assert!(failed.is_err());
     assert_eq!(library.playlists().unwrap(), []);
     assert_eq!(library.track(Uuid::from_u128(1)).unwrap(), None);
+}
+
+#[test]
+fn a_spotify_song_saved_without_an_import_is_not_asked_about() {
+    let (library, _) = memory();
+    let mut track = song(1);
+    track.sources = vec![SourceRef {
+        kind: SourceKind::Spotify,
+        id: "sp1".to_owned(),
+    }];
+    library.keep(&track).unwrap();
+    assert_eq!(library.spotify_meta("sp1").unwrap(), None);
+
+    library
+        .create_playlist_of("Mix", None, &[track.id])
+        .unwrap();
+
+    assert_eq!(
+        library.spotify_meta("sp1").unwrap(),
+        Some(SpotifyMeta::default())
+    );
+    assert!(!library.spotify_lookups_pending().unwrap());
 }
