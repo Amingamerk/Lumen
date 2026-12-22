@@ -294,3 +294,36 @@ fn only_trying_again_asks_to_search_whatever_the_last_search_found() {
 
     assert!(rig.player.due_match().unwrap().again);
 }
+
+/// A song the web player failed and no search placed, stopped with the reason.
+fn failed_and_unfound() -> Rig {
+    let mut rig = unmatched(1, &[1]);
+    rig.ready(true);
+    rig.play(1, 0);
+    rig.event(EngineEvent::Failed);
+    rig.finds_nothing();
+    rig
+}
+
+#[test]
+fn trying_again_still_searches_after_the_web_player_fails_the_song_once_more() {
+    let mut rig = failed_and_unfound();
+
+    rig.player.toggle_play().unwrap();
+    // The web player comes first.
+    assert_eq!(rig.asked(), None);
+    rig.event(EngineEvent::Failed);
+
+    assert!(rig.player.due_match().unwrap().again);
+}
+
+#[test]
+fn a_try_that_came_to_play_asks_for_no_search_of_its_own_later() {
+    let mut rig = failed_and_unfound();
+    rig.player.toggle_play().unwrap();
+    rig.opens(200);
+
+    rig.event(EngineEvent::Failed);
+
+    assert!(!rig.player.due_match().unwrap().again);
+}

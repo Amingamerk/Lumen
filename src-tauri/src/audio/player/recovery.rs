@@ -283,8 +283,10 @@ impl<E: Engine> Player<E> {
         let sourceless = self.direct.as_ref().filter(|d| d.source.is_none());
         if let Some(key) = sourceless.map(|d| d.key) {
             self.skipped = None;
+            // Also for a search that is only asked for once the web player,
+            // which comes first, has failed the song.
+            self.tried_again = Some(key);
             self.start_entry();
-            self.ask_again(key);
             return;
         }
         // A new play: the web player's, if it may start it now.

@@ -37,7 +37,7 @@ impl<E: Engine> Player<E> {
         let request = MatchRequest {
             ticket: self.tickets,
             track,
-            again: false,
+            again: self.tried_again.take() == Some(key),
         };
         self.wanted = Some(Wanted {
             request,
@@ -45,13 +45,6 @@ impl<E: Engine> Player<E> {
             started: false,
             back,
         });
-    }
-
-    /// The user tries the entry `key` again: a search now wanted for it says so.
-    pub(super) fn ask_again(&mut self, key: u32) {
-        if let Some(wanted) = self.wanted.as_mut().filter(|wanted| wanted.key == key) {
-            wanted.request.again = true;
-        }
     }
 
     /// Whether the current song is waiting to hear of its match.
@@ -71,6 +64,7 @@ impl<E: Engine> Player<E> {
         self.skips = 0;
         self.unfound.clear();
         self.web_failures = 0;
+        self.tried_again = None;
     }
 
     /// The search to make, handed out once.

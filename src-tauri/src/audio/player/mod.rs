@@ -186,6 +186,8 @@ pub struct Player<E: Engine> {
     /// The keys of the entries the web player failed to play: a repeat leaves
     /// them to their matches.
     web_failed: HashSet<u32>,
+    /// The Queue entry the user is trying again, until a search is asked for.
+    tried_again: Option<u32>,
     /// Songs in a row the web player failed and nothing else could play. At
     /// `MAX_WEB_FAILURES` playback stops, so that a web player that fails
     /// every song does not go through the whole Queue, or round it for ever.

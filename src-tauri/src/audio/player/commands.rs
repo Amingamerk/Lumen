@@ -36,6 +36,7 @@ impl<E: Engine> Player<E> {
             wanted: None,
             unfound: Vec::new(),
             web_failed: HashSet::new(),
+            tried_again: None,
             web_failures: 0,
             gave_up: None,
             dropped: None,
