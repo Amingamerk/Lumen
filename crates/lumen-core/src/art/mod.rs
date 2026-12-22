@@ -118,7 +118,10 @@ impl Clock for SystemClock {
 const CONCURRENCY: usize = 3;
 /// The first wait after the image host refuses, doubled on each refusal.
 const FIRST_BACKOFF: Duration = Duration::from_secs(30);
+/// Where the doubling stops.
 const LONGEST_BACKOFF: Duration = Duration::from_secs(15 * 60);
+/// The most of a `Retry-After` that is kept.
+const LONGEST_ASKED_BACKOFF: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long a picture that failed is left alone.
 const RETRY_FAILED_AFTER: Duration = Duration::from_secs(10 * 60);
 /// How many failures are remembered; a full list is forgotten at once.
@@ -382,16 +385,19 @@ impl<F: Fetch, C: Clock> ArtCache<F, C> {
         Ok(())
     }
 
-    /// The image host said 429: wait as long as it asks, or longer each time it
-    /// refuses in a row, and a little more at random.
+    /// The image host said 429: wait the longer of what it asks and a wait
+    /// that doubles each time it refuses in a row, and a little more at random.
+    /// A wait already running is never cut short.
     fn back_off(&self, retry_after: Option<Duration>) {
         let mut backoff = lock(&self.backoff);
         backoff.refusals = backoff.refusals.saturating_add(1);
-        let doubled = FIRST_BACKOFF.saturating_mul(1 << (backoff.refusals - 1).min(10));
-        let wait = retry_after
-            .unwrap_or(doubled)
-            .clamp(Duration::from_secs(1), LONGEST_BACKOFF);
-        backoff.until = self.clock.now() + wait + Duration::from_millis(self.clock.jitter_ms());
+        let doubled = FIRST_BACKOFF
+            .saturating_mul(1 << (backoff.refusals - 1).min(10))
+            .min(LONGEST_BACKOFF);
+        let asked = retry_after.unwrap_or_default().min(LONGEST_ASKED_BACKOFF);
+        let until =
+            self.clock.now() + doubled.max(asked) + Duration::from_millis(self.clock.jitter_ms());
+        backoff.until = backoff.until.max(until);
     }
 
     fn remember_failure(&self, key: &str) {

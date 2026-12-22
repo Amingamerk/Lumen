@@ -618,9 +618,9 @@ credentials and reads at most 2 MiB; `resize.rs` decodes at most 2,048 px a side
 and writes both sizes as JPEG; `disk.rs` keeps them in the `art` folder of the app's cache folder under a 160 MiB
 cap, dropping the longest unused first. `ArtCache` makes callers asking for one picture share one fetch, runs
 at most three fetches at once, gives a free one to the newest request (`turns.rs`; a picture asked for again
-while it waits counts as new), so the rows on screen load before those scrolled past, waits as long as a 429
-asks (or 30 s, doubling to 15 min) and leaves a failed picture alone for 10 minutes. The limiter is its own:
-the account gate is for the account, and image requests carry no session. Only the main window may ask; paths are parsed strictly and never reach the file system.
+while it waits counts as new), so the rows on screen load before those scrolled past, after a 429 waits the longer
+of what it asks (up to a day) and 30 s, doubling to 15 min, and leaves a failed picture alone for 10 minutes. The
+limiter is its own: the account gate is for the account, and image requests carry no session. Only the main window may ask; paths are parsed strictly and never reach the file system.
 
 `sources/youtube/` holds the YouTube Music session (`account.rs`, `cookies.rs`, `session.rs`), the
 account-safety gate (`gate/`: rules, saved state, clock) and the web client (`auth.rs`, `client.rs`,
