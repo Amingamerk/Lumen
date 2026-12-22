@@ -457,9 +457,13 @@ impl<Y: YtDlp, C: GateClock, S: SecretStore, T: Transport, G: GateClock>
             .blocking(move |kept| kept.load(&login, &owned, needed))
             .await??
             .anchored(&self.clock);
-        self.cache()
-            .streams
-            .insert(video.to_owned(), stored.clone());
+        // A wait this long means the clock is wrong. The moment is fixed when
+        // the stream is read, so keeping it would outlast the correction.
+        if stored.wait_left(&self.clock) <= Duration::from_millis(MAX_WAIT_MS) {
+            self.cache()
+                .streams
+                .insert(video.to_owned(), stored.clone());
+        }
         Some(stored)
     }
 

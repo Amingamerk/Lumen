@@ -348,6 +348,23 @@ async fn a_kept_stream_still_waits_up_to_the_whole_second_after_a_restart() {
 }
 
 #[tokio::test]
+async fn a_kept_stream_recovers_once_a_clock_that_was_far_behind_is_put_right() {
+    let (_dir, path) = library_path();
+    let stdout = answer(STREAM, Some(NOW_S as f64 + 5.0));
+    let first = app_run(printing(stdout), &path, signed_in_cookies());
+    first.resolver.prepare(&song(VIDEO), || true).await.unwrap();
+    let second = app_run(Fake::default(), &path, signed_in_cookies());
+
+    second.clock.set_wall((NOW_S - 3_600) * 1_000);
+    assert!(second.resolve().await == Err(ResolveError::AvailableTooLate));
+    second.clock.set_wall((NOW_S + 10) * 1_000);
+    second.resolve().await.unwrap();
+
+    assert_eq!(second.runs(), 0);
+    assert!(second.clock.slept().is_empty());
+}
+
+#[tokio::test]
 async fn a_wait_over_a_minute_is_an_error() {
     let f = fixture(printing(answer(STREAM, Some(NOW_S as f64 + 60.5))));
 
