@@ -53,6 +53,106 @@ describe('making a playlist', () => {
   });
 });
 
+describe('a playlist that cannot be made', () => {
+  async function typeName(name: string) {
+    await fireEvent.click(sidebar().getByRole('button', { name: 'New playlist' }));
+    const box = sidebar().getByRole<HTMLInputElement>('textbox', {
+      name: 'Name of the new playlist',
+    });
+    await fireEvent.input(box, { target: { value: name } });
+    return box;
+  }
+  const submit = (box: HTMLInputElement) => fireEvent.submit(box.closest('form') as HTMLFormElement);
+  const namingBox = () => sidebar().queryByRole('textbox', { name: 'Name of the new playlist' });
+
+  it('keeps the box and the name and says why in the sidebar, until it is saved', async () => {
+    const bridge = await openApp();
+    bridge.failCommands = 'the disk is full';
+    const box = await typeName('Tunnel mixes');
+
+    await submit(box);
+
+    expect(await sidebar().findByRole('textbox', { description: /the disk is full/ })).toBe(box);
+    expect(box.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+
+    // Failing alike again says it again, so a screen reader hears it.
+    const said = screen.getByRole('alert');
+    await submit(box);
+    await waitFor(() => expect(said.isConnected).toBe(false));
+    expect(await screen.findByRole('alert')).not.toBe(said);
+    expect(namingBox()).toBe(box);
+    expect(box.value).toBe('Tunnel mixes');
+
+    bridge.failCommands = null;
+    await submit(box);
+
+    await waitFor(() => expect(pageTitle()).toBe('Tunnel mixes'));
+    expect(namingBox()).toBeNull();
+    expect(sidebar().queryByText(/the disk is full/)).toBeNull();
+  });
+
+  it('makes one playlist when Enter is pressed twice', async () => {
+    const bridge = await openApp();
+    const answer = deferred<undefined>();
+    bridge.beforeReply = () => answer.promise;
+    const box = await typeName('Tunnel mixes');
+
+    await submit(box);
+    await submit(box);
+    answer.resolve(undefined);
+
+    await waitFor(() => expect(namingBox()).toBeNull());
+    expect(bridge.commands.filter(([command]) => command === 'createPlaylist')).toHaveLength(1);
+  });
+
+  it('forgets the name and the reason on Escape', async () => {
+    const bridge = await openApp();
+    bridge.failCommands = 'the disk is full';
+    const box = await typeName('Tunnel mixes');
+    await submit(box);
+    await sidebar().findByText(/the disk is full/);
+
+    await fireEvent.keyDown(box, { key: 'Escape' });
+    await fireEvent.click(sidebar().getByRole('button', { name: 'New playlist' }));
+
+    expect((namingBox() as HTMLInputElement).value).toBe('');
+    expect(sidebar().queryByText(/the disk is full/)).toBeNull();
+  });
+
+  it('leaves a box opened after Escape alone when the earlier save answers', async () => {
+    const bridge = await openApp();
+    const answer = deferred<undefined>();
+    bridge.beforeReply = () => answer.promise;
+    const box = await typeName('Tunnel mixes');
+    await submit(box);
+    await fireEvent.keyDown(box, { key: 'Escape' });
+    await typeName('Night drive');
+
+    answer.resolve(undefined);
+
+    await waitFor(() => expect(pageTitle()).toBe('Tunnel mixes'));
+    expect((namingBox() as HTMLInputElement).value).toBe('Night drive');
+  });
+
+  it('saves from a box opened after Escape though the earlier save has not answered', async () => {
+    const bridge = await openApp();
+    const answer = deferred<undefined>();
+    bridge.beforeReply = () => answer.promise;
+    await submit(await typeName('Tunnel mixes'));
+    await fireEvent.keyDown(namingBox() as HTMLInputElement, { key: 'Escape' });
+
+    await submit(await typeName('Night drive'));
+    answer.resolve(undefined);
+
+    await waitFor(() => expect(namingBox()).toBeNull());
+    expect(bridge.commands.filter(([command]) => command === 'createPlaylist')).toEqual([
+      ['createPlaylist', 'Tunnel mixes'],
+      ['createPlaylist', 'Night drive'],
+    ]);
+  });
+});
+
 describe('adding songs', () => {
   async function openResults(bridge = fakeBridge()) {
     bridge.accountStatus = 'connected';

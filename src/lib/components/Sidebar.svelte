@@ -44,8 +44,8 @@
     playlists: PlaylistSummary[] | null;
     route: Route | undefined;
     onnavigate: (route: Route) => void;
-    /** Makes a playlist with this name and opens it. */
-    oncreate: (name: string) => void;
+    /** Makes a playlist with this name and opens it. Says why, if it could not. */
+    oncreate: (name: string) => Promise<string | null>;
     liked: LikedCounts;
     /** `null` until asked for and answered. */
     artists: LibraryArtist[] | null;
@@ -156,6 +156,12 @@
 
   let naming = $state(false);
   let name = $state('');
+  /** Why the last try to make it failed. */
+  let failure = $state<string | null>(null);
+  /** Whether Rust is making it now: nothing more is sent. */
+  let saving = false;
+  /** Counts the boxes closed, so a late answer leaves a newer one alone. */
+  let closed = 0;
   let box = $state<HTMLInputElement>();
   let nameFilter = $state<HTMLInputElement>();
   let list = $state<HTMLDivElement>();
@@ -169,16 +175,27 @@
 
   async function finishNaming(event: SubmitEvent) {
     event.preventDefault();
-    if (!name.trim()) return;
-    oncreate(name);
-    name = '';
-    naming = false;
+    if (saving || !name.trim()) return;
+    const asked = closed;
+    saving = true;
+    failure = null;
+    const reason = await oncreate(name);
+    if (asked !== closed) return;
+    saving = false;
+    if (reason) {
+      failure = reason;
+      return;
+    }
+    cancelNaming();
     await tick();
     const current = list?.querySelector<HTMLAnchorElement>('a[aria-current="page"]');
     (current ?? createButton)?.focus();
   }
 
   function cancelNaming() {
+    closed += 1;
+    saving = false;
+    failure = null;
     name = '';
     naming = false;
   }
@@ -274,12 +291,18 @@
         type="text"
         name="new-playlist"
         aria-label="Name of the new playlist"
+        aria-invalid={failure ? 'true' : undefined}
+        aria-describedby={failure ? 'new-playlist-failure' : undefined}
         placeholder="Name, then Enter…"
         autocomplete="off"
         spellcheck="false"
         onkeydown={(event) => event.key === 'Escape' && cancelNaming()}
         onblur={() => !name.trim() && cancelNaming()}
       />
+      {#if failure}
+        <!-- No alert of its own: the banner above the page already reads the reason out. -->
+        <p id="new-playlist-failure" class="text-ember mt-1 text-[13px] break-words">{failure}</p>
+      {/if}
     </form>
   {:else}
     <button

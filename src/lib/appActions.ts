@@ -21,10 +21,15 @@ export function createAppActions(
   /** Rust decides whether the playlist exists. */
   const openPlaylist = (id: string) => void getStore().navigate({ view: 'playlist', id });
 
-  /** Makes a playlist, then opens it. */
-  async function createAndOpen(name: string) {
-    const made = await getPlaylists().create(name);
-    if (made) openPlaylist(made.id);
+  /** Makes a playlist, then opens it. Says why it could not be made, or `null`. */
+  async function createAndOpen(name: string): Promise<string | null> {
+    const playlists = getPlaylists();
+    // A second try that fails alike is a new message, so it is read out again.
+    playlists.error = null;
+    const made = await playlists.create(name);
+    if (!made) return playlists.error;
+    openPlaylist(made.id);
+    return null;
   }
 
   /** Makes a playlist for the song being chosen for, and puts it in. */

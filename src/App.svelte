@@ -352,7 +352,7 @@
       closeNowPlaying();
       return store.navigate(next);
     }}
-    oncreate={(name) => void createAndOpen(name)}
+    oncreate={createAndOpen}
     {liked}
     artists={library.artists}
     onwantartists={() => void library.loadArtists()}
