@@ -409,6 +409,256 @@ fn an_isrc_search_that_missed_is_remembered_after_a_reopen() {
     assert!(waiting.isrc_missed);
 }
 
+fn looked_up(library: &Library, n: u128) {
+    library
+        .keep_spotify_meta(&imported(n).sources[0].id, &SpotifyMeta::default())
+        .unwrap();
+}
+
+/// The id of the one playlist in the library.
+fn only_playlist(library: &Library) -> String {
+    library.playlists_including_hidden().unwrap().remove(0).id
+}
+
+/// A library that imported a playlist of these songs and has no liked ones.
+fn with_only_a_playlist(songs: &[u128]) -> Library {
+    let library = with_imported(0);
+    with_playlist(&library, songs);
+    library
+}
+
+#[test]
+fn an_empty_library_has_no_lookup_left() {
+    let (library, _) = memory();
+
+    assert!(!library.spotify_lookups_pending().unwrap());
+}
+
+#[test]
+fn a_liked_song_has_a_lookup_left() {
+    let library = with_imported(1);
+
+    assert!(library.spotify_lookups_pending().unwrap());
+}
+
+#[test]
+fn a_song_only_in_a_playlist_has_a_lookup_left_also_when_the_playlist_is_hidden() {
+    let library = with_only_a_playlist(&[1]);
+    assert!(library.spotify_lookups_pending().unwrap());
+
+    library
+        .set_playlist_hidden(&only_playlist(&library), true)
+        .unwrap();
+
+    assert!(library.spotify_lookups_pending().unwrap());
+}
+
+#[test]
+fn a_looked_up_song_needs_no_other_lookup() {
+    let library = with_imported(2);
+    looked_up(&library, 1);
+    assert!(library.spotify_lookups_pending().unwrap());
+
+    looked_up(&library, 2);
+
+    assert!(!library.spotify_lookups_pending().unwrap());
+}
+
+/// Deleting an imported playlist also has updates ignore it.
+#[test]
+fn a_song_of_an_ignored_playlist_needs_no_lookup() {
+    let library = with_only_a_playlist(&[1]);
+
+    library.delete_playlist(&only_playlist(&library)).unwrap();
+
+    assert_eq!(library.ignored_playlists().unwrap().len(), 1);
+    assert!(!library.spotify_lookups_pending().unwrap());
+}
+
+#[test]
+fn a_song_removed_from_its_only_playlist_needs_no_lookup() {
+    let library = with_only_a_playlist(&[1]);
+
+    library
+        .remove_from_playlist(&only_playlist(&library), 0, Uuid::from_u128(1))
+        .unwrap();
+
+    assert!(!library.spotify_lookups_pending().unwrap());
+}
+
+/// What the question was before it was asked from the song's side: every waiting
+/// place listed, and then the ones looked up taken away.
+fn lookups_pending_by_places(conn: &Connection) -> bool {
+    let sql = format!(
+        "SELECT EXISTS (SELECT 1 {}
+            AND s.source_id NOT IN (SELECT source_id FROM spotify_isrc))",
+        waiting()
+    );
+    conn.query_row(&sql, [], |row| row.get(0)).unwrap()
+}
+
+/// Every mix of where a song is and what matching has learned of it, one of them
+/// at a time left as the only song not yet looked up.
+#[test]
+fn the_answer_is_the_same_as_from_the_list_of_waiting_places() {
+    let library = with_imported(0);
+    let import = library.spotify_import().unwrap().unwrap();
+    // One song per mix of: liked, in a kept list, in a hidden list, and one of
+    // the states below.
+    let songs: Vec<u128> = (1..=8 * 6).collect();
+    let having = |bit: u128| -> Vec<u128> {
+        songs
+            .iter()
+            .copied()
+            .filter(|n| ((n - 1) % 8) & bit != 0)
+            .collect()
+    };
+    let liked: Vec<_> = having(1)
+        .iter()
+        .map(|&n| (n as usize, imported(n)))
+        .collect();
+    library.store_spotify_page(&liked, import).unwrap();
+    // Songs in no place at all are still in the library.
+    for &n in &songs {
+        library.keep(&imported(n)).unwrap();
+    }
+    for (name, bit, hidden) in [("Kept", 2, false), ("Hidden", 4, true)] {
+        let list = library.create_playlist(name).unwrap();
+        for n in having(bit) {
+            library.add_to_playlist(&list.id, &imported(n)).unwrap();
+        }
+        library.set_playlist_hidden(&list.id, hidden).unwrap();
+    }
+    // A song of another service, which has no lookup.
+    let elsewhere = library.create_playlist("Elsewhere").unwrap();
+    library.add_to_playlist(&elsewhere.id, &chosen()).unwrap();
+    // Adding a song no import brought kept an empty lookup for it.
+    library
+        .conn()
+        .execute("DELETE FROM spotify_isrc", [])
+        .unwrap();
+    for &n in &songs {
+        let id = &imported(n).sources[0].id;
+        match (n - 1) / 8 {
+            0 => {}
+            1 => matched(&library, n, &format!("video{n:06}")),
+            2 => library.give_up_matching(id).unwrap(),
+            3 => library.pass_over_matching(id).unwrap(),
+            4 => library.keep_isrc_miss(id).unwrap(),
+            _ => looked_up(&library, n),
+        }
+    }
+
+    let both = || {
+        let before = lookups_pending_by_places(&library.conn());
+        let now = library.spotify_lookups_pending().unwrap();
+        assert_eq!(now, before);
+        now
+    };
+    assert!(both());
+    let looked_up_before: Vec<u128> = songs.iter().copied().filter(|n| (n - 1) / 8 == 5).collect();
+    let mut left = Vec::new();
+    for &n in &songs {
+        library
+            .conn()
+            .execute_batch(
+                "SAVEPOINT one;
+                 INSERT OR IGNORE INTO spotify_isrc (source_id, explicit)
+                 SELECT source_id, 0 FROM track_sources WHERE kind = 'spotify';",
+            )
+            .unwrap();
+        assert!(!both());
+        if !looked_up_before.contains(&n) {
+            library
+                .conn()
+                .execute(
+                    "DELETE FROM spotify_isrc WHERE source_id = ?1",
+                    [&imported(n).sources[0].id],
+                )
+                .unwrap();
+        }
+        if both() {
+            left.push(n);
+        }
+        library
+            .conn()
+            .execute_batch("ROLLBACK TO one; RELEASE one;")
+            .unwrap();
+    }
+    // The untouched and the missed ISRC ones, in any place at all.
+    let waiting: Vec<u128> = songs
+        .iter()
+        .copied()
+        .filter(|n| matches!((n - 1) / 8, 0 | 4) && (n - 1) % 8 != 0)
+        .collect();
+    assert_eq!(left, waiting);
+}
+
+/// Asked after every looked-up song, so it must stop at the first one left and
+/// not list the library first.
+#[test]
+fn asking_for_a_lookup_costs_the_same_however_large_the_library() {
+    let steps = |count: u128, expected: bool| {
+        let library = with_imported(count);
+        let songs: Vec<u128> = (1..=count).collect();
+        with_playlist(&library, &songs);
+        if !expected {
+            for &n in &songs {
+                looked_up(&library, n);
+            }
+        }
+        let conn = library.conn();
+        let mut asking = conn.prepare(LOOKUPS_PENDING).unwrap();
+        let pending: bool = asking.query_row([], |row| row.get(0)).unwrap();
+        assert_eq!(pending, expected);
+        asking.get_status(StatementStatus::VmStep)
+    };
+
+    let (short, long) = (steps(500, true), steps(1_000, true));
+    assert_eq!(short, long, "with songs left");
+
+    let (short, long) = (steps(500, false), steps(1_000, false));
+    assert!(
+        long < short * 3,
+        "none left: {short} steps for 500 songs, {long} for 1,000"
+    );
+}
+
+/// A library that came from a Spotify import holds Spotify songs only, and its
+/// statistics, taken at every open, then say that asking for that kind narrows
+/// nothing. Matching leaves the looked-up songs first in import order, which
+/// must not be the order they are walked in.
+#[test]
+fn asking_for_a_lookup_does_not_walk_past_the_songs_already_looked_up() {
+    for count in [500_u128, 1_000] {
+        let library = with_imported(0);
+        let import = library.spotify_import().unwrap().unwrap();
+        // Spotify's ids do not rise in the order songs are imported.
+        let songs: Vec<_> = (1..=count)
+            .map(|n| {
+                let mut song = imported(n);
+                song.sources[0].id = format!("{:022}", n * 7_919 % 10_007);
+                (n as usize, song)
+            })
+            .collect();
+        library.store_spotify_page(&songs, import).unwrap();
+        library.conn().execute_batch("ANALYZE").unwrap();
+
+        for done in [songs.len() / 2, songs.len() * 9 / 10] {
+            for (_, song) in &songs[..done] {
+                library
+                    .keep_spotify_meta(&song.sources[0].id, &SpotifyMeta::default())
+                    .unwrap();
+            }
+            let conn = library.conn();
+            let mut asking = conn.prepare(LOOKUPS_PENDING).unwrap();
+            assert!(asking.query_row([], |row| row.get::<_, bool>(0)).unwrap());
+            let steps = asking.get_status(StatementStatus::VmStep);
+            assert!(steps < 500, "{steps} steps, {done} of {count} looked up");
+        }
+    }
+}
+
 #[test]
 fn an_unknown_song_has_no_match() {
     let (library, _) = memory();
