@@ -239,7 +239,10 @@ fn warning_sign(stderr: &str) -> Option<ResolveError> {
     let has = |markers: &[&str]| markers.iter().any(|m| stderr.contains(m));
     if has(&["not a bot", "unusual traffic", "captcha challenge"]) {
         Some(ResolveError::BotCheck)
-    } else if has(&["http error 429", "rate-limited by youtube"]) {
+    } else if has(&["rate-limited by youtube"]) {
+        // Before the plain 429: the longer wait wins.
+        Some(ResolveError::AccountLimited)
+    } else if has(&["http error 429"]) {
         Some(ResolveError::RateLimited)
     } else if has(&["account cookies are no longer valid"]) {
         Some(ResolveError::AuthRejected)

@@ -197,7 +197,9 @@ ordinary user's client and stay quiet.
   name/version, language), taken from the same WebView2 build that did the login, and keep them stable.
   Keep yt-dlp updated, since it tracks current client versions.
 - **Conservative rate limits** per service, with exponential backoff and jitter. Honor `429` and `Retry-After`
-  immediately and pause the affected feature for a cool-down instead of retrying. Each service's gate runs one
+  immediately and pause the affected feature for a cool-down instead of retrying. The wait is at least 1 h when
+  `yt-dlp` says the account is "rate-limited by YouTube" and after a `429` for the Spotify library account, as
+  for the playback account. Each service's gate runs one
   request at a time: 1 s apart, 5 s between `yt-dlp` runs. What the user waits for (a play, a search, a hit page)
   goes ahead of queued background work (matching, imports, refills, resolving ahead); that changes only who is
   next. A `yt-dlp` run the user waits for may start 1 s after a background one, as when a pick ends the resolve

@@ -166,9 +166,12 @@ fn web_page() -> String {
 }
 
 fn token(anonymous: bool) -> String {
+    token_until(anonymous, NOW + 3_600_000)
+}
+
+fn token_until(anonymous: bool, expires_at_ms: u64) -> String {
     format!(
-        r#"{{"clientId":"abc","accessToken":"FAKE-ACCESS","accessTokenExpirationTimestampMs":{},"isAnonymous":{anonymous}}}"#,
-        NOW + 3_600_000
+        r#"{{"clientId":"abc","accessToken":"FAKE-ACCESS","accessTokenExpirationTimestampMs":{expires_at_ms},"isAnonymous":{anonymous}}}"#
     )
 }
 
@@ -271,6 +274,9 @@ async fn a_429_pauses_the_import_and_it_goes_on_after_the_cool_down() {
         retry_after: Some("120".to_owned()),
         ..Response::default()
     }));
+    // The access token ran out during the hour.
+    f.ok(SERVER_TIME);
+    f.ok(token_until(false, NOW + 86_400_000));
     f.page(2, &[2]);
     f.no_playlists();
 
@@ -289,8 +295,8 @@ async fn a_429_pauses_the_import_and_it_goes_on_after_the_cool_down() {
             _ => None,
         })
         .expect("the cool-down was announced");
-    assert!(until >= NOW + 120_000);
-    assert!(f.slept() >= Duration::from_secs(120), "{:?}", f.slept());
+    assert!(until >= NOW + 3_600_000);
+    assert!(f.slept() >= Duration::from_secs(3_600), "{:?}", f.slept());
 }
 
 #[tokio::test]

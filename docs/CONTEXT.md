@@ -586,6 +586,8 @@ YouTube, Spotify and SoundCloud each have a gate, with the same rules and a stat
   longer.
 - A `429` cools down for 60 s, doubling to 1 h while no request succeeds, or for the `Retry-After` time if that
   is longer. Jitter only lengthens a wait. A bot check cools down the same way and also pauses.
+- Two limits cool down for at least 1 h: `yt-dlp`'s "rate-limited by YouTube" message, as an error or a warning,
+  and a `429` for the Spotify library, as the playback account's gate does. A longer `Retry-After` still wins.
 - The third failure in a row pauses. A connection that never opened (DNS, refused, unreachable) counts nothing.
 - A pause ends only with Resume, which sends nothing and keeps a running cool-down. For Spotify, **Resume
   import** does it.

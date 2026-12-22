@@ -169,7 +169,9 @@ fn judge<R>(
         Status::Missing => return (Verdict::Neutral, Err(Failure::Missing)),
         Status::RateLimited => {
             let retry_after = reply.retry_after;
-            let verdict = Verdict::RateLimited { retry_after };
+            // As long as the playback account waits: both leave from one
+            // connection.
+            let verdict = Verdict::HourLimited { retry_after };
             return (verdict, Err(Failure::RateLimited));
         }
         // An unknown query does not always come as a 200 or a 400.

@@ -601,6 +601,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_hour_limit_is_saved_before_the_next_run_and_survives_a_restart() {
+        let f = fixture();
+        let limited = Verdict::HourLimited { retry_after: None };
+        run(&f.gate, Kind::YtDlp, limited).await.unwrap();
+        let cooling = GateView::CoolingDown {
+            until_ms: NOW + 3_600_000,
+        };
+
+        let restarted = Gate::new(f.clock.clone(), path(&f.dir));
+
+        assert_eq!(restarted.view(), cooling);
+        assert_eq!(f.gate.view(), cooling);
+        for gate in [&*f.gate, &restarted] {
+            assert_eq!(
+                run(gate, Kind::Api, Verdict::Success).await,
+                Err(GateError::CoolingDown)
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn a_failed_save_pauses_until_a_resume_can_be_saved() {
         let f = fixture();
         // A folder where the file belongs makes every save fail.

@@ -107,17 +107,46 @@ async fn a_429_on_a_lookup_cools_the_gate_down_and_keeps_nothing() {
     let Err(LookupError::CoolingDown { until_ms }) = outcome else {
         panic!("{outcome:?}");
     };
-    assert!(until_ms >= NOW + 120_000);
+    assert!(until_ms >= NOW + 3_600_000);
     let sent = f.http.sent();
     assert!(matches!(
         f.spotify.look_up(&id(1)).await,
         Err(LookupError::CoolingDown { .. })
     ));
     assert_eq!(f.http.sent(), sent);
-    f.clock.advance(Duration::from_secs(200));
+    f.clock.advance(Duration::from_secs(3_600));
+    // The access token ran out during the hour.
+    f.ok(SERVER_TIME);
+    f.ok(token_until(false, NOW + 86_400_000));
     f.ok(ISRC);
     assert_eq!(f.spotify.look_up(&id(1)).await, Ok(found()));
-    assert_eq!(f.http.sent(), sent + 1);
+    assert_eq!(f.http.sent(), sent + 3);
+}
+
+#[tokio::test]
+async fn a_429_cools_the_library_gate_down_for_at_least_an_hour() {
+    for (retry_after, secs) in [
+        (None, 3_600),
+        (Some("120"), 3_600),
+        // A longer wait that Spotify asks for still wins.
+        (Some("9000"), 9_000),
+    ] {
+        let f = imported().await;
+        f.http.answer(Ok(Response {
+            status: 429,
+            retry_after: retry_after.map(str::to_owned),
+            ..Response::default()
+        }));
+
+        let outcome = f.spotify.look_up(&id(1)).await;
+
+        let until_ms = f.clock.wall_ms() + secs * 1_000;
+        let cooling = Err(LookupError::CoolingDown { until_ms });
+        assert_eq!(outcome, cooling, "{retry_after:?}");
+        let sent = f.http.sent();
+        assert_eq!(f.restarted().look_up(&id(1)).await, cooling);
+        assert_eq!(f.http.sent(), sent);
+    }
 }
 
 #[tokio::test]
