@@ -17,6 +17,7 @@ use crate::recs::{Near, RECENT_HISTORY, Recommender};
 use crate::sources::youtube::SystemClock;
 
 mod ahead;
+mod cleared;
 mod commands;
 mod entries;
 #[cfg(test)]
@@ -150,6 +151,10 @@ pub struct Player<E: Engine> {
     picked: HashMap<u32, SourceKind>,
     /// When the Queue asks for more songs.
     refills: Refills,
+    /// The latest Clear queue, for undoing it.
+    cleared: Option<cleared::ClearedQueue>,
+    /// How often the Queue has been cleared.
+    clears: u64,
     /// What autoplay's picks stay close to.
     session: Session,
     /// The Queue revision and current entry the Recommender last had a pick

@@ -16,11 +16,11 @@ use crate::library::Library;
 /// Runs a command of `player` on a blocking thread, so that its lock, mpv and
 /// SQLite are never waited for on the window's thread. Such commands take turns
 /// in the order they came.
-async fn off_thread<S: EventSink + Send + 'static>(
+async fn off_thread<S: EventSink + Send + 'static, T: Send + 'static>(
     player: &PlayerHandle,
     sink: S,
-    act: impl FnOnce(&PlayerHandle, &S) -> Result<(), IpcError> + Send + 'static,
-) -> Result<(), IpcError> {
+    act: impl FnOnce(&PlayerHandle, &S) -> Result<T, IpcError> + Send + 'static,
+) -> Result<T, IpcError> {
     let _turn = player.turn.lock().await;
     let player = player.clone();
     blocking(move || act(&player, &sink)).await
@@ -461,14 +461,26 @@ pub async fn remove_queue_entry<R: Runtime>(
     .await
 }
 
-/// Drops the upcoming entries. The current song keeps playing.
+/// Drops the upcoming entries. The current song keeps playing. Gives the
+/// number to undo it by, if something was dropped.
 #[tauri::command]
 pub async fn clear_queue<R: Runtime>(
     app: AppHandle<R>,
     player: State<'_, PlayerHandle>,
-) -> Result<(), IpcError> {
-    off_thread(&player, app, |player, app| {
-        command(player, app, |p| Ok(p.clear_queue()))
+) -> Result<Option<u64>, IpcError> {
+    off_thread(&player, app, |player, app| player.clear_queue(app)).await
+}
+
+/// Puts back what the latest Clear queue dropped. `false` when the Queue has
+/// moved on since, and nothing was changed.
+#[tauri::command]
+pub async fn undo_clear_queue<R: Runtime>(
+    app: AppHandle<R>,
+    player: State<'_, PlayerHandle>,
+    number: u64,
+) -> Result<bool, IpcError> {
+    off_thread(&player, app, move |player, app| {
+        player.undo_clear_queue(app, number)
     })
     .await
 }

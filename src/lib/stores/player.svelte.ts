@@ -180,8 +180,28 @@ export class PlayerStore {
     return this.#send(() => this.#bridge.removeQueueEntry(key));
   }
 
-  clearQueue() {
-    return this.#send(() => this.#bridge.clearQueue());
+  /** Clears the Queue, and offers to put it back. */
+  async clearQueue(): Promise<void> {
+    let number: number | null = null;
+    await this.#send(async () => {
+      number = await this.#bridge.clearQueue();
+    });
+    if (number !== null) this.#offerQueueBack(number);
+  }
+
+  #offerQueueBack(number: number) {
+    this.offer('Cleared the queue', {
+      label: 'Undo',
+      run: () => void this.#undoClearQueue(number),
+    });
+  }
+
+  async #undoClearQueue(number: number) {
+    let restored = true;
+    await this.#send(async () => {
+      restored = await this.#bridge.undoClearQueue(number);
+    });
+    if (!restored) this.say('The queue has changed since, so it was not put back');
   }
 
   toggleShuffle() {

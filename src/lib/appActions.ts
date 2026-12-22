@@ -1,5 +1,6 @@
-import type { QueuePlacement, TrackRow } from './ipc';
+import type { QueuePlacement, TrackRow, Unliked } from './ipc';
 import type { AppStore } from './stores/app.svelte';
+import type { LibraryStore } from './stores/library.svelte';
 import type { PlayerStore } from './stores/player.svelte';
 import type { PlaylistsStore } from './stores/playlists.svelte';
 import type { AppStores } from './stores/registry.svelte';
@@ -10,6 +11,7 @@ export function createAppActions(
   getPlayer: () => PlayerStore,
   getPlaylists: () => PlaylistsStore,
   getStore: () => AppStore,
+  getLibrary: () => LibraryStore,
 ) {
   async function queueTrack(trackId: string, placement: QueuePlacement, title: string) {
     const player = getPlayer();
@@ -73,6 +75,22 @@ export function createAppActions(
     });
   }
 
+  async function undoUnlike(removal: number) {
+    const library = getLibrary();
+    if (await library.undoUnlike(removal)) return;
+    const reason = library.error;
+    library.error = null;
+    if (reason) getPlayer().warn(reason);
+  }
+
+  /** Offers to put back a like just taken away. */
+  function offerLikeBack({ removal, title }: Unliked) {
+    getPlayer().offer(`Removed ${title} from Liked songs`, {
+      label: 'Undo',
+      run: () => void undoUnlike(removal),
+    });
+  }
+
   async function addTo(playlistId: string) {
     const playlists = getPlaylists();
     const player = getPlayer();
@@ -92,5 +110,6 @@ export function createAppActions(
     addTo,
     saveQueue,
     removeEntry,
+    offerLikeBack,
   };
 }

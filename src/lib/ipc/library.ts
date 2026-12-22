@@ -92,13 +92,23 @@ export interface PlaylistsChanged {
   changed: string | null;
 }
 
+/** A like just taken away. */
+export interface Unliked {
+  /** The number to undo it by. It rises with every unlike. */
+  removal: number;
+  title: string;
+}
+
 export interface LibraryBridge {
   /** The artists of the songs liked, in a playlist or imported, by name. */
   getLibraryArtists(): Promise<LibraryArtist[]>;
   getLibrarySummary(): Promise<LibrarySummary>;
   // The answer to each of these arrives as an event.
   likeTrack(trackId: string): Promise<void>;
-  unlikeTrack(trackId: string): Promise<void>;
+  /** `null` when the song was not liked. */
+  unlikeTrack(trackId: string): Promise<Unliked | null>;
+  /** Puts the latest unlike back; one already undone or replaced does nothing. */
+  undoUnlike(removal: number): Promise<void>;
   /** Which of these songs are liked. */
   getLikedIds(trackIds: string[]): Promise<string[]>;
   /** Up to `limit` liked songs from `offset`, the newest like first. */
@@ -180,6 +190,7 @@ export const libraryBridge: LibraryBridge = {
   getLibrarySummary: () => invoke<LibrarySummary>('get_library_summary'),
   likeTrack: (trackId) => invoke('like_track', { trackId }),
   unlikeTrack: (trackId) => invoke('unlike_track', { trackId }),
+  undoUnlike: (removal) => invoke('undo_unlike', { removal }),
   getLikedIds: (trackIds) => invoke<string[]>('get_liked_ids', { trackIds }),
   getLikedSlice: (offset, limit) => invoke<TrackSlice>('get_liked_slice', { offset, limit }),
   getRecentSlice: (offset, limit) => invoke<TrackSlice>('get_recent_slice', { offset, limit }),

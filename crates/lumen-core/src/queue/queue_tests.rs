@@ -450,7 +450,7 @@ fn removing_an_upcoming_entry_keeps_the_rest_and_never_reuses_its_key() {
 fn clearing_keeps_the_current_entry_and_the_history() {
     let mut queue = five(2);
 
-    assert!(queue.clear_upcoming());
+    assert!(queue.clear_upcoming().is_some());
 
     assert_eq!(current(&queue), 3);
     assert_eq!(numbers(queue.history()), [1, 2]);
@@ -462,7 +462,7 @@ fn clearing_nothing_changes_nothing() {
     let mut queue = five(4);
     let revision = queue.revision();
 
-    assert!(!queue.clear_upcoming());
+    assert!(queue.clear_upcoming().is_none());
 
     assert_eq!(queue.revision(), revision);
 }
@@ -567,4 +567,85 @@ fn moves_across_a_5000_entry_queue() {
     assert_eq!(upcoming.len(), 4_999);
     assert_eq!(upcoming[..3], [5_000, 2, 3]);
     assert_eq!(upcoming.last(), Some(&4_999));
+}
+
+/// The entries as they play and as they are listed.
+fn orders(queue: &Queue) -> (Vec<Entry>, Vec<Entry>) {
+    (queue.entries.clone(), queue.list.clone())
+}
+
+/// Tracks 1..=5 at the second, shuffled, with a pick behind them.
+fn shuffled_five() -> Queue {
+    let mut queue = Queue::seeded(7);
+    queue.replace((1..=5).map(id).collect(), 1).unwrap();
+    queue.set_shuffle(true);
+    queue.append_autoplay(id(6));
+    queue
+}
+
+#[test]
+fn what_was_cleared_goes_back_as_it_was() {
+    let mut queue = shuffled_five();
+    let before = orders(&queue);
+    let cleared = queue.clear_upcoming().unwrap();
+    let revision = queue.revision();
+
+    assert!(queue.put_back(&cleared));
+
+    assert_eq!(orders(&queue), before);
+    assert!(queue.revision() > revision);
+    // Turning shuffle off still finds the list order.
+    queue.set_shuffle(false);
+    assert_eq!(numbers(queue.upcoming()), [3, 4, 5, 1, 6]);
+}
+
+#[test]
+fn nothing_goes_back_over_what_came_since() {
+    let mut queue = five(1);
+    let cleared = queue.clear_upcoming().unwrap();
+    let added = queue.insert_next(id(9));
+    assert!(!queue.put_back(&cleared));
+    assert_eq!(numbers(queue.upcoming()), [9]);
+
+    // The new song has been taken out again: nothing of the user's is in the way.
+    queue.remove(added).unwrap();
+    assert!(queue.put_back(&cleared));
+    assert_eq!(numbers(queue.upcoming()), [3, 4, 5]);
+}
+
+#[test]
+fn nothing_goes_back_behind_another_song() {
+    let mut queue = five(1);
+    let cleared = queue.clear_upcoming().unwrap();
+    queue.retreat();
+    queue.remove(queue.upcoming()[0].key).unwrap();
+
+    assert!(!queue.put_back(&cleared));
+
+    queue.replace(vec![id(8)], 0).unwrap();
+    assert!(!queue.put_back(&cleared));
+    queue.clear();
+    assert!(!queue.put_back(&cleared));
+}
+
+#[test]
+fn what_goes_back_takes_the_shuffle_the_user_has_now() {
+    let mut queue = shuffled_five();
+    let cleared = queue.clear_upcoming().unwrap();
+    queue.set_shuffle(false);
+
+    assert!(queue.put_back(&cleared));
+
+    assert!(!queue.shuffled());
+    assert_eq!(numbers(queue.upcoming()), [3, 4, 5, 1, 6]);
+
+    let cleared = queue.clear_upcoming().unwrap();
+    queue.set_shuffle(true);
+    assert!(queue.put_back(&cleared));
+    let mut waiting = numbers(queue.upcoming());
+    assert_eq!(waiting.pop(), Some(6));
+    waiting.sort_unstable();
+    assert_eq!(waiting, [1, 3, 4, 5]);
+    queue.set_shuffle(false);
+    assert_eq!(numbers(queue.upcoming()), [3, 4, 5, 1, 6]);
 }

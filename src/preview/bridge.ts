@@ -186,6 +186,9 @@ export function previewBridge() {
   let queue: TrackRow[] = nightShift.slice();
   let keys: number[] = queue.map((_, at) => at + 1);
   let nextKey = queue.length + 1;
+  let clears = 0;
+  /** What the latest Clear queue dropped, and the entry it was behind. */
+  let cleared: { number: number; behind: number; songs: TrackRow[]; keys: number[] } | null = null;
   let index = 0;
   let status: PlayerState['status'] = 'playing';
   let positionMs = 0;
@@ -417,9 +420,26 @@ export function previewBridge() {
       announce(true);
     },
     async clearQueue() {
+      if (queue.length <= index + 1) return null;
+      cleared = {
+        number: ++clears,
+        behind: keys[index],
+        songs: queue.slice(index + 1),
+        keys: keys.slice(index + 1),
+      };
       queue = queue.slice(0, index + 1);
       keys = keys.slice(0, index + 1);
       announce(true);
+      return clears;
+    },
+    async undoClearQueue(number: number) {
+      const same = keys[index] === cleared?.behind && queue.length === index + 1;
+      if (!cleared || cleared.number !== number || !same) return false;
+      queue = [...queue, ...cleared.songs];
+      keys = [...keys, ...cleared.keys];
+      cleared = null;
+      announce(true);
+      return true;
     },
     async getSleepTimer(): Promise<SleepTimerState> {
       return sleepState;

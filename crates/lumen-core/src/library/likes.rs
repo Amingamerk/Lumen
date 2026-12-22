@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use super::{Library, LibraryError, tracks};
 use crate::catalog::{MAX_SLICE, Track, TrackSlice};
+use crate::sync::lock;
 
 /// What a like or unlike came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -19,6 +20,9 @@ pub struct LikeChange {
     /// Whether this call changed anything.
     #[serde(skip)]
     pub changed: bool,
+    /// The number an unlike is undone by, when it took a like away.
+    #[serde(skip)]
+    pub removal: Option<u64>,
 }
 
 impl Library {
@@ -39,18 +43,22 @@ impl Library {
             liked: true,
             liked_count,
             changed: added > 0,
+            removal: None,
         })
     }
 
     /// Takes the like away. The song stays known, for its history.
     pub fn unlike(&self, id: Uuid) -> Result<LikeChange, LibraryError> {
+        // Taken before the connection, here as in the undo.
+        let mut unlikes = lock(&self.unlikes);
         let conn = self.conn();
-        let removed = conn.execute("DELETE FROM likes WHERE track_id = ?1", [id.to_string()])?;
+        let removed = unlikes.take_away(&conn, id)?;
         Ok(LikeChange {
             track_id: id,
             liked: false,
             liked_count: count_likes(&conn)?,
-            changed: removed > 0,
+            changed: removed.is_some(),
+            removal: removed,
         })
     }
 
@@ -119,7 +127,7 @@ impl Library {
     }
 }
 
-fn count_likes(conn: &rusqlite::Connection) -> Result<usize, LibraryError> {
+pub(super) fn count_likes(conn: &rusqlite::Connection) -> Result<usize, LibraryError> {
     let count: i64 = conn.query_row("SELECT COUNT(*) FROM likes", [], |row| row.get(0))?;
     Ok(usize::try_from(count).unwrap_or(0))
 }

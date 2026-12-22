@@ -10,6 +10,7 @@ import type {
   StatsRange,
   TrackRow,
   TrackSlice,
+  Unliked,
 } from '../ipc';
 import { TrackWindow } from './trackWindow.svelte';
 
@@ -45,7 +46,11 @@ export class LibraryStore {
   /** Why the last request to Rust failed, if it did. */
   error = $state.raw<string | null>(null);
   failedAt = $state.raw(0);
+  /** Told of each like taken away, so that it can be offered back. */
+  onunliked: ((unliked: Unliked) => void) | null = null;
 
+  /** The newest unlike offered: answers can arrive out of order. */
+  #offered = 0;
   readonly #bridge: Bridge;
   readonly #liked = new SvelteSet<string>();
   /**
@@ -183,11 +188,19 @@ export class LibraryStore {
 
   /** Likes or unlikes. The change shows when Rust announces it. */
   toggle(trackId: string): Promise<void> {
-    return this.#send(() =>
-      this.isLiked(trackId)
-        ? this.#bridge.unlikeTrack(trackId)
-        : this.#bridge.likeTrack(trackId),
-    );
+    return this.#send(async () => {
+      if (!this.isLiked(trackId)) return this.#bridge.likeTrack(trackId);
+      const unliked = await this.#bridge.unlikeTrack(trackId);
+      if (unliked === null || unliked.removal <= this.#offered) return;
+      this.#offered = unliked.removal;
+      this.onunliked?.(unliked);
+    });
+  }
+
+  /** Whether Rust took the undo; if not, the reason is on `error`. */
+  async undoUnlike(removal: number): Promise<boolean> {
+    await this.#send(() => this.#bridge.undoUnlike(removal));
+    return this.error === null;
   }
 
   /** Queues the whole list and plays from one of its rows, from `source` if one was picked. */

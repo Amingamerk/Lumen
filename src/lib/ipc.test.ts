@@ -162,6 +162,8 @@ const invokeCases: InvokeCase[] = [
     [{ id: 'p1', position: 3, trackId: 'track-1' }],
     7,
   ],
+  ['undoUnlike', 'undoUnlike', [7], 'undo_unlike', [{ removal: 7 }]],
+  ['undoClearQueue', 'undoClearQueue', [7], 'undo_clear_queue', [{ number: 7 }], true],
   ['undoPlaylistRemoval', 'undoPlaylistRemoval', [7], 'undo_playlist_removal', [{ removal: 7 }]],
   ['getAccountStatus', 'getAccountStatus', [], 'get_account_status', undefined, 'connected'],
   ['signIn', 'signIn', [], 'sign_in', undefined],

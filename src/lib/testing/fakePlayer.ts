@@ -42,6 +42,10 @@ export function createFakePlayer(ctx: FakeContext) {
     answerRelated: null as ((trackId: string) => TrackRow[] | Promise<TrackRow[]>) | null,
     /** What `startRadio` says. */
     radioNotice: null as string | null,
+    /** What `clearQueue` answers: the number of its undo. */
+    clearedNumber: 1 as number | null,
+    /** What `undoClearQueue` answers. */
+    undoClearAnswer: true,
     loudnessNormalization: false,
     equalizer: {
       enabled: false,
@@ -160,7 +164,14 @@ export function createFakePlayer(ctx: FakeContext) {
     },
     jumpToQueueEntry: (key: number) => ctx.command('jumpToQueueEntry', key),
     removeQueueEntry: (key: number) => ctx.command('removeQueueEntry', key),
-    clearQueue: () => ctx.command('clearQueue'),
+    async clearQueue(): Promise<number | null> {
+      await ctx.command('clearQueue');
+      return part.clearedNumber;
+    },
+    async undoClearQueue(number: number): Promise<boolean> {
+      await ctx.command('undoClearQueue', number);
+      return part.undoClearAnswer;
+    },
     toggleQueue: () => ctx.command('toggleQueue'),
     async getLoudnessNormalization(): Promise<boolean> {
       ctx.calls.push('getLoudnessNormalization');

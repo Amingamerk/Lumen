@@ -193,6 +193,10 @@ on. The Recommender adds picks only with repeat off. Both settings are kept betw
 ### Queue entry
 One place in the Queue: a Track plus a `key` that is unique and never reused, so the same Track twice is two
 entries. Reordering moves an upcoming entry before another, by key.
+**Clear queue** drops every upcoming entry. The notice that says so offers **undo** (also Ctrl+Z): the same entries go
+back behind the current song, which plays on, in their order, with their autoplay marks and the **Radio** that ran, and
+in the shuffle setting of that moment. Rust keeps them while Lumen runs, for the latest clear only. They do not go
+back once the user has queued a song, moved to another one, or started a list or a radio; a notice then says so.
 
 ### Recommender
 What picks the **autoplay** songs a **Refill** has not brought, from the library and nothing else: no request is sent
@@ -282,7 +286,10 @@ Previous work.
 ### Library, like and history
 The library is the SQLite file `library.db` in the app's local data folder. It keeps each Track it has met once,
 found again by any of its `SourceRef`s, with the **liked songs** and the **history**. A like is one row per Track;
-unliking removes it and keeps the Track. The history has one row per **play**: written when audio starts (not when
+unliking removes it and keeps the Track. An unlike can be undone from the notice that says so (**undo**, or
+Ctrl+Z): the like goes back with its date, so to its place in the liked songs. Only the latest unlike can be undone,
+only while Lumen runs, and not over a like given again since. A like is kept in the library alone, so neither sends a
+request. The history has one row per **play**: written when audio starts (not when
 a song is chosen or resolved), with its start time, the time it actually sounded and why it ended (`finished`,
 `skipped`, `replaced`, `failed`, `exit`, or `interrupted` after a crash). A pause, a seek, a stream recovery or
 a failed load adds no row and no listened time. The Library view's **Recently played** lists each song once, the

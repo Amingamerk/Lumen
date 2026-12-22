@@ -416,20 +416,6 @@ impl<E: Engine> Player<E> {
         Ok(Some(self.commit()))
     }
 
-    /// Drops every upcoming entry, if there are any.
-    pub fn clear_queue(&mut self) -> Option<PlayerState> {
-        self.drop_radio();
-        // The user asked for an empty Queue: no radio runs on, and this song
-        // asks for nothing.
-        self.refills.seed = None;
-        self.refills.seeds.clear();
-        self.refills.picks.clear();
-        self.refills.picks_for = None;
-        let cleared = self.queue.clear_upcoming();
-        self.settle_radio();
-        cleared.then(|| self.commit())
-    }
-
     /// Up to `limit` entries before the current one, the latest first (never
     /// more than [`MAX_SLICE`]).
     pub fn history_window(&self, offset: usize, limit: usize) -> SliceRead {

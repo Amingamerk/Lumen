@@ -348,13 +348,40 @@ fn like_and_notify(
     announce_like(handle, change, sink)
 }
 
+/// A like just taken away, as the notice that offers its undo names it.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Unliked {
+    /// The number the unlike is undone by.
+    removal: u64,
+    title: String,
+}
+
+/// Gives nothing when the song was not liked.
 fn unlike_and_notify(
     handle: &LibraryHandle,
     id: Uuid,
     sink: &impl EventSink,
+) -> Result<Option<Unliked>, IpcError> {
+    let library = handle.library()?;
+    let change = library.unlike(id)?;
+    announce_like(handle, change, sink)?;
+    let Some(removal) = change.removal else {
+        return Ok(None);
+    };
+    let title = library.track(id)?.map(|track| track.title);
+    Ok(title.map(|title| Unliked { removal, title }))
+}
+
+/// An unlike already undone, or replaced by a newer one, says nothing.
+fn undo_unlike_and_notify(
+    handle: &LibraryHandle,
+    removal: u64,
+    sink: &impl EventSink,
 ) -> Result<(), IpcError> {
-    let change = handle.library()?.unlike(id)?;
-    announce_like(handle, change, sink)
+    match handle.library()?.undo_unlike(removal)? {
+        Some(change) => announce_like(handle, change, sink),
+        None => Ok(()),
+    }
 }
 
 /// The song a command is about: the one the caller already holds, or the one
@@ -407,9 +434,20 @@ pub async fn unlike_track<R: Runtime>(
     app: AppHandle<R>,
     library: State<'_, LibraryHandle>,
     track_id: Uuid,
-) -> Result<(), IpcError> {
+) -> Result<Option<Unliked>, IpcError> {
     let handle = library.inner().clone();
     blocking(move || unlike_and_notify(&handle, track_id, &app)).await
+}
+
+/// Puts the like of the latest unlike back.
+#[tauri::command]
+pub async fn undo_unlike<R: Runtime>(
+    app: AppHandle<R>,
+    library: State<'_, LibraryHandle>,
+    removal: u64,
+) -> Result<(), IpcError> {
+    let handle = library.inner().clone();
+    blocking(move || undo_unlike_and_notify(&handle, removal, &app)).await
 }
 
 /// Which of the songs shown are liked.
@@ -706,6 +744,25 @@ mod tests {
                 liked_count: 1
             }]
         );
+    }
+
+    #[test]
+    fn an_unlike_names_the_song_and_its_undo_is_announced_once() {
+        let handle = handle();
+        let sink = RecordingSink::default();
+        like_and_notify(&handle, &song(1), &sink).unwrap();
+        let unliked = unlike_and_notify(&handle, song(1).id, &sink)
+            .unwrap()
+            .expect("unliked");
+        assert_eq!(unliked.title, "Song 1");
+
+        undo_unlike_and_notify(&handle, unliked.removal, &sink).unwrap();
+        undo_unlike_and_notify(&handle, unliked.removal, &sink).unwrap();
+
+        let likes = sink.likes.borrow();
+        assert_eq!(likes.len(), 3);
+        assert_eq!((likes[2].liked, likes[2].liked_count), (true, 1));
+        assert_eq!(unlike_and_notify(&handle, song(2).id, &sink).unwrap(), None);
     }
 
     #[test]

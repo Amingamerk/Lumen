@@ -411,9 +411,20 @@ impl PlayerHandle {
         self.change(sink, |p| p.finish_radio(ticket, songs))
     }
 
-    #[cfg(test)]
-    pub fn clear_queue(&self, sink: &impl EventSink) -> Result<(), IpcError> {
-        command(self, sink, |p| Ok(p.clear_queue()))
+    /// Clears the Queue. The number to undo it by, if something was dropped.
+    pub fn clear_queue(&self, sink: &impl EventSink) -> Result<Option<u64>, IpcError> {
+        let mut number = None;
+        command(self, sink, |p| {
+            let state = p.clear_queue();
+            number = state.as_ref().and(p.cleared_number());
+            Ok(state)
+        })?;
+        Ok(number)
+    }
+
+    /// Undoes the clear `number`. `false` when nothing was put back.
+    pub fn undo_clear_queue(&self, sink: &impl EventSink, number: u64) -> Result<bool, IpcError> {
+        self.change(sink, |p| p.undo_clear_queue(number))
     }
 
     /// The upcoming entries of a window. The player is held only while they are
@@ -650,6 +661,22 @@ mod tests {
                 .unwrap();
         }
     }
+    #[test]
+    fn a_clear_gives_the_number_of_its_undo_which_is_announced_once() {
+        let handle = handle();
+        let sink = RecordingSink::default();
+        assert_eq!(handle.clear_queue(&sink).unwrap(), None);
+        play(&handle, &sink).unwrap();
+        let number = handle.clear_queue(&sink).unwrap().expect("cleared");
+        let announced = sink.states.borrow().len();
+
+        assert!(handle.undo_clear_queue(&sink, number).unwrap());
+        assert!(!handle.undo_clear_queue(&sink, number).unwrap());
+
+        assert_eq!(sink.states.borrow().len(), announced + 1);
+        assert_eq!(handle.state().upcoming, 2);
+    }
+
     #[test]
     fn a_toggle_is_decided_and_done_under_one_lock() {
         let handle = handle();

@@ -793,3 +793,95 @@ fn a_long_run_of_autoplay_keeps_the_history_and_its_bookkeeping_under_the_cap() 
         assert!(set.len() <= most + 1, "{name} holds {} keys", set.len());
     }
 }
+
+#[test]
+fn undoing_a_clear_puts_the_queue_back_while_the_song_plays_on() {
+    let mut rig = rig();
+    rig.play(4);
+    rig.player.enqueue(id(9), Placement::Last).unwrap().unwrap();
+    let before = rig.upcoming();
+    let loads = rig.engine.fake().loads.len();
+    rig.player.clear_queue().unwrap();
+    let number = rig.player.cleared_number().unwrap();
+
+    let state = rig.player.undo_clear_queue(number).unwrap();
+
+    assert_eq!(rig.upcoming(), before);
+    assert_eq!(state.status, PlaybackStatus::Playing);
+    assert_eq!(rig.engine.fake().loads.len(), loads);
+    assert_eq!(rig.due(), None, "the undo asks no service anything");
+    assert_eq!(rig.player.undo_clear_queue(number), None, "once");
+}
+
+#[test]
+fn an_undone_clear_brings_the_radio_back_with_its_picks() {
+    let mut rig = rig();
+    rig.radio(1, &[5, 6]);
+    rig.player.clear_queue().unwrap();
+    let number = rig.player.cleared_number().unwrap();
+
+    rig.player.undo_clear_queue(number).unwrap();
+
+    assert_eq!(rig.upcoming(), [(5, true), (6, true)]);
+    assert!(!rig.player.radio_seeds().is_empty());
+    rig.next_after(LONG);
+    let ticket = rig.due().expect("the radio runs on").ticket;
+    rig.finish(ticket, &[20]).unwrap();
+    assert_eq!(rig.upcoming(), [(6, true), (20, true)]);
+}
+
+#[test]
+fn a_clear_is_not_undone_over_a_newer_choice() {
+    type Since = fn(&mut Player<FakeEngine>);
+    let choices: [(&str, Since); 5] = [
+        ("a queued song", |p| {
+            p.enqueue(Uuid::from_u128(9), Placement::Next).unwrap();
+        }),
+        ("a list", |p| {
+            p.play_list(FakeTracks::ids(1), 0).unwrap();
+        }),
+        ("a radio", |p| {
+            let ticket = p.claim_radio();
+            p.start_radio(ticket, Uuid::from_u128(1), Uuid::from_u128(1))
+                .unwrap();
+        }),
+        ("an autoplay pick", |p| {
+            p.next_track().unwrap();
+        }),
+        ("a file", |p| {
+            let media = Media::File("song.mp3".into());
+            p.play_media(media, TrackRow::untagged("A file".to_owned()));
+        }),
+    ];
+    for (name, choose) in choices {
+        let mut rig = rig_picking(Shelf);
+        rig.play(3);
+        rig.player.clear_queue().unwrap();
+        let number = rig.player.cleared_number().unwrap();
+
+        choose(&mut rig.player);
+        let before = (rig.upcoming(), rig.player.state());
+
+        assert_eq!(rig.player.undo_clear_queue(number), None, "{name}");
+        assert_eq!((rig.upcoming(), rig.player.state()), before, "{name}");
+    }
+}
+
+#[test]
+fn only_the_newest_clear_is_undone() {
+    let mut rig = rig();
+    rig.play(3);
+    rig.player.clear_queue().unwrap();
+    let older = rig.player.cleared_number().unwrap();
+    // A second press finds nothing to clear, and keeps the first one's undo.
+    assert_eq!(rig.player.clear_queue(), None);
+    assert_eq!(rig.player.cleared_number(), Some(older));
+    rig.player.enqueue(id(9), Placement::Last).unwrap();
+    rig.player.clear_queue().unwrap();
+
+    assert_eq!(rig.player.undo_clear_queue(older), None);
+    let newer = rig.player.cleared_number().unwrap();
+    rig.player.undo_clear_queue(newer).unwrap();
+
+    assert_eq!(rig.upcoming(), [(9, false)]);
+}

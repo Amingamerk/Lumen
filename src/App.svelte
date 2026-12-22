@@ -186,7 +186,9 @@
     addTo,
     saveQueue,
     removeEntry,
-  } = createAppActions(() => player, () => playlists, () => store);
+    offerLikeBack,
+  } = createAppActions(() => player, () => playlists, () => store, () => library);
+  untrack(() => library).onunliked = offerLikeBack;
 
   /** Where every service is connected; prompts elsewhere send the user here. */
   const openSettings = () => {

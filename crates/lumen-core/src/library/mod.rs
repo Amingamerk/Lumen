@@ -38,6 +38,7 @@ mod spotify_gate;
 mod stats;
 mod streams;
 mod tracks;
+mod unlikes;
 mod update;
 mod writer;
 mod youtube;
@@ -144,6 +145,8 @@ pub struct Library {
     offered_at: AtomicU64,
     /// The latest entry taken out of a playlist, for as long as this run.
     removals: Mutex<playlists::Removals>,
+    /// The latest unlike, for as long as this run.
+    unlikes: Mutex<unlikes::Unlikes>,
     /// How often matching's questions about the whole library were asked.
     #[cfg(any(test, feature = "test-support"))]
     scans: std::sync::atomic::AtomicUsize,
@@ -226,6 +229,7 @@ impl Library {
             checked,
             offered_at: AtomicU64::new(0),
             removals: Default::default(),
+            unlikes: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             scans: Default::default(),
         };

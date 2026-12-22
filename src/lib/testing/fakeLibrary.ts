@@ -41,6 +41,9 @@ export function createFakeLibrary(
   const privateSessionHandlers = new Set<(enabled: boolean) => void>();
   const playlistHandlers = new Set<(change: PlaylistsChanged) => void>();
   let libraryRevision = 0;
+  let unlikes = 0;
+  /** The latest unlike, as Rust holds it: the one that can be undone. */
+  let unliked: { removal: number; trackId: string; at: number } | null = null;
   let removals = 0;
   /** The latest removal from a playlist, as Rust holds it: the one that can be undone. */
   let removed: { number: number; id: string; position: number; row: TrackRow } | null = null;
@@ -169,12 +172,33 @@ export function createFakeLibrary(
     },
     async unlikeTrack(trackId: string) {
       await ctx.command('unlikeTrack', trackId);
-      if (!part.likedIds.includes(trackId)) return;
+      const at = part.likedIds.indexOf(trackId);
+      if (at < 0) return null;
       part.likedIds = part.likedIds.filter((id) => id !== trackId);
+      unliked = { removal: ++unlikes, trackId, at };
+      const { removal } = unliked;
       part.emitLikes({
         revision: ++libraryRevision,
         trackId,
         liked: false,
+        likedCount: part.likedIds.length,
+      });
+      const row = part.rowsById.get(trackId) ?? tracks().find((one) => one.id === trackId);
+      return { removal, title: row?.title ?? trackId };
+    },
+    async undoUnlike(removal: number) {
+      await ctx.command('undoUnlike', removal);
+      if (unliked?.removal !== removal) return;
+      const { trackId, at } = unliked;
+      unliked = null;
+      if (part.likedIds.includes(trackId)) return;
+      const ids = [...part.likedIds];
+      ids.splice(at, 0, trackId);
+      part.likedIds = ids;
+      part.emitLikes({
+        revision: ++libraryRevision,
+        trackId,
+        liked: true,
         likedCount: part.likedIds.length,
       });
     },

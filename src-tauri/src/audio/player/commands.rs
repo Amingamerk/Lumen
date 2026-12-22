@@ -20,6 +20,8 @@ impl<E: Engine> Player<E> {
             picked: HashMap::new(),
             session: Default::default(),
             refills: Refills::default(),
+            cleared: None,
+            clears: 0,
             playing: false,
             restored_position: None,
             volume: DEFAULT_VOLUME,

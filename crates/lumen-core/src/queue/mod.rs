@@ -29,6 +29,24 @@ pub enum QueueError {
     NotUpcoming { key: u32 },
 }
 
+/// What clearing the upcoming entries dropped, enough to put them back.
+#[derive(Debug, Clone)]
+pub struct Cleared {
+    /// The key of the entry they waited behind.
+    current: u32,
+    upcoming: Vec<Entry>,
+    list: Vec<Entry>,
+    shuffled: bool,
+    ordered: usize,
+}
+
+impl Cleared {
+    /// The keys of the dropped entries, in the order they were to play.
+    pub fn keys(&self) -> impl Iterator<Item = u32> + '_ {
+        self.upcoming.iter().map(|entry| entry.key)
+    }
+}
+
 /// Entries in play order with one of them current. History is the entries before
 /// the current one. The list order is kept beside the play order, which differs
 /// from it once shuffle has been on.
@@ -213,14 +231,45 @@ impl Queue {
         Ok(())
     }
 
-    /// Drops every upcoming entry. Returns whether there were any.
-    pub fn clear_upcoming(&mut self) -> bool {
-        let keep = (self.current + 1).min(self.entries.len());
+    /// Drops every upcoming entry. Returns what there was, if anything, so
+    /// that [`Self::put_back`] can undo it.
+    pub fn clear_upcoming(&mut self) -> Option<Cleared> {
+        let current = self.current()?.key;
+        let keep = self.current + 1;
         if self.entries.len() == keep {
+            return None;
+        }
+        let list = self.list.clone();
+        let upcoming = self.entries.split_off(keep);
+        let dropped: HashSet<u32> = upcoming.iter().map(|e| e.key).collect();
+        self.list.retain(|entry| !dropped.contains(&entry.key));
+        self.revision += 1;
+        Some(Cleared {
+            current,
+            upcoming,
+            list,
+            shuffled: self.shuffled,
+            ordered: self.ordered,
+        })
+    }
+
+    /// Puts cleared entries back behind the entry they waited behind, if it is
+    /// still current and nothing waits behind it now. They take the shuffle
+    /// setting there is now. Returns whether they went back.
+    pub fn put_back(&mut self, cleared: &Cleared) -> bool {
+        let current = self.current().map(|entry| entry.key);
+        if current != Some(cleared.current) || !self.upcoming().is_empty() {
             return false;
         }
-        let dropped: HashSet<u32> = self.entries.drain(keep..).map(|e| e.key).collect();
-        self.list.retain(|entry| !dropped.contains(&entry.key));
+        let shuffled = self.shuffled;
+        self.entries.extend_from_slice(&cleared.upcoming);
+        // Played picks may have been forgotten since: they stay forgotten.
+        let held: HashSet<u32> = self.entries.iter().map(|e| e.key).collect();
+        self.list.clone_from(&cleared.list);
+        self.list.retain(|entry| held.contains(&entry.key));
+        self.shuffled = cleared.shuffled;
+        self.ordered = cleared.ordered;
+        self.set_shuffle(shuffled);
         self.revision += 1;
         true
     }

@@ -200,7 +200,9 @@ export interface PlayerBridge {
   /** Takes one upcoming entry out. The playing one is refused. */
   removeQueueEntry(key: number): Promise<void>;
   /** Drops every upcoming entry. The playing song carries on. */
-  clearQueue(): Promise<void>;
+  clearQueue(): Promise<number | null>;
+  /** `false` when the queue has moved on since, and nothing was put back. */
+  undoClearQueue(number: number): Promise<boolean>;
   toggleShuffle(): Promise<void>;
   /** Off, all, one, and off again. */
   cycleRepeat(): Promise<void>;
@@ -262,6 +264,7 @@ export const playerBridge: PlayerBridge = {
   jumpToQueueEntry: (key) => invoke('jump_to_queue_entry', { key }),
   removeQueueEntry: (key) => invoke('remove_queue_entry', { key }),
   clearQueue: () => invoke('clear_queue'),
+  undoClearQueue: (number) => invoke('undo_clear_queue', { number }),
   toggleShuffle: () => invoke('toggle_shuffle'),
   cycleRepeat: () => invoke('cycle_repeat'),
   toggleQueue: () => invoke('toggle_queue'),
