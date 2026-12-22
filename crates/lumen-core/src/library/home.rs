@@ -76,6 +76,19 @@ impl Library {
         tracks::list_rows(&conn, ids)
     }
 
+    /// The rows of the songs `ids`, read in a fixed few queries: one for each
+    /// id, in their order, `None` for a song the library has not or cannot
+    /// read. Each row is what [`Library::track`] and [`Library::unplayable`]
+    /// give.
+    pub fn find_rows(&self, ids: &[Uuid]) -> Vec<Option<TrackRow>> {
+        let read = |ids: &[Uuid]| tracks::find_rows(&self.conn(), ids);
+        read(ids).unwrap_or_else(|_| {
+            // One such song must not take the rest of the list with it.
+            let alone = |&id| read(&[id]).ok()?.pop()?;
+            ids.iter().map(alone).collect()
+        })
+    }
+
     pub fn home(&self, source: Option<SourceKind>) -> Result<HomeView, LibraryError> {
         let recent = self.recent_for(source, HOME_CARDS)?;
         let liked = self.liked_for(source, HOME_SONGS)?;

@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::*;
-use crate::audio::{EngineError, FakeEngine, FakeTracks};
-use crate::catalog::{SourceKind, SourceRef, Track, Unplayable};
+use crate::audio::{EngineError, FakeEngine, FakeTracks, QueueSlice};
+use crate::catalog::{SourceKind, SourceRef, Track, TrackRow, Unplayable};
 use crate::library::EndReason;
 use crate::sources::youtube::testing::FakeClock;
 
@@ -1520,4 +1520,94 @@ fn nothing_is_resolved_ahead_until_a_song_has_played_for_the_delay() {
     assert_eq!(player.due_ahead(), None, "asked too early");
     clock.advance(Duration::from_millis(1));
     assert_eq!(player.due_ahead().unwrap().source.id, "v2");
+}
+
+/// A library that reads the rows of a list in one call, and notes each call.
+#[derive(Clone)]
+struct InOneRead {
+    tracks: FakeTracks,
+    lists: Arc<Mutex<Vec<Vec<Uuid>>>>,
+    singly: Arc<Mutex<Vec<Uuid>>>,
+}
+
+impl TrackLookup for InOneRead {
+    fn track(&self, id: Uuid) -> Option<Track> {
+        self.singly.lock().unwrap().push(id);
+        self.tracks.track(id)
+    }
+
+    fn rows(&self, ids: &[Uuid]) -> Vec<Option<TrackRow>> {
+        self.lists.lock().unwrap().push(ids.to_vec());
+        let row = |&id| self.tracks.track(id).map(|track| TrackRow::from(&track));
+        ids.iter().map(row).collect()
+    }
+}
+
+/// A queue of `count` songs, the one at `start` playing, whose lists are then
+/// read in one call.
+fn listed_rig(count: u128, start: usize) -> (Rig, InOneRead) {
+    let mut rig = rig(count);
+    rig.player.play_list(FakeTracks::ids(count), start).unwrap();
+    let library = InOneRead {
+        tracks: rig.tracks.clone(),
+        lists: Arc::default(),
+        singly: Arc::default(),
+    };
+    rig.player.set_tracks(Box::new(library.clone()));
+    (rig, library)
+}
+
+fn shown(slice: &QueueSlice) -> Vec<Uuid> {
+    slice.items.iter().map(|item| item.track.id).collect()
+}
+
+#[test]
+fn a_slice_is_taken_from_the_queue_before_any_song_is_read() {
+    let (mut rig, library) = listed_rig(4, 0);
+
+    let upcoming = rig.player.queue_window(0, 10);
+
+    assert!(library.lists.lock().unwrap().is_empty());
+    assert!(library.singly.lock().unwrap().is_empty());
+    let before = rig.player.state().queue_revision;
+    // The Queue changes before the rows are read.
+    rig.player.clear_queue().unwrap();
+    library.singly.lock().unwrap().clear();
+
+    let slice = upcoming.read();
+
+    let ids = FakeTracks::ids(4)[1..].to_vec();
+    assert_eq!((slice.queue_revision, slice.total), (before, 3));
+    assert_eq!(shown(&slice), ids);
+    assert_eq!(*library.lists.lock().unwrap(), [ids]);
+    assert!(library.singly.lock().unwrap().is_empty());
+    assert_ne!(rig.player.state().queue_revision, before);
+}
+
+#[test]
+fn the_history_is_read_in_one_call_with_the_latest_first() {
+    let (rig, library) = listed_rig(4, 2);
+
+    let slice = rig.player.history_window(0, 10).read();
+
+    let [first, second] = [0, 1].map(|n| FakeTracks::ids(4)[n]);
+    assert_eq!((slice.offset, slice.total), (0, 2));
+    assert_eq!(shown(&slice), [second, first]);
+    assert_eq!(*library.lists.lock().unwrap(), [vec![second, first]]);
+    assert!(library.singly.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_song_that_is_gone_is_left_out_of_a_slice_and_still_counted() {
+    let mut rig = rig(3);
+    let [one, two, three] = [0, 1, 2].map(|n| FakeTracks::ids(3)[n]);
+    let gone = Uuid::from_u128(9);
+    let list = vec![one, gone, two, two, gone, three];
+    rig.player.play_list(list, 3).unwrap();
+
+    let upcoming = rig.player.queue_window(0, 10).read();
+    let played = rig.player.history_window(0, 10).read();
+
+    assert_eq!((upcoming.total, shown(&upcoming)), (2, vec![three]));
+    assert_eq!((played.total, shown(&played)), (3, vec![two, one]));
 }

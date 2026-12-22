@@ -1,3 +1,4 @@
+use super::entries::SliceRead;
 use super::*;
 
 impl<E: Engine> Player<E> {
@@ -479,26 +480,15 @@ impl<E: Engine> Player<E> {
     }
 
     /// Up to `limit` upcoming entries (never more than [`MAX_SLICE`]).
-    pub fn queue_slice(&self, offset: usize, limit: usize) -> QueueSlice {
+    pub fn queue_window(&self, offset: usize, limit: usize) -> SliceRead {
         let upcoming = self.queue.upcoming();
-        QueueSlice {
-            queue_revision: self.queue.revision(),
-            offset,
-            total: upcoming.len(),
-            items: upcoming
-                .iter()
-                .skip(offset)
-                .take(limit.min(MAX_SLICE))
-                .filter_map(|entry| {
-                    let (key, track, autoplay) = self.row(entry)?;
-                    Some(QueueItem {
-                        key,
-                        track,
-                        autoplay,
-                    })
-                })
-                .collect(),
-        }
+        self.slice_read(upcoming.iter(), upcoming.len(), offset, limit)
+    }
+
+    /// [`Self::queue_window`], read at once.
+    #[cfg(test)]
+    pub fn queue_slice(&self, offset: usize, limit: usize) -> QueueSlice {
+        self.queue_window(offset, limit).read()
     }
 
     pub fn on_engine_event(&mut self, event: EngineEvent) -> Option<PlayerEvent> {

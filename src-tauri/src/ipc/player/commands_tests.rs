@@ -1,4 +1,5 @@
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use serde_json::json;
 
@@ -8,10 +9,10 @@ use super::super::handle::{LibraryTracks, command};
 use super::*;
 use crate::audio::{
     FakeEngine, FakeTracks, Media, NowPlaying, PlaybackStatus, PlayerPosition, PlayerState,
-    QueueItem, QueueSlice, Skipped,
+    QueueItem, QueueSlice, Skipped, TrackLookup,
 };
-use crate::catalog::{SourceKind, SourceRef, SourceTag, TrackRow};
-use crate::library::testing::memory;
+use crate::catalog::{SourceKind, SourceRef, SourceTag, Track, TrackRow};
+use crate::library::testing::{mark_soundcloud, memory};
 use crate::queue::Repeat;
 
 fn handle() -> PlayerHandle {
@@ -451,6 +452,70 @@ fn a_song_that_is_not_on_the_page_is_refused_and_the_queue_stays() {
     ));
     assert_eq!(handle.state(), before);
     assert_eq!(sink.states.borrow().len(), 1);
+}
+
+/// A library that looks at the player while it reads a list, and empties the
+/// Queue if it can.
+#[derive(Clone, Default)]
+struct ClearsWhileRead {
+    player: Arc<OnceLock<PlayerHandle>>,
+    free_reads: Arc<AtomicUsize>,
+}
+
+impl TrackLookup for ClearsWhileRead {
+    fn track(&self, id: Uuid) -> Option<Track> {
+        FakeTracks::of(3).track(id)
+    }
+
+    fn rows(&self, ids: &[Uuid]) -> Vec<Option<TrackRow>> {
+        let handle = self.player.get().expect("the player");
+        if let Ok(mut player) = handle.player.try_lock() {
+            self.free_reads.fetch_add(1, Ordering::Relaxed);
+            player.clear_queue();
+        }
+        ids.iter().map(|&id| self.row(id)).collect()
+    }
+}
+
+#[test]
+fn a_slice_is_read_without_the_player_and_shows_the_queue_it_was_taken_from() {
+    let library = ClearsWhileRead::default();
+    let handle =
+        PlayerHandle::with_tracks(Box::new(FakeEngine::default()), Box::new(library.clone()));
+    play(&handle, &RecordingSink::default(), 1).unwrap();
+    assert!(library.player.set(handle.clone()).is_ok());
+    let before = handle.state().queue_revision;
+    let [first, _, third] = [0, 1, 2].map(|n| FakeTracks::ids(3)[n]);
+    let shown = |slice: &QueueSlice| -> Vec<Uuid> {
+        slice.items.iter().map(|item| item.track.id).collect()
+    };
+
+    let upcoming = handle.queue_slice(0, 10);
+    let played = handle.history_slice(0, 10);
+
+    assert_eq!(library.free_reads.load(Ordering::Relaxed), 2);
+    assert_eq!((upcoming.queue_revision, upcoming.total), (before, 1));
+    assert_eq!(shown(&upcoming), [third]);
+    assert_ne!(played.queue_revision, before);
+    assert_eq!(shown(&played), [first]);
+}
+
+#[test]
+fn the_library_reads_a_list_as_it_reads_each_song() {
+    let library = Arc::new(memory().0);
+    library.keep(&FakeTracks::track(1)).unwrap();
+    let barred = mark_soundcloud(&library, 2);
+    let mut spotify = FakeTracks::track(3);
+    spotify.sources = vec![spotify_ref()];
+    library.keep(&spotify).unwrap();
+    let tracks = LibraryTracks::new(library, Box::new(|| true), Box::new(|| true));
+    let ids = [1, 2, 3, 9, 1].map(Uuid::from_u128);
+    assert_eq!(barred.id, ids[1]);
+
+    let one_by_one: Vec<Option<TrackRow>> = ids.iter().map(|&id| tracks.row(id)).collect();
+
+    assert_eq!(tracks.rows(&ids), one_by_one);
+    assert!(one_by_one[3].is_none());
 }
 
 #[test]

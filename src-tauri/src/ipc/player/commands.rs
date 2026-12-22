@@ -359,8 +359,8 @@ pub async fn get_queue(
     offset: usize,
     limit: usize,
 ) -> Result<QueueSlice, IpcError> {
-    let player = Arc::clone(&player.player);
-    blocking(move || Ok(lock(&player).queue_slice(offset, limit))).await
+    let player = player.inner().clone();
+    blocking(move || Ok(player.queue_slice(offset, limit))).await
 }
 
 /// The visible window of the entries played before the current one, the latest
@@ -371,8 +371,8 @@ pub async fn get_queue_history(
     offset: usize,
     limit: usize,
 ) -> Result<QueueSlice, IpcError> {
-    let player = Arc::clone(&player.player);
-    blocking(move || Ok(lock(&player).history_slice(offset, limit))).await
+    let player = player.inner().clone();
+    blocking(move || Ok(player.history_slice(offset, limit))).await
 }
 
 #[tauri::command]
