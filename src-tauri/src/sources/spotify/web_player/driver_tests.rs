@@ -204,8 +204,12 @@ fn rig() -> Rig {
     let gate = Arc::new(Gate::open(store.clone(), clock.clone(), || {}));
     let connected = Arc::new(Mutex::new(true));
     let account = Arc::clone(&connected);
-    let (engine, handle, commands) =
-        web_engine(Arc::clone(&gate), move || *account.lock().unwrap());
+    let pressed = clock.clone();
+    let (engine, handle, commands) = web_engine(
+        Arc::clone(&gate),
+        move || *account.lock().unwrap(),
+        move || pressed.monotonic(),
+    );
     let events = Events::default();
     let heard = Arc::clone(&events);
     let next = Queued::default();
@@ -693,6 +697,7 @@ async fn at_the_end_the_window_stays_for_a_spotify_song_that_follows() {
         track: NEXT.to_owned(),
         title: "Song".to_owned(),
         start: Duration::ZERO,
+        at: Duration::ZERO,
     };
     *rig.next.lock().unwrap() = Some((rig.driver_commands(), load));
 
@@ -1276,6 +1281,7 @@ fn load_of(generation: u64, id: &str) -> Command {
         track: id.to_owned(),
         title: "Song".to_owned(),
         start: Duration::ZERO,
+        at: Duration::ZERO,
     }
 }
 
@@ -1411,6 +1417,7 @@ async fn an_abort_queued_behind_a_load_leaves_no_window() {
             track: "4uLU6hMCjMI75M1A2tKUQC".to_owned(),
             title: "Song".to_owned(),
             start: Duration::ZERO,
+            at: Duration::ZERO,
         })
         .unwrap();
     commands.send(Command::Abort).unwrap();
@@ -1637,6 +1644,7 @@ async fn neither_the_song_after_an_end_nor_a_press_right_after_it_waits() {
                 track: NEXT.to_owned(),
                 title: "Song".to_owned(),
                 start: Duration::ZERO,
+                at: Duration::ZERO,
             };
             *rig.next.lock().unwrap() = Some((rig.driver_commands(), load));
         }
@@ -1686,19 +1694,66 @@ async fn the_song_after_a_window_that_would_not_open_does_not_wait() {
     assert_eq!(rig.opened(), [NEXT]);
 }
 
-#[tokio::test]
-async fn a_press_made_while_a_new_window_opens_is_a_quick_one() {
-    let mut rig = rig();
+/// The next window takes `millis` to open.
+fn slow_window(rig: &Rig, millis: u64) {
     let clock = rig.clock.clone();
     rig.page.0.lock().unwrap().on_open = Some(Box::new(move || {
-        clock.advance(Duration::from_secs(1));
+        clock.advance(Duration::from_millis(millis));
     }));
+}
+
+#[tokio::test]
+async fn a_single_press_after_a_slow_window_is_not_delayed() {
+    let mut rig = rig();
+    slow_window(&rig, 1_500);
     rig.load(ID).await;
+    rig.pass(200).await;
     rig.calls();
 
     rig.load(NEXT).await;
 
-    assert_eq!(rig.opened(), Vec::<String>::new());
+    assert_eq!(rig.opened(), [NEXT]);
+}
+
+#[tokio::test]
+async fn five_quick_presses_while_a_new_window_opens_load_two_pages() {
+    let mut rig = rig();
+    slow_window(&rig, 1_500);
+    // The driver gets to them only once the window is open.
+    for id in [ID, NEXT, THIRD, FOURTH, FIFTH] {
+        rig.engine.load(&spotify(id), Duration::ZERO).unwrap();
+        rig.engine.set_playing(true);
+        rig.clock.advance(Duration::from_millis(100));
+    }
+    rig.settle().await;
+    assert_eq!(rig.opened(), [ID]);
+
+    rig.pass(400).await;
+
+    assert_eq!(rig.opened(), [FIFTH]);
+}
+
+#[tokio::test]
+async fn a_page_asked_for_while_the_next_song_is_loaded_is_still_counted() {
+    let clock = FakeClock::at(1_700_000_000_000);
+    let gate = Arc::new(Gate::open(MemoryGate::default(), clock, || {}));
+    let asks: Arc<Mutex<Option<WebHandle>>> = Arc::default();
+    let driver = Arc::clone(&asks);
+    // The account is checked in the middle of a load: the driver's thread may
+    // ask for the song before at that moment.
+    let account = move || {
+        if let Some(handle) = driver.lock().unwrap().take() {
+            handle.asked(1);
+        }
+        true
+    };
+    let (mut engine, handle, _commands) = web_engine(Arc::clone(&gate), account, || Duration::ZERO);
+    engine.load(&spotify(ID), Duration::ZERO).unwrap();
+    *asks.lock().unwrap() = Some(handle);
+
+    engine.load(&spotify(NEXT), Duration::ZERO).unwrap();
+
+    assert_eq!(gate.starts(), Some(1));
 }
 
 /// The driver's own loop wakes for a held back page, on a paused clock.
@@ -1709,9 +1764,9 @@ async fn the_loop_asks_for_a_held_back_page_when_the_presses_stop() {
         FakeClock::at(1_700_000_000_000),
         || {},
     ));
-    let (mut engine, handle, commands) = web_engine(gate, || true);
-    let page = FakePage::default();
     let from = tokio::time::Instant::now();
+    let (mut engine, handle, commands) = web_engine(gate, || true, move || from.elapsed());
+    let page = FakePage::default();
     let driver = Driver::new(
         page.clone(),
         handle,

@@ -140,7 +140,12 @@ pub struct Driving {
 pub fn engine<R: Runtime>(app: &AppHandle<R>) -> (WebEngine, Driving) {
     let player = app.state::<SpotifyPlayer>();
     let sink = app.clone();
-    let (engine, handle, commands) = web_engine(Arc::clone(&player.gate), move || connected(&sink));
+    let clock = SystemClock::default();
+    let (engine, handle, commands) = web_engine(
+        Arc::clone(&player.gate),
+        move || connected(&sink),
+        move || clock.monotonic(),
+    );
     // Set once: the app makes one engine.
     let _ = player.web.set(handle.clone());
     (engine, Driving { handle, commands })

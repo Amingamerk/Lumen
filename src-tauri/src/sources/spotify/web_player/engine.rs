@@ -20,6 +20,8 @@ pub enum Command {
         track: String,
         title: String,
         start: Duration,
+        /// When the engine took it, by the engine's clock.
+        at: Duration,
     },
     Playing(bool),
     Seek(Duration),
@@ -118,6 +120,8 @@ pub struct WebEngine {
     commands: mpsc::UnboundedSender<Command>,
     /// Whether the playback account is connected.
     connected: Box<dyn Fn() -> bool + Send>,
+    /// Stamps each load, as the driver may get to it much later.
+    clock: Box<dyn Fn() -> Duration + Send>,
     loaded: bool,
     /// What the driver was last told of keeping the window.
     kept: bool,
@@ -127,6 +131,7 @@ pub struct WebEngine {
 pub fn web_engine(
     gate: Arc<Gate>,
     connected: impl Fn() -> bool + Send + 'static,
+    clock: impl Fn() -> Duration + Send + 'static,
 ) -> (WebEngine, WebHandle, mpsc::UnboundedReceiver<Command>) {
     let (commands, received) = mpsc::unbounded_channel();
     let handle = WebHandle {
@@ -138,6 +143,7 @@ pub fn web_engine(
         handle: handle.clone(),
         commands,
         connected: Box::new(connected),
+        clock: Box::new(clock),
         loaded: false,
         kept: false,
     };
@@ -169,22 +175,29 @@ impl Engine for WebEngine {
             self.stop();
             return Err(EngineError::Unplayable);
         }
-        let generation = {
+        let (generation, unrecorded) = {
             let mut state = self.handle.lock();
+            let unrecorded = state.unrecorded;
             *state = State {
                 generation: state.generation + 1,
                 position: start,
                 duration: Duration::ZERO,
                 unrecorded: false,
             };
-            state.generation
+            (state.generation, unrecorded)
         };
+        // The driver may have asked for the last song's page since the settle
+        // above.
+        if unrecorded {
+            self.handle.gate.record_start();
+        }
         self.loaded = true;
         self.send(Command::Load {
             generation,
             track: track_id.clone(),
             title: title.clone(),
             start,
+            at: (self.clock)(),
         });
         Ok(())
     }

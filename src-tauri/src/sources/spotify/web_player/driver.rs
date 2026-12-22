@@ -80,7 +80,8 @@ pub struct Driver<P, E> {
     playing: Option<Playing>,
     /// The generation of a load that has been taken and is not `playing` yet.
     loading: Option<u64>,
-    /// When the last load was taken. `None` if the next one is not to wait.
+    /// When the engine took the last load. `None` if the next one is not to
+    /// wait.
     loaded_at: Option<Duration>,
     volume: u8,
     /// Whether there may be a window.
@@ -324,7 +325,8 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
                 track,
                 title,
                 start,
-            } => self.load(generation, &track, &title, start).await,
+                at,
+            } => self.load(generation, &track, &title, start, at).await,
             Command::Playing(wanted) => {
                 let now = (self.clock)();
                 let mut resumed = None;
@@ -362,17 +364,25 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         }
     }
 
-    /// Takes a load up. Its page is asked for at once, unless it came in quick
-    /// succession with the one before.
-    async fn load(&mut self, generation: u64, track: &str, title: &str, start: Duration) {
+    /// Takes up a load the engine took `at`. Its page is asked for at once,
+    /// unless it came in quick succession with the one before.
+    async fn load(
+        &mut self,
+        generation: u64,
+        track: &str,
+        title: &str,
+        start: Duration,
+        at: Duration,
+    ) {
         // The window that is open falls silent before it goes anywhere. One that
         // will not is closed, and the new song gets a window of its own.
         self.loading = Some(generation);
         self.silence().await;
         let now = (self.clock)();
+        // By when each was made: the driver may get to them much later.
         let quick = self
             .loaded_at
-            .is_some_and(|at| now.saturating_sub(at) < SETTLE);
+            .is_some_and(|before| at.saturating_sub(before) < SETTLE);
         // The song before is not to go on while this one waits.
         if quick && self.open && self.page.leave().await.is_err() {
             self.destroy().await;
@@ -384,13 +394,10 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
             wait: quick.then_some(Wait::Until(now + SETTLE)),
         });
         self.loading = None;
+        // Before the page is asked for, as a failure there forgets it.
+        self.loaded_at = Some(at);
         if !quick {
             self.ask().await;
-        }
-        // Read again: a new window takes a while, and presses made meanwhile
-        // are still quick ones. A load that has failed already is not counted.
-        if self.live() {
-            self.loaded_at = Some((self.clock)());
         }
     }
 
