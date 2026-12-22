@@ -88,10 +88,11 @@ pub(super) fn waiting() -> String {
 /// song's side so that the first one ends it: [`PLACES`] is listed whole before
 /// its first row. A song in any of those places counts.
 ///
-/// `CROSS JOIN` makes SQLite look up the song's entries by its Track, not read
-/// every playlist's.
+/// `INDEXED BY` (the index of the primary key) walks the songs by their ids.
+/// Where all are Spotify's, SQLite would read the table instead, in import order
+/// and so past every song looked up so far.
 const LOOKUPS_PENDING: &str = "SELECT EXISTS (
-    SELECT 1 FROM track_sources s
+    SELECT 1 FROM track_sources s INDEXED BY sqlite_autoindex_track_sources_1
     WHERE s.kind = 'spotify'
     AND s.source_id NOT IN (SELECT source_id FROM spotify_isrc)
     AND NOT EXISTS (
@@ -101,7 +102,7 @@ const LOOKUPS_PENDING: &str = "SELECT EXISTS (
     AND (
         EXISTS (SELECT 1 FROM spotify_likes l WHERE l.track_id = s.track_id)
         OR EXISTS (
-            SELECT 1 FROM playlist_entries e CROSS JOIN playlists p ON p.id = e.playlist_id
+            SELECT 1 FROM playlist_entries e JOIN playlists p ON p.id = e.playlist_id
             WHERE e.track_id = s.track_id
         )
     )

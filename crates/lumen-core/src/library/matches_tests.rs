@@ -624,6 +624,41 @@ fn asking_for_a_lookup_costs_the_same_however_large_the_library() {
     );
 }
 
+/// A library that came from a Spotify import holds Spotify songs only, and its
+/// statistics, taken at every open, then say that asking for that kind narrows
+/// nothing. Matching leaves the looked-up songs first in import order, which
+/// must not be the order they are walked in.
+#[test]
+fn asking_for_a_lookup_does_not_walk_past_the_songs_already_looked_up() {
+    for count in [500_u128, 1_000] {
+        let library = with_imported(0);
+        let import = library.spotify_import().unwrap().unwrap();
+        // Spotify's ids do not rise in the order songs are imported.
+        let songs: Vec<_> = (1..=count)
+            .map(|n| {
+                let mut song = imported(n);
+                song.sources[0].id = format!("{:022}", n * 7_919 % 10_007);
+                (n as usize, song)
+            })
+            .collect();
+        library.store_spotify_page(&songs, import).unwrap();
+        library.conn().execute_batch("ANALYZE").unwrap();
+
+        for done in [songs.len() / 2, songs.len() * 9 / 10] {
+            for (_, song) in &songs[..done] {
+                library
+                    .keep_spotify_meta(&song.sources[0].id, &SpotifyMeta::default())
+                    .unwrap();
+            }
+            let conn = library.conn();
+            let mut asking = conn.prepare(LOOKUPS_PENDING).unwrap();
+            assert!(asking.query_row([], |row| row.get::<_, bool>(0)).unwrap());
+            let steps = asking.get_status(StatementStatus::VmStep);
+            assert!(steps < 500, "{steps} steps, {done} of {count} looked up");
+        }
+    }
+}
+
 #[test]
 fn an_unknown_song_has_no_match() {
     let (library, _) = memory();
