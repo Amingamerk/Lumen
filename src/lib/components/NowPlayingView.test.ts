@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { appStores, deferred, fakeBridge, playerState, queueSlice, tracks } from '../testing';
-import type { TrackLyrics, TrackRow } from '../ipc';
+import type { PlaybackStatus, TrackLyrics, TrackRow } from '../ipc';
 import NowPlayingView from './NowPlayingView.svelte';
 
 function open(onclose = () => {}, extra: Record<string, unknown> = {}) {
@@ -35,6 +35,30 @@ describe('NowPlayingView', () => {
 
     await fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(onclose).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets the backdrop drift only while a song plays or is on its way', async () => {
+    const { player } = open();
+    const still = () =>
+      screen.getByTestId('now-playing-backdrop').classList.contains('paused');
+    const become = async (status: PlaybackStatus) => {
+      player.state = playerState({ status });
+      await tick();
+    };
+
+    // Loading and reconnecting keep it going, so it does not stop between two songs.
+    for (const status of ['playing', 'loading', 'reconnecting'] as const) {
+      await become(status);
+      expect(still(), status).toBe(false);
+    }
+    for (const status of ['paused', 'idle', 'ended', 'error'] as const) {
+      await become(status);
+      expect(still(), status).toBe(true);
+    }
+
+    player.state = null;
+    await tick();
+    expect(still()).toBe(true);
   });
 
   it('puts the focus on the close button, and gives it back when closed', async () => {
