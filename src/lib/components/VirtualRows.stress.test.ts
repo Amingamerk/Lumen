@@ -10,6 +10,32 @@ import VirtualRows from './VirtualRows.svelte';
 const TOTAL = 10_000;
 const ROW_HEIGHT = 56;
 const VIEWPORT_HEIGHT = 560; // 10 rows visible; + 2 * 8 overscan = max 27 rows
+const MAX_SCROLL = TOTAL * ROW_HEIGHT - VIEWPORT_HEIGHT;
+
+// Few jumps, as each long one builds every row again. Uneven steps: some keep part of
+// the rows in view and some replace them all, forwards and back, on and between row edges.
+const SCROLL_OFFSETS = [
+  0, // first: the range is clipped at the top
+  37,
+  180,
+  505,
+  1_300,
+  9_001,
+  61_234,
+  140_777,
+  MAX_SCROLL / 2, // middle
+  MAX_SCROLL / 2 + 123,
+  MAX_SCROLL / 2 + 851,
+  200_003, // back up
+  333_333,
+  418_919,
+  497_001,
+  MAX_SCROLL - 5_000,
+  MAX_SCROLL - 1_111,
+  MAX_SCROLL - 400,
+  MAX_SCROLL - 23,
+  MAX_SCROLL, // last: the range is clipped at the bottom
+];
 
 function makeTrack(index: number, addedAt?: number): TrackRow {
   return {
@@ -66,7 +92,7 @@ function trackResizeObservers() {
 }
 
 describe('VirtualRows & TrackTable stress', () => {
-  it('caps DOM rows across 100 scroll offsets in a 10,000-row VirtualRows and cleans up listeners', async () => {
+  it('caps DOM rows across scroll offsets in a 10,000-row VirtualRows and cleans up listeners', async () => {
     const observers = trackResizeObservers();
     const scroller = document.createElement('div');
     scroller.setAttribute('data-scroller', '');
@@ -95,10 +121,8 @@ describe('VirtualRows & TrackTable stress', () => {
       });
 
       const list = within(scroller).getByRole('list');
-      const maxScroll = TOTAL * ROW_HEIGHT - VIEWPORT_HEIGHT;
 
-      for (let i = 0; i < 100; i += 1) {
-        const offset = Math.floor((maxScroll * i) / 99);
+      for (const offset of SCROLL_OFFSETS) {
         list.getBoundingClientRect = () => new DOMRect(0, -offset, 900, TOTAL * ROW_HEIGHT);
         await fireEvent.scroll(scroller);
         expect(list.querySelectorAll('li').length).toBeLessThanOrEqual(40);
@@ -209,14 +233,12 @@ describe('VirtualRows & TrackTable stress', () => {
       });
 
       const body = within(scroller).getAllByRole('rowgroup')[1];
-      const maxScroll = TOTAL * ROW_HEIGHT - VIEWPORT_HEIGHT;
 
       await waitFor(() => {
         expect(within(scroller).queryByRole('columnheader', { name: 'Date added' })).toBeTruthy();
       });
 
-      for (let i = 0; i < 100; i += 1) {
-        const offset = Math.floor((maxScroll * i) / 99);
+      for (const offset of SCROLL_OFFSETS) {
         body.getBoundingClientRect = () => new DOMRect(0, -offset, 1000, TOTAL * ROW_HEIGHT);
         await fireEvent.scroll(scroller);
         const dataRows = scroller.querySelectorAll('[data-track-row]');
