@@ -707,6 +707,75 @@ async fn each_serious_answer_gets_the_gates_reaction() {
     assert_eq!(rejected.runs(), 1);
 }
 
+/// What yt-dlp says when YouTube limits the account.
+const ACCOUNT_LIMITED: &str = "ERROR: [youtube] x: Video unavailable. This content isn't available, try again later. Your account has been rate-limited by YouTube for up to an hour. It is recommended to use `-t sleep` to add a delay between video requests to avoid exceeding the rate limit.";
+
+fn cooling_for(secs: u64) -> GateView {
+    GateView::CoolingDown {
+        until_ms: (NOW_S + secs) * 1_000,
+    }
+}
+
+#[tokio::test]
+async fn youtubes_account_limit_cools_the_gate_down_for_an_hour() {
+    let warning = ACCOUNT_LIMITED.replacen("ERROR", "WARNING", 1);
+    let both = format!("ERROR: x: HTTP Error 429: Too Many Requests\n{ACCOUNT_LIMITED}");
+    let shouted = ACCOUNT_LIMITED.to_uppercase();
+    for (success, stderr) in [
+        (false, ACCOUNT_LIMITED.to_owned()),
+        // A warning on a run that otherwise worked counts too.
+        (true, warning),
+        (false, both),
+        (false, shouted),
+    ] {
+        let f = fixture(Fake {
+            success,
+            stdout: answer(STREAM, None),
+            stderr: stderr.clone(),
+            ..Fake::default()
+        });
+
+        let error = f.resolve().await.err().unwrap();
+
+        assert!(!error.is_about_the_song(), "{stderr}");
+        assert!(!error.worth_retrying(), "{stderr}");
+        assert_eq!(f.youtube.status().gate, cooling_for(3_600), "{stderr}");
+        assert!(f.resolve().await.is_err());
+        assert_eq!(f.runs(), 1, "{stderr}");
+    }
+}
+
+#[tokio::test]
+async fn the_hour_holds_after_a_restart() {
+    let f = fixture(failing(ACCOUNT_LIMITED));
+    let _ = f.resolve().await;
+
+    let restarted = Service::new(
+        Account::new(MemoryStore::default()),
+        FakeTransport::default(),
+        f.clock.clone(),
+        f._gate.path().join("youtube-gate.json"),
+        |_| {},
+    );
+
+    assert_eq!(restarted.status().gate, cooling_for(3_600));
+}
+
+#[tokio::test]
+async fn a_plain_429_keeps_the_usual_backoff() {
+    for stderr in [
+        "ERROR: x: HTTP Error 429: Too Many Requests",
+        "ERROR: x: Too Many Requests",
+    ] {
+        let f = fixture(failing(stderr));
+
+        let error = f.resolve().await.err().unwrap();
+
+        assert_eq!(error, ResolveError::RateLimited, "{stderr}");
+        assert_eq!(f.youtube.status().gate, cooling_for(60), "{stderr}");
+    }
+}
+
 #[test]
 fn a_new_resolver_and_a_shutdown_sweep_leftover_jars() {
     let f = fixture(Fake::default());
@@ -735,6 +804,7 @@ fn only_answers_that_could_change_are_worth_asking_again() {
     for error in [
         AuthRejected,
         RateLimited,
+        AccountLimited,
         BotCheck,
         Unavailable,
         MissingYtDlp,

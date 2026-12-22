@@ -72,6 +72,9 @@ pub enum ResolveError {
     AuthRejected,
     #[error("YouTube Music asked Lumen to slow down")]
     RateLimited,
+    /// yt-dlp's "rate-limited by YouTube", which names up to an hour.
+    #[error("YouTube Music limited this account for up to an hour")]
+    AccountLimited,
     #[error("YouTube Music answered with a bot check")]
     BotCheck,
     #[error("no audio format was available for this song")]
@@ -129,6 +132,7 @@ impl ResolveError {
                     | Self::Closed
                     | Self::AuthRejected
                     | Self::RateLimited
+                    | Self::AccountLimited
                     | Self::BotCheck
                     | Self::AccountChanged
                     | Self::Offline
@@ -142,6 +146,7 @@ impl ResolveError {
         match self {
             Self::AuthRejected => Verdict::Rejected,
             Self::RateLimited => Verdict::RateLimited { retry_after: None },
+            Self::AccountLimited => Verdict::HourLimited { retry_after: None },
             Self::BotCheck => Verdict::BotCheck,
             // Nothing reached YouTube, or the song itself is the problem.
             Self::Unavailable

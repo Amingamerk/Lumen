@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 const FIRST_BACKOFF_MS: u64 = 60_000;
 const MAX_BACKOFF_MS: u64 = 3_600_000;
+/// The least wait of [`Verdict::HourLimited`].
+const HOUR_LIMIT_MS: u64 = 3_600_000;
 const MAX_FAILURES: u32 = 3;
 
 /// What one run's outcome means to the gate.
@@ -15,6 +17,10 @@ pub enum Verdict {
     Success,
     /// A 429. `retry_after` is the header as received.
     RateLimited {
+        retry_after: Option<String>,
+    },
+    /// A rate limit that is not asked again for at least an hour.
+    HourLimited {
         retry_after: Option<String>,
     },
     /// A captcha or "unusual traffic" answer.
@@ -69,11 +75,15 @@ impl GateState {
                 self.failures = 0;
                 self.rate_limits = 0;
             }
-            Verdict::RateLimited { retry_after } => {
-                let minimum = retry_after
+            Verdict::RateLimited { retry_after } | Verdict::HourLimited { retry_after } => {
+                let least = match verdict {
+                    Verdict::HourLimited { .. } => HOUR_LIMIT_MS,
+                    _ => 0,
+                };
+                let asked = retry_after
                     .as_deref()
                     .and_then(|value| parse_retry_after(value, now_ms));
-                self.cool_down(minimum.unwrap_or(0), now_ms, jitter);
+                self.cool_down(asked.unwrap_or(0).max(least), now_ms, jitter);
             }
             // A cool-down too, so Resume cannot send the next request at once.
             Verdict::BotCheck => {
@@ -208,6 +218,30 @@ mod tests {
                 "{header}"
             );
         }
+    }
+
+    #[test]
+    fn an_hour_limit_waits_an_hour_or_a_longer_retry_after() {
+        let hour = |retry_after: Option<&str>| Verdict::HourLimited {
+            retry_after: retry_after.map(str::to_owned),
+        };
+        for (header, waited) in [(None, 3_600), (Some("120"), 3_600), (Some("9000"), 9_000)] {
+            assert_eq!(
+                wait(&mut GateState::default(), hour(header), 0),
+                waited * 1_000,
+                "{header:?}"
+            );
+        }
+        // Jitter only adds, and a longer running cool-down stays.
+        let jittered = wait(&mut GateState::default(), hour(None), 900_000);
+        assert_eq!(jittered, 4_500_000);
+        let mut state = GateState::default();
+        wait(&mut state, limited(Some("9000")), 0);
+        assert_eq!(wait(&mut state, hour(None), 0), 9_000_000);
+        // Nor does a later 429 shorten the hour.
+        let mut state = GateState::default();
+        wait(&mut state, hour(None), 0);
+        assert_eq!(wait(&mut state, limited(None), 0), 3_600_000);
     }
 
     #[test]

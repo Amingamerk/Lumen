@@ -30,7 +30,7 @@ pub use lookup::LookupError;
 const UNREADABLE_SESSION: &str = "Lumen could not read the Spotify sign-in";
 /// Said when a pull needs a sign-in and there is none.
 const SIGN_IN_NEEDED: &str = "Spotify needs a new sign-in";
-const COOLING_DOWN: &str = "Spotify asked Lumen to slow down; try again in a little while";
+const COOLING_DOWN: &str = "Spotify asked Lumen to slow down; try again later";
 const LIBRARY_UNREADABLE: &str = "Lumen could not read its library";
 
 /// Where the import stands. The wire shape is mirrored in `src/lib/ipc.ts`.
