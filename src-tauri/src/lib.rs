@@ -15,7 +15,9 @@ pub(crate) use lumen_core::{
     art, catalog, guard, library, matching, queue, recs, release, resolver, secrets, state, sync,
 };
 
+use logging::start::StartTimer;
 use startup::Failure;
+use std::time::Instant;
 use tauri::{Manager, RunEvent, WindowEvent};
 
 /// Builds the app and runs its event loop until the last window closes.
@@ -23,6 +25,8 @@ use tauri::{Manager, RunEvent, WindowEvent};
 /// Only one instance ever runs, so there is one session and one rate limiter. A
 /// second launch focuses the running window and exits.
 pub fn run() -> Result<(), tauri::Error> {
+    // First: the log's line about the start counts from here.
+    let timer = StartTimer::new(Instant::now());
     let args: Vec<String> = std::env::args_os()
         .skip(1)
         .map(|arg| arg.to_string_lossy().into_owned())
@@ -38,8 +42,10 @@ pub fn run() -> Result<(), tauri::Error> {
         tracing::warn!("no app identity: {error}");
     }
     let stages = startup::Stages::default();
-    let result = match startup::require_libmpv(startup::load_libmpv) {
-        Ok(()) => build_and_run(context, args, &logs, &stages, paths.as_ref())
+    let loaded = startup::require_libmpv(startup::load_libmpv);
+    timer.mark("libmpv");
+    let result = match loaded {
+        Ok(()) => build_and_run(context, args, &logs, &stages, &timer, paths.as_ref())
             .map_err(|error| (startup::classify(&stages, from_setup(&error)), error)),
         Err(failure) => Err((
             failure,
@@ -48,6 +54,7 @@ pub fn run() -> Result<(), tauri::Error> {
     };
     if let Err((failure, error)) = &result {
         logging::start_failed(error);
+        timer.finish();
         // Written down before the box waits on the user, who may end Lumen there.
         logs.flush();
         // A `--list` run is scripted: a box would wait for nobody.
@@ -69,6 +76,7 @@ fn build_and_run(
     args: Vec<String>,
     logs: &logging::Logs,
     stages: &startup::Stages,
+    timer: &StartTimer,
     paths: Option<&paths::AppPaths>,
 ) -> Result<(), tauri::Error> {
     let paths = stages.mark(
@@ -84,6 +92,7 @@ fn build_and_run(
     let quit_on_close = ipc::tray::wants_quit_on_close(&args);
     let play_file = audio::play_file_arg(std::env::args_os().skip(1));
     let exit_logs = logs.clone();
+    let exit_timer = timer.clone();
     tauri::Builder::default()
         // First, so a second launch exits before it sets anything up.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -113,39 +122,56 @@ fn build_and_run(
         })
         .manage(logs.clone())
         .manage(paths.clone())
+        .manage(timer.clone())
         .manage(ipc::SharedState::new(state::AppState::from_args(args)))
         .setup({
             let stages = stages.clone();
             let logs = logs.clone();
+            let timer = timer.clone();
             let paths = paths.clone();
             move |app| {
                 // The single-instance plugin has run by now: a second launch has
                 // already exited, so the log's files may rotate.
                 logs.rotate_from_now();
                 tracing::info!("Lumen {} started", env!("CARGO_PKG_VERSION"));
+                timer.mark("app");
                 stages.mark(Failure::Folders, ipc::art::start(app.handle()))?;
+                timer.mark("art");
                 stages.mark(Failure::Folders, ipc::youtube::start(app.handle(), &paths))?;
+                timer.mark("youtube");
                 // Session-only flag starts false on every launch; shared with HistoryWriter.
                 app.manage(ipc::private_session::PrivateSessionHandle::default());
                 stages.mark(
                     Failure::Folders,
                     ipc::library::start(app.handle(), list, keep, &paths),
                 )?;
+                timer.mark("library");
                 ipc::lyrics::start(app.handle());
+                timer.mark("lyrics");
                 ipc::spotify::start(app.handle(), list, &paths)?;
+                timer.mark("spotify");
                 ipc::spotify_playback::start(app.handle(), list, &paths)?;
+                timer.mark("spotify-playback");
                 ipc::spotify_player::start(app.handle());
+                timer.mark("spotify-player");
                 ipc::soundcloud::start(app.handle(), list, &paths)?;
+                timer.mark("soundcloud");
                 // After the account and the library, which it uses.
                 ipc::youtube_import::start(app.handle());
+                timer.mark("youtube-import");
                 ipc::matching::start(app.handle());
+                timer.mark("matching");
                 // After every service it asks, and long after the window shows.
                 ipc::auto_update::start(app.handle(), list);
+                timer.mark("auto-update");
                 app.manage(ipc::review::ReviewHandle::default());
                 ipc::playback::start(app.handle(), &paths)?;
+                timer.mark("playback");
                 // After the resolver, whose yt-dlp it keeps current.
                 ipc::ytdlp_update::start(app.handle(), &paths);
+                timer.mark("ytdlp-update");
                 stages.mark(Failure::Player, ipc::player::start(app.handle(), play_file))?;
+                timer.mark("player");
                 // Never on at launch; the tray menu and the window turn it on.
                 app.manage(ipc::mini::MiniPlayer::default());
                 app.manage(ipc::window_controls::Maximized::default());
@@ -153,13 +179,18 @@ fn build_and_run(
                 // Shows the window. What follows is not needed to draw it, and
                 // no command or event is handled before setup returns.
                 ipc::window_state::restore_and_start(app.handle(), list)?;
+                timer.mark(logging::start::WINDOW);
                 ipc::radio::start(app.handle());
+                timer.mark("radio");
                 ipc::release::start(app.handle(), list);
+                timer.mark("release");
                 // After the library, whose switch it reads, and the player its
                 // menu drives.
                 ipc::tray::start(app.handle(), quit_on_close);
+                timer.mark("tray");
                 // It follows the player, and needs the window.
                 ipc::media::start(app.handle());
+                timer.mark("media");
                 Ok(())
             }
         })
@@ -314,6 +345,7 @@ fn build_and_run(
                 ipc::spotify_player::stop(app);
                 ipc::player::stop(app);
                 ipc::library::stop(app);
+                exit_timer.finish();
                 // Last, so what the others report on the way out is written.
                 exit_logs.flush();
             }

@@ -10,6 +10,7 @@
 
 mod rotate;
 mod scrub;
+pub mod start;
 
 use std::fmt::Display;
 use std::io::{self, Write};

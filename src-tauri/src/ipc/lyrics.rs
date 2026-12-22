@@ -2,7 +2,7 @@
 //! blocking thread, fetches from LRCLIB over HTTPS on miss, caches the result,
 //! and returns parsed synced/plain lyrics to the webview.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use tauri::{AppHandle, Manager, Runtime, State};
 use uuid::Uuid;
@@ -17,21 +17,29 @@ use crate::lyrics::{
 };
 
 /// Shared LRCLIB HTTP client owned by Tauri state.
-#[derive(Clone)]
+#[derive(Default)]
 pub struct LyricsHandle {
-    client: Option<Arc<LrclibClient>>,
+    client: OnceLock<Option<Arc<LrclibClient>>>,
 }
 
-/// Initializes the shared LRCLIB HTTP client at app startup.
+impl LyricsHandle {
+    /// The client, made on the first lookup: most starts never need it.
+    fn client(&self) -> Option<Arc<LrclibClient>> {
+        self.client
+            .get_or_init(|| match LrclibClient::new() {
+                Ok(client) => Some(Arc::new(client)),
+                Err(error) => {
+                    tracing::warn!("lyrics client could not start: {error}");
+                    None
+                }
+            })
+            .clone()
+    }
+}
+
+/// Registers the lyrics state at app startup.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
-    let client = match LrclibClient::new() {
-        Ok(client) => Some(Arc::new(client)),
-        Err(error) => {
-            tracing::warn!("lyrics client could not start: {error}");
-            None
-        }
-    };
-    app.manage(LyricsHandle { client });
+    app.manage(LyricsHandle::default());
 }
 
 /// Returns synced or plain lyrics for `track_id`, using the SQLite cache first
@@ -88,7 +96,7 @@ pub async fn get_lyrics(
         ));
     };
 
-    let Some(client) = lyrics.client.as_ref().map(Arc::clone) else {
+    let Some(client) = lyrics.client() else {
         return Err(IpcError::Lyrics(crate::lyrics::LyricsError::Network));
     };
     let lookup = client.lookup(&query).await?;
@@ -112,4 +120,19 @@ pub async fn get_lyrics(
     .await?;
 
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_client_is_made_on_first_use_and_kept() {
+        let handle = LyricsHandle::default();
+        assert!(handle.client.get().is_none());
+
+        let first = handle.client().unwrap();
+
+        assert!(Arc::ptr_eq(&first, &handle.client().unwrap()));
+    }
 }
