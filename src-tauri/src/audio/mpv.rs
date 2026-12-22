@@ -117,6 +117,7 @@ impl MpvEngine {
         let timeline = Arc::default();
         let epoch: Arc<AtomicU64> = Arc::default();
         let events = MpvEvents {
+            crossfade: Arc::clone(&crossfade),
             primary: Arc::clone(&primary),
             timeline: Arc::clone(&timeline),
             epoch: Arc::clone(&epoch),
@@ -328,11 +329,11 @@ impl Engine for MpvEngine {
     fn set_playing(&mut self, playing: bool) {
         // A fade is called off by a pause. The song that follows is still
         // staged, and fades in over what is left of this one once it plays on.
-        if !playing {
+        if playing {
+            self.crossfade.resume();
+        } else {
             self.crossfade.pause();
-            return;
         }
-        let _ = self.mpv().set_property("pause", false);
     }
 
     fn seek(&mut self, position: Duration) {
@@ -343,6 +344,8 @@ impl Engine for MpvEngine {
         let _ = self
             .mpv()
             .command("seek", &[&seconds(position), "absolute+exact"]);
+        // After the command: the seek may have brought the fade near.
+        self.crossfade.wake();
     }
 
     fn set_volume(&mut self, volume: u8) {
@@ -429,6 +432,11 @@ impl MpvEngine {
         self.mpv()
     }
 
+    /// How many hold the crossfade: its runners are among them.
+    pub fn crossfade_holders(&self) -> usize {
+        Arc::strong_count(&self.crossfade)
+    }
+
     pub fn is_staged(&self) -> bool {
         self.staged.is_some()
     }
@@ -445,6 +453,8 @@ pub struct MpvEvents {
     primary: Primary,
     timeline: Arc<Mutex<Timeline>>,
     epoch: Arc<AtomicU64>,
+    /// Told when the song's length or place is new.
+    crossfade: Arc<Crossfade>,
 }
 
 /// One event for the player, stamped with the media it is about.
@@ -523,10 +533,18 @@ impl MpvEvents {
     pub(crate) fn hear(&self, event: libmpv2::Result<Event<'_>>) -> Option<Heard> {
         let mut timeline = lock(&self.timeline);
         let event = translate(&mut timeline, event, Instant::now())?;
+        // Under the lock, which whatever begins other media takes too.
+        let stamped = self.epoch.load(Ordering::SeqCst);
+        drop(timeline);
+        // A seek that has landed, or a song that turned out to be of another
+        // length, can bring the fade near. With no other lock held: the fade
+        // has its own.
+        if matches!(event, EngineEvent::Loaded | EngineEvent::Duration) {
+            self.crossfade.wake();
+        }
         Some(Heard {
             event,
-            // Under the lock, which whatever begins other media takes too.
-            stamped: self.epoch.load(Ordering::SeqCst),
+            stamped,
             epoch: Arc::clone(&self.epoch),
         })
     }

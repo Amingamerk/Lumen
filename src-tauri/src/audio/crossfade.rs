@@ -6,8 +6,12 @@
 //! reads where the outgoing song is from mpv, so the fade follows the audio and
 //! not a clock of its own. Everything it does to the decks it does under
 //! [`Crossfade::state`], so a cancel never meets a half-done fade step.
+//!
+//! Far from the fade it sleeps, and is woken when the fade may have come
+//! nearer (see [`nap`]). It waits on that same lock, so whoever changes
+//! something and then wakes it under the lock is never missed.
 
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
 use std::thread;
 use std::time::Duration;
 
@@ -27,8 +31,17 @@ pub(super) fn current(primary: &Primary) -> Arc<Mpv> {
     Arc::clone(&primary.read().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// How often the runner looks at the outgoing song and sets the volumes.
+/// How often the runner looks at the outgoing song and sets the volumes, during
+/// the fade and just before it.
 const TICK: Duration = Duration::from_millis(25);
+
+/// The longest the runner sleeps without a look, and so the most a fade can be
+/// late by if the song moves on in a way nobody is told of.
+const LONG_NAP: Duration = Duration::from_secs(1);
+
+/// How long before the fade the runner is back at every [`TICK`]: room for a
+/// wait that runs over, and for mpv telling the position in steps.
+const NEAR: Duration = Duration::from_millis(200);
 
 /// How much further from the end than the fade began the outgoing song may be
 /// found before the fade is called off: it was sought back.
@@ -39,6 +52,33 @@ const ABORT_SLACK: Duration = Duration::from_millis(250);
 struct Ramp {
     length: Duration,
     progress: f64,
+}
+
+/// What a look found out about the outgoing song.
+#[derive(Debug, Clone, Copy)]
+struct Look {
+    paused: bool,
+    /// What is left of it, if mpv says.
+    remaining: Option<Duration>,
+}
+
+/// How long the runner may sleep before it next looks. A song runs out no
+/// faster than the clock, so it is never past the start of the fade unless it
+/// was sought, set playing, or given another length or crossfade: each of those
+/// wakes the runner. A stall only makes it look again too early.
+fn nap(fading: bool, look: Look, fade: Duration) -> Duration {
+    if fading {
+        return TICK;
+    }
+    if look.paused {
+        return LONG_NAP;
+    }
+    look.remaining.map_or(TICK, |remaining| {
+        remaining
+            .saturating_sub(fade)
+            .saturating_sub(NEAR)
+            .clamp(TICK, LONG_NAP)
+    })
 }
 
 struct State {
@@ -54,6 +94,9 @@ struct State {
     deck: Option<Arc<Mpv>>,
     /// Set while the two are being faded.
     ramp: Option<Ramp>,
+    /// How often a runner has looked at the outgoing song.
+    #[cfg(test)]
+    looks: u32,
 }
 
 pub(super) struct Crossfade {
@@ -62,6 +105,8 @@ pub(super) struct Crossfade {
     extra: Vec<(String, String)>,
     user_agent: String,
     state: Mutex<State>,
+    /// Wakes a sleeping runner.
+    woken: Condvar,
 }
 
 /// What a test can see of the crossfade.
@@ -76,6 +121,11 @@ pub(crate) struct Snapshot {
     pub filters: (String, Option<String>),
     /// Whether the outgoing and the incoming deck are paused.
     pub paused: (bool, Option<bool>),
+    /// How often a runner has looked at the outgoing song.
+    pub looks: u32,
+    /// The length of the fade under way: what was left of the outgoing song
+    /// when it began, or the whole crossfade.
+    pub fade_length: Option<Duration>,
 }
 
 impl Crossfade {
@@ -93,7 +143,10 @@ impl Crossfade {
                 device: None,
                 deck: None,
                 ramp: None,
+                #[cfg(test)]
+                looks: 0,
             }),
+            woken: Condvar::new(),
         })
     }
 
@@ -102,7 +155,17 @@ impl Crossfade {
     }
 
     pub fn set_secs(&self, secs: u8) {
-        lock(&self.state).secs = secs;
+        let mut state = lock(&self.state);
+        state.secs = secs;
+        self.woken.notify_all();
+    }
+
+    /// Has a sleeping runner look again: the song may be nearer its fade than
+    /// it was. Under the lock the runner reads and goes to sleep by, so a wake
+    /// that comes between the two is not lost.
+    pub fn wake(&self) {
+        let _state = lock(&self.state);
+        self.woken.notify_all();
     }
 
     /// Takes the user's volume and sets the player, or both decks while a fade
@@ -128,6 +191,15 @@ impl Crossfade {
         let mut state = lock(&self.state);
         let _ = self.primary_deck().set_property("pause", true);
         self.abort(&mut state);
+        self.woken.notify_all();
+    }
+
+    /// Plays the player on. A runner that sleeps as for a paused song looks
+    /// again at once.
+    pub fn resume(&self) {
+        let _state = lock(&self.state);
+        let _ = self.primary_deck().set_property("pause", false);
+        self.woken.notify_all();
     }
 
     /// Calls a fade off, as a pause or a seek does: the outgoing song is back at
@@ -174,6 +246,7 @@ impl Crossfade {
         let generation = {
             let mut state = lock(&self.state);
             state.generation += 1;
+            self.woken.notify_all();
             state.generation
         };
         let this = Arc::clone(self);
@@ -211,6 +284,7 @@ impl Crossfade {
         if let Some(deck) = state.deck.take() {
             retire(deck);
         }
+        self.woken.notify_all();
     }
 
     /// The outgoing song ended while the two were faded, and the player goes on
@@ -222,6 +296,7 @@ impl Crossfade {
         let deck = state.deck.take()?;
         state.generation += 1;
         state.ramp = None;
+        self.woken.notify_all();
         let _ = deck.set_property("volume", f64::from(state.volume));
         // Its clock is read from here on. mpv answers an observation with the
         // current value.
@@ -265,20 +340,34 @@ impl Crossfade {
             }
             state.deck = Some(deck);
         }
-        loop {
-            thread::sleep(TICK);
-            let mut state = lock(&self.state);
-            if state.generation != generation {
-                return;
+        let mut state = lock(&self.state);
+        while state.generation == generation {
+            #[cfg(test)]
+            {
+                state.looks += 1;
             }
-            if !self.step(&mut state) {
+            let Some(look) = self.step(&mut state) else {
                 // The incoming song could not be opened: the outgoing one
                 // plays on to its end, and the song is loaded at its turn.
                 if let Some(deck) = state.deck.take() {
                     retire(deck);
                 }
                 return;
-            }
+            };
+            let fade = Duration::from_secs(u64::from(state.secs));
+            let nap = nap(state.ramp.is_some(), look, fade);
+            state = if nap > TICK {
+                self.woken
+                    .wait_timeout(state, nap)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0
+            } else {
+                // A step this short needs no wake, and a sleep keeps its time
+                // better than a wait that can be woken.
+                drop(state);
+                thread::sleep(nap);
+                lock(&self.state)
+            };
         }
     }
 
@@ -313,44 +402,44 @@ impl Crossfade {
         Some(Arc::new(mpv))
     }
 
-    /// One look at the outgoing song. `false` once the incoming deck is known
+    /// One look at the outgoing song. `None` once the incoming deck is known
     /// to have failed.
-    fn step(&self, state: &mut State) -> bool {
-        let Some(deck) = state.deck.clone() else {
-            return true;
-        };
+    fn step(&self, state: &mut State) -> Option<Look> {
         let primary = self.primary_deck();
+        let paused = primary.get_property::<bool>("pause").unwrap_or(true);
         let read = |name| primary.get_property::<f64>(name).ok();
-        let (Some(position), Some(duration)) = (read("time-pos"), read("duration")) else {
-            return true;
+        let remaining = read("time-pos")
+            .zip(read("duration"))
+            .map(|(position, duration)| duration_of(duration - position));
+        let look = Look { paused, remaining };
+        let (Some(deck), Some(remaining)) = (state.deck.clone(), remaining) else {
+            return Some(look);
         };
-        let remaining = duration_of(duration - position);
         let secs = Duration::from_secs(u64::from(state.secs));
         if state.ramp.is_none() {
             // A paused song does not run out, and a fade begins with the last
             // `secs` of it.
-            let paused = primary.get_property::<bool>("pause").unwrap_or(true);
             // A seek in progress has not landed: where the song is now is not
             // where it will be.
             let seeking = primary.get_property::<bool>("seeking").unwrap_or(false);
             if paused || seeking || remaining > secs {
-                return true;
+                return Some(look);
             }
             let Some(length) = ramp_length(state.secs, remaining) else {
-                return true;
+                return Some(look);
             };
             // Nothing is open on a deck whose song failed to load.
             if deck.get_property::<String>("path").is_err() {
-                return false;
+                return None;
             }
             // The incoming song must be long enough to be faded into, as the
             // outgoing one was to be faded out of: else it would end on a deck
             // nobody listens to. It is loaded gaplessly at its turn instead.
             // Its length is not known until it has opened: look again then.
             match deck.get_property::<f64>("duration") {
-                Err(_) => return true,
+                Err(_) => return Some(look),
                 Ok(incoming) if !can_crossfade(state.secs, duration_of(incoming)) => {
-                    return false;
+                    return None;
                 }
                 Ok(_) => {}
             }
@@ -360,19 +449,18 @@ impl Crossfade {
             });
             self.apply_levels(state);
             let _ = deck.set_property("pause", false);
-            return true;
+            return Some(look);
         }
         // A seek or a pause that came between two looks calls the fade off.
-        let paused = primary.get_property::<bool>("pause").unwrap_or(true);
         if paused || remaining > secs + ABORT_SLACK {
             self.abort(state);
-            return true;
+            return Some(look);
         }
         if let Some(ramp) = &mut state.ramp {
             ramp.progress = fade_progress(ramp.length, remaining);
         }
         self.apply_levels(state);
-        true
+        Some(look)
     }
 
     #[cfg(test)]
@@ -396,6 +484,8 @@ impl Crossfade {
                 paused(&self.primary_deck()),
                 state.deck.as_deref().map(paused),
             ),
+            looks: state.looks,
+            fade_length: state.ramp.map(|ramp| ramp.length),
         }
     }
 }
@@ -413,4 +503,84 @@ pub(super) fn retire(deck: Arc<Mpv>) {
     let _ = thread::Builder::new()
         .name("mpv-retire".to_owned())
         .spawn(move || drop(deck));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FADE: Duration = Duration::from_secs(6);
+
+    fn playing(left_ms: u64) -> Look {
+        Look {
+            paused: false,
+            remaining: Some(Duration::from_millis(left_ms)),
+        }
+    }
+
+    fn waits(look: Look) -> Duration {
+        nap(false, look, FADE)
+    }
+
+    #[test]
+    fn far_from_the_fade_the_wait_is_the_longest_one() {
+        assert_eq!(waits(playing(200_000)), LONG_NAP);
+        assert_eq!(waits(playing(7_200)), LONG_NAP);
+    }
+
+    #[test]
+    fn a_wait_ends_before_the_fade_is_near() {
+        assert_eq!(waits(playing(6_700)), Duration::from_millis(500));
+        assert_eq!(waits(playing(6_300)), Duration::from_millis(100));
+    }
+
+    #[test]
+    fn near_the_fade_and_past_it_the_wait_is_one_step() {
+        for left in [6_210, 6_200, 6_000, 2_000, 200, 0] {
+            assert_eq!(waits(playing(left)), TICK, "{left} ms left");
+        }
+    }
+
+    #[test]
+    fn no_wait_runs_past_the_start_of_the_fade() {
+        for until_fade in 0..3_000 {
+            let wait = waits(playing(6_000 + until_fade));
+            let limit = Duration::from_millis(until_fade).max(TICK);
+            assert!(wait <= limit, "{until_fade} ms to go: {wait:?}");
+        }
+    }
+
+    #[test]
+    fn a_seek_into_the_fade_or_a_longer_crossfade_ends_the_long_waits() {
+        assert_eq!(waits(playing(200_000)), LONG_NAP);
+        assert_eq!(waits(playing(4_000)), TICK);
+        let song = playing(10_000);
+        assert_eq!(nap(false, song, Duration::from_secs(2)), LONG_NAP);
+        assert_eq!(nap(false, song, Duration::from_secs(12)), TICK);
+    }
+
+    #[test]
+    fn a_paused_song_is_looked_at_seldom_however_near_its_fade() {
+        for left in [200_000, 6_100, 100] {
+            let look = Look {
+                paused: true,
+                ..playing(left)
+            };
+            assert_eq!(waits(look), LONG_NAP, "{left} ms left");
+        }
+    }
+
+    #[test]
+    fn the_fade_itself_goes_step_by_step() {
+        assert_eq!(nap(true, playing(5_000), FADE), TICK);
+    }
+
+    #[test]
+    fn a_song_mpv_says_nothing_about_is_looked_at_again_soon() {
+        let look = Look {
+            paused: false,
+            remaining: None,
+        };
+        assert_eq!(waits(look), TICK);
+    }
 }

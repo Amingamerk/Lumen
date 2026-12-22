@@ -7,6 +7,8 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use libmpv2::events::{Event, PropertyData};
+
 use super::mpv::{Heard, MpvEngine, MpvEvents, Step};
 use super::{Engine, EngineError, EngineEvent, Equalizer, Media};
 
@@ -1248,4 +1250,208 @@ fn filters_cleared_while_the_deck_is_built_are_cleared_on_it_too() {
     wait_for("the deck", || engine.crossfade_snapshot().deck);
     let seen = engine.crossfade_snapshot();
     assert_eq!(Some(&seen.filters.0), seen.filters.1.as_ref(), "{seen:?}");
+}
+
+// The runner sleeps until the fade is near, and is woken when that changes.
+
+/// A crossfade of `secs` staged behind a 30 s song, with the incoming deck
+/// built: the fade is far off.
+fn staged_far_from_the_fade(name: &str, secs: u8) -> (Scratch, MpvEngine, MpvEvents) {
+    let scratch = Scratch::new(name);
+    let first = scratch.tone("first.wav", Duration::from_secs(30));
+    let next = scratch.tone("next.wav", Duration::from_secs(25));
+    let (mut engine, mut events) = engine();
+    crossfading_before(&mut engine, &mut events, secs, &first, &next);
+    wait_for("the deck", || engine.crossfade_snapshot().deck);
+    (scratch, engine, events)
+}
+
+/// Returns just after the runner has looked at the song: far from the fade it
+/// then sleeps about a second, so a look much sooner than that is one it was
+/// woken for.
+fn after_a_look(engine: &MpvEngine) -> u32 {
+    let before = engine.crossfade_snapshot().looks;
+    let started = Instant::now();
+    loop {
+        let looks = engine.crossfade_snapshot().looks;
+        if looks != before {
+            return looks;
+        }
+        assert!(started.elapsed() < PATIENCE, "the runner stopped looking");
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Whether the runner looks again long before its next sleep is over.
+fn looks_at_once(engine: &MpvEngine, looks: u32) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_millis(500) {
+        if engine.crossfade_snapshot().looks != looks {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+    false
+}
+
+/// How often the runner looks during `time`.
+fn looks_during(engine: &MpvEngine, time: Duration) -> u32 {
+    let before = engine.crossfade_snapshot().looks;
+    thread::sleep(time);
+    engine.crossfade_snapshot().looks - before
+}
+
+/// How long the fade is, once it has begun.
+fn fade_length(engine: &MpvEngine) -> Duration {
+    let mut length = None;
+    wait_for("the fade to begin", || {
+        length = engine.crossfade_snapshot().fade_length;
+        length.is_some()
+    });
+    length.unwrap()
+}
+
+/// A fade begun on time covers all but a moment of the crossfade: one begun a
+/// sleep too late is much shorter.
+fn began_on_time(length: Duration, secs: u64) -> bool {
+    length >= Duration::from_secs(secs) - Duration::from_millis(150)
+}
+
+#[test]
+fn far_from_the_fade_and_while_paused_the_runner_looks_about_once_a_second() {
+    let (_scratch, mut engine, _events) = staged_far_from_the_fade("xfade-idle", 2);
+    after_a_look(&engine);
+    let playing = looks_during(&engine, Duration::from_millis(3_000));
+    assert!(playing <= 5, "{playing} looks in 3 s");
+
+    engine.set_playing(false);
+    after_a_look(&engine);
+    let paused = looks_during(&engine, Duration::from_millis(3_000));
+    assert!(paused <= 5, "{paused} looks in 3 s");
+}
+
+#[test]
+fn a_pause_a_play_a_seek_and_a_new_length_wake_the_runner() {
+    let (_scratch, mut engine, _events) = staged_far_from_the_fade("xfade-wake", 2);
+    let changes: [(&str, fn(&mut MpvEngine)); 4] = [
+        ("pause", |engine| engine.set_playing(false)),
+        ("play", |engine| engine.set_playing(true)),
+        ("seek", |engine| engine.seek(Duration::from_secs(5))),
+        ("crossfade length", |engine| engine.set_crossfade(4)),
+    ];
+    for (name, change) in changes {
+        let looks = after_a_look(&engine);
+        change(&mut engine);
+        assert!(looks_at_once(&engine, looks), "{name}");
+    }
+}
+
+#[test]
+fn what_mpv_says_of_a_new_length_or_a_landed_seek_wakes_the_runner() {
+    let (_scratch, engine, events) = staged_far_from_the_fade("xfade-heard", 2);
+    let heard: [fn() -> Event<'static>; 2] = [
+        || Event::PlaybackRestart,
+        || Event::PropertyChange {
+            name: "duration",
+            change: PropertyData::Double(31.0),
+            reply_userdata: 2,
+        },
+    ];
+    for event in heard {
+        let looks = after_a_look(&engine);
+        assert!(events.hear(Ok(event())).is_some());
+        assert!(looks_at_once(&engine, looks));
+    }
+}
+
+#[test]
+fn a_cancel_ends_the_runner_at_once() {
+    let scratch = Scratch::new("xfade-runner-ends");
+    let first = scratch.tone("first.wav", Duration::from_secs(30));
+    let next = scratch.tone("next.wav", Duration::from_secs(25));
+    let (mut engine, mut events) = engine();
+    engine.set_crossfade(2);
+    play(&mut engine, &first);
+    until(&mut events, EngineEvent::Loaded);
+    let without_runner = engine.crossfade_holders();
+    assert!(engine.set_next(Some(&Media::File(next))));
+    wait_for("the deck", || engine.crossfade_snapshot().deck);
+    after_a_look(&engine);
+
+    assert!(!engine.set_next(None));
+
+    let started = Instant::now();
+    while engine.crossfade_holders() > without_runner {
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "the runner is still asleep"
+        );
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn the_fade_begins_as_far_from_the_end_as_the_crossfade_is_long() {
+    let scratch = Scratch::new("xfade-on-time");
+    let first = scratch.tone("first.wav", Duration::from_millis(6_300));
+    let next = scratch.tone("next.wav", Duration::from_millis(5_000));
+    let (mut engine, mut events) = engine();
+    crossfading_before(&mut engine, &mut events, 2, &first, &next);
+
+    let length = fade_length(&engine);
+
+    assert!(began_on_time(length, 2), "{length:?}");
+}
+
+#[test]
+fn a_seek_to_just_before_the_fade_still_begins_it_on_time() {
+    let (_scratch, mut engine, mut events) = staged_far_from_the_fade("xfade-seek-near", 2);
+    after_a_look(&engine);
+
+    // 0.4 s before the fade, well within one long sleep.
+    engine.seek(Duration::from_millis(27_600));
+    until(&mut events, EngineEvent::Loaded);
+
+    let length = fade_length(&engine);
+    assert!(began_on_time(length, 2), "{length:?}");
+}
+
+#[test]
+fn playing_on_just_before_the_fade_begins_it_on_time() {
+    let (_scratch, mut engine, mut events) = staged_far_from_the_fade("xfade-play-near", 2);
+    engine.set_playing(false);
+    engine.seek(Duration::from_millis(27_600));
+    until(&mut events, EngineEvent::Loaded);
+    // Past whatever the seek woke it for: it now sleeps as for a paused song.
+    after_a_look(&engine);
+    after_a_look(&engine);
+
+    engine.set_playing(true);
+
+    let length = fade_length(&engine);
+    assert!(began_on_time(length, 2), "{length:?}");
+}
+
+#[test]
+fn a_longer_crossfade_that_reaches_the_song_begins_at_once() {
+    let (_scratch, mut engine, mut events) = staged_far_from_the_fade("xfade-longer", 2);
+    engine.seek(Duration::from_millis(24_000));
+    until(&mut events, EngineEvent::Loaded);
+    after_a_look(&engine);
+    let looks = after_a_look(&engine);
+
+    // Under 6 s are left, and the fade now asked for is 8.
+    let at = engine
+        .primary_deck()
+        .get_property::<f64>("time-pos")
+        .unwrap();
+    let left = Duration::from_secs_f64(30.0 - at);
+    engine.set_crossfade(8);
+
+    assert!(looks_at_once(&engine, looks));
+    let length = fade_length(&engine);
+    assert!(
+        length + Duration::from_millis(150) >= left,
+        "{length:?} of {left:?}"
+    );
 }
