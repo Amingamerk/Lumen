@@ -141,6 +141,7 @@ const invokeCases: InvokeCase[] = [
     { tracks: [] },
   ],
   ['createPlaylist', 'createPlaylist', ['Road trip'], 'create_playlist', [{ name: 'Road trip' }], { id: 'p1' }],
+  ['saveQueueAsPlaylist', 'saveQueueAsPlaylist', ['Tonight'], 'save_queue_as_playlist', [{ name: 'Tonight' }], { id: 'p1' }],
   ['renamePlaylist', 'renamePlaylist', ['p1', 'New name'], 'rename_playlist', [{ id: 'p1', name: 'New name' }]],
   ['deletePlaylist', 'deletePlaylist', ['p1'], 'delete_playlist', [{ id: 'p1' }]],
   ['pullPlaylistUpdates', 'pullPlaylistUpdates', ['p1'], 'pull_playlist_updates', [{ id: 'p1' }], { added: 2, signingIn: false }],

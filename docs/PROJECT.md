@@ -559,7 +559,9 @@ The 2026-12 redesign is specified in [design/redesign.md](design/redesign.md); w
 - **Player bar (bottom)**: artwork + title, like and **Start radio**, controls, seek bar, volume, queue button.
 - **Start radio** is a button on every playable song row (search, library, playlists, import lists and the Queue)
   and in the player bar, except on a Search result only Spotify has.
-- **Queue panel** (right side, toggle) with drag-to-reorder.
+- **Queue panel** (right side, toggle) with drag-to-reorder. **Save as playlist** in its header asks for a name
+  and makes a local playlist of the current song and everything after it, autoplay's picks included, in queue
+  order; a song queued twice is in it twice. Played songs are not included, and the queue plays on unchanged.
 - Small **source badge** (YT / SC / SP) on each track.
 - Keyboard: Space play/pause, Ctrl+F search, Ctrl+Left/Right prev/next, Shift+Left/Right seek 5 s back or
   forward, Ctrl+Up/Down volume, Alt+Left/Right (or the mouse's side buttons) back and forward. Media keys work

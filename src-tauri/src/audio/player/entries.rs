@@ -461,6 +461,21 @@ impl<E: Engine> Player<E> {
         self.history_window(offset, limit).read()
     }
 
+    /// The current song and every one after it, as they are at this moment.
+    /// A song playing by itself comes as the Track to keep, which the library
+    /// may not have yet; all others come as their ids. It asks the library
+    /// nothing.
+    pub fn songs_ahead(&self) -> (Option<Track>, Vec<Uuid>) {
+        let Some(current) = self.queue.current() else {
+            let alone = self.current_track();
+            let row = self.direct.as_ref().map(|direct| direct.row.id);
+            let ids = row.filter(|_| alone.is_none()).into_iter().collect();
+            return (alone, ids);
+        };
+        let ahead = std::iter::once(current).chain(self.queue.upcoming());
+        (None, ahead.map(|entry| entry.track).collect())
+    }
+
     /// The Track of an entry, as the library holds it.
     pub(super) fn find(&self, id: Uuid) -> Option<Track> {
         self.tracks.track(id)

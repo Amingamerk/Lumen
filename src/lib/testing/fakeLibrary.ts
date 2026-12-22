@@ -309,6 +309,14 @@ export function createFakeLibrary(
       announcePlaylists(list.id);
       return summaryOf(list);
     },
+    // The fake holds no Queue, so the playlist it makes is empty.
+    async saveQueueAsPlaylist(name: string): Promise<PlaylistSummary> {
+      await ctx.command('saveQueueAsPlaylist', name);
+      const list = { id: `p${part.lists.length + 1}`, name: name.trim(), entries: [] };
+      part.lists = [...part.lists, list];
+      announcePlaylists(list.id);
+      return summaryOf(list);
+    },
     async renamePlaylist(id: string, name: string) {
       await ctx.command('renamePlaylist', id, name);
       listOf(id).name = name.trim();

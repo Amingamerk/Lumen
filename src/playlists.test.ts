@@ -2,7 +2,8 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import App from './App.svelte';
-import { appStores, fakeBridge, showSearch } from './lib/testing';
+import { appStores, fakeBridge, playerState, showSearch } from './lib/testing';
+import { deferred } from './lib/testing/deferred';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
 const main = () => within(screen.getByRole('main'));
@@ -346,5 +347,94 @@ describe('an imported playlist', () => {
     );
     expect(screen.queryByText('Deleted imported playlists')).toBeNull();
     expect(screen.queryByText('No imported playlists were deleted.')).toBeNull();
+  });
+});
+
+describe('saving the queue as a playlist', () => {
+  async function openSaving() {
+    const bridge = fakeBridge();
+    await openApp(bridge);
+    bridge.emitPlayer(playerState({ upcoming: 2, queueRevision: 1 }));
+    // Rust says when the panel is open.
+    bridge.emit({
+      route: { view: 'home' },
+      queueOpen: true,
+      canGoBack: false,
+      canGoForward: false,
+      entry: 0,
+      revision: 1,
+    });
+    const button = await screen.findByRole('button', { name: 'Save as playlist' });
+    button.focus();
+    await fireEvent.click(button);
+    const dialog = await screen.findByRole('dialog', { name: 'Save queue as playlist' });
+    const box = within(dialog).getByRole<HTMLInputElement>('textbox', {
+      name: 'Name of a new playlist',
+    });
+    return { bridge, button, dialog, box };
+  }
+
+  it('asks for a name, saves it and says so', async () => {
+    const { bridge, button, dialog, box } = await openSaving();
+    expect(document.activeElement).toBe(box);
+    const save = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Save' });
+    expect(save.disabled).toBe(true);
+
+    await fireEvent.input(box, { target: { value: 'Tonight' } });
+    await fireEvent.submit(box.closest('form') as HTMLFormElement);
+
+    await waitFor(() => expect(screen.getByText('Saved the queue as “Tonight”')).toBeTruthy());
+    expect(bridge.commands).toContainEqual(['saveQueueAsPlaylist', 'Tonight']);
+    expect(sidebar().getByRole('link', { name: 'Tonight, playlist' })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('keeps the name and says why when the save fails', async () => {
+    const { bridge, dialog, box } = await openSaving();
+    bridge.failCommands = 'the library failed';
+
+    await fireEvent.input(box, { target: { value: 'Tonight' } });
+    await fireEvent.submit(box.closest('form') as HTMLFormElement);
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.textContent).toContain('the library failed');
+    expect(box.value).toBe('Tonight');
+
+    // The next try may go through.
+    bridge.failCommands = null;
+    await fireEvent.submit(box.closest('form') as HTMLFormElement);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(sidebar().getByRole('link', { name: 'Tonight, playlist' })).toBeTruthy();
+  });
+
+  it('makes one playlist from two submits, and stays open until it is made', async () => {
+    const { bridge, dialog, box } = await openSaving();
+    const reply = deferred<undefined>();
+    bridge.beforeReply = (name) => (name === 'saveQueueAsPlaylist' ? reply.promise : undefined);
+    const form = box.closest('form') as HTMLFormElement;
+    const save = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Save' });
+
+    await fireEvent.input(box, { target: { value: 'Tonight' } });
+    await fireEvent.submit(form);
+    expect(save.disabled).toBe(true);
+    await fireEvent.submit(form);
+    await fireEvent.keyDown(box, { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    reply.resolve(undefined);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const saves = bridge.commands.filter(([name]) => name === 'saveQueueAsPlaylist');
+    expect(saves).toHaveLength(1);
+  });
+
+  it('saves nothing on Escape and gives the focus back', async () => {
+    const { bridge, button, box } = await openSaving();
+
+    await fireEvent.keyDown(box, { key: 'Escape' });
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(bridge.commands.map(([name]) => name)).not.toContain('saveQueueAsPlaylist');
+    expect(document.activeElement).toBe(button);
   });
 });

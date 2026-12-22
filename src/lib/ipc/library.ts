@@ -123,6 +123,11 @@ export interface LibraryBridge {
   getPlaylistSlice(id: string, offset: number, limit: number): Promise<TrackSlice>;
   // The answer to each of these arrives as an event.
   createPlaylist(name: string): Promise<PlaylistSummary>;
+  /**
+   * Makes a playlist of the current song and what comes next. Rust takes the
+   * songs from its Queue.
+   */
+  saveQueueAsPlaylist(name: string): Promise<PlaylistSummary>;
   renamePlaylist(id: string, name: string): Promise<void>;
   deletePlaylist(id: string): Promise<void>;
   /**
@@ -183,6 +188,8 @@ export const libraryBridge: LibraryBridge = {
   getPlaylistSlice: (id, offset, limit) =>
     invoke<TrackSlice>('get_playlist_slice', { id, offset, limit }),
   createPlaylist: (name) => invoke<PlaylistSummary>('create_playlist', { name }),
+  saveQueueAsPlaylist: (name) =>
+    invoke<PlaylistSummary>('save_queue_as_playlist', { name }),
   renamePlaylist: (id, name) => invoke('rename_playlist', { id, name }),
   deletePlaylist: (id) => invoke('delete_playlist', { id }),
   pullPlaylistUpdates: (id) => invoke<PullPlaylistResult>('pull_playlist_updates', { id }),

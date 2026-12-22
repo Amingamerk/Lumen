@@ -429,6 +429,12 @@ impl PlayerHandle {
         window.read()
     }
 
+    /// See [`Player::songs_ahead`]. The player is let go of before the answer
+    /// is used.
+    pub fn songs_ahead(&self) -> (Option<Track>, Vec<Uuid>) {
+        lock(&self.player).songs_ahead()
+    }
+
     /// Shows `row` as loading and announces it, for the play command of
     /// `press`: nothing if a later one has been made.
     pub fn begin_stream(

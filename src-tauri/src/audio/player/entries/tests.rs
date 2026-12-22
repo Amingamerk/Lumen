@@ -1611,3 +1611,27 @@ fn a_song_that_is_gone_is_left_out_of_a_slice_and_still_counted() {
     assert_eq!((upcoming.total, shown(&upcoming)), (2, vec![three]));
     assert_eq!((played.total, shown(&played)), (3, vec![two, one]));
 }
+
+#[test]
+fn what_is_ahead_is_the_current_song_and_every_one_after_it() {
+    let mut rig = rig(3);
+    let [one, two, three] = [0, 1, 2].map(|n| FakeTracks::ids(3)[n]);
+    let mut list = vec![one, two];
+    list.extend(std::iter::repeat_n(three, 5_000));
+    rig.player.play_list(list, 1).unwrap();
+    let before = rig.player.state().queue_revision;
+
+    let (alone, ids) = rig.player.songs_ahead();
+
+    assert_eq!(alone, None);
+    assert_eq!(ids.len(), 5_001);
+    assert_eq!(ids[..2], [two, three]);
+    assert_eq!(rig.player.state().queue_revision, before);
+}
+
+#[test]
+fn nothing_is_ahead_of_an_empty_queue() {
+    let rig = rig(1);
+
+    assert_eq!(rig.player.songs_ahead(), (None, Vec::new()));
+}
