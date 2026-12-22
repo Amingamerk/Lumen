@@ -165,6 +165,9 @@ pub(super) struct PickContext<'a> {
     pub current: Uuid,
     pub upcoming: &'a [Uuid],
     pub failed: &'a [Uuid],
+    /// What sounded in this launch and may be newer than the Snapshot, the
+    /// latest last. Empty if the library was just read.
+    pub heard: &'a [Uuid],
     pub near: Near<'a>,
 }
 
@@ -275,6 +278,7 @@ impl Snapshot {
                 current,
                 upcoming,
                 failed: &[],
+                heard: &[],
                 near: Near::default(),
             },
         )
@@ -309,7 +313,7 @@ impl Snapshot {
             (!self.is_by(id, &barred) && !queued.contains(&place) && !failed.contains(&place))
                 .then_some(id)
         };
-        let lately = self.lately(weights, context.recently_played);
+        let lately = self.lately(weights, context.recently_played, context.heard);
         let held: HashSet<usize> = lately.iter().copied().collect();
         let offered = self.songs_of(context.near.offered.into_iter().flatten());
         let artists = self.artists_of(context.near.songs);
@@ -342,7 +346,7 @@ impl Snapshot {
     /// The [`Self::song_of`] numbers of the songs held back from picks as
     /// played lately.
     pub fn held_back(&self, weights: &Weights, history: &[Uuid]) -> HashSet<usize> {
-        self.lately(weights, history).into_iter().collect()
+        self.lately(weights, history, &[]).into_iter().collect()
     }
 
     /// The user's own songs for a radio, at most `limit`, the highest scoring
@@ -354,7 +358,7 @@ impl Snapshot {
         history: &[Uuid],
         limit: usize,
     ) -> Vec<Uuid> {
-        let held: HashSet<usize> = self.lately(weights, history).into_iter().collect();
+        let held: HashSet<usize> = self.lately(weights, history, &[]).into_iter().collect();
         let mut found: Vec<(f64, Option<u64>, Uuid)> = (0..self.songs.len())
             .filter(|place| !held.contains(place))
             .filter_map(|place| {
@@ -433,7 +437,7 @@ impl Snapshot {
         }
         // Stable: of equals, the one named first stays first.
         named.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let lately = self.lately(weights, history);
+        let lately = self.lately(weights, history, &[]);
         let mut fresh = Vec::new();
         let mut held = Vec::new();
         for (place, _) in named {
@@ -477,22 +481,36 @@ impl Snapshot {
 
     /// The songs held back from a pick, the one heard longest ago first. What
     /// the Queue has passed counts as heard, also a song that failed before it
-    /// made a sound, and as heard after the rest: `history` may be newer than
-    /// the copy.
-    fn lately(&self, weights: &Weights, history: &[Uuid]) -> Vec<usize> {
+    /// made a sound. The order is that of the copy's plays, then of what else
+    /// was passed, but the songs `heard` come after the copy's.
+    fn lately(&self, weights: &Weights, history: &[Uuid], heard: &[Uuid]) -> Vec<usize> {
         if weights.no_repeat == 0 {
             return Vec::new();
         }
-        let passed = history
+        let song = |id: &Uuid| self.song_of(*id);
+        let mut held = HashSet::new();
+        // Taken first, so that the copy's place of such a song is left out.
+        let mut newest: Vec<usize> = heard
             .iter()
             .rev()
-            .filter_map(|id| Some(self.tracks.get(id)?.song));
-        let mut held = HashSet::new();
-        let mut lately: Vec<usize> = passed
-            .chain(self.recent.iter().copied())
+            .filter_map(song)
             .filter(|&place| held.insert(place))
             .collect();
-        lately.reverse();
+        newest.reverse();
+        let mut lately: Vec<usize> = self
+            .recent
+            .iter()
+            .rev()
+            .copied()
+            .filter(|&place| held.insert(place))
+            .collect();
+        lately.append(&mut newest);
+        lately.extend(
+            history
+                .iter()
+                .filter_map(song)
+                .filter(|&place| held.insert(place)),
+        );
         lately
     }
 

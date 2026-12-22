@@ -67,6 +67,10 @@ pub trait Recommender: Send {
         self.recommend(tail, current, upcoming)
     }
 
+    /// The Track `id` started to sound. A Recommender that reads the library
+    /// behind the player may not have this play yet.
+    fn heard(&self, _: Uuid) {}
+
     /// Remembers a pick that could not start, for the lifetime of this player.
     fn failed_pick(&self, _: Uuid) {}
 }

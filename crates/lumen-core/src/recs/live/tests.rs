@@ -50,8 +50,10 @@ fn picks(recommender: &LibraryRecommender, wanted: Option<Uuid>) {
 #[test]
 fn it_reads_the_library_when_it_starts_and_again_after_a_change() {
     let library = library(1);
+    let interval = Duration::from_millis(100);
     let recommender =
-        LibraryRecommender::start(Arc::clone(&library), SharedCopy::default()).unwrap();
+        LibraryRecommender::start_every(Arc::clone(&library), SharedCopy::default(), interval)
+            .unwrap();
     picks(&recommender, Some(id(1)));
 
     let liked = Track {
@@ -207,7 +209,22 @@ fn a_song_played_since_the_copy_was_read_does_not_come_straight_back() {
 
     // Song 1 is played again and skipped, then song 2 starts, and the copy has
     // neither. All were played lately: 3 is the one heard longest ago.
+    recommender.heard(id(1));
+    recommender.heard(id(2));
     assert_eq!(recommender.recommend(&[id(1)], id(2), &[]), Some(id(3)));
+}
+
+#[test]
+fn after_a_restart_a_queued_pick_keeps_the_place_the_copy_gives_it() {
+    let library = library(3);
+    for n in 1..=3 {
+        let track = library.track(id(n.into())).unwrap().unwrap();
+        library.begin_play(n, &track, START_MS + n * 1_000).unwrap();
+    }
+    let recommender = ready(&library);
+
+    // Nothing has sounded yet: the restored Queue still passes 1, its pick.
+    assert_eq!(recommender.recommend(&[id(1)], id(3), &[]), Some(id(1)));
 }
 
 #[test]

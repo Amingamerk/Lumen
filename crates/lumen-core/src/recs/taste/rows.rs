@@ -75,7 +75,7 @@ impl Snapshot {
             .filter(|&(_, id)| self.is_by(id, &artists))
             .map(|(place, _)| place)
             .collect();
-        let lately = self.lately(weights, &[]);
+        let lately = self.lately(weights, &[], &[]);
         let held: HashSet<usize> = lately.iter().copied().collect();
         let fresh: Vec<usize> = theirs.difference(&held).copied().collect();
         if fresh.is_empty() {

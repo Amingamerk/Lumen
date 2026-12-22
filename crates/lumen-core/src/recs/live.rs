@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::copy::SharedCopy;
 use super::taste::{PickContext, WEIGHTS};
-use super::{Near, Recommender};
+use super::{Near, RECENT_HISTORY, Recommender};
 use crate::library::{Library, LibraryError};
 
 /// How long changes are gathered before the library is read again, so that
@@ -32,6 +32,8 @@ pub struct LibraryRecommender {
     library: Arc<Library>,
     copy: SharedCopy,
     failed: Mutex<HashSet<Uuid>>,
+    /// The last songs that sounded, the latest last.
+    heard: Mutex<Vec<Uuid>>,
 }
 
 impl LibraryRecommender {
@@ -41,6 +43,7 @@ impl LibraryRecommender {
             library,
             copy,
             failed: Mutex::default(),
+            heard: Mutex::default(),
         }
     }
 
@@ -52,6 +55,14 @@ impl LibraryRecommender {
 
     /// Reads the library on a thread of its own, soon and after each change.
     pub fn start(library: Arc<Library>, copy: SharedCopy) -> Result<Self, LibraryError> {
+        Self::start_every(library, copy, MIN_READ_INTERVAL)
+    }
+
+    fn start_every(
+        library: Arc<Library>,
+        copy: SharedCopy,
+        interval: Duration,
+    ) -> Result<Self, LibraryError> {
         let recommender = Self::new(library, copy);
         // One waiting word is enough: a read sees every change so far.
         let (changed, changes) = mpsc::sync_channel(1);
@@ -62,16 +73,16 @@ impl LibraryRecommender {
         let copy = recommender.copy.clone();
         thread::Builder::new()
             .name("recommender".to_owned())
-            .spawn(move || keep_up(&library, &copy, &changes))?;
+            .spawn(move || keep_up(&library, &copy, &changes, interval))?;
         Ok(recommender)
     }
 }
 
 /// Reads the library once, then after changes, until it is gone.
-fn keep_up(library: &Weak<Library>, copy: &SharedCopy, changes: &Receiver<()>) {
+fn keep_up(library: &Weak<Library>, copy: &SharedCopy, changes: &Receiver<()>, interval: Duration) {
     // Ends early at a change, or when there is nothing left to read for.
     let _ = changes.recv_timeout(FIRST_READ_DELAY);
-    keep_up_with(changes, GATHER, MIN_READ_INTERVAL, || {
+    keep_up_with(changes, GATHER, interval, || {
         let Some(library) = library.upgrade() else {
             return false;
         };
@@ -155,6 +166,11 @@ impl Recommender for LibraryRecommender {
             .iter()
             .copied()
             .collect();
+        let heard = self
+            .heard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         let mut recent = recently_played.to_vec();
         recent.extend(failed.iter().copied());
         copy.snapshot.pick_with_tail(
@@ -166,9 +182,19 @@ impl Recommender for LibraryRecommender {
                 current,
                 upcoming,
                 failed: &failed,
+                heard: &heard,
                 near,
             },
         )
+    }
+
+    fn heard(&self, id: Uuid) {
+        let mut heard = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        heard.retain(|&has| has != id);
+        heard.push(id);
+        if heard.len() > RECENT_HISTORY {
+            heard.remove(0);
+        }
     }
 
     fn failed_pick(&self, id: Uuid) {

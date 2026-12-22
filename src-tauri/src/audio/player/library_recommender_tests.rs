@@ -10,7 +10,7 @@ use super::Player;
 use crate::audio::{EngineEvent, FakeEngine, Media, TrackLookup};
 use crate::catalog::Track;
 use crate::library::Library;
-use crate::library::testing::{memory, song};
+use crate::library::testing::{START_MS, memory, song};
 use crate::queue::Repeat;
 use crate::recs::{LibraryRecommender, SharedCopy};
 
@@ -154,4 +154,24 @@ fn an_empty_library_leaves_playback_working_with_no_picks() {
     assert_eq!(player.next_track(), None);
     assert!(player.toggle_play().is_some());
     assert_eq!(player.state().upcoming, 0);
+}
+
+#[test]
+fn a_song_that_sounded_since_the_library_was_read_does_not_come_straight_back() {
+    let library = library(3);
+    for n in 1..=3 {
+        let track = library.track(id(n.into())).unwrap().unwrap();
+        library.begin_play(n, &track, START_MS + n * 1_000).unwrap();
+    }
+    // It reads now, and the plays below are written nowhere.
+    let (mut player, engine) = player(&library);
+    player.play_list(vec![id(1)], 0).unwrap();
+    open(&mut player, &engine);
+    player.play_list(vec![id(3)], 0).unwrap();
+    open(&mut player, &engine);
+
+    let state = player.next_track().expect("a recommendation");
+
+    // All were played lately: 2 is the one heard longest ago.
+    assert_eq!(state.current.unwrap().track.id, id(2));
 }
