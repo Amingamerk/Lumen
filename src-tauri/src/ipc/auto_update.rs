@@ -3,39 +3,39 @@
 //! service that was imported and is signed in for what is new, one service at a
 //! time, through the same paced requests as the user's own update. It never
 //! opens a login window and leaves out a service that is cooling down, paused,
-//! expired or busy.
+//! expired or busy. When a round is due is ruled in `sources::background`; here
+//! it is told what counts as using Lumen.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::ipc::Invoke;
+use tauri::{AppHandle, Manager, Runtime, State, Window, WindowEvent};
 
-use super::IpcError;
 use super::blocking;
 use super::library::{self, LibraryHandle};
 use super::soundcloud::SoundCloudHandle;
 use super::spotify::SpotifyHandle;
 use super::switch::KeptSwitch;
 use super::youtube_import::YoutubeImportHandle;
+use super::{IpcError, MAIN_WINDOW};
+use crate::audio::{PlaybackStatus, PlayerState};
 use crate::guard;
 use crate::library::Library;
-use crate::sources::background::Round;
+use crate::sources::background::{Activity, Round, keep_up};
+use crate::sources::youtube::{GateClock, SystemClock};
 
 /// The switch is kept in the library under this setting.
 const SETTING: KeptSwitch = KeptSwitch("auto_update_library");
-/// The first round waits this long after start, well after the window shows,
-/// so it never slows the start down.
-const START_DELAY: Duration = Duration::from_secs(20);
-/// Waited between two rounds.
-const EVERY: Duration = Duration::from_secs(3 * 60 * 60);
 /// Waited between two services of a round, on top of each one's own pacing.
 const SPACING: Duration = Duration::from_secs(15);
 
-/// Whether the quiet update is on.
+/// Whether the quiet update is on, and whether Lumen is in use.
 #[derive(Clone)]
 pub struct AutoUpdateHandle {
     enabled: Arc<AtomicBool>,
+    activity: Arc<Activity>,
 }
 
 impl AutoUpdateHandle {
@@ -43,6 +43,7 @@ impl AutoUpdateHandle {
     fn kept_in(library: Option<&Library>) -> Self {
         Self {
             enabled: Arc::new(AtomicBool::new(SETTING.enabled_in(library))),
+            activity: Arc::default(),
         }
     }
 
@@ -64,19 +65,58 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool) {
     let handle = AutoUpdateHandle::kept_in(library.as_deref());
     app.manage(handle.clone());
     // A `--list` run is scripted and has a library of its own: nothing updates it.
-    if list {
+    // Without a library there is nothing to update.
+    let Some(library) = library.filter(|_| !list) else {
         return;
-    }
+    };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(START_DELAY).await;
-        loop {
-            if handle.enabled() && guard::caught(round(&app, &handle)).await.is_err() {
-                tracing::error!("the background library update panicked");
-            }
-            tokio::time::sleep(EVERY).await;
-        }
+        let (app, handle) = (&app, &handle);
+        keep_up(
+            &library,
+            &handle.activity,
+            || handle.enabled(),
+            || SystemClock::default().jitter(),
+            move || async move {
+                if guard::caught(round(app, handle)).await.is_err() {
+                    tracing::error!("the background library update panicked");
+                }
+            },
+        )
+        .await;
     });
+}
+
+/// Runs each command as `handler` does, and notes the ones that say the user
+/// did something.
+pub fn noting_use(
+    handler: impl Fn(Invoke<tauri::Wry>) -> bool + Send + Sync + 'static,
+) -> impl Fn(Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if let Some(handle) = invoke.message.webview_ref().try_state::<AutoUpdateHandle>() {
+            handle.activity.command(invoke.message.command());
+        }
+        handler(invoke)
+    }
+}
+
+/// Bringing the window to the front is using Lumen, whatever is done in it.
+pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
+    if window.label() == MAIN_WINDOW
+        && matches!(event, WindowEvent::Focused(true))
+        && let Some(handle) = window.try_state::<AutoUpdateHandle>()
+    {
+        handle.activity.used();
+    }
+}
+
+/// So is a song playing, however it was started: a click, a media key, the tray.
+pub fn player_changed<R: Runtime>(app: &AppHandle<R>, state: &PlayerState) {
+    if let Some(handle) = app.try_state::<AutoUpdateHandle>() {
+        handle
+            .activity
+            .playing(state.status == PlaybackStatus::Playing);
+    }
 }
 
 /// Each service in turn, for as long as the switch is on.
@@ -127,6 +167,7 @@ pub async fn set_auto_update_library(
 mod tests {
     use super::*;
     use crate::library::testing::memory;
+    use crate::sources::background::{EVERY, START_DELAY};
 
     #[test]
     fn the_update_is_on_until_it_is_turned_off_and_the_choice_is_kept() {

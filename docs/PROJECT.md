@@ -209,13 +209,14 @@ ordinary user's client and stay quiet.
   ahead; the time it saves is added to the wait of the next background run, so there are no more runs over time,
   and two runs the user waits for stay 5 s apart. One pair goes closer: SoundCloud's address request follows the song lookup that named it after 150 ms,
   unless another request came between.
-- **Unattended jobs give up.** A Spotify import, a Spotify update and matching go on by themselves after a
-  cool-down, and stop at the third one of a run, keeping what they have. For the import and the update a run is
-  one start: at launch, after a sign-in, or by a button. It shows as stopped, and can be started again by hand
-  or goes on at the next launch. Matching shows as waiting and goes on with **Resume matching**, a new Spotify
-  import, update or sign-in, or the next launch. Its count starts again after a run that got to its end with no
-  SoundCloud cool-down left over, since the end of one starts another run, which counts on. A song the user picks
-  still gets its one search.
+- **Unattended jobs give up.** A Spotify import, a Spotify update and matching go on by themselves after a cool-down,
+  and stop at the third one of a run, keeping what they have. For the import and the update a run is one start: at
+  launch, after a sign-in, or by a button. It shows as stopped and can be started again by hand. An import, or an
+  update stopped while reading its playlists, also goes on at the next launch. An update stopped before that has
+  nothing kept to go on from: the next background update starts it again, while the sign-in is kept. Matching shows as
+  waiting and goes on with **Resume matching**, a new Spotify import, update or sign-in, or the next launch. Its count
+  starts again after a run that got to its end with no SoundCloud cool-down left over, since the end of one starts
+  another run, which counts on. A song the user picks still gets its one search.
 - **Cache everything cacheable:** metadata, search results, artwork, Spotify -> YouTube matches, stream URLs
   with their expiry. Never ask twice for something already known.
 - **Resolve only what is needed:** the current track and the next 1-2. No resolving whole playlists up front.
@@ -251,9 +252,16 @@ ordinary user's client and stay quiet.
 - **Updating an import asks for less.** For each service an update reads liked songs only down to the known ones and
   only the playlists that are new here (those already imported are never read again by an update, and nothing is ever
   removed), through the same session, gate, pacing and 429 handling as the import. A playlist's own new songs come
-  only from the user's **Pull new songs**. An update also runs in the background (Settings switch, on by default):
-  20 s after start, then every 3 hours, one service at a time, never opening a login window and skipping a service
-  that is cooling down, paused, expired or busy.
+  only from the user's **Pull new songs**. An update also runs in the background (Settings switch, on by default),
+  one service at a time, never opening a login window and skipping a service that is cooling down, paused, expired
+  or busy.
+- **The background update waits for use.** A round is due 3 hours plus a random 0-30 minutes after the last one
+  started, never sooner, and only if Lumen was used since: a song played, the window came to the front, the user
+  did something in it, or it was started. The time of the last round is kept in the library before the round's
+  first request, so restarts and crashes do not repeat it. A round comes at least 20 s after the start, or after
+  the first use once the wait is over; use in the last 20 s of the wait may bring it sooner. A wake or a long absence
+  brings one at most. A clock set back counts the wait anew from then; a clock set forward brings no extra round while
+  Lumen runs.
 - **YouTube Music import is paced.** It starts only on request and reads one `browse` page at a time through the
   YouTube Music gate, with a further 1-2 s (random) between pages, so a search or a song can go in between. A `429`,
   a refused session or a failed request stops it, and nothing is retried until the user asks.
@@ -639,11 +647,12 @@ playlist is read again: each service's `pull_playlist` queues just that playlist
 it through the same additive write (`library/playlists.rs`), so removed entries, a chosen name and hidden stay as they
 are. A playlist that could not be read is kept with what its listing then said (`left_out_playlists`) and is asked for
 again only once that differs, after 7 days where the listing said nothing, or by a full import. The background update
-is `ipc/auto_update.rs` (the setting `auto_update_library`, and the schedule) over `sources/background.rs` (a round
-that updates each ready service in turn). SoundCloud and YouTube Music name the account, and an update refuses another one before it writes
-anything. Spotify's replies do not: there the read of the liked songs has to end in three the last import listed, within
-five pages; where fewer than three can be read, its playlists have to tell, and where it left too few of both, the
-update goes on. The Spotify sign-in is not forgotten while an update runs.
+is `sources/background.rs` (when a round is due, and a round that updates each ready service in turn), wired by
+`ipc/auto_update.rs` (the setting `auto_update_library`, and what counts as use). SoundCloud and YouTube Music name
+the account, and an update refuses another one before it writes anything. Spotify's replies do not: there the read of
+the liked songs has to end in three the last import listed, within five pages; where fewer than three can be read, its
+playlists have to tell, and where it left too few of both, the update goes on. The Spotify sign-in is not forgotten
+while an update runs.
 `sources/import.rs` holds what the three share.
 
 `sources/mod.rs` holds the `Source` trait, `sources/headers.rs` builds consistent web-client headers, and `sources/youtube/source.rs` implements `Source` over the service.
