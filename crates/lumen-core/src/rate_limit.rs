@@ -30,13 +30,18 @@ pub struct Hold {
 
 impl Hold {
     /// Whether nothing may be sent at `now`.
-    pub fn is_held(&self, _now: Instant) -> bool {
-        false
+    pub fn is_held(&self, now: Instant) -> bool {
+        lock(&self.until).is_some_and(|until| now < until)
     }
 
     /// The service answered 429 at `now`: waits the longer of what it asks, up
     /// to a day, and 15 minutes. A wait already running is never cut short.
-    pub fn limited(&self, _retry_after: Option<Duration>, _now: Instant) {}
+    pub fn limited(&self, retry_after: Option<Duration>, now: Instant) {
+        let wait = retry_after.unwrap_or_default().clamp(LEAST_HOLD, MOST_HOLD);
+        let mut until = lock(&self.until);
+        // At most a day ahead, so this only fails at the end of the clock.
+        *until = (*until).max(now.checked_add(wait));
+    }
 }
 
 #[cfg(test)]

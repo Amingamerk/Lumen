@@ -12,7 +12,8 @@ mod startup;
 
 pub use lumen_core::paths;
 pub(crate) use lumen_core::{
-    art, catalog, guard, library, matching, queue, recs, release, resolver, secrets, state, sync,
+    art, catalog, guard, library, matching, queue, rate_limit, recs, release, resolver, secrets,
+    state, sync,
 };
 
 use logging::start::StartTimer;
