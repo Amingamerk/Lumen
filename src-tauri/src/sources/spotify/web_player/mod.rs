@@ -1,8 +1,9 @@
 //! Spotify songs played inside Spotify's own web player, in a hidden window on
 //! the playback account (ADR 0004). Lumen presses the player's own buttons and
 //! reads what it shows. The window is muted unless it clearly plays the song
-//! asked for, and the safety gate paces every start. The gate itself and its
-//! page-safety rules are in `lumen-core`, shared with live search.
+//! asked for, and the safety gate can refuse every start. The gate itself and
+//! its page-safety rules are in `lumen-core`, shared with live search. Quick
+//! skips settle before a page is asked for.
 
 mod driver;
 mod engine;

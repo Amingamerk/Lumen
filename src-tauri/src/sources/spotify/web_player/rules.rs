@@ -153,6 +153,12 @@ impl Session {
         self.started
     }
 
+    /// The page is asked for now: the load's time counts from here.
+    pub fn asked(&mut self, now: Duration) {
+        self.load_from = now;
+        self.moved_at = now;
+    }
+
     pub fn set_playing(&mut self, playing: bool, now: Duration) {
         if playing == self.wanted {
             return;

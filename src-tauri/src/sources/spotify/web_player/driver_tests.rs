@@ -33,6 +33,8 @@ struct Window {
     /// Each time the page was told it may be heard: the song, its title and
     /// the epoch of the read.
     heard: Vec<(String, String, u64)>,
+    /// Runs while a page is opened, as a new window takes a while.
+    on_open: Option<Box<dyn FnOnce() + Send>>,
     /// Runs while the window gives up memory, as if the UI thread stalled there.
     on_save: Option<Box<dyn FnOnce() + Send>>,
     /// Runs while a button is pressed, as if the UI thread stalled there.
@@ -63,6 +65,9 @@ impl Page for FakePage {
         self.falls_over("open");
         let mut window = self.0.lock().unwrap();
         window.calls.push(format!("open {track}"));
+        if let Some(on_open) = window.on_open.take() {
+            on_open();
+        }
         if window.refuses_open {
             return Err(PageError);
         }
@@ -1413,4 +1418,326 @@ async fn an_abort_queued_behind_a_load_leaves_no_window() {
     rig.settle().await;
 
     assert!(!rig.open());
+}
+
+const THIRD: &str = "1301WleyT98MSxVHPZCA6M";
+const FOURTH: &str = "6rqhFgbbKwnb9MLmUQDhG6";
+const FIFTH: &str = "3n3Ppam7vgaVa1iaRUc9Lp";
+
+impl Rig {
+    /// `millis` pass and the driver has its turn, the page showing what it did.
+    async fn pass(&mut self, millis: u64) {
+        self.clock.advance(Duration::from_millis(millis));
+        self.driver.tick().await;
+    }
+
+    /// The pages asked for since the last call of this or [`Self::calls`].
+    fn opened(&self) -> Vec<String> {
+        let calls = self.calls().into_iter();
+        calls
+            .filter_map(|call| call.strip_prefix("open ").map(str::to_owned))
+            .collect()
+    }
+}
+
+/// A song is heard and, right after its press, another one is asked for.
+async fn held_back() -> Rig {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.page.0.lock().unwrap().reading = Some(shown(ID, true, 0));
+    rig.pass(100).await;
+    assert!(!rig.muted());
+    rig.calls();
+    rig.events();
+    rig.load(NEXT).await;
+    rig
+}
+
+#[tokio::test]
+async fn five_quick_presses_load_the_first_page_and_the_last() {
+    let mut rig = rig();
+    for id in [ID, NEXT, THIRD, FOURTH, FIFTH] {
+        rig.load(id).await;
+        rig.pass(100).await;
+    }
+    assert_eq!(rig.opened(), [ID]);
+
+    rig.pass(299).await;
+    assert_eq!(rig.opened(), Vec::<String>::new());
+    rig.pass(1).await;
+    assert_eq!(rig.opened(), [FIFTH]);
+    rig.pass(1_000).await;
+    assert_eq!(rig.opened(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_press_after_a_pause_is_loaded_at_once() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.pass(400).await;
+    rig.calls();
+
+    rig.load(NEXT).await;
+
+    assert_eq!(rig.opened(), [NEXT]);
+}
+
+#[tokio::test]
+async fn the_old_song_stops_at_once_on_a_press_that_is_held_back() {
+    let rig = held_back().await;
+
+    assert_eq!(rig.calls(), ["mute true", "leave"]);
+    assert!(rig.open() && rig.muted());
+    assert_eq!(rig.engine.position(), Duration::ZERO);
+    assert_eq!(rig.engine.duration(), Duration::ZERO);
+}
+
+#[tokio::test]
+async fn a_held_back_song_takes_the_window_that_is_open() {
+    let mut rig = held_back().await;
+    rig.calls();
+
+    rig.pass(400).await;
+
+    assert_eq!(
+        rig.calls(),
+        ["save memory".to_owned(), format!("open {NEXT}")]
+    );
+    assert!(rig.muted());
+}
+
+#[tokio::test]
+async fn a_page_that_cannot_be_left_is_closed_and_the_held_back_song_gets_a_new_one() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    rig.page.0.lock().unwrap().refuses_leave = true;
+
+    rig.load(NEXT).await;
+    assert!(!rig.open());
+    rig.calls();
+    rig.pass(400).await;
+
+    assert_eq!(
+        rig.calls(),
+        [format!("open {NEXT}"), "mute true".to_owned()]
+    );
+}
+
+#[tokio::test]
+async fn nothing_is_said_of_a_song_until_its_page_is_asked_for() {
+    let mut rig = held_back().await;
+    assert_eq!(*rig.events.lock().unwrap(), []);
+
+    rig.pass(400).await;
+
+    let told = rig.events.lock().unwrap().clone();
+    assert!(matches!(told[..], [(_, EngineEvent::Opening)]), "{told:?}");
+}
+
+#[tokio::test]
+async fn a_pause_keeps_a_held_back_page_unasked_until_play() {
+    let mut rig = held_back().await;
+
+    rig.engine.set_playing(false);
+    rig.settle().await;
+    rig.pass(60_000).await;
+    assert_eq!(rig.opened(), Vec::<String>::new());
+    rig.engine.set_playing(true);
+    rig.settle().await;
+
+    assert_eq!(rig.opened(), [NEXT]);
+    // Its time to load counts from the asking, not from the press.
+    rig.pass(500).await;
+    assert_eq!(rig.events(), []);
+    assert!(rig.open());
+}
+
+#[tokio::test]
+async fn a_held_back_song_has_its_whole_time_to_load() {
+    let mut rig = held_back().await;
+    rig.pass(400).await;
+
+    rig.pass(14_999).await;
+    assert_eq!(rig.events(), []);
+    rig.pass(1).await;
+
+    assert_eq!(rig.events(), [EngineEvent::Failed]);
+}
+
+#[tokio::test]
+async fn a_stop_drops_a_held_back_page() {
+    for keep in [false, true] {
+        let mut rig = held_back().await;
+        rig.engine.keep_web(keep);
+        rig.engine.stop();
+        rig.settle().await;
+        rig.pass(1_000).await;
+
+        assert_eq!(rig.opened(), Vec::<String>::new(), "keep {keep}");
+        assert_eq!(rig.open(), keep);
+    }
+}
+
+#[tokio::test]
+async fn an_abort_drops_a_held_back_page_and_says_it_failed() {
+    let mut rig = held_back().await;
+
+    rig.driver_commands().send(Command::Abort).unwrap();
+    rig.settle().await;
+    rig.pass(1_000).await;
+
+    assert_eq!(rig.opened(), Vec::<String>::new());
+    assert_eq!(rig.events(), [EngineEvent::Failed]);
+    assert!(!rig.open());
+}
+
+#[tokio::test]
+async fn a_page_the_engine_has_left_is_not_asked_for() {
+    let mut rig = held_back().await;
+
+    // The stop waits in the channel when the time comes.
+    rig.engine.stop();
+    rig.pass(1_000).await;
+
+    assert_eq!(rig.opened(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_gate_stopped_meanwhile_drops_a_held_back_page() {
+    let mut rig = held_back().await;
+    rig.gate.stop(StopReason::Challenge);
+
+    rig.pass(400).await;
+
+    assert_eq!(rig.opened(), Vec::<String>::new());
+    assert_eq!(rig.events(), [EngineEvent::Failed]);
+    assert!(!rig.open());
+}
+
+#[tokio::test]
+async fn a_page_never_asked_for_is_not_a_start() {
+    let mut rig = held_back().await;
+    let before = rig.gate.starts();
+
+    rig.engine.stop();
+
+    assert_eq!(rig.gate.starts(), before);
+}
+
+#[tokio::test]
+async fn neither_the_song_after_an_end_nor_a_press_right_after_it_waits() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    // All within the settle time of the press.
+    for reading in [shown(ID, true, 3), shown(ID, true, 198), advert()] {
+        if reading == advert() {
+            rig.calls();
+            let load = Command::Load {
+                generation: 0,
+                track: NEXT.to_owned(),
+                title: "Song".to_owned(),
+                start: Duration::ZERO,
+            };
+            *rig.next.lock().unwrap() = Some((rig.driver_commands(), load));
+        }
+        rig.page.0.lock().unwrap().reading = Some(reading);
+        rig.driver.tick().await;
+    }
+    assert_eq!(rig.opened(), [NEXT]);
+
+    rig.load(THIRD).await;
+
+    assert_eq!(rig.opened(), [THIRD]);
+}
+
+#[tokio::test]
+async fn the_song_after_a_failed_one_does_not_wait() {
+    let mut rig = rig();
+    rig.load(ID).await;
+    let mut broken = shown(ID, true, 0);
+    broken
+        .page
+        .as_mut()
+        .unwrap()
+        .media
+        .as_mut()
+        .unwrap()
+        .error_code = Some(3);
+    rig.page.0.lock().unwrap().reading = Some(broken);
+    rig.driver.tick().await;
+    assert_eq!(rig.events(), [EngineEvent::Failed]);
+    rig.calls();
+
+    rig.load(NEXT).await;
+
+    assert_eq!(rig.opened(), [NEXT]);
+}
+
+#[tokio::test]
+async fn the_song_after_a_window_that_would_not_open_does_not_wait() {
+    let mut rig = rig();
+    rig.page.0.lock().unwrap().refuses_open = true;
+    rig.load(ID).await;
+    rig.page.0.lock().unwrap().refuses_open = false;
+    rig.calls();
+
+    rig.load(NEXT).await;
+
+    assert_eq!(rig.opened(), [NEXT]);
+}
+
+#[tokio::test]
+async fn a_press_made_while_a_new_window_opens_is_a_quick_one() {
+    let mut rig = rig();
+    let clock = rig.clock.clone();
+    rig.page.0.lock().unwrap().on_open = Some(Box::new(move || {
+        clock.advance(Duration::from_secs(1));
+    }));
+    rig.load(ID).await;
+    rig.calls();
+
+    rig.load(NEXT).await;
+
+    assert_eq!(rig.opened(), Vec::<String>::new());
+}
+
+/// The driver's own loop wakes for a held back page, on a paused clock.
+#[tokio::test(start_paused = true)]
+async fn the_loop_asks_for_a_held_back_page_when_the_presses_stop() {
+    let gate = Arc::new(Gate::open(
+        MemoryGate::default(),
+        FakeClock::at(1_700_000_000_000),
+        || {},
+    ));
+    let (mut engine, handle, commands) = web_engine(gate, || true);
+    let page = FakePage::default();
+    let from = tokio::time::Instant::now();
+    let driver = Driver::new(
+        page.clone(),
+        handle,
+        commands,
+        |_, _| {},
+        move || from.elapsed(),
+    );
+    let (_seen, responses) = mpsc::unbounded_channel();
+    tokio::spawn(driver.run(responses));
+    let opened = || {
+        let window = page.0.lock().unwrap();
+        let calls = window.calls.iter();
+        calls
+            .filter_map(|call| call.strip_prefix("open ").map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+
+    for id in [ID, NEXT] {
+        engine.load(&spotify(id), Duration::ZERO).unwrap();
+        engine.set_playing(true);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(opened(), [ID]);
+    // 400 ms after the second press, to the millisecond.
+    tokio::time::sleep(Duration::from_millis(299)).await;
+    assert_eq!(opened(), [ID]);
+    tokio::time::sleep(Duration::from_millis(2)).await;
+    assert_eq!(opened(), [ID, NEXT]);
 }

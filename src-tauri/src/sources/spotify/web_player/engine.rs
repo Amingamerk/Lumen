@@ -63,6 +63,19 @@ impl WebHandle {
         }
     }
 
+    /// The page of the load `generation` is about to be asked for: from here on
+    /// it counts as a start, played or not. A load left before this never
+    /// reached Spotify.
+    pub(super) fn asked(&self, generation: u64) {
+        let mut state = self.lock();
+        if state.generation == generation {
+            state.unrecorded = true;
+        } else {
+            drop(state);
+            self.gate.record_start();
+        }
+    }
+
     /// Counts a load that has not played as a start all the same: Spotify may
     /// have been asked for a licence by now.
     pub fn settle(&self) {
@@ -162,7 +175,7 @@ impl Engine for WebEngine {
                 generation: state.generation + 1,
                 position: start,
                 duration: Duration::ZERO,
-                unrecorded: true,
+                unrecorded: false,
             };
             state.generation
         };

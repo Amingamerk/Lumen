@@ -297,10 +297,13 @@ risk to my own accounts (warnings, rate blocks, in the worst case a ban). Use ac
 Spotify audio is never downloaded or recorded; it plays only inside Spotify's own web player on a
 separate account. The Spotify safety gate stops it at the first 429, refused licence, 401, login or challenge
 page, whether the web player or the search met it ([ADR 0004](adr/0004-spotify-playback-web-player.md)). It puts no limit of its own on track starts or licence
-requests (since 2026-12-01); it keeps those of the last 30 minutes in the library, a load left before it played
-counting as a start, and the unattended check scripts cap themselves by them. A matched song plays from its match
-unless the user asks for Spotify, so the web player is used less. An ad is muted, gets one press of the player's
-skip and, if it stays, ends the Spotify song for its match; the history counts ads without their content.
+requests (since 2026-12-01); it keeps those of the last 30 minutes in the library, a load whose page was asked
+for and left before it played counting as a start, and the unattended check scripts cap themselves by them. A matched
+song plays from its match unless the user asks for Spotify, so the web player is used less. A load that follows the
+one before within 0.4 s waits until no other has come for 0.4 s, so skipping past songs does not load a page for each;
+the song before stops at once, and the song after one that ended or failed never waits. An ad is muted, gets one press
+of the player's skip and, if it stays, ends the Spotify song for its match; the history counts ads without their
+content.
 
 ## 4. Architecture
 
