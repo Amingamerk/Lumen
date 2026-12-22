@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
-import App from './App.svelte';
+import App from './lib/testing/app';
 import type { Route } from './lib/ipc';
 import { appStores, fakeBridge, idleState, playerState, tracks, trackSlice } from './lib/testing';
 

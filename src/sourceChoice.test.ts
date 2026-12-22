@@ -2,7 +2,7 @@
 // the player bar, through the whole app against the fake Rust side.
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
-import App from './App.svelte';
+import App from './lib/testing/app';
 import type { SourceKind, TrackRow } from './lib/ipc';
 import { SOURCE_BADGES } from './lib/sources';
 import {

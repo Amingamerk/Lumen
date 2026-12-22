@@ -3,7 +3,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
-import App from './App.svelte';
+import App from './lib/testing/app';
 import { tauriBridge } from './lib/ipc';
 import { appStores, fakeBridge, playerState, queueSlice, tracks, showSearch } from './lib/testing';
 

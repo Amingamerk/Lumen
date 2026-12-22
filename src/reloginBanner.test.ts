@@ -1,7 +1,7 @@
 // The banner for a session that is over, driven through the whole app.
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
-import App from './App.svelte';
+import App from './lib/testing/app';
 import {
   appStores,
   fakeBridge,

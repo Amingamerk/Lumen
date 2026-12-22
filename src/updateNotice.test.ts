@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from '@testing-library/svelte';
 import { fireEvent } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
-import App from './App.svelte';
+import App from './lib/testing/app';
 import { fakeBridge } from './lib/testing';
 import { appStores } from './lib/testing/stores';
 

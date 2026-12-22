@@ -1,7 +1,7 @@
 // The SoundCloud import, driven through the whole app against the fake Rust side.
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
-import App from './App.svelte';
+import App from './lib/testing/app';
 import type { SoundcloudImport, TrackRow } from './lib/ipc';
 import { appStores, fakeBridge, soundcloudImport, soundcloudStatus, tracks } from './lib/testing';
 

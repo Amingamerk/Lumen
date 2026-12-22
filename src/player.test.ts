@@ -1,7 +1,7 @@
 // The player bar and the clicks that start playback, through the whole app.
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
-import App from './App.svelte';
+import App from './lib/testing/app';
 import { appStores, deferred, fakeBridge, playerState, trackSlice, showSearch } from './lib/testing';
 
 async function openApp(bridge = fakeBridge()) {

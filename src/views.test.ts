@@ -1,7 +1,7 @@
 // The catalog views, driven through the whole app against the fake Rust side.
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
-import App from './App.svelte';
+import App from './lib/testing/app';
 import type { SearchStatus, SourceFilter } from './lib/ipc';
 import { SOURCE_NAMES } from './lib/sources';
 import {

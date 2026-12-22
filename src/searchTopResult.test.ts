@@ -1,7 +1,7 @@
 // The Top Result card and its quick-play rows under the All type chip.
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
-import App from './App.svelte';
+import App from './lib/testing/app';
 import type { HitRow, TrackRow } from './lib/ipc';
 import { appStores, fakeBridge, searchView, showSearch, tracks } from './lib/testing';
 import { readAppCss } from './lib/testing/css';
