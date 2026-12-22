@@ -280,9 +280,11 @@ impl<E: Engine> Player<E> {
     pub(super) fn retry_entry(&mut self) {
         // With nothing to ask for, the entry is read again: a match may have
         // been made since.
-        if self.direct.as_ref().is_some_and(|d| d.source.is_none()) {
+        let sourceless = self.direct.as_ref().filter(|d| d.source.is_none());
+        if let Some(key) = sourceless.map(|d| d.key) {
             self.skipped = None;
             self.start_entry();
+            self.ask_again(key);
             return;
         }
         // A new play: the web player's, if it may start it now.

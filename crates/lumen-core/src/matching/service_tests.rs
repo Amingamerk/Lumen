@@ -383,6 +383,158 @@ async fn a_song_that_had_its_turn_is_not_asked_about_again() {
     assert_eq!(f.youtube_http.sent(), 1);
 }
 
+const ALMOST_AN_HOUR: Duration = Duration::from_secs(60 * 60 - 1);
+
+impl Fixture {
+    /// An answered search for a song's turn that finds nothing usable.
+    fn misses(&self) {
+        self.songs(&[("videocover1", "Another Song", "Nils Harbor")]);
+    }
+
+    async fn turn(&self) -> bool {
+        self.matcher.match_now(imported(1).id, || true).await
+    }
+}
+
+#[tokio::test]
+async fn a_song_that_was_missed_is_not_searched_again_for_an_hour() {
+    for nothing in [
+        search_reply(&[]),
+        ok(song_reply::reply(vec![song_reply::row(
+            "videocover1",
+            "Another Song",
+            "Nils Harbor",
+        )])),
+    ] {
+        let f = fixture(1);
+        let answer = f.youtube_http.hold();
+        let (matched, ()) = tokio::join!(f.turn(), async {
+            while f.youtube_http.sent() == 0 {
+                tokio::task::yield_now().await;
+            }
+            // The hour starts at the answer, not when the search went out.
+            f.clock.advance(Duration::from_secs(600));
+            assert!(answer.send(nothing).is_ok());
+        });
+        assert!(!matched);
+
+        f.clock.advance(ALMOST_AN_HOUR);
+        let slept = f.clock.slept().len();
+        assert!(!f.turn().await);
+        assert_eq!(f.youtube_http.sent(), 1);
+        // Nothing waited at the gate either.
+        assert_eq!(f.clock.slept().len(), slept);
+
+        f.clock.advance(Duration::from_secs(1));
+        f.found("videosong01");
+        assert!(f.turn().await);
+        assert_eq!(f.youtube_http.sent(), 2);
+    }
+}
+
+#[tokio::test]
+async fn a_search_that_got_no_answer_is_not_remembered_as_a_miss() {
+    for failure in [status(500), status(429), Err(TransportError::Connect)] {
+        let f = fixture(1);
+        f.youtube_http.answer(failure);
+        assert!(!f.turn().await);
+
+        // Past the cool-down, well within the hour.
+        f.clock.advance(Duration::from_secs(120));
+        f.found("videosong01");
+
+        assert!(f.turn().await);
+        assert_eq!(f.youtube_http.sent(), 2);
+    }
+}
+
+#[tokio::test]
+async fn a_search_that_was_never_sent_is_not_remembered_as_a_miss() {
+    let f = signed_out(1);
+    assert!(!f.turn().await);
+    f.sign_in();
+    assert!(!f.matcher.match_now(imported(1).id, || false).await);
+    f.found("videosong01");
+
+    assert!(f.turn().await);
+    assert_eq!(f.youtube_http.sent(), 1);
+}
+
+#[tokio::test]
+async fn a_match_made_after_a_miss_plays_at_once() {
+    let f = fixture(1);
+    f.misses();
+    assert!(!f.turn().await);
+
+    f.library.keep_match(&kept(1, "videokept01")).unwrap();
+
+    assert!(f.turn().await);
+    assert_eq!(f.youtube_http.sent(), 1);
+}
+
+#[tokio::test]
+async fn the_queue_gives_a_missed_song_its_full_turn() {
+    let f = fixture(1);
+    f.misses();
+    assert!(!f.turn().await);
+    f.tokens();
+    f.metadata(None);
+    f.found("videosong01");
+
+    f.matcher.run().await;
+
+    assert_eq!(f.queries(), [TEXT, TEXT]);
+    assert_eq!(f.video(1).as_deref(), Some("videosong01"));
+    assert!(f.turn().await);
+}
+
+#[tokio::test]
+async fn a_forgotten_miss_is_searched_again() {
+    let f = fixture(1);
+    f.misses();
+    assert!(!f.turn().await);
+    f.found("videosong01");
+
+    f.matcher.forget_miss(imported(1).id);
+
+    assert!(f.turn().await);
+    assert_eq!(f.youtube_http.sent(), 2);
+}
+
+#[tokio::test]
+async fn a_miss_answered_while_another_search_for_the_song_waits_drops_that_one() {
+    let f = fixture(1);
+    let answer = f.youtube_http.hold();
+
+    let (first, second, ()) = tokio::join!(f.turn(), f.turn(), async {
+        while f.youtube_http.sent() == 0 {
+            tokio::task::yield_now().await;
+        }
+        assert!(answer.send(search_reply(&[])).is_ok());
+    });
+
+    assert!(!first && !second);
+    assert_eq!(f.youtube_http.sent(), 1);
+}
+
+#[test]
+fn only_so_many_misses_are_remembered_and_the_oldest_goes_first() {
+    let f = fixture(1);
+    let track = |n: usize| Uuid::from_u128(n as u128);
+
+    for n in 0..MAX_MISSES {
+        f.matcher.keep_miss(track(n));
+    }
+    // Missed again, so it is the newest.
+    f.matcher.keep_miss(track(0));
+    f.matcher.keep_miss(track(MAX_MISSES));
+
+    assert!(!f.matcher.missed(track(1)));
+    assert!(f.matcher.missed(track(0)));
+    assert!(f.matcher.missed(track(2)) && f.matcher.missed(track(MAX_MISSES)));
+    assert_eq!(f.matcher.lock().misses.len(), MAX_MISSES);
+}
+
 /// A match of song `n` that something else kept meanwhile.
 fn kept(n: u32, video: &str) -> Match {
     Match {

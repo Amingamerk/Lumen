@@ -273,3 +273,24 @@ fn a_match_asked_for_after_a_failure_goes_on_from_where_the_song_had_come_to() {
     rig.resolve();
     assert_eq!(rig.last_load(), (stream("v1"), 50));
 }
+
+#[test]
+fn only_trying_again_asks_to_search_whatever_the_last_search_found() {
+    let mut rig = unmatched(2, &[1]);
+    rig.play(2, 0);
+    let first = rig.player.due_match().unwrap();
+    assert!(!first.again);
+    rig.player.finish_match(first.ticket);
+
+    // Going back to the song is no new try.
+    rig.player.previous_track().unwrap();
+    let back = rig.player.due_match().unwrap();
+    assert!(!back.again);
+
+    // Stopped on it with the reason, "Try again" is one.
+    rig.player.toggle_play();
+    rig.player.finish_match(back.ticket).unwrap();
+    rig.player.toggle_play().unwrap();
+
+    assert!(rig.player.due_match().unwrap().again);
+}

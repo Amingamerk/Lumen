@@ -15,6 +15,9 @@ pub struct MatchRequest {
     /// Names this request: an answer to another one is stale.
     pub ticket: u32,
     pub track: Uuid,
+    /// The user asked to try again: it is searched whatever a search before
+    /// found.
+    pub again: bool,
 }
 
 #[derive(Debug)]
@@ -34,6 +37,7 @@ impl<E: Engine> Player<E> {
         let request = MatchRequest {
             ticket: self.tickets,
             track,
+            again: false,
         };
         self.wanted = Some(Wanted {
             request,
@@ -41,6 +45,13 @@ impl<E: Engine> Player<E> {
             started: false,
             back,
         });
+    }
+
+    /// The user tries the entry `key` again: a search now wanted for it says so.
+    pub(super) fn ask_again(&mut self, key: u32) {
+        if let Some(wanted) = self.wanted.as_mut().filter(|wanted| wanted.key == key) {
+            wanted.request.again = true;
+        }
     }
 
     /// Whether the current song is waiting to hear of its match.
