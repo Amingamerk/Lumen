@@ -56,6 +56,11 @@ impl WebHandle {
         self.lock().generation == generation
     }
 
+    /// Whether the engine has moved past the load `generation`.
+    pub(super) fn is_overtaken(&self, generation: u64) -> bool {
+        self.lock().generation > generation
+    }
+
     /// Ends the song that is loaded, as a failed one: the player goes on to its
     /// match.
     pub fn abort(&self) {

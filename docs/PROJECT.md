@@ -301,9 +301,9 @@ requests (since 2026-12-01); it keeps those of the last 30 minutes in the librar
 for and left before it played counting as a start, and the unattended check scripts cap themselves by them. A matched
 song plays from its match unless the user asks for Spotify, so the web player is used less. A load that follows the
 one before within 0.4 s waits until no other has come for 0.4 s, so skipping past songs does not load a page for each;
-the song before stops at once, and the song after one that ended or failed never waits. An ad is muted, gets one press
-of the player's skip and, if it stays, ends the Spotify song for its match; the history counts ads without their
-content.
+the song before stops at once, and the song after one that ended or failed never waits. No page is asked for a song that
+was already left when the player window got to it. An ad is muted, gets one press of the player's skip and, if it
+stays, ends the Spotify song for its match; the history counts ads without their content.
 
 ## 4. Architecture
 

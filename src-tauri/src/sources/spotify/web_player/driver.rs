@@ -378,6 +378,13 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         // will not is closed, and the new song gets a window of its own.
         self.loading = Some(generation);
         self.silence().await;
+        // Left already, while the driver was busy: what the engine wants now
+        // comes behind it. Only its time is kept, as it was a press all the same.
+        if self.handle.is_overtaken(generation) {
+            self.loading = None;
+            self.loaded_at = Some(at);
+            return;
+        }
         let now = (self.clock)();
         // By when each was made: the driver may get to them much later.
         let quick = self
@@ -520,6 +527,10 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         let generation = self.live_generation();
         self.destroy().await;
         if let Some(generation) = generation {
+            // The player goes on by itself, unless the song was left already.
+            if self.handle.is_current(generation) {
+                self.loaded_at = None;
+            }
             (self.emit)(generation, EngineEvent::Failed);
         }
         false

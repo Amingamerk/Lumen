@@ -1715,22 +1715,88 @@ async fn a_single_press_after_a_slow_window_is_not_delayed() {
     assert_eq!(rig.opened(), [NEXT]);
 }
 
+/// The first song is pressed and its window is slow to open. Four more are
+/// pressed meanwhile, `apart` milliseconds from each other, and `then` is done:
+/// the driver gets to all of it once the window is open.
+fn pressed_while_opening(rig: &mut Rig, apart: u64, then: fn(&mut WebEngine)) {
+    rig.engine.load(&spotify(ID), Duration::ZERO).unwrap();
+    rig.engine.set_playing(true);
+    let (spare, ..) = web_engine(Arc::clone(&rig.gate), || false, || Duration::ZERO);
+    let mut engine = std::mem::replace(&mut rig.engine, spare);
+    let clock = rig.clock.clone();
+    rig.page.0.lock().unwrap().on_open = Some(Box::new(move || {
+        for id in [NEXT, THIRD, FOURTH, FIFTH] {
+            clock.advance(Duration::from_millis(apart));
+            engine.load(&spotify(id), Duration::ZERO).unwrap();
+            engine.set_playing(true);
+        }
+        then(&mut engine);
+        clock.advance(Duration::from_millis(2_500));
+    }));
+}
+
 #[tokio::test]
 async fn five_quick_presses_while_a_new_window_opens_load_two_pages() {
     let mut rig = rig();
-    slow_window(&rig, 1_500);
-    // The driver gets to them only once the window is open.
-    for id in [ID, NEXT, THIRD, FOURTH, FIFTH] {
-        rig.engine.load(&spotify(id), Duration::ZERO).unwrap();
-        rig.engine.set_playing(true);
-        rig.clock.advance(Duration::from_millis(100));
-    }
+    pressed_while_opening(&mut rig, 100, |_| {});
     rig.settle().await;
     assert_eq!(rig.opened(), [ID]);
 
     rig.pass(400).await;
 
     assert_eq!(rig.opened(), [FIFTH]);
+}
+
+#[tokio::test]
+async fn a_song_already_left_when_the_driver_gets_to_it_is_not_asked_for() {
+    let mut rig = rig();
+    pressed_while_opening(&mut rig, 400, |_| {});
+
+    rig.settle().await;
+
+    assert_eq!(rig.opened(), [ID, FIFTH]);
+    // Nothing is counted or said of the songs in between.
+    assert_eq!(rig.gate.starts(), Some(1));
+    let told = rig.events.lock().unwrap().clone();
+    assert_eq!(told, [(1, EngineEvent::Opening), (5, EngineEvent::Opening)]);
+}
+
+#[tokio::test]
+async fn a_stop_behind_songs_already_left_wins() {
+    let mut rig = rig();
+    pressed_while_opening(&mut rig, 400, |engine| engine.stop());
+
+    rig.settle().await;
+    rig.pass(1_000).await;
+
+    assert_eq!(rig.opened(), [ID]);
+    assert!(!rig.open());
+}
+
+#[tokio::test]
+async fn the_song_after_one_whose_window_would_not_mute_does_not_wait() {
+    // A new window refuses the mute, or the one that plays refuses a pause.
+    for new in [true, false] {
+        let mut rig = rig();
+        if new {
+            rig.page.0.lock().unwrap().refuses_mute = true;
+            rig.load(ID).await;
+        } else {
+            rig.load(ID).await;
+            rig.page.0.lock().unwrap().reading = Some(shown(ID, true, 0));
+            rig.driver.tick().await;
+            rig.page.0.lock().unwrap().refuses_mute = true;
+            rig.engine.set_playing(false);
+            rig.settle().await;
+        }
+        assert_eq!(rig.events().last(), Some(&EngineEvent::Failed), "new {new}");
+        rig.page.0.lock().unwrap().refuses_mute = false;
+        rig.calls();
+
+        rig.load(NEXT).await;
+
+        assert_eq!(rig.opened(), [NEXT], "new {new}");
+    }
 }
 
 #[tokio::test]
