@@ -126,6 +126,20 @@ function Get-QueueTitles([string[]]$ButtonNames) {
     foreach ($n in $ButtonNames) { if ($n -cmatch '^Move (.+)$') { $Matches[1] } }
 }
 
+$AutoplayHeading = 'Up next from recommendations'
+
+# The names in the queue panel up to the songs autoplay added, which differ from run to run.
+function Select-OwnQueue([string[]]$Names) {
+    foreach ($n in $Names) { if ($n -ceq $AutoplayHeading) { return }; $n }
+}
+
+# Whether a yt-dlp process is this app's: the one beside the exe, or the updated one in the app's data folder.
+function Test-ResolverPath([string]$Path, [string]$ExeDir, [string]$DataDir) {
+    if (-not $Path) { return $false }
+    foreach ($dir in $ExeDir, $DataDir) { if ($Path.StartsWith($dir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true } }
+    $false
+}
+
 # Titles as playlist row numbers, so no song name has to be printed.
 function Format-Rows([string[]]$Titles, [object[]]$Songs) {
     $rows = @(foreach ($t in $Titles) {
@@ -325,8 +339,11 @@ function Get-Player {
 function Get-Queue {
     $panel = Find-Named 'Queue' 'Group'
     if (-not $panel) { throw 'the queue panel is not open' }
-    $names = @(Get-Descendants $panel | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button } | ForEach-Object { $_.Current.Name })
-    Get-QueueTitles $names
+    # Buttons and that one heading only: a row's text could be a song named "Move ...".
+    $button = [System.Windows.Automation.ControlType]::Button
+    $names = @(Get-Descendants $panel | ForEach-Object { $_.Current } |
+            Where-Object { $_.ControlType -eq $button -or $_.Name -ceq $AutoplayHeading } | ForEach-Object Name)
+    Get-QueueTitles (Select-OwnQueue $names)
 }
 function Title([int]$Row) { $script:songs[$Row - 1].Title }
 function PlayName([int]$Row) { "Play $(Title $Row) by $($script:songs[$Row - 1].Artists)" }
@@ -374,7 +391,7 @@ function Wait-Button([string]$Button, [string]$What, [double]$Seconds = 10) {
 function Get-Resolvers {
     $dir = Split-Path -Parent $opts.ExePath
     $ids = @(Get-Process yt-dlp* -ErrorAction SilentlyContinue |
-            Where-Object { $_.Path -and $_.Path.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object Id)
+            Where-Object { Test-ResolverPath $_.Path $dir (Join-Path $env:LOCALAPPDATA 'dev.lumen.player') } | ForEach-Object Id)
     if ($ids.Count) { $script:resolverSeen = $true }
     $ids
 }
@@ -716,13 +733,13 @@ try {
         Start-Sleep 2
         Press-Named 'Home' 'Hyperlink'
         $card = "Play $(Title $row), $($script:songs[$row - 1].Artists)"
-        foreach ($shelf in 'Recently played', 'Liked songs') {
+        foreach ($shelf in 'Listen again', 'Liked songs') {
             $group = Get-Named $shelf 'Group'
             try { $null = Get-Named $card 'Button' $group }
             catch { throw "'$shelf' has no card for row $row" }
         }
         $group = Get-Named 'Your playlists' 'Group'
-        $null = Get-Named "$Playlist, playlist, $SongCount tracks" 'Hyperlink' $group
+        $null = Get-Named "$Playlist, playlist, $SongCount songs" 'Hyperlink' $group
         "row $row, played and liked, is on both song shelves; the playlist of $SongCount is under Your playlists"
     }
 } catch {

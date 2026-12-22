@@ -98,6 +98,20 @@ Test-Case 'an empty queue has no titles' {
     Assert-Equal 0 @(Get-QueueTitles @('Close queue')).Count 'count'
 }
 
+Test-Case 'songs autoplay added are not counted as the queue' {
+    $names = 'Move A', 'Move B', 'Up next from recommendations', 'Move C'
+    Assert-Equal @('A', 'B') @(Get-QueueTitles (Select-OwnQueue $names)) 'own songs'
+    Assert-Equal @('A', 'B') @(Get-QueueTitles (Select-OwnQueue $names[0..1])) 'no autoplay'
+    Assert-Equal 0 @(Get-QueueTitles (Select-OwnQueue $names[2..3])).Count 'only autoplay'
+}
+
+Test-Case 'a resolver is this app''s beside the exe or in the data folder' {
+    Assert-Equal $true (Test-ResolverPath 'C:\app\yt-dlp\yt-dlp.exe' 'C:\app' 'C:\data') 'bundled'
+    Assert-Equal $true (Test-ResolverPath 'c:\DATA\yt-dlp-update\versions\1\yt-dlp.exe' 'C:\app' 'C:\data') 'updated'
+    Assert-Equal $false (Test-ResolverPath 'C:\application\yt-dlp.exe' 'C:\app' 'C:\data') 'another folder with the same start'
+    Assert-Equal $false (Test-ResolverPath '' 'C:\app' 'C:\data') 'no path'
+}
+
 Test-Case 'titles are told as playlist row numbers' {
     $songs = @(Select-Songs @(New-Names 'One', 'Two', 'Three') -Count 3)
     Assert-Equal '3,1,?' (Format-Rows @('Three', 'One', 'Other') $songs) 'rows'
