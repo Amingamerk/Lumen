@@ -28,6 +28,7 @@ async function open(importedFrom?: 'spotify' | 'youtube' | 'soundcloud') {
     onshuffle: () => {},
     onqueue: () => {},
     onsay: (message: string) => said.push(message),
+    onremove: () => {},
   });
   const tell = (spotify: SpotifyImport) => view.rerender({ spotify });
   return { bridge, said, tell };

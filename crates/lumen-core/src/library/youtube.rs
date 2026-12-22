@@ -726,7 +726,12 @@ mod tests {
         // It is the user's to change here, like any playlist.
         library.rename_playlist(&wrote, "Mine").unwrap();
         library.add_to_playlist(&wrote, &song(2)).unwrap();
-        assert!(library.remove_from_playlist(&wrote, 0, song(1).id).unwrap());
+        assert!(
+            library
+                .remove_from_playlist(&wrote, 0, song(1).id)
+                .unwrap()
+                .is_some()
+        );
         library.delete_playlist(&wrote).unwrap();
         assert_eq!(library.ignored_playlists().unwrap().len(), 1);
     }

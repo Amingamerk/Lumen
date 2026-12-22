@@ -23,7 +23,7 @@
   import { updateWait } from '../lib/libraryUpdate';
   import { usePageTint } from '../lib/pageTint.svelte';
   import type { LibraryStore } from '../lib/stores/library.svelte';
-  import type { QueuePlacement, SourceKind, SpotifyImport } from '../lib/ipc';
+  import type { QueuePlacement, SourceKind, SpotifyImport, TrackRow } from '../lib/ipc';
   import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
   import { HeaderTint } from '../lib/stores/headerTint.svelte';
   import { successiveWindows } from '../lib/stores/trackWindow.svelte';
@@ -42,9 +42,11 @@
     onqueue: (trackId: string, placement: QueuePlacement, title: string) => void;
     /** Tells the user something short, as a notice over the app. */
     onsay: (message: string) => void;
+    /** Takes the entry out and offers to put it back. */
+    onremove: (id: string, position: number, row: TrackRow) => void;
   }
 
-  let { playlists, library, id, matched, spotify, shuffle, onshuffle, onqueue, onsay }: Props = $props();
+  let { playlists, library, id, matched, spotify, shuffle, onshuffle, onqueue, onsay, onremove }: Props = $props();
 
   const playlist = $derived(playlists.find(id));
   const headerTint = new HeaderTint((trackId) => library.artworkColor(trackId));
@@ -275,7 +277,7 @@
           onlike={(trackId) => void library.toggle(trackId)}
           {onqueue}
           onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
-          onremove={(position, row) => void playlists.removeEntry(id, position, row.id)}
+          onremove={(position, row) => void onremove(id, position, row)}
           onmove={(position, row, to) => void playlists.moveEntry(id, position, to, row.id)}
         />
       </section>

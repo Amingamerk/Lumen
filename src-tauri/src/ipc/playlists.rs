@@ -125,18 +125,31 @@ fn add_and_notify(
 }
 
 /// A removal the list has moved on from changes nothing and says nothing.
+/// Gives the number the removal is undone by.
 fn remove_and_notify(
     handle: &LibraryHandle,
     id: &str,
     position: usize,
     track_id: Uuid,
     sink: &impl EventSink,
-) -> Result<(), IpcError> {
-    if handle
+) -> Result<Option<u64>, IpcError> {
+    let removal = handle
         .library()?
-        .remove_from_playlist(id, position, track_id)?
-    {
+        .remove_from_playlist(id, position, track_id)?;
+    if removal.is_some() {
         announce(handle, id, sink)?;
+    }
+    Ok(removal)
+}
+
+/// A removal already undone, or replaced by a newer one, says nothing.
+fn undo_and_notify(
+    handle: &LibraryHandle,
+    removal: u64,
+    sink: &impl EventSink,
+) -> Result<(), IpcError> {
+    if let Some(id) = handle.library()?.undo_removal(removal)? {
+        announce(handle, &id, sink)?;
     }
     Ok(())
 }
@@ -360,7 +373,8 @@ pub async fn add_to_playlist<R: Runtime>(
     .await
 }
 
-/// Takes the entry at `position` out, if it still holds `track_id`.
+/// Takes the entry at `position` out, if it still holds `track_id`. Gives the
+/// number to undo it by, if something was taken out.
 #[tauri::command]
 pub async fn remove_from_playlist<R: Runtime>(
     app: AppHandle<R>,
@@ -368,9 +382,20 @@ pub async fn remove_from_playlist<R: Runtime>(
     id: String,
     position: usize,
     track_id: Uuid,
-) -> Result<(), IpcError> {
+) -> Result<Option<u64>, IpcError> {
     let handle = library.inner().clone();
     blocking(move || remove_and_notify(&handle, &id, position, track_id, &app)).await
+}
+
+/// Puts the entry of the latest removal back.
+#[tauri::command]
+pub async fn undo_playlist_removal<R: Runtime>(
+    app: AppHandle<R>,
+    library: State<'_, LibraryHandle>,
+    removal: u64,
+) -> Result<(), IpcError> {
+    let handle = library.inner().clone();
+    blocking(move || undo_and_notify(&handle, removal, &app)).await
 }
 
 /// Moves the entry at `from` to the place `to`, if it still holds `track_id`.
@@ -577,6 +602,24 @@ mod tests {
                 .track_count,
             1
         );
+    }
+
+    #[test]
+    fn an_undo_announces_the_playlist_once() {
+        let handle = handle();
+        let sink = RecordingSink::default();
+        let made = create_and_notify(&handle, "Mix", &sink).unwrap();
+        add_and_notify(&handle, &made.id, &song(1), &sink).unwrap();
+        let removal = remove_and_notify(&handle, &made.id, 0, song(1).id, &sink)
+            .unwrap()
+            .expect("removed");
+
+        undo_and_notify(&handle, removal, &sink).unwrap();
+        undo_and_notify(&handle, removal, &sink).unwrap();
+
+        let events = sink.playlists.borrow();
+        assert_eq!(events.len(), 4);
+        assert_eq!(names(&events[3]), [("Mix", 1)]);
     }
 
     #[test]

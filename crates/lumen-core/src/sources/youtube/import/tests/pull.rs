@@ -68,6 +68,7 @@ async fn pulling_never_removes_a_song_and_keeps_a_removed_one_out() {
         f.library
             .remove_from_playlist("youtube-PL1", 0, first)
             .unwrap()
+            .is_some()
     );
 
     // YouTube Music dropped one song, still has the one taken out here, and

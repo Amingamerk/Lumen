@@ -88,6 +88,10 @@ pub enum LibraryError {
     NotImported,
     #[error("there is no playlist with the id “{id}”")]
     NoPlaylist { id: String },
+    #[error("the playlist is gone, so the song cannot be put back")]
+    UndoNoPlaylist,
+    #[error("the song is no longer in the library, so it cannot be put back")]
+    UndoNoSong,
 }
 
 /// The time rows are stamped with. A seam so tests move it by hand.
@@ -137,6 +141,8 @@ pub struct Library {
     checked: bool,
     /// The search view whose offers of Matches are the ones held.
     offered_at: AtomicU64,
+    /// The latest entry taken out of a playlist, for as long as this run.
+    removals: Mutex<playlists::Removals>,
     /// How often matching's questions about the whole library were asked.
     #[cfg(any(test, feature = "test-support"))]
     scans: std::sync::atomic::AtomicUsize,
@@ -218,6 +224,7 @@ impl Library {
             #[cfg(any(test, feature = "test-support"))]
             checked,
             offered_at: AtomicU64::new(0),
+            removals: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             scans: Default::default(),
         };

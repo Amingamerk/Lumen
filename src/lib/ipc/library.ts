@@ -136,8 +136,13 @@ export interface LibraryBridge {
    */
   pullPlaylistUpdates(id: string): Promise<PullPlaylistResult>;
   addToPlaylist(id: string, trackId: string): Promise<void>;
-  /** Takes out the entry at `position`, if it still holds the song. */
-  removeFromPlaylist(id: string, position: number, trackId: string): Promise<void>;
+  /**
+   * Takes out the entry at `position`, if it still holds the song. The number to
+   * undo it by, or `null` when nothing was taken out.
+   */
+  removeFromPlaylist(id: string, position: number, trackId: string): Promise<number | null>;
+  /** Puts the latest removal back; one already undone or replaced does nothing. */
+  undoPlaylistRemoval(removal: number): Promise<void>;
   /** Moves the entry at `from` to the place `to`, if it still holds the song. */
   movePlaylistEntry(id: string, from: number, to: number, trackId: string): Promise<void>;
   /** Hides a playlist from the sidebar, Library, Home and Discover, or shows it again. */
@@ -196,6 +201,7 @@ export const libraryBridge: LibraryBridge = {
   addToPlaylist: (id, trackId) => invoke('add_to_playlist', { id, trackId }),
   removeFromPlaylist: (id, position, trackId) =>
     invoke('remove_from_playlist', { id, position, trackId }),
+  undoPlaylistRemoval: (removal) => invoke('undo_playlist_removal', { removal }),
   movePlaylistEntry: (id, from, to, trackId) =>
     invoke('move_playlist_entry', { id, from, to, trackId }),
   setPlaylistHidden: (id, hidden) => invoke('set_playlist_hidden', { id, hidden }),

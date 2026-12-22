@@ -113,6 +113,17 @@ describe('shortcuts', () => {
   });
 });
 
+describe('Ctrl+Z', () => {
+  it('undoes, except in a text box, which has its own', () => {
+    expect(press(ctrl('z'))).toEqual({ action: 'undo' });
+    expect(press(ctrl('Z'), element('<button>Remove</button>'))).toEqual({ action: 'undo' });
+    expect(press({ ...ctrl('z'), repeat: true })).toEqual({ action: 'swallow' });
+    expect(press(ctrl('z'), element('<input type="search" />'))).toBeNull();
+    expect(press({ ...ctrl('z'), shiftKey: true })).toBeNull();
+    expect(press({ key: 'z' })).toBeNull();
+  });
+});
+
 describe('shortcuts with a dialog open', () => {
   it('leaves every key to the dialog', () => {
     document.body.innerHTML = '<div role="dialog" aria-modal="true"><button>Close</button></div>';

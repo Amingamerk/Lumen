@@ -576,8 +576,8 @@ The 2026-12 redesign is specified in [design/redesign.md](design/redesign.md); w
   order; a song queued twice is in it twice. Played songs are not included, and the queue plays on unchanged.
 - Small **source badge** (YT / SC / SP) on each track.
 - Keyboard: Space play/pause, Ctrl+F search, Ctrl+Left/Right prev/next, Shift+Left/Right seek 5 s back or
-  forward, Ctrl+Up/Down volume, Alt+Left/Right (or the mouse's side buttons) back and forward. Media keys work
-  globally.
+  forward, Ctrl+Up/Down volume, Alt+Left/Right (or the mouse's side buttons) back and forward, Ctrl+Z
+  undoes while a notice offers Undo. Media keys work globally.
 - **Title bar**: the window is borderless. Caption buttons (minimize, maximize/restore, close) sit at its top
   right and the top chrome drags it, a double press maximizing; Rust acts on both, so the webview has no window
   permissions. Close behaves like the system's button, so close-to-tray applies. Windows 11 snap layouts do not

@@ -40,6 +40,9 @@ export function createFakeLibrary(
   const privateSessionHandlers = new Set<(enabled: boolean) => void>();
   const playlistHandlers = new Set<(change: PlaylistsChanged) => void>();
   let libraryRevision = 0;
+  let removals = 0;
+  /** The latest removal from a playlist, as Rust holds it: the one that can be undone. */
+  let removed: { number: number; id: string; position: number; row: TrackRow } | null = null;
 
   function summaryOf(list: FakePlaylist): PlaylistSummary {
     const durationMs = list.entries.reduce((sum, row) => sum + row.durationMs, 0);
@@ -349,9 +352,20 @@ export function createFakeLibrary(
     async removeFromPlaylist(id: string, position: number, trackId: string) {
       await ctx.command('removeFromPlaylist', id, position, trackId);
       const list = listOf(id);
-      if (list.entries[position]?.id !== trackId) return;
-      list.entries.splice(position, 1);
+      if (list.entries[position]?.id !== trackId) return null;
+      const [row] = list.entries.splice(position, 1);
+      removed = { number: ++removals, id, position, row };
       announcePlaylists(id);
+      return removals;
+    },
+    async undoPlaylistRemoval(removal: number) {
+      await ctx.command('undoPlaylistRemoval', removal);
+      if (removed?.number !== removal) return;
+      const list = part.lists.find((one) => one.id === removed?.id);
+      if (!list) throw 'the playlist is gone, so the song cannot be put back';
+      list.entries.splice(removed.position, 0, removed.row);
+      removed = null;
+      announcePlaylists(list.id);
     },
     async movePlaylistEntry(id: string, from: number, to: number, trackId: string) {
       await ctx.command('movePlaylistEntry', id, from, to, trackId);

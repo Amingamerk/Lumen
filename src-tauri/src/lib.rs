@@ -315,6 +315,7 @@ fn build_and_run(
             ipc::playlists::delete_playlist,
             ipc::playlists::add_to_playlist,
             ipc::playlists::remove_from_playlist,
+            ipc::playlists::undo_playlist_removal,
             ipc::playlists::move_playlist_entry,
             ipc::playlists::set_playlist_hidden,
             ipc::playlists::pull_playlist_updates,

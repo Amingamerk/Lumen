@@ -86,7 +86,12 @@ fn songs_of(library: &Library, id: &str) -> Vec<String> {
 fn putting_back_a_song_under_another_id_clears_its_removal() {
     let (library, _) = memory();
     let id = read_spotify(&library, "Theirs", &[1, 2]).expect("written");
-    assert!(library.remove_from_playlist(&id, 0, song(1).id).unwrap());
+    assert!(
+        library
+            .remove_from_playlist(&id, 0, song(1).id)
+            .unwrap()
+            .is_some()
+    );
     let again = Track {
         id: Uuid::from_u128(99),
         ..song(1)
@@ -130,7 +135,12 @@ fn an_imported_playlist_can_be_changed_here() {
 
     library.rename_playlist(&id, "Mine").unwrap();
     library.add_to_playlist(&id, &song(9)).unwrap();
-    assert!(library.remove_from_playlist(&id, 0, song(1).id).unwrap());
+    assert!(
+        library
+            .remove_from_playlist(&id, 0, song(1).id)
+            .unwrap()
+            .is_some()
+    );
     assert!(library.move_playlist_entry(&id, 1, 0, song(3).id).unwrap());
 
     let kept = library.playlist(&id).unwrap();
@@ -190,7 +200,12 @@ fn an_update_never_removes_songs_and_only_appends_new_ones() {
 fn a_song_taken_out_stays_out_until_it_is_added_again() {
     let (library, _) = memory();
     let id = read_spotify(&library, "Theirs", &[1, 2]).expect("written");
-    assert!(library.remove_from_playlist(&id, 0, song(1).id).unwrap());
+    assert!(
+        library
+            .remove_from_playlist(&id, 0, song(1).id)
+            .unwrap()
+            .is_some()
+    );
 
     read_spotify(&library, "Theirs", &[1, 2, 3]).unwrap();
     assert_eq!(songs_of(&library, &id), ["Song 2", "Song 3"]);
@@ -348,7 +363,7 @@ fn positions_stay_in_order_after_a_removal() {
         .remove_from_playlist(&playlist.id, 1, song(2).id)
         .unwrap();
 
-    assert!(removed);
+    assert!(removed.is_some());
     let slice = library.playlist_slice(&playlist.id, 0, 10).unwrap();
     let titles: Vec<&str> = slice.tracks.iter().map(|t| t.title.as_str()).collect();
     assert_eq!(titles, ["Song 1", "Song 3", "Song 4"]);
@@ -397,6 +412,7 @@ fn the_same_track_added_twice_is_two_entries() {
         library
             .remove_from_playlist(&playlist.id, 0, song(1).id)
             .unwrap()
+            .is_some()
     );
     let slice = library.playlist_slice(&playlist.id, 0, 10).unwrap();
     assert_eq!(slice.total, 1);
@@ -412,14 +428,16 @@ fn a_stale_removal_changes_nothing() {
 
     // Position 0 holds song 1, not song 2; and position 5 holds nothing.
     assert!(
-        !library
+        library
             .remove_from_playlist(&playlist.id, 0, song(2).id)
             .unwrap()
+            .is_none()
     );
     assert!(
-        !library
+        library
             .remove_from_playlist(&playlist.id, 5, song(2).id)
             .unwrap()
+            .is_none()
     );
 
     assert_eq!(library.playlist(&playlist.id).unwrap().track_count, 2);
@@ -632,4 +650,173 @@ fn a_spotify_song_saved_without_an_import_is_not_asked_about() {
         Some(SpotifyMeta::default())
     );
     assert!(!library.spotify_lookups_pending().unwrap());
+}
+
+/// How many songs of the playlist are marked as taken out.
+fn marks(library: &Library, id: &str) -> i64 {
+    library
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM removed_playlist_entries WHERE playlist_id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+/// A playlist of the user's own holding the songs `songs`. Its id.
+fn own(library: &Library, songs: &[u128]) -> String {
+    let id = library.create_playlist("Mine").unwrap().id;
+    for n in songs {
+        library.add_to_playlist(&id, &song(*n)).unwrap();
+    }
+    id
+}
+
+fn removed(library: &Library, id: &str, position: usize, n: u128) -> u64 {
+    library
+        .remove_from_playlist(id, position, song(n).id)
+        .unwrap()
+        .expect("removed")
+}
+
+#[test]
+fn undo_puts_an_entry_back_at_its_place_with_its_date() {
+    let dir = tempfile::tempdir().unwrap();
+    let (library, clock) = library_at(&dir.path().join("lumen.db"));
+    let id = own(&library, &[1]);
+    clock.advance(Duration::from_secs(60));
+    library.add_to_playlist(&id, &song(2)).unwrap();
+    clock.advance(Duration::from_secs(60));
+    library.add_to_playlist(&id, &song(3)).unwrap();
+    let removal = removed(&library, &id, 1, 2);
+    clock.advance(Duration::from_secs(60));
+
+    let changed = library.undo_removal(removal).unwrap();
+
+    assert_eq!(changed.as_deref(), Some(id.as_str()));
+    assert_eq!(songs_of(&library, &id), ["Song 1", "Song 2", "Song 3"]);
+    let slice = library.playlist_slice(&id, 0, 10).unwrap();
+    let added: Vec<_> = slice.tracks.iter().map(|row| row.added_at).collect();
+    assert_eq!(
+        added,
+        [START_MS, START_MS + 60_000, START_MS + 120_000].map(Some)
+    );
+}
+
+#[test]
+fn undo_clears_the_mark_its_removal_set() {
+    let (library, _) = memory();
+    let id = read_spotify(&library, "Theirs", &[1, 2]).expect("written");
+    let removal = removed(&library, &id, 0, 1);
+    assert_eq!(marks(&library, &id), 1);
+
+    library.undo_removal(removal).unwrap();
+
+    assert_eq!(marks(&library, &id), 0);
+    assert_eq!(songs_of(&library, &id), ["Song 1", "Song 2"]);
+}
+
+#[test]
+fn undo_keeps_a_mark_its_removal_did_not_set() {
+    let (library, _) = memory();
+    let id = read_spotify(&library, "Theirs", &[1, 2]).expect("written");
+    library
+        .conn()
+        .execute(
+            "INSERT INTO removed_playlist_entries (playlist_id, track_id) VALUES (?1, ?2)",
+            [&id, &song(1).id.to_string()],
+        )
+        .unwrap();
+    let removal = removed(&library, &id, 0, 1);
+
+    library.undo_removal(removal).unwrap();
+
+    assert_eq!(marks(&library, &id), 1);
+}
+
+#[test]
+fn undo_puts_the_song_at_the_nearest_place_that_exists() {
+    let (library, _) = memory();
+    let id = own(&library, &[1, 2, 3]);
+    let removal = removed(&library, &id, 2, 3);
+    // The playlist got shorter since.
+    library
+        .conn()
+        .execute(
+            "DELETE FROM playlist_entries WHERE playlist_id = ?1 AND position > 0",
+            [&id],
+        )
+        .unwrap();
+
+    library.undo_removal(removal).unwrap();
+
+    assert_eq!(songs_of(&library, &id), ["Song 1", "Song 3"]);
+    assert!(library.move_playlist_entry(&id, 1, 0, song(3).id).unwrap());
+}
+
+#[test]
+fn undo_moves_no_other_song_past_another() {
+    let (library, _) = memory();
+    let id = own(&library, &[1, 2, 3]);
+    let removal = removed(&library, &id, 0, 1);
+    assert!(library.move_playlist_entry(&id, 1, 0, song(3).id).unwrap());
+    library.add_to_playlist(&id, &song(4)).unwrap();
+
+    library.undo_removal(removal).unwrap();
+
+    assert_eq!(
+        songs_of(&library, &id),
+        ["Song 1", "Song 3", "Song 2", "Song 4"]
+    );
+}
+
+#[test]
+fn only_the_latest_removal_is_undone_and_only_once() {
+    let (library, _) = memory();
+    let id = own(&library, &[1, 2, 3]);
+    let older = removed(&library, &id, 0, 1);
+    let newer = removed(&library, &id, 0, 2);
+    // The list has moved on: nothing is removed, and there is nothing new to undo.
+    assert_eq!(
+        library.remove_from_playlist(&id, 9, song(3).id).unwrap(),
+        None
+    );
+
+    assert_eq!(library.undo_removal(older).unwrap(), None);
+    assert!(library.undo_removal(newer).unwrap().is_some());
+    assert_eq!(library.undo_removal(newer).unwrap(), None);
+    assert_eq!(songs_of(&library, &id), ["Song 2", "Song 3"]);
+}
+
+#[test]
+fn undo_says_the_playlist_is_gone() {
+    let (library, _) = memory();
+    let id = own(&library, &[1]);
+    let removal = removed(&library, &id, 0, 1);
+    library.delete_playlist(&id).unwrap();
+
+    let refused = library.undo_removal(removal);
+
+    assert!(matches!(refused, Err(LibraryError::UndoNoPlaylist)));
+}
+
+#[test]
+fn undo_says_the_song_is_no_longer_known() {
+    let (library, _) = memory();
+    let id = own(&library, &[1, 2]);
+    let removal = removed(&library, &id, 0, 1);
+    let gone = song(1).id.to_string();
+    library
+        .conn()
+        .execute_batch(&format!(
+            "DELETE FROM track_sources WHERE track_id = '{gone}';
+             DELETE FROM tracks WHERE id = '{gone}';"
+        ))
+        .unwrap();
+
+    let refused = library.undo_removal(removal);
+
+    assert!(matches!(refused, Err(LibraryError::UndoNoSong)));
+    assert_eq!(songs_of(&library, &id), ["Song 2"]);
 }
