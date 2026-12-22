@@ -28,6 +28,7 @@ impl<E: Engine> Player<E> {
             clock: Box::new(SystemClock::default()),
             wake: None,
             behind_song: Vec::new(),
+            stranded: None,
             tickets: 0,
             ahead: Ahead::default(),
             handover: Handover::default(),

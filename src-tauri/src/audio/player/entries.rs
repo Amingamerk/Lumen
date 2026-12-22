@@ -599,7 +599,7 @@ impl<E: Engine> Player<E> {
 
     /// The current queued song cannot be played. Says so and goes on with the
     /// next entry; with none to go on to, or too many passed over, it stops.
-    fn skip_entry(&mut self, reason: &str) {
+    pub(super) fn skip_entry(&mut self, reason: &str) {
         let autoplay = self.queue.current().is_some_and(|entry| entry.autoplay);
         let failed_pick = self
             .queue
@@ -612,8 +612,9 @@ impl<E: Engine> Player<E> {
         let Some(direct) = &self.direct else {
             return;
         };
+        let key = direct.key;
         let skipped = Box::new(Skipped {
-            key: direct.key,
+            key,
             message: format!("Lumen skipped “{}”: {reason}.", direct.row.title),
         });
         // A repeating Queue does not come round to a song it just passed over.
@@ -625,6 +626,10 @@ impl<E: Engine> Player<E> {
             self.start_entry();
         } else {
             self.stop_recovering(Some(reason));
+            let radio_to_come = self.refills.awaited == Some(self.radio);
+            if radio_to_come && self.refills.seed == Some(key) {
+                self.stranded = Some((key, reason.to_owned()));
+            }
         }
     }
 }

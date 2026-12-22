@@ -166,6 +166,15 @@ impl<E: Engine> Player<E> {
         self.note_radio_picks(first);
         self.serve_radio_seed();
         self.settle_radio();
+        // The picked song was given up on for want of a song after it. Unless
+        // it has been tried again since, the songs are what to go on to.
+        if let Some((key, reason)) = self.stranded.take()
+            && matches!(self.phase, Phase::Failed(_))
+            && self.direct.as_ref().is_some_and(|direct| direct.key == key)
+        {
+            self.set_playing(true);
+            self.skip_entry(&reason);
+        }
         Some(self.commit())
     }
 }

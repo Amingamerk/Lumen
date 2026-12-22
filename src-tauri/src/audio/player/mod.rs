@@ -170,6 +170,9 @@ pub struct Player<E: Engine> {
     wake: Option<Box<dyn Fn() + Send>>,
     /// The radio requests that wait for the current song's run.
     behind_song: Vec<radio::Behind>,
+    /// The key of a radio's picked song that could not be played while there
+    /// was nothing to go on to yet, and why.
+    stranded: Option<(u32, String)>,
     /// The last fetch number given out.
     tickets: u32,
     /// The entries resolved before their turn.

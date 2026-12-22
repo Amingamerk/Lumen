@@ -7,7 +7,7 @@ use std::time::Duration;
 use tokio::task::yield_now;
 
 use super::*;
-use crate::audio::{FakeEngine, Media, NoStream, TrackLookup};
+use crate::audio::{FakeEngine, Media, NoStream, PlaybackStatus, TrackLookup};
 use crate::catalog::{SourceRef, TrackRow};
 use crate::library::testing::{memory, song};
 use crate::library::{Match, MatchScores};
@@ -716,6 +716,29 @@ async fn a_song_that_cannot_be_resolved_does_not_hold_the_radio_back() {
     at_once(both).await;
 
     assert_eq!(rig.upcoming(), YOUTUBE_SONGS);
+}
+
+#[tokio::test]
+async fn a_picked_song_that_is_unavailable_gives_way_to_its_radio() {
+    let rig = rig(1);
+    rig.transport.answer(ok(RADIO));
+    let (ticket, seed) = rig.start(1);
+    let fail = async {
+        settle().await;
+        rig.answer_song(Err(NoStream {
+            reason: "this song is unavailable".to_owned(),
+            retry: false,
+            skip: true,
+            counts: true,
+        }));
+    };
+
+    let both = async { tokio::join!(rig.tune(ticket, &seed), fail) };
+    at_once(both).await;
+
+    assert_eq!(rig.current(), YOUTUBE_SONGS[0]);
+    assert_eq!(rig.upcoming(), YOUTUBE_SONGS[1..]);
+    assert_eq!(rig.player.state().status, PlaybackStatus::Loading);
 }
 
 #[test]

@@ -44,7 +44,7 @@ pub(super) struct Refills {
     asked: Option<u32>,
     /// The radio whose songs are awaited, by its number. A newer radio count
     /// ends the wait.
-    awaited: Option<u64>,
+    pub(super) awaited: Option<u64>,
     /// The seed entry of the radio that runs, while the Queue holds it.
     pub(super) seed: Option<u32>,
     /// The entries whose play was not a skip.
