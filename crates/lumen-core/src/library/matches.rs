@@ -84,6 +84,29 @@ pub(super) fn waiting() -> String {
     )
 }
 
+/// Whether any song of [`waiting`] has yet to be looked up, asked from the
+/// song's side so that the first one ends it: [`PLACES`] is listed whole before
+/// its first row. A song in any of those places counts.
+///
+/// `CROSS JOIN` makes SQLite look up the song's entries by its Track, not read
+/// every playlist's.
+const LOOKUPS_PENDING: &str = "SELECT EXISTS (
+    SELECT 1 FROM track_sources s
+    WHERE s.kind = 'spotify'
+    AND s.source_id NOT IN (SELECT source_id FROM spotify_isrc)
+    AND NOT EXISTS (
+        SELECT 1 FROM matches m WHERE m.from_kind = s.kind AND m.from_id = s.source_id
+    )
+    AND s.source_id NOT IN (SELECT source_id FROM spotify_unmatched)
+    AND (
+        EXISTS (SELECT 1 FROM spotify_likes l WHERE l.track_id = s.track_id)
+        OR EXISTS (
+            SELECT 1 FROM playlist_entries e CROSS JOIN playlists p ON p.id = e.playlist_id
+            WHERE e.track_id = s.track_id
+        )
+    )
+)";
+
 /// How many of the imported songs have a match, and how many there are. One the
 /// user keeps on Spotify has none.
 fn progress_sql() -> String {
@@ -554,15 +577,9 @@ impl Library {
 
     /// Whether a song still waiting to be matched has not been looked up.
     pub fn spotify_lookups_pending(&self) -> Result<bool, LibraryError> {
-        let pending = self.conn().query_row(
-            &format!(
-                "SELECT EXISTS (SELECT 1 {}
-                    AND s.source_id NOT IN (SELECT source_id FROM spotify_isrc))",
-                waiting()
-            ),
-            [],
-            |row| row.get(0),
-        )?;
+        let pending = self
+            .conn()
+            .query_row(LOOKUPS_PENDING, [], |row| row.get(0))?;
         Ok(pending)
     }
 }
