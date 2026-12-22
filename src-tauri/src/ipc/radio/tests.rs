@@ -766,6 +766,69 @@ async fn a_radio_is_not_kept_waiting_while_the_song_is_tried_again() {
     assert_eq!(rig.player.state().status, PlaybackStatus::Reconnecting);
 }
 
+#[tokio::test]
+async fn pausing_lets_a_held_request_go_and_the_song_stays_paused() {
+    let rig = rig(1);
+    rig.transport.answer(ok(RADIO));
+    let (ticket, seed) = rig.start(1);
+    let pause = async {
+        settle().await;
+        assert_eq!(rig.transport.sent(), 0);
+        rig.player.toggle(&rig.sink).unwrap();
+    };
+
+    let both = async { tokio::join!(rig.tune(ticket, &seed), pause) };
+    at_once(both).await;
+
+    assert_eq!(rig.transport.sent(), 1);
+    assert_eq!(rig.upcoming(), YOUTUBE_SONGS);
+    assert_eq!(rig.player.state().status, PlaybackStatus::Paused);
+}
+
+#[tokio::test]
+async fn a_newer_radio_ends_a_held_request_without_sending_it() {
+    let rig = rig(2);
+    rig.transport.answer(ok(RADIO));
+    let (old, first) = rig.start(1);
+    let newer = async {
+        settle().await;
+        rig.start(2)
+    };
+
+    let both = async { tokio::join!(rig.tune(old, &first), newer) };
+    let (notice, (ticket, seed)) = at_once(both).await;
+
+    assert_eq!(notice, None);
+    assert_eq!(rig.transport.sent(), 0);
+    assert!(rig.upcoming().is_empty());
+
+    rig.resolve_song();
+    assert_eq!(at_once(rig.tune(ticket, &seed)).await, None);
+    assert_eq!(rig.transport.sent(), 1);
+    assert_eq!(rig.current(), "Song 2");
+    assert_eq!(rig.upcoming(), YOUTUBE_SONGS);
+}
+
+#[tokio::test]
+async fn a_new_list_ends_a_held_request_without_sending_it() {
+    let rig = rig(2);
+    let (ticket, seed) = rig.start(1);
+    let replace = async {
+        settle().await;
+        rig.player
+            .play_list(&rig.sink, vec![Uuid::from_u128(2)], 0, None)
+            .unwrap();
+    };
+
+    let both = async { tokio::join!(rig.tune(ticket, &seed), replace) };
+    let (notice, ()) = at_once(both).await;
+
+    assert_eq!(notice, None);
+    assert_eq!(rig.transport.sent(), 0);
+    assert_eq!(rig.current(), "Song 2");
+    assert!(rig.upcoming().is_empty());
+}
+
 #[test]
 fn the_seed_is_kept_and_read_back_with_its_match() {
     let library = Arc::new(memory().0);
