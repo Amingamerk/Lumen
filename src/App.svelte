@@ -525,6 +525,7 @@
           {library}
           {id}
           matched={spotify.matching?.matched ?? 0}
+          spotify={spotify.status}
           shuffle={player.state?.shuffle ?? false}
           onshuffle={() => void player.toggleShuffle()}
           onqueue={queueTrack}

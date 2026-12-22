@@ -20,9 +20,10 @@
   import PageHero from '../lib/components/ui/PageHero.svelte';
   import Tooltip from '../lib/components/ui/Tooltip.svelte';
   import { countLabel, formatTotalDuration } from '../lib/format';
+  import { updateWait } from '../lib/libraryUpdate';
   import { usePageTint } from '../lib/pageTint.svelte';
   import type { LibraryStore } from '../lib/stores/library.svelte';
-  import type { QueuePlacement, SourceKind } from '../lib/ipc';
+  import type { QueuePlacement, SourceKind, SpotifyImport } from '../lib/ipc';
   import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
   import { HeaderTint } from '../lib/stores/headerTint.svelte';
   import { successiveWindows } from '../lib/stores/trackWindow.svelte';
@@ -33,6 +34,8 @@
     id: string;
     /** How many imported songs have a match. */
     matched: number;
+    /** Where the Spotify import and its updates stand, as Rust says. */
+    spotify: SpotifyImport | null;
     /** Whether the Queue is shuffled, as Rust says. */
     shuffle: boolean;
     onshuffle: () => void;
@@ -41,7 +44,7 @@
     onsay: (message: string) => void;
   }
 
-  let { playlists, library, id, matched, shuffle, onshuffle, onqueue, onsay }: Props = $props();
+  let { playlists, library, id, matched, spotify, shuffle, onshuffle, onqueue, onsay }: Props = $props();
 
   const playlist = $derived(playlists.find(id));
   const headerTint = new HeaderTint((trackId) => library.artworkColor(trackId));
@@ -93,6 +96,14 @@
     if (name.trim()) void playlists.rename(id, name);
     renaming = false;
   }
+
+  // Rust says of a pull what it says of any update: one that waits holds up
+  // every pull of that service, whichever page asked for it.
+  const wait = $derived(
+    playlist?.importedFrom === 'spotify' && spotify?.update && spotify.state === 'coolingDown'
+      ? `${SOURCE_NAMES.spotify}: ${updateWait(spotify.untilMs)}`
+      : '',
+  );
 
   let pulling = $state(false);
 
@@ -236,6 +247,10 @@
         </IconButton>
       </Tooltip>
     </div>
+    {#if playlist.importedFrom === 'spotify'}
+      <!-- Always here, so a screen reader reads the words once, when they come. -->
+      <p class={wait ? 'mb-4' : 'sr-only'} role="status">{wait}</p>
+    {/if}
     {#if menu.open}
       <ContextMenu {...menu.open} onclose={() => menu.close()} />
     {/if}
