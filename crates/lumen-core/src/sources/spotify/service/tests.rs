@@ -803,6 +803,7 @@ fn the_status_has_the_shape_the_ui_expects() {
     );
 }
 
+mod launch;
 #[path = "lookup_tests.rs"]
 mod lookup;
 mod playlists;

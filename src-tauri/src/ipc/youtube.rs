@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use super::account::{self, AccountHandle};
-use super::{IpcError, MAIN_WINDOW};
+use super::{IpcError, MAIN_WINDOW, matching};
 use crate::paths::AppPaths;
 use crate::secrets::WindowsStore;
 use crate::sources::youtube::{
@@ -55,8 +55,12 @@ pub async fn get_youtube_status(
 
 /// Ends a pause. Sends nothing to YouTube.
 #[tauri::command]
-pub async fn resume_youtube(handle: State<'_, AccountHandle>) -> Result<(), IpcError> {
+pub async fn resume_youtube(
+    app: AppHandle,
+    handle: State<'_, AccountHandle>,
+) -> Result<(), IpcError> {
     handle.youtube().resume();
+    matching::end_launch_wait(&app);
     Ok(())
 }
 

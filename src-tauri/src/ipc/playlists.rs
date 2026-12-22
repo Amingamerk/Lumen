@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use super::blocking;
 use super::library::{LibraryHandle, find_track};
+use super::matching;
 use super::player::PlayerHandle;
 use super::soundcloud::SoundCloudHandle;
 use super::spotify::{self, SpotifyHandle};
@@ -253,6 +254,8 @@ pub async fn pull_playlist_updates<R: Runtime>(
             }
             // The user asking is what ends a pause.
             service.resume();
+            // What the pull adds is matched at once.
+            matching::end_launch_wait(&app);
             in_background(service.pull_playlist(&id)).await
         }
     };

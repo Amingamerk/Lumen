@@ -4,7 +4,8 @@
 //! not) is kept, so no song is asked about twice. One that keeps failing is
 //! passed over. When none of those wait, each song YouTube Music had nothing
 //! for gets one search on SoundCloud, if an account is connected. The songs
-//! about to play go before all others, in both.
+//! about to play go before all others, in both. Just after a start the queue
+//! asks nothing until the launch wait is over, or the user starts something.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -19,6 +20,7 @@ use crate::library::{
     Library, LibraryError, Match, MatchQueue, MatchScores, Waiting, WaitingCursor,
 };
 use crate::secrets::SecretStore;
+use crate::sources::launch::LaunchWait;
 use crate::sources::soundcloud::{SoundCloud, StreamFault};
 use crate::sources::spotify::{LookupError, Spotify};
 use crate::sources::youtube::{
@@ -59,7 +61,7 @@ const SOUNDCLOUD_UNSAVED: &str = "Lumen could not save the SoundCloud sign-in";
     rename_all_fields = "camelCase"
 )]
 pub enum MatchState {
-    /// Nothing is imported.
+    /// Nothing is imported, or nothing has been asked yet since the start.
     Idle,
     Matching,
     /// A service asked Lumen to slow down; matching goes on afterwards.
@@ -164,6 +166,7 @@ pub struct Matcher<S, T, C> {
     clock: C,
     /// Held for a whole run, so one song is matched at a time.
     turn: tokio::sync::Mutex<Leftovers>,
+    launch: LaunchWait,
     inner: Mutex<Inner>,
     announce: Announce,
     tell_match: TellMatch,
@@ -186,6 +189,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
             soundcloud,
             clock,
             turn: Default::default(),
+            launch: LaunchWait::none(),
             inner: Mutex::new(Inner {
                 revision: 0,
                 state: MatchState::Idle,
@@ -204,6 +208,20 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
     pub fn telling_matches(mut self, tell: impl Fn(Uuid) + Send + Sync + 'static) -> Self {
         self.tell_match = Box::new(tell);
         self
+    }
+
+    /// Holds back what the queue would ask by itself until the launch wait,
+    /// which begins now, is over.
+    #[must_use]
+    pub fn waiting_after_launch(mut self) -> Self {
+        self.launch = LaunchWait::starting();
+        self
+    }
+
+    /// The user started something that leads to matching, or signed in: it goes
+    /// on without waiting out the launch. Starts no run and ends no stop.
+    pub fn end_launch_wait(&self) {
+        self.launch.end();
     }
 
     /// The Tracks about to play, nearest first: those the queue has yet to
@@ -235,6 +253,19 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         loop {
             let mut settled = None;
             let outcome = match self.pick(&mut youtube, &mut soundcloud).await {
+                // Something would be asked before the launch wait is over. A
+                // missing sign-in asks nothing, so it is said at once.
+                Ok(Some((queue, _)))
+                    if !self.launch.is_over()
+                        && (queue == MatchQueue::SoundCloud || self.youtube.ready().is_ok()) =>
+                {
+                    self.show(MatchState::Idle);
+                    self.launch.passed().await;
+                    // Things change in a minute: the song is picked anew.
+                    youtube = WaitingCursor::default();
+                    soundcloud = WaitingCursor::default();
+                    continue;
+                }
                 Ok(Some((queue, song))) => {
                     self.show(MatchState::Matching);
                     let outcome = match queue {
@@ -517,6 +548,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
     /// The Resume button: also ends a pause of the Spotify gate, if it is
     /// paused. YouTube Music's gate has a button of its own.
     pub fn user_resumes(&self) {
+        self.end_launch_wait();
         if self.spotify.paused() {
             self.spotify.resume();
         }
@@ -530,6 +562,8 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         if self.lock().blocked != Some(Block::YouTube) || self.youtube.ready().is_err() {
             return false;
         }
+        // Only the user signs in or ends the pause that was waited for.
+        self.end_launch_wait();
         // A held SoundCloud search still waits for Resume matching.
         let mut inner = self.lock();
         inner.blocked = None;

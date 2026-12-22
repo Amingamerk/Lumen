@@ -11,7 +11,7 @@ use tauri::{
 
 use super::library::{self, LibraryHandle};
 use super::login_window::{LoginWindow, Profile, Settled, Watched};
-use super::{IpcError, MAIN_WINDOW, lock, login_window, playlists, search};
+use super::{IpcError, MAIN_WINDOW, lock, login_window, matching, playlists, search};
 use crate::catalog::TrackSlice;
 use crate::paths::AppPaths;
 use crate::secrets::WindowsStore;
@@ -206,8 +206,12 @@ pub async fn check_soundcloud(handle: State<'_, SoundCloudHandle>) -> Result<(),
 
 /// Ends a pause. Sends nothing to SoundCloud.
 #[tauri::command]
-pub async fn resume_soundcloud(handle: State<'_, SoundCloudHandle>) -> Result<(), IpcError> {
+pub async fn resume_soundcloud(
+    app: AppHandle,
+    handle: State<'_, SoundCloudHandle>,
+) -> Result<(), IpcError> {
     handle.service.resume();
+    matching::end_launch_wait(&app);
     let service = Arc::clone(&handle.service);
     tauri::async_runtime::spawn(async move { service.watch_cooldown().await });
     Ok(())
@@ -394,6 +398,7 @@ async fn watch_login<R: Runtime>(app: AppHandle<R>, service: Arc<Client>, attemp
     }
     if stored {
         search::account_changed(&app, Service::SoundCloud);
+        matching::end_launch_wait(&app);
         check(service).await;
     }
 }

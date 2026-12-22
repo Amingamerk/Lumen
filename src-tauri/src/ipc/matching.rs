@@ -33,8 +33,8 @@ impl MatchingHandle {
 }
 
 /// Sets the queue up, once the library, Spotify and YouTube Music are, and goes
-/// on with the songs an earlier run left waiting. It also goes on by itself when
-/// YouTube Music can be asked again, as after a login.
+/// on with the songs an earlier run left waiting, after the launch wait. It also
+/// goes on by itself when YouTube Music can be asked again, as after a login.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
     let youtube = Arc::clone(app.state::<AccountHandle>().youtube());
     let spotify = app.state::<SpotifyHandle>().shared();
@@ -54,6 +54,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
                     let _ = sink.emit_to(MAIN_WINDOW, MATCHING_CHANGED, status);
                 },
             );
+            let service = service.waiting_after_launch();
             Arc::new(service.telling_matches(move |track| {
                 if let Some(player) = matched.try_state::<PlayerHandle>() {
                     // As above.
@@ -102,14 +103,32 @@ pub fn songs_arrived<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Goes on also after a stop, because the user asked or saw to its cause.
+/// Goes on also after a stop, because the user asked or saw to its cause. That
+/// does not wait out the launch.
 pub fn go_on<R: Runtime>(app: &AppHandle<R>) {
+    end_launch_wait(app);
+    go_on_without_sign_in(app);
+}
+
+/// As [`go_on`], once a sign-in has been forgotten: that starts nothing, so the
+/// launch is still waited out.
+pub fn go_on_without_sign_in<R: Runtime>(app: &AppHandle<R>) {
     if let Some(service) = app
         .try_state::<MatchingHandle>()
         .and_then(|handle| handle.0.clone())
     {
         service.resume();
         run(service);
+    }
+}
+
+/// The user started something that leads to matching, signed in or ended a
+/// pause: the queue no longer waits out the launch. Does nothing before [`start`].
+pub fn end_launch_wait<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(handle) = app.try_state::<MatchingHandle>()
+        && let Some(service) = &handle.0
+    {
+        service.end_launch_wait();
     }
 }
 

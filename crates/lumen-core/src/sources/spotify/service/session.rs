@@ -1,12 +1,15 @@
 //! The stored sign-in: the login that captures it, what an earlier run left
 //! of it, and when it is marked expired or forgotten.
 
-use super::{ImportError, ImportState, LoginAttempt, Spotify, unreadable, unreadable_session};
+use super::{
+    GOES_ON_AFTER_LAUNCH, ImportError, ImportState, LoginAttempt, Spotify, unreadable,
+    unreadable_session,
+};
 use crate::library::{LibraryError, SpotifyImport};
 use crate::secrets::{SecretError, SecretStore};
 use crate::sources::import::UpdateRun;
 use crate::sources::spotify::Session;
-use crate::sources::youtube::{GateClock, Transport};
+use crate::sources::youtube::{GateClock, GateView, Transport};
 
 impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     /// Whether going on needs a new login. Not while the library cannot say:
@@ -129,7 +132,8 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     }
 
     /// Takes up what an earlier run of the app left, and says whether there is
-    /// import work to run. A session with no work left is forgotten.
+    /// import work to run: [`Self::resume_at_launch`] runs it, and the state
+    /// says what it waits for. A session with no work left is forgotten.
     pub fn restore(&self) -> bool {
         let mut inner = self.lock();
         match self.pending() {
@@ -157,12 +161,19 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                 return false;
             }
         }
-        let state = match self.session() {
-            Ok(Some(_)) => ImportState::Importing,
-            Ok(None) => ImportState::Expired,
-            Err(error) => unreadable_session(&error),
+        let (state, usable) = match self.session() {
+            Ok(Some(_)) => match self.gate.view() {
+                GateView::Ready => {
+                    let message = GOES_ON_AFTER_LAUNCH.to_owned();
+                    (ImportState::Stopped { message }, true)
+                }
+                GateView::CoolingDown { until_ms } => (ImportState::CoolingDown { until_ms }, true),
+                // Only the user goes on.
+                GateView::Paused { .. } => (ImportState::Paused, false),
+            },
+            Ok(None) => (ImportState::Expired, false),
+            Err(error) => (unreadable_session(&error), false),
         };
-        let usable = state == ImportState::Importing;
         self.change(&mut inner, state);
         usable
     }

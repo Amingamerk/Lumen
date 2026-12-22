@@ -77,9 +77,9 @@ impl SpotifyHandle {
     }
 }
 
-/// Sets the import up and goes on with one an earlier run left unfinished. A
-/// `--list` run has a throwaway library and a stored session of its own, so it
-/// never touches the user's.
+/// Sets the import up and goes on with one an earlier run left unfinished, after
+/// the launch wait. A `--list` run has a throwaway library and a stored session
+/// of its own, so it never touches the user's.
 pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool, paths: &AppPaths) -> anyhow::Result<()> {
     let gate_file = paths.data_dir.join(GATE_FILE);
     let service = library::open_shared(app).map(|library| {
@@ -108,11 +108,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, list: bool, paths: &AppPaths) -> an
         }))
     });
     if let Some(service) = service.clone() {
-        tauri::async_runtime::spawn(async move {
-            if service.restore() {
-                service.run().await;
-            }
-        });
+        tauri::async_runtime::spawn(async move { service.resume_at_launch().await });
     }
     app.manage(SpotifyHandle {
         service,
@@ -229,7 +225,7 @@ pub(super) async fn disconnect_import<R: Runtime>(
     // The window goes even if cancelling failed: it can no longer sign in.
     close_login(app)?;
     // What waited for the sign-in goes on without it.
-    matching::go_on(app);
+    matching::go_on_without_sign_in(app);
     Ok(cancelled?)
 }
 
