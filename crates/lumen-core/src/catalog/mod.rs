@@ -16,7 +16,7 @@ pub use fixtures::LONG_PLAYLIST_ID;
 pub use found::{Hit, HitKind, HitRow, QUICK_SONGS, Results, SearchKind, Top, TopView};
 pub use page::{HitPageView, PageStatus};
 pub use search::{SearchStatus, SearchView, SourceFilter};
-pub use slice::{MAX_SLICE, TrackSlice};
+pub use slice::{FoundRow, FoundSlice, MAX_SLICE, TrackSlice};
 
 /// The service a Track or Collection comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

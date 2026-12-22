@@ -14,6 +14,7 @@ use crate::sources::youtube::GateClock;
 mod artists;
 mod backup;
 mod clean;
+mod find;
 mod history;
 mod home;
 #[cfg(test)]

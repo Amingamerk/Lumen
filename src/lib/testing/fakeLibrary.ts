@@ -3,6 +3,7 @@ import type {
   DiscoverView,
   HomeRecs,
   HomeView,
+  FoundSlice,
   IgnoredPlaylist,
   LibraryArtist,
   LibrarySummary,
@@ -84,6 +85,9 @@ export function createFakeLibrary(
     beforeSlice: null as (() => Promise<void>) | null,
     slices: [] as { id: string; offset: number; limit: number }[],
     failSlices: null as string | null,
+    /** Every filtered slice asked for, in order. */
+    finds: [] as { id: string; text: string; offset: number; limit: number }[],
+    beforeFind: null as ((text: string) => Promise<void> | undefined) | null,
     /** The local playlists, in the order they were made, with their entries. */
     lists: [
       { id: 'night-shift', name: 'Night shift', entries: trackSlice(0, 2, 2).tracks },
@@ -303,6 +307,25 @@ export function createFakeLibrary(
       await part.beforeSlice?.();
       const rows = listOf(id).entries;
       return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
+    },
+    async findInPlaylist(
+      id: string,
+      text: string,
+      offset: number,
+      limit: number,
+    ): Promise<FoundSlice> {
+      ctx.calls.push('findInPlaylist');
+      part.finds.push({ id, text, offset, limit });
+      // Like Rust: the answer is what the list held when it was asked.
+      const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+      const hits = listOf(id)
+        .entries.map((row, position) => ({ ...row, position }))
+        .filter((row) => {
+          const held = [row.title, ...row.artists, row.album ?? ''].join('\n').toLowerCase();
+          return words.every((word) => held.includes(word));
+        });
+      await part.beforeFind?.(text);
+      return { total: hits.length, offset, tracks: hits.slice(offset, offset + limit) };
     },
     async createPlaylist(name: string): Promise<PlaylistSummary> {
       await ctx.command('createPlaylist', name);

@@ -67,6 +67,11 @@ export interface TrackRow {
   sources: SourceTag[];
   /** When the song was put into the list, in Unix milliseconds, if that list knows. */
   addedAt?: number;
+  /**
+   * Its place in the whole list, counted from 0. Said only where the rows shown
+   * are not the whole list.
+   */
+  position?: number;
 }
 
 /** Some consecutive rows of a Collection. The rest stay in Rust. */
@@ -75,4 +80,9 @@ export interface TrackSlice {
   /** The position of the first row asked for, counted from 0. */
   offset: number;
   tracks: TrackRow[];
+}
+
+/** Some consecutive rows of those a filter left of a list. */
+export interface FoundSlice extends TrackSlice {
+  tracks: (TrackRow & { position: number })[];
 }

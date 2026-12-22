@@ -8,8 +8,8 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::update::{ListedPlaylist, PlaylistKey, cover_id};
-use super::{Library, LibraryError, matches, tracks};
-use crate::catalog::{MAX_SLICE, SourceKind, Track, TrackSlice};
+use super::{Library, LibraryError, find, matches, tracks};
+use crate::catalog::{FoundSlice, MAX_SLICE, SourceKind, Track, TrackSlice};
 use crate::sync::lock;
 
 /// A playlist as the sidebar and its page show it.
@@ -851,6 +851,26 @@ impl Library {
             offset,
             tracks: rows,
         })
+    }
+
+    /// Up to `limit` from `offset` of the entries whose title, artist or album
+    /// holds every word of `text`, whatever their case, each with its place in
+    /// the playlist.
+    pub fn find_in_playlist(
+        &self,
+        id: &str,
+        text: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<FoundSlice, LibraryError> {
+        let conn = self.conn();
+        require(&conn, id)?;
+        let mut songs = conn.prepare_cached(
+            "SELECT e.track_id, t.title, t.artists, t.album, e.added_at
+             FROM playlist_entries e JOIN tracks t ON t.id = e.track_id
+             WHERE e.playlist_id = ?1 ORDER BY e.position",
+        )?;
+        find::find(&conn, &mut songs, [id], text, offset, limit)
     }
 }
 

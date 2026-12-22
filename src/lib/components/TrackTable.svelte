@@ -42,10 +42,10 @@
     /** The id of the heading that names the list. */
     labelledby: string;
     /**
-     * Called with a row's position in the whole list, counted from 0, and the
-     * source whose badge was pressed, if one was.
+     * Called with a row's position in the whole list, counted from 0, the source
+     * whose badge was pressed, if one was, and the row.
      */
-    onplay: (position: number, source?: SourceKind) => void;
+    onplay: (position: number, source: SourceKind | undefined, track: TrackRow) => void;
     /** Whether a song is liked. Without it, rows have no heart. */
     liked?: (trackId: string) => boolean;
     onlike?: (trackId: string) => void;
@@ -170,6 +170,8 @@
   <div class="track-body" role="rowgroup" style:height="{total * ROW_HEIGHT}px" {@attach follow}>
     {#each positions as position (position)}
       {@const track = tracks.row(position)}
+      <!-- A filtered row says its own place in the whole list. -->
+      {@const place = track?.position ?? position}
       <!-- A song waiting for its match plays only on the Spotify playback account. -->
       {@const waiting = track?.unmatched === true && !connected()}
       {@const playable = track !== undefined && !waiting && !track.unplayable}
@@ -194,15 +196,15 @@
           radio,
           isLiked: liked ? liked(track.id) : undefined,
           onlike: onlike ? () => onlike(track.id) : undefined,
-          onremove: onremove ? () => onremove(position, track) : undefined,
+          onremove: onremove ? () => onremove(place, track) : undefined,
           onmoveup: onmove && position > 0 ? () => onmove(position, track, position - 1) : undefined,
           onmovedown:
             onmove && position < total - 1 ? () => onmove(position, track, position + 1) : undefined,
-          onplay: bySource ? (source) => onplay(position, source) : undefined,
+          onplay: bySource ? (source) => onplay(place, source, track) : undefined,
         }) : [])}
       >
         <span class="track-number" role="cell">
-          <TrackIndex number={formatNumber(position + 1)} {current} {playable} />
+          <TrackIndex number={formatNumber(place + 1)} {current} {playable} />
         </span>
         {#if track}
           {@const artists = track.artists.join(', ')}
@@ -228,7 +230,7 @@
                 aria-label="Play {track.title} by {artists}"
                 onclick={(event) => {
                   releasePointerFocus(event);
-                  onplay(position);
+                  onplay(place, undefined, track);
                 }}
               ></button>
             {/if}
@@ -254,7 +256,7 @@
                     onclick={(event) => {
                       event.stopPropagation();
                       releasePointerFocus(event);
-                      onplay(position, tag.source);
+                      onplay(place, tag.source, track);
                     }}
                   >
                     <SourceBadge source={tag.source} badge={tag.badge} />
@@ -298,7 +300,7 @@
                   title="Remove from this playlist"
                   onclick={(event) => {
                     releasePointerFocus(event);
-                    onremove(position, track);
+                    onremove(place, track);
                   }}
                 >
                   <XIcon size={18} aria-hidden="true" />
