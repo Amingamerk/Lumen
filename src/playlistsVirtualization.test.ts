@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
-import App from './App.svelte';
+import App from './lib/testing/app';
 import { appStores, fakeBridge } from './lib/testing';
 import { readAppCss } from './lib/testing/css';
 

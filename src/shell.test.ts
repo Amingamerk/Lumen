@@ -2,7 +2,7 @@
 // history and search field, and the resizable panels.
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import App from './App.svelte';
+import App from './lib/testing/app';
 import { tauriBridge } from './lib/ipc';
 import { appStores, fakeBridge, playerState, showSearch, titled } from './lib/testing';
 

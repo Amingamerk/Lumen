@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
-import App from './App.svelte';
+import App from './lib/testing/app';
 import DisconnectButton from './lib/components/DisconnectButton.svelte';
 import NowPlayingView from './lib/components/NowPlayingView.svelte';
 import Chip from './lib/components/ui/Chip.svelte';

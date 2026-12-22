@@ -1,7 +1,7 @@
 // Real audio as the app shows it: the new statuses, the notice, and no Queue.
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
-import App from './App.svelte';
+import App from './lib/testing/app';
 import type { PlayerState } from './lib/ipc';
 import { appStores, fakeBridge, playerState, showSearch } from './lib/testing';
 
