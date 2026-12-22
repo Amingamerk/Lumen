@@ -59,6 +59,7 @@ async fn pulling_never_removes_a_song_and_keeps_a_removed_one_out() {
         f.library
             .remove_from_playlist("soundcloud-9", 0, first)
             .unwrap()
+            .is_some()
     );
 
     // SoundCloud dropped song 1 and has song 2, which was taken out here.

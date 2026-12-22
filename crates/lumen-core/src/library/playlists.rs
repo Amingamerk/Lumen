@@ -10,6 +10,7 @@ use uuid::Uuid;
 use super::update::{ListedPlaylist, PlaylistKey, cover_id};
 use super::{Library, LibraryError, matches, tracks};
 use crate::catalog::{MAX_SLICE, SourceKind, Track, TrackSlice};
+use crate::sync::lock;
 
 /// A playlist as the sidebar and its page show it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -42,6 +43,25 @@ pub struct IgnoredPlaylist {
     pub name: String,
     /// When it was deleted, in Unix milliseconds.
     pub ignored_at: u64,
+}
+
+/// What taking an entry out changed, enough to put it back.
+struct Removed {
+    /// What it is asked for under.
+    number: u64,
+    playlist_id: String,
+    position: usize,
+    track_id: Uuid,
+    added_at: Option<i64>,
+    /// Whether the removal marked the song as taken out of an imported playlist.
+    set_mark: bool,
+}
+
+/// The one removal that can be undone: a newer one takes its place.
+#[derive(Default)]
+pub(super) struct Removals {
+    last_number: u64,
+    latest: Option<Removed>,
 }
 
 /// A name as it is kept: trimmed, and never empty.
@@ -613,41 +633,105 @@ impl Library {
 
     /// Takes out the entry at `position`, if it still holds `track_id`: the
     /// list may have changed since the caller looked. The entries after it move
-    /// up. Whether anything was removed.
+    /// up. The number [`Library::undo_removal`] puts it back by, or `None` when
+    /// nothing was removed.
     pub fn remove_from_playlist(
         &self,
         id: &str,
         position: usize,
         track_id: Uuid,
-    ) -> Result<bool, LibraryError> {
+    ) -> Result<Option<u64>, LibraryError> {
+        // Taken before the connection, here as in the undo.
+        let mut removals = lock(&self.removals);
         let mut conn = self.conn();
         require(&conn, id)?;
         let tx = conn.transaction()?;
         let at = super::sql_int(position);
-        let removed = tx.execute(
-            "DELETE FROM playlist_entries
-             WHERE playlist_id = ?1 AND position = ?2 AND track_id = ?3",
-            params![id, at, track_id.to_string()],
+        let removed: Option<Option<i64>> = tx
+            .query_row(
+                "DELETE FROM playlist_entries
+                 WHERE playlist_id = ?1 AND position = ?2 AND track_id = ?3
+                 RETURNING added_at",
+                params![id, at, track_id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(added_at) = removed else {
+            return Ok(None);
+        };
+        tx.execute(
+            "UPDATE playlist_entries SET position = position - 1
+             WHERE playlist_id = ?1 AND position > ?2",
+            params![id, at],
         )?;
-        if removed > 0 {
+        // From an imported playlist, the last of a song is remembered as
+        // taken out, so an update does not put it back.
+        let set_mark = origin(&tx, id)?.is_some()
+            && tx.execute(
+                "INSERT OR IGNORE INTO removed_playlist_entries (playlist_id, track_id)
+                 SELECT ?1, ?2 WHERE NOT EXISTS (
+                    SELECT 1 FROM playlist_entries WHERE playlist_id = ?1 AND track_id = ?2)",
+                params![id, track_id.to_string()],
+            )? > 0;
+        tx.commit()?;
+        removals.last_number += 1;
+        let number = removals.last_number;
+        removals.latest = Some(Removed {
+            number,
+            playlist_id: id.to_owned(),
+            position,
+            track_id,
+            added_at,
+            set_mark,
+        });
+        Ok(Some(number))
+    }
+
+    /// Puts back the entry the removal `number` took out, with its date added,
+    /// at its old place or the nearest one the playlist still has. Only the
+    /// latest removal can be undone, and only once. The playlist it went back
+    /// into, or `None` when there was nothing left to undo.
+    pub fn undo_removal(&self, number: u64) -> Result<Option<String>, LibraryError> {
+        let mut removals = lock(&self.removals);
+        let Some(removed) = removals.latest.as_ref().filter(|r| r.number == number) else {
+            return Ok(None);
+        };
+        let id = removed.playlist_id.as_str();
+        let track_id = removed.track_id.to_string();
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        if !exists(&tx, id)? {
+            return Err(LibraryError::UndoNoPlaylist);
+        }
+        let known = tx
+            .query_row(
+                "SELECT 1 FROM tracks WHERE id = ?1",
+                [&track_id],
+                |_| Ok(()),
+            )
+            .optional()?;
+        if known.is_none() {
+            return Err(LibraryError::UndoNoSong);
+        }
+        let at = super::sql_int(removed.position.min(count_entries(&tx, id)?));
+        tx.execute(
+            "UPDATE playlist_entries SET position = position + 1
+             WHERE playlist_id = ?1 AND position >= ?2",
+            params![id, at],
+        )?;
+        tx.execute(
+            "INSERT INTO playlist_entries (playlist_id, position, track_id, added_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![id, at, track_id, removed.added_at],
+        )?;
+        if removed.set_mark {
             tx.execute(
-                "UPDATE playlist_entries SET position = position - 1
-                 WHERE playlist_id = ?1 AND position > ?2",
-                params![id, at],
+                "DELETE FROM removed_playlist_entries WHERE playlist_id = ?1 AND track_id = ?2",
+                params![id, track_id],
             )?;
-            // From an imported playlist, the last of a song is remembered as
-            // taken out, so an update does not put it back.
-            if origin(&tx, id)?.is_some() {
-                tx.execute(
-                    "INSERT OR IGNORE INTO removed_playlist_entries (playlist_id, track_id)
-                     SELECT ?1, ?2 WHERE NOT EXISTS (
-                        SELECT 1 FROM playlist_entries WHERE playlist_id = ?1 AND track_id = ?2)",
-                    params![id, track_id.to_string()],
-                )?;
-            }
         }
         tx.commit()?;
-        Ok(removed > 0)
+        Ok(removals.latest.take().map(|removed| removed.playlist_id))
     }
 
     /// Moves the entry at `from`, if it still holds `track_id`, to the place

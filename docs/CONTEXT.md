@@ -32,7 +32,9 @@ A deleted imported playlist is **ignored**: updates skip it until Settings resto
 A playlist holds **entries**, each a place in the list that points to a Track. The same Track added twice is two
 entries, and removing one moves the later ones up. Deleting a playlist removes its entries and nothing else: the
 Tracks, likes and history stay. Playlists keep the order they were made in; reordering comes later. A playlist
-the user made has no source of its own; its songs do.
+the user made has no source of its own; its songs do. A song taken
+out of a playlist can be put back from the notice that says so (**undo**, or Ctrl+Z): at its place or the nearest one
+left, with its date added. Only the latest removal can be undone, and only while Lumen runs.
 
 ### Track slice
 Some consecutive rows of one list (`offset`, `limit`, at most 200) with the list's total. The whole list

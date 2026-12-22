@@ -4,7 +4,17 @@ const SEEK_MS = 5000;
 const VOLUME_STEP = 5;
 
 export type Shortcut =
-  | { action: 'toggle' | 'next' | 'previous' | 'focus-search' | 'back' | 'forward' | 'swallow' }
+  | {
+      action:
+        | 'toggle'
+        | 'next'
+        | 'previous'
+        | 'focus-search'
+        | 'back'
+        | 'forward'
+        | 'undo'
+        | 'swallow';
+    }
   | { action: 'seek'; deltaMs: number }
   | { action: 'volume'; delta: number };
 
@@ -47,6 +57,10 @@ export function shortcutFor(event: KeyboardEvent): Shortcut | null {
   if (key === ' ') return ctrl || shift || usesSpace(target) ? null : once('toggle');
   // Ctrl+F also keeps WebView2's find bar away, so it works everywhere.
   if (key.toLowerCase() === 'f') return ctrl && !shift ? { action: 'focus-search' } : null;
+  // In a text box Ctrl+Z is the box's own.
+  if (key.toLowerCase() === 'z') {
+    return ctrl && !shift && !typesText(target) ? { action: repeat ? 'swallow' : 'undo' } : null;
+  }
   if (ctrl === shift || usesArrows(target)) return null;
   if (key === 'ArrowLeft' || key === 'ArrowRight') {
     const forward = key === 'ArrowRight';

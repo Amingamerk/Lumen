@@ -39,7 +39,12 @@ async fn pulling_never_removes_a_song_and_keeps_a_removed_one_out() {
     f.ok(contents(&[5, 6]));
     f.spotify.pull_playlist(&local).await.unwrap();
     let first = f.library.playlist_track_ids(&local).unwrap()[0];
-    assert!(f.library.remove_from_playlist(&local, 0, first).unwrap());
+    assert!(
+        f.library
+            .remove_from_playlist(&local, 0, first)
+            .unwrap()
+            .is_some()
+    );
 
     // Spotify dropped song 6, still has the song taken out here, and a new one.
     f.ok(contents(&[5, 8]));

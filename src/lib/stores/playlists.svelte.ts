@@ -163,8 +163,18 @@ export class PlaylistsStore {
     return this.#send(() => this.#bridge.addToPlaylist(id, trackId));
   }
 
-  removeEntry(id: string, position: number, trackId: string): Promise<boolean> {
-    return this.#send(() => this.#bridge.removeFromPlaylist(id, position, trackId));
+  /** The number to undo the removal by, or `null` when nothing was taken out. */
+  async removeEntry(id: string, position: number, trackId: string): Promise<number | null> {
+    let removal: number | null = null;
+    await this.#send(async () => {
+      removal = await this.#bridge.removeFromPlaylist(id, position, trackId);
+    });
+    return removal;
+  }
+
+  /** Whether Rust took the undo; if not, the reason is on `error`. */
+  undoRemoval(removal: number): Promise<boolean> {
+    return this.#send(() => this.#bridge.undoPlaylistRemoval(removal));
   }
 
   /**

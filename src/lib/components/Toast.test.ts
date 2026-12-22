@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import Toast from './Toast.svelte';
 
@@ -37,5 +37,49 @@ describe('Toast', () => {
     render(Toast, { message: 'Test message', ondismiss: onDismiss });
 
     expect(screen.getByText('Test message')).toBeTruthy();
+  });
+});
+
+describe('Toast with an action', () => {
+  const action = () => ({ label: 'Undo', run: vi.fn() });
+
+  it('has a button only when there is something to press', async () => {
+    const run = action();
+    const { rerender } = render(Toast, { message: 'Removed', info: true, ondismiss: vi.fn() });
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+
+    await rerender({ action: run });
+    await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+
+    expect(run.run).toHaveBeenCalledTimes(1);
+    // The message alone is read out.
+    expect(screen.getByRole('status').textContent?.trim()).toBe('Removed');
+  });
+
+  it('says it is held while it has the focus or the pointer', async () => {
+    const onhold = vi.fn();
+    render(Toast, { message: 'Removed', action: action(), onhold, ondismiss: vi.fn() });
+    const button = screen.getByRole('button', { name: 'Undo' });
+    const notice = document.querySelector('.toast') as Element;
+
+    await fireEvent.pointerEnter(notice);
+    expect(onhold).toHaveBeenLastCalledWith(true);
+    button.focus();
+    await fireEvent.pointerLeave(notice);
+    expect(onhold).toHaveBeenLastCalledWith(true);
+    button.blur();
+    await waitFor(() => expect(onhold).toHaveBeenLastCalledWith(false));
+  });
+
+  it('gives the focus back when it goes', () => {
+    const opener = document.body.appendChild(document.createElement('button'));
+    opener.focus();
+    const { unmount } = render(Toast, { message: 'Removed', action: action(), ondismiss: vi.fn() });
+    screen.getByRole('button', { name: 'Undo' }).focus();
+
+    unmount();
+
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
   });
 });

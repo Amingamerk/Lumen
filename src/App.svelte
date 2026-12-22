@@ -185,6 +185,7 @@
     createAndAdd,
     addTo,
     saveQueue,
+    removeEntry,
   } = createAppActions(() => player, () => playlists, () => store);
 
   /** Where every service is connected; prompts elsewhere send the user here. */
@@ -278,6 +279,9 @@
     event.preventDefault();
     if (mini.on && PAGE_SHORTCUTS.has(shortcut.action)) return;
     switch (shortcut.action) {
+      case 'undo':
+        player.act();
+        break;
       case 'toggle':
         void player.togglePlay();
         break;
@@ -530,6 +534,7 @@
           onshuffle={() => void player.toggleShuffle()}
           onqueue={queueTrack}
           onsay={(message) => player.say(message)}
+          onremove={removeEntry}
         />
       {/if}
     {:else if route?.view === 'hit'}
@@ -656,6 +661,8 @@
     <Toast
       message={player.notice.message}
       info={player.notice.from === 'info'}
+      action={player.notice.action && { label: player.notice.action.label, run: () => player.act() }}
+      onhold={(held) => player.hold(held)}
       ondismiss={() => player.dismissNotice()}
     />
   {/if}

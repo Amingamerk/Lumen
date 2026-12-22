@@ -16,6 +16,14 @@ import type {
 const AD_NOTICE_MS = 6000;
 /** How long a short confirmation, such as "Added to the queue", stays. */
 const INFO_NOTICE_MS = 4000;
+/** How long one with something to press stays, once nothing holds it. */
+const ACTION_NOTICE_MS = 8000;
+
+/** What a notice offers to do, such as taking back what was just done. */
+export interface NoticeAction {
+  label: string;
+  run: () => void;
+}
 
 /** Something to tell the user. A new object each time it should be said. */
 export interface Notice {
@@ -26,6 +34,7 @@ export interface Notice {
    * said once by Rust or another store, stays until it is dismissed.
    */
   from: 'command' | 'playback' | 'info' | 'standing';
+  action?: NoticeAction;
 }
 
 /**
@@ -48,6 +57,10 @@ export class PlayerStore {
   readonly #bridge: Bridge;
   #adTimer: ReturnType<typeof setTimeout> | undefined;
   #infoTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The notice the pointer or the keyboard is on. */
+  #held: Notice | null = null;
+  /** A failure an offer stands over; it comes back when the offer goes. */
+  #covered: Notice | null = null;
   // `state` again, outside the reactive graph, for ordering what arrives.
   #revision = -1;
   /** The playback failure already given notice of. */
@@ -105,6 +118,7 @@ export class PlayerStore {
     if (this.state?.status === 'error') {
       this.#failure = null;
       if (this.notice?.from === 'playback') this.notice = null;
+      if (this.#covered?.from === 'playback') this.#covered = null;
     }
     return this.#send(() => this.#bridge.togglePlay());
   }
@@ -200,12 +214,34 @@ export class PlayerStore {
    */
   say(message: string) {
     if (this.notice?.from === 'playback' || this.notice?.from === 'standing') return;
+    // Not from under the pointer or the keyboard.
+    if (this.notice !== null && this.notice === this.#held) return;
+    this.#confirm({ message, from: 'info' }, INFO_NOTICE_MS);
+  }
+
+  /**
+   * A confirmation with something to press. It is shown over a failure too, as
+   * it answers what the user just did, and the failure comes back after it.
+   */
+  offer(message: string, action: NoticeAction) {
+    this.#confirm({ message, from: 'info', action }, ACTION_NOTICE_MS);
+  }
+
+  /** Does what the notice offers, once. */
+  act() {
+    const notice = this.notice;
+    if (!notice?.action) return;
+    this.#end(notice);
+    notice.action.run();
+  }
+
+  /** The pointer or the keyboard is on the notice, or has left it. */
+  hold(held: boolean) {
+    const notice = this.notice;
+    if (!notice?.action) return;
+    this.#held = held ? notice : null;
     clearTimeout(this.#infoTimer);
-    const notice: Notice = { message, from: 'info' };
-    this.notice = notice;
-    this.#infoTimer = setTimeout(() => {
-      if (this.notice === notice) this.notice = null;
-    }, INFO_NOTICE_MS);
+    if (!held) this.#wait(notice, ACTION_NOTICE_MS);
   }
 
   /** A failure to tell the user of. It stays until dismissed. */
@@ -215,7 +251,32 @@ export class PlayerStore {
   }
 
   dismissNotice() {
-    this.notice = null;
+    if (this.notice?.from === 'info') this.#end(this.notice);
+    else this.notice = null;
+  }
+
+  #confirm(notice: Notice, ms: number) {
+    const shown = this.notice;
+    // Over another confirmation, what is underneath stays as it was.
+    if (shown?.from !== 'info') {
+      this.#covered = shown?.from === 'playback' || shown?.from === 'standing' ? shown : null;
+    }
+    this.notice = notice;
+    this.#held = null;
+    this.#wait(notice, ms);
+  }
+
+  #wait(notice: Notice, ms: number) {
+    clearTimeout(this.#infoTimer);
+    this.#infoTimer = setTimeout(() => this.#end(notice), ms);
+  }
+
+  /** A confirmation is over, unless something newer replaced it. */
+  #end(notice: Notice) {
+    if (this.notice !== notice) return;
+    clearTimeout(this.#infoTimer);
+    this.notice = this.#covered;
+    this.#covered = null;
   }
 
   async #send(command: () => Promise<void>): Promise<boolean> {
@@ -253,7 +314,10 @@ export class PlayerStore {
     if (failure === this.#failure) return;
     this.#failure = failure;
     if (error !== null) this.notice = { message: error, from: 'playback' };
-    else if (this.notice?.from === 'playback') this.notice = null;
+    else {
+      if (this.notice?.from === 'playback') this.notice = null;
+      if (this.#covered?.from === 'playback') this.#covered = null;
+    }
   }
 
   #sayAdSkipped() {

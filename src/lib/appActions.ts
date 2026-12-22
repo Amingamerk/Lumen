@@ -1,4 +1,4 @@
-import type { QueuePlacement } from './ipc';
+import type { QueuePlacement, TrackRow } from './ipc';
 import type { AppStore } from './stores/app.svelte';
 import type { PlayerStore } from './stores/player.svelte';
 import type { PlaylistsStore } from './stores/playlists.svelte';
@@ -52,6 +52,27 @@ export function createAppActions(
     return made !== null;
   }
 
+  async function undoRemoval(removal: number) {
+    const playlists = getPlaylists();
+    if (await playlists.undoRemoval(removal)) return;
+    const reason = playlists.error;
+    // Said by the notice, which the mini player shows too, and not by the sidebar as well.
+    playlists.error = null;
+    if (reason) getPlayer().warn(reason);
+  }
+
+  /** Takes a song out of a playlist, and offers to put it back. */
+  async function removeEntry(playlistId: string, position: number, track: TrackRow) {
+    const playlists = getPlaylists();
+    const removal = await playlists.removeEntry(playlistId, position, track.id);
+    if (removal === null) return;
+    const name = playlists.find(playlistId)?.name ?? 'the playlist';
+    getPlayer().offer(`Removed ${track.title} from ${name}`, {
+      label: 'Undo',
+      run: () => void undoRemoval(removal),
+    });
+  }
+
   async function addTo(playlistId: string) {
     const playlists = getPlaylists();
     const player = getPlayer();
@@ -70,5 +91,6 @@ export function createAppActions(
     createAndAdd,
     addTo,
     saveQueue,
+    removeEntry,
   };
 }
