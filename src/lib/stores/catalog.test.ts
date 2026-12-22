@@ -171,7 +171,7 @@ describe('CatalogStore', () => {
     const found = { because: null, more: tracks(), rediscover: [] };
     const none = { because: null, more: [], rediscover: [] };
 
-    it('are forgotten while a new visit asks for them', async () => {
+    it('stay while a new visit asks for them', async () => {
       const { bridge, catalog } = setUp();
       bridge.homeRecs = found;
       await catalog.loadRecs();
@@ -179,7 +179,7 @@ describe('CatalogStore', () => {
 
       const next = catalog.loadRecs();
 
-      expect(catalog.recs).toBeNull();
+      expect(catalog.recs).toEqual(found);
       await next;
       expect(bridge.calls).toEqual(['getHomeRecs', 'getHomeRecs']);
     });
@@ -192,6 +192,64 @@ describe('CatalogStore', () => {
 
       expect(catalog.recs).toEqual(none);
       expect(catalog.error).toContain('library unavailable');
+    });
+  });
+
+  it('keeps the Home rows of the last visit when the new ones cannot be had', async () => {
+    const { bridge, catalog } = setUp();
+    bridge.homeRecs = { because: null, more: tracks(), rediscover: [] };
+    await catalog.loadRecs();
+    bridge.failCatalog = 'library unavailable';
+
+    await catalog.loadRecs();
+
+    expect(catalog.recs?.more).toEqual(tracks());
+    expect(catalog.error).toContain('library unavailable');
+  });
+
+  describe('Discover', () => {
+    it('keeps the last page until the new answer arrives, and when it fails', async () => {
+      const { bridge, catalog } = setUp();
+      bridge.discover.forYou = tracks();
+      await catalog.openDiscover();
+      const last = catalog.discover;
+
+      const next = catalog.openDiscover();
+      expect(catalog.discover).toBe(last);
+      await next;
+
+      bridge.failCatalog = 'library unavailable';
+      await catalog.openDiscover();
+      expect(catalog.discover?.forYou).toEqual(tracks());
+      expect(catalog.error).toContain('library unavailable');
+    });
+
+    it('goes back to the chip of the page on show when another chip cannot be had', async () => {
+      const { bridge, catalog } = setUp();
+      await catalog.openDiscover();
+      bridge.failCatalog = 'library unavailable';
+
+      await catalog.setDiscoverSource('soundcloud');
+
+      expect(catalog.discoverSource).toBe('all');
+      expect(catalog.discover?.source).toBeNull();
+    });
+
+    it('does not let a late answer replace a newer one', async () => {
+      const { bridge, catalog } = setUp();
+      const ask = bridge.getDiscover;
+      const slow = deferred<undefined>();
+      vi.spyOn(bridge, 'getDiscover').mockImplementationOnce(async (source) => {
+        await slow.promise;
+        return ask(source);
+      });
+
+      const first = catalog.openDiscover();
+      await catalog.setDiscoverSource('soundcloud');
+      slow.resolve(undefined);
+      await first;
+
+      expect(catalog.discover?.source).toBe('soundcloud');
     });
   });
 

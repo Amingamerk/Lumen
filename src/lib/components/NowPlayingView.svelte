@@ -157,10 +157,13 @@
   /** Counts presses of "Try again", so the same song is asked about once more. */
   let attempt = $state(0);
 
+  // A string, so a player event for the same song does not ask again.
+  const relatedId = $derived(current?.track.id ?? null);
+
   // Asked for only while the tab is open, and again if the song changes. An
   // answer for a song that has gone, or a tab that closed, is dropped.
   $effect(() => {
-    const id = current?.track.id;
+    const id = relatedId;
     void attempt;
     relatedMenu.close();
     if (activeTab !== 'related' || !id) {

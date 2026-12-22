@@ -1,6 +1,6 @@
 // The Discover page, driven through the whole app against the fake Rust side.
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import App from './App.svelte';
 import { appStores, fakeBridge, tracks } from './lib/testing';
 
@@ -158,6 +158,33 @@ describe('Discover', () => {
 
     expect(await main().findByText('Nothing from Spotify here yet.')).toBeTruthy();
     expect(chip('All')).toBeTruthy();
+  });
+});
+
+describe('Discover while it is asked for', () => {
+  it('keeps the last page on a new visit', async () => {
+    const { bridge } = listener();
+    await openDiscover(bridge);
+    await region('Rediscover');
+    await fireEvent.click(sidebar().getByRole('link', { name: 'Home' }));
+    const ask = vi.spyOn(bridge, 'getDiscover').mockReturnValue(new Promise(() => {}));
+
+    await fireEvent.click(sidebar().getByRole('link', { name: 'Discover' }));
+
+    await waitFor(() => expect(ask).toHaveBeenCalled());
+    expect(main().getByRole('region', { name: 'Rediscover' })).toBeTruthy();
+    expect(chip('All').checked).toBe(true);
+  });
+
+  it('reserves the chip row above the heading', async () => {
+    const bridge = fakeBridge();
+    vi.spyOn(bridge, 'getDiscover').mockReturnValue(new Promise(() => {}));
+
+    await openDiscover(bridge);
+
+    const heading = main().getByRole('heading', { level: 1 });
+    expect(heading.previousElementSibling?.matches('.home-chips')).toBe(true);
+    expect(main().queryByRole('group', { name: 'Source' })).toBeNull();
   });
 });
 
