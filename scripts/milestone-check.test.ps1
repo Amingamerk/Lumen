@@ -119,6 +119,17 @@ Test-Case 'a resolver is this app''s beside the exe or in the update folder' {
     Assert-Equal $false (Test-ResolverPath '\\server\yt-dlp.exe' 'C:\app' '') 'an empty folder holds nothing'
 }
 
+Test-Case 'every stage of loading counts as loading' {
+    foreach ($text in 'Loading…', 'Resolving…', 'Almost ready…', 'Buffering…') { Assert-Equal 'Loading…' (ConvertTo-Status $text) $text }
+    foreach ($text in 'Reconnecting…', 'Ended', 'Could not play') { Assert-Equal $text (ConvertTo-Status $text) $text }
+    Assert-Equal $null (ConvertTo-Status 'Some artist') 'other text'
+}
+
+Test-Case 'the song of a yt-dlp run is read from its command line' {
+    Assert-Equal 'a-b_c1234XY' (Get-ResolvedId 'yt-dlp.exe --retries 1 -- https://music.youtube.com/watch?v=a-b_c1234XY') 'id'
+    Assert-Equal $null (Get-ResolvedId '') 'no command line'
+}
+
 Test-Case 'titles are told as playlist row numbers' {
     $songs = @(Select-Songs @(New-Names 'One', 'Two', 'Three') -Count 3)
     Assert-Equal '3,1,?' (Format-Rows @('Three', 'One', 'Other') $songs) 'rows'

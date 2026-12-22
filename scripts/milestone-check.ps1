@@ -141,6 +141,15 @@ function Test-ResolverPath([string]$Path, [string]$ExeDir, [string]$UpdateDir) {
     $false
 }
 
+# What the player bar's words say about the song, or nothing for any other text. A loading song names its stage.
+function ConvertTo-Status([string]$Text) {
+    if ($Text -cin 'Loading…', 'Resolving…', 'Almost ready…', 'Buffering…') { 'Loading…' }
+    elseif ($Text -cin 'Reconnecting…', 'Ended', 'Could not play') { $Text }
+}
+
+# The YouTube id a yt-dlp run was started for, or nothing.
+function Get-ResolvedId([string]$CommandLine) { if ($CommandLine -cmatch 'watch\?v=([\w-]{11})\b') { $Matches[1] } }
+
 # Titles as playlist row numbers, so no song name has to be printed.
 function Format-Rows([string[]]$Titles, [object[]]$Songs) {
     $rows = @(foreach ($t in $Titles) {
@@ -259,9 +268,10 @@ $SongCount = 8
 $script:rows = @()
 $script:halt = $null
 $script:songs = @()
-# Rows that have sounded, and whether a resolve was ever seen: check 5 rests on both.
+# Rows that have sounded. Check 5 rests on this and on the songs seen being resolved.
 $script:played = [Collections.Generic.HashSet[int]]::new()
-$script:resolverSeen = $false
+# The song each yt-dlp process seen was started for, by process id.
+$script:resolvedBy = @{}
 $app = $null
 
 function Log([string]$Message) {
@@ -332,7 +342,7 @@ function Get-Player {
                 elseif ($name -ceq 'Shuffle') { $v.Shuffle = [string](Get-Pattern $e 'Toggle').Current.ToggleState }
             } elseif ($type -eq [System.Windows.Automation.ControlType]::Slider) {
                 if ($name -ceq 'Seek') { $r = (Get-Range $e).Current; $v.Position = $r.Value; $v.Duration = $r.Maximum }
-            } elseif ($name -cin 'Loading…', 'Reconnecting…', 'Ended', 'Could not play') { $v.Status = $name }
+            } elseif ($status = ConvertTo-Status $name) { $v.Status = $status }
         }
         [pscustomobject]$v
     } catch [System.Windows.Automation.ElementNotAvailableException] { }
@@ -397,7 +407,12 @@ function Get-Resolvers {
     $dir = Split-Path -Parent $opts.ExePath
     $ids = @(Get-Process yt-dlp* -ErrorAction SilentlyContinue |
             Where-Object { Test-ResolverPath $_.Path $dir (Join-Path $env:LOCALAPPDATA 'dev.lumen.player\yt-dlp-update') } | ForEach-Object Id)
-    if ($ids.Count) { $script:resolverSeen = $true }
+    foreach ($id in $ids) {
+        if ($script:resolvedBy.ContainsKey($id)) { continue }
+        # Gone again before it could be asked: tried once more on the next look.
+        $video = Get-ResolvedId (Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue).CommandLine
+        if ($video) { $script:resolvedBy[$id] = $video }
+    }
     $ids
 }
 # Until no stream has been resolved for 8 s, which is longer than the app's 5 s spacing between runs.
@@ -592,13 +607,16 @@ try {
         "Next 5>6, Previous 6>5$note, end of 5 moved on to 6; queue followed each time"
     }
 
-    # Row 7 has not played yet: only resolving ahead can have its stream.
-    Invoke-Check 5 'Skip to a song resolved ahead starts no new resolve' {
+    # Row 7 has not played yet: only resolving ahead can have its stream. The skip lets the app resolve one song further
+    # on, such as one autoplay added, but none it has resolved already.
+    Invoke-Check 5 'Skip to a song resolved ahead resolves nothing again' {
         if ((Get-Player).Title -cne (Title 6)) { Start-Row 6 }
         $null = Wait-Playing 6
         Wait-Quiet
         if ($script:played.Contains(7)) { throw 'SKIP: row 7 had already played, so its stream may be kept from that' }
-        if (-not $script:resolverSeen) { throw 'no yt-dlp process was ever seen, so seeing none now would prove nothing' }
+        $before = @($script:resolvedBy.Values | Sort-Object -Unique)
+        $earlier = @($script:resolvedBy.Keys)
+        if ($before.Count -lt 2) { throw 'fewer than 2 songs were seen being resolved, so seeing none again would prove nothing' }
         $button = Get-Named 'Next' 'Button' (Get-Named 'Player' 'Group')
         $started = [Collections.Generic.HashSet[int]]::new()
         $seen = @{ first = $null; playing = $null }
@@ -615,9 +633,14 @@ try {
             }
             Start-Sleep -Milliseconds 100
         }
-        if ($started.Count) { throw "$($started.Count) yt-dlp process(es) started within 10 s of Next" }
+        $new = @($started | Where-Object { $_ -notin $earlier })
+        $unknown = @($new | Where-Object { -not $script:resolvedBy.ContainsKey($_) })
+        if ($unknown.Count) { throw "$($unknown.Count) yt-dlp process(es) started after Next for a song that could not be read" }
+        $again = @($new | Where-Object { $script:resolvedBy[$_] -cin $before })
+        if ($again.Count) { throw "$($again.Count) song(s) resolved earlier were resolved again within 10 s of Next" }
+        if ($new.Count -gt 1) { throw "$($new.Count) yt-dlp processes started within 10 s of Next" }
         if ($null -eq $seen.playing -or $seen.playing -gt 5) { throw "row 7 was not seen moving within 5 s of Next ($(Now))" }
-        "row 7, never played before, clock moving $(Format-Seconds $seen.playing) after Next (it steps once a second); no yt-dlp process in 10 s"
+        "row 7, never played before, clock moving $(Format-Seconds $seen.playing) after Next (it steps once a second); no song resolved again in 10 s, $($new.Count) new one resolved ahead"
     }
 
     Invoke-Check 6 'Media keys with the window in the background' {
