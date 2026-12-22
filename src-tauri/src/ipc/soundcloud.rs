@@ -206,8 +206,12 @@ pub async fn check_soundcloud(handle: State<'_, SoundCloudHandle>) -> Result<(),
 
 /// Ends a pause. Sends nothing to SoundCloud.
 #[tauri::command]
-pub async fn resume_soundcloud(handle: State<'_, SoundCloudHandle>) -> Result<(), IpcError> {
+pub async fn resume_soundcloud(
+    app: AppHandle,
+    handle: State<'_, SoundCloudHandle>,
+) -> Result<(), IpcError> {
     handle.service.resume();
+    matching::end_launch_wait(&app);
     let service = Arc::clone(&handle.service);
     tauri::async_runtime::spawn(async move { service.watch_cooldown().await });
     Ok(())

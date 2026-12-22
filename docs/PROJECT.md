@@ -218,9 +218,9 @@ ordinary user's client and stay quiet.
   starts again after a run that got to its end with no SoundCloud cool-down left over, since the end of one starts
   another run, which counts on. A song the user picks still gets its one search.
 - **The first minute after a start is left alone.** Matching and an unfinished Spotify import send nothing until a
-  minute after the launch, but a song the user picks, an import, update, **Pull new songs** or **Resume matching**
-  they press, and a sign-in they make go on at once and leave no second start behind; a cancel or a forgotten
-  sign-in starts nothing sooner.
+  minute after the launch, but a song the user picks, an import, update, **Pull new songs**, **Resume** or **Resume
+  matching** they press, and a sign-in they make go on at once and leave no second start behind; a cancel or a
+  forgotten sign-in starts nothing sooner.
 - **Cache everything cacheable:** metadata, search results, artwork, Spotify -> YouTube matches, stream URLs
   with their expiry. Never ask twice for something already known.
 - **Resolve only what is needed:** the current track and the next 1-2. No resolving whole playlists up front.

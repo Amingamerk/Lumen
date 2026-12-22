@@ -122,8 +122,8 @@ pub fn go_on_without_sign_in<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// The user started something that leads to matching, or signed in: the queue
-/// no longer waits out the launch. Does nothing before [`start`].
+/// The user started something that leads to matching, signed in or ended a
+/// pause: the queue no longer waits out the launch. Does nothing before [`start`].
 pub fn end_launch_wait<R: Runtime>(app: &AppHandle<R>) {
     if let Some(handle) = app.try_state::<MatchingHandle>()
         && let Some(service) = &handle.0
