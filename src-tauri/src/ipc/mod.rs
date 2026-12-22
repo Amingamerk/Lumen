@@ -54,6 +54,7 @@ use crate::audio::{PlayerError, PlayerPosition, PlayerState};
 use crate::catalog::{SearchView, SourceKind};
 use crate::library::HomeView;
 use crate::library::LibraryError;
+use crate::logging::start::{self, StartTimer};
 use crate::secrets::SecretError;
 use crate::sources::spotify::{ImportError, PlaybackError};
 use crate::sources::youtube::ServiceError;
@@ -241,7 +242,9 @@ pub fn go_forward<R: Runtime>(
 }
 
 #[tauri::command]
-pub fn get_app_state(state: State<'_, SharedState>) -> AppSnapshot {
+pub fn get_app_state(state: State<'_, SharedState>, timer: State<'_, StartTimer>) -> AppSnapshot {
+    // The frontend asks for this as soon as it can hear Rust.
+    timer.mark(start::CONNECTED);
     lock(&state).snapshot()
 }
 
@@ -268,10 +271,13 @@ pub async fn navigate<R: Runtime>(
 #[tauri::command]
 pub async fn get_home(
     library: State<'_, library::LibraryHandle>,
+    timer: State<'_, StartTimer>,
     source: Option<SourceKind>,
 ) -> Result<HomeView, IpcError> {
     let handle = library.inner().clone();
-    blocking(move || Ok(handle.library()?.home(source)?)).await
+    let home = blocking(move || Ok(handle.library()?.home(source)?)).await?;
+    timer.mark(start::HOME);
+    Ok(home)
 }
 
 #[tauri::command]
