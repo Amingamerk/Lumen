@@ -537,8 +537,9 @@ mod tests {
                     4 => now.saturating_sub(random(&mut seed) % (8 * HOUR)),
                     _ => now + random(&mut seed) % (10_000 * HOUR),
                 };
-                let retry_after =
-                    (random(&mut seed) % 4 == 0).then(|| (random(&mut seed) % 5_000).to_string());
+                let retry_after = random(&mut seed)
+                    .is_multiple_of(4)
+                    .then(|| (random(&mut seed) % 5_000).to_string());
                 let verdict = match random(&mut seed) % 10 {
                     0..=2 => Verdict::Success,
                     3..=5 => Verdict::RateLimited { retry_after },
@@ -558,7 +559,7 @@ mod tests {
                     state.cooldown_until_ms,
                     former.until_ms
                 );
-                if random(&mut seed) % 8 == 0 {
+                if random(&mut seed).is_multiple_of(8) {
                     state.resume();
                 }
             }

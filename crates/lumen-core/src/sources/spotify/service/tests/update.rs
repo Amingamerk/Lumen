@@ -764,3 +764,32 @@ impl Fixture {
         assert_eq!(self.state(), ImportState::Done);
     }
 }
+
+#[tokio::test]
+async fn the_cool_downs_of_an_update_count_together_and_the_third_stops_it() {
+    let f = fixture();
+    f.imported().await;
+    // The liked songs, the list of playlists, and a new playlist's songs.
+    f.reply(429, "");
+    f.ok(SERVER_TIME);
+    f.ok(token_until(false, LASTING));
+    f.page(3, &[1, 2, 3]);
+    f.reply(429, "");
+    let new = [(1, "One"), (2, "Two"), (3, "Three")];
+    f.ok(list(new.map(|(n, name)| listed(n, name, "a")).to_vec()));
+    f.reply(429, "");
+
+    f.spotify.update().await;
+
+    let message = SLOWED_DOWN.to_owned();
+    assert_eq!(f.state(), ImportState::Stopped { message });
+    assert!(f.spotify.status().update);
+    assert!(f.spotify.turn.try_lock().is_ok());
+
+    f.lasting_token_flow();
+    f.ok(contents(&[6]));
+    f.spotify.run().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.entries_of(3), ["Song 6"]);
+}

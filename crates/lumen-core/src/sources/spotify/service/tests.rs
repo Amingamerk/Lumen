@@ -299,6 +299,57 @@ async fn a_429_pauses_the_import_and_it_goes_on_after_the_cool_down() {
     assert!(f.slept() >= Duration::from_secs(3_600), "{:?}", f.slept());
 }
 
+const SLOWED_DOWN: &str = "Spotify asked Lumen to slow down 3 times; try again later";
+
+/// An expiry that outlasts every cool-down of a test.
+const LASTING: u64 = NOW + 30 * 86_400_000;
+
+impl Fixture {
+    /// As [`Self::token_flow`], with an access token that lasts.
+    fn lasting_token_flow(&self) {
+        self.ok(web_page());
+        self.ok(SERVER_TIME);
+        self.ok(token_until(false, LASTING));
+        self.ok(CLIENT_TOKEN);
+    }
+}
+
+#[tokio::test]
+async fn the_third_cool_down_of_a_run_stops_the_import_with_what_it_has() {
+    let f = fixture();
+    f.log_in();
+    f.lasting_token_flow();
+    f.page(3, &[1]);
+    for _ in 0..3 {
+        f.reply(429, "");
+    }
+
+    f.spotify.run().await;
+
+    let message = SLOWED_DOWN.to_owned();
+    assert_eq!(f.state(), ImportState::Stopped { message });
+    assert_eq!(f.http.sent(), 8);
+    assert_eq!(f.titles(), ["Song 1"]);
+    // Two were waited out. Nothing is held, and nothing starts it again.
+    let waited = f.slept();
+    assert!((7_200..10_800).contains(&waited.as_secs()), "{waited:?}");
+    assert!(f.spotify.turn.try_lock().is_ok());
+    assert!(!f.spotify.can_update_quietly());
+    // The next start goes on with it, as the user can by hand.
+    assert!(f.restarted().restore());
+
+    // That run has a count of its own: it waits out the third, and one more.
+    f.lasting_token_flow();
+    f.reply(429, "");
+    f.page(3, &[2]);
+    f.page(3, &[3]);
+    f.no_playlists();
+    f.spotify.run().await;
+
+    assert_eq!(f.state(), ImportState::Done);
+    assert_eq!(f.titles(), ["Song 1", "Song 2", "Song 3"]);
+}
+
 #[tokio::test]
 async fn a_re_import_asks_for_a_new_login_and_adds_nothing_twice() {
     let f = fixture();

@@ -65,6 +65,9 @@ pub enum GateError {
     Superseded,
 }
 
+/// The cool-down at which a job that goes on by itself after each one stops
+/// instead, counted over one run of it.
+pub const UNATTENDED_COOL_DOWNS: u32 = 3;
 const SPACING: Duration = Duration::from_secs(1);
 /// Between two yt-dlp runs. One the user waits for may come [`SPACING`] after a
 /// background one; what it saves is added to the wait of the next background

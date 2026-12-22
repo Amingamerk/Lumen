@@ -3,14 +3,14 @@
 use std::time::Duration;
 
 use super::transport::Failure;
-use super::{ImportState, Spotify, unreadable, unreadable_session};
+use super::{ImportState, SLOWED_DOWN, Spotify, unreadable, unreadable_session};
 use crate::library::{LibraryError, QueuedPlaylist, SpotifyImport};
 use crate::secrets::SecretStore;
 use crate::sources::spotify::page::LikedPage;
 use crate::sources::spotify::playlists::{Contents, ListPage};
 use crate::sources::spotify::web::PAGE_SIZE;
 use crate::sources::spotify::web::token_flow::Tokens;
-use crate::sources::youtube::{GateClock, GateError, GateView, Transport};
+use crate::sources::youtube::{GateClock, GateError, GateView, Transport, UNATTENDED_COOL_DOWNS};
 
 /// Waited between two pages, on top of the gate's spacing, plus up to as much
 /// again at random.
@@ -249,8 +249,20 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
     }
 
     /// Waits until the gate's cool-down has passed. False when the import cannot
-    /// go on.
+    /// go on, also because this run has come to too many cool-downs.
     pub(super) async fn wait_out_cooldown(&self, generation: u64) -> bool {
+        if matches!(self.gate.view(), GateView::CoolingDown { .. }) {
+            let cool_downs = {
+                let mut inner = self.lock();
+                inner.cool_downs += 1;
+                inner.cool_downs
+            };
+            if cool_downs >= UNATTENDED_COOL_DOWNS {
+                let message = SLOWED_DOWN.to_owned();
+                self.show(generation, ImportState::Stopped { message });
+                return false;
+            }
+        }
         loop {
             match self.gate.view() {
                 GateView::Ready => return self.lock().generation == generation,
