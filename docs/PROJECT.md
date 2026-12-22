@@ -394,8 +394,8 @@ Restoring is manual for now: close Lumen, then copy a backup over `library.db` i
 - Pre-resolving: once a queued song has played for 3 s (so quick skips cost no run), the next two entries in
   play order are resolved, one at a time, into the same stream cache; moving on to one of them then starts no run. "Next" follows shuffle and
   repeat all; nothing is resolved ahead while one song repeats. A run is ended when its entry is no longer
-  among those two (queue edit, shuffle, skip), or when the current song needs a run of its own; a nearer
-  entry that turns up meanwhile, as through a late match, is resolved after it. A skip to
+  the one to resolve (queue edit, shuffle, skip), or when the current song needs a run of its own; a match
+  that arrives meanwhile for a nearer entry does not end it, and that entry is resolved after it. A skip to
   the entry being resolved waits for that run and takes its failure as its own. A failed run is not repeated,
   and no more start until another song is current. None starts while the song is paused or loading, also not
   after waiting out the spacing, or while the gate cools down or is paused. Resolving ahead fetches only stream

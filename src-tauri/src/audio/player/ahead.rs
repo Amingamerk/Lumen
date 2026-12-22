@@ -109,6 +109,9 @@ pub(super) struct Ahead {
     outdated: bool,
     /// The resolve in progress.
     running: Option<Fetch>,
+    /// The keys of the entries that had nothing to resolve when it was asked
+    /// for.
+    had_nothing: Vec<u32>,
     /// By source, for the current entry and the ones resolved ahead only.
     settled: Vec<(SourceRef, Settled)>,
     /// The key of the song during which a resolve failed: no more are asked
@@ -160,6 +163,14 @@ impl Ahead {
         self.settled.retain(|(known, _)| known != source);
     }
 
+    /// Whether `source` is only what a match has since given an entry that had
+    /// nothing when the run in progress was asked for.
+    fn matched_since(&self, source: &SourceRef) -> bool {
+        self.sources.iter().any(|looked| {
+            self.had_nothing.contains(&looked.key) && looked.source.as_ref() == Some(source)
+        })
+    }
+
     /// The song being resolved.
     pub(super) fn resolving(&self) -> Option<&SourceRef> {
         self.running.as_ref().map(|fetch| &fetch.source)
@@ -202,10 +213,15 @@ impl<E: Engine> Player<E> {
                     && current
                         .as_ref()
                         .is_some_and(|source| !self.ahead.ready(source, now_ms));
-                // One still coming up finishes, also when a nearer one has
-                // turned up: given up now, it would have to run again. Until
-                // the library has been read, it may still be one.
-                !in_the_way && (!all_known || coming.contains(running))
+                // A match that arrives meanwhile does not end it, as it would
+                // have to run again.
+                let next = coming.iter().find(|source| {
+                    current.as_ref() != Some(*source)
+                        && self.may_prepare(source, now_ms)
+                        && !self.ahead.matched_since(source)
+                });
+                // Until the library has been read, it may still be the one.
+                !in_the_way && next.map_or(!all_known, |source| source == running)
             }
         };
         if !wanted {
@@ -383,6 +399,10 @@ impl<E: Engine> Player<E> {
             source,
         };
         self.ahead.running = Some(fetch.clone());
+        let keys = self.queue.coming(AHEAD).into_iter().map(|entry| entry.key);
+        self.ahead.had_nothing = keys
+            .filter(|&key| matches!(self.ahead.source(key), Some(None)))
+            .collect();
         Some(fetch)
     }
 
