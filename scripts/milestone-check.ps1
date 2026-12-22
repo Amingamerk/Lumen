@@ -6,7 +6,8 @@ Drives the release lumen.exe through a milestone's acceptance checks and prints 
 Milestone 4 (the default): starts the app with --list (a throwaway library, so the user's own library is never touched), sends one
 search, puts the first 8 songs into a new playlist and checks the queue, playback, media keys, the Windows
 media session and Home on it. Needs a signed-in YouTube Music account and an interactive desktop: leave the
-window and the keyboard alone while it runs. Playback is muted.
+window and the keyboard alone while it runs. Playback is muted. Check 5 reads a song's id from that library
+(milestone-check-db.mjs, needs Node 24).
 
 Requests are paced: one search (Enter is sent at most twice, only if no result showed), streams for at most
 those 8 songs, no retries. A song that cannot be played stops the remaining checks.
@@ -408,7 +409,8 @@ function Get-Resolvers {
     $dir = Split-Path -Parent $opts.ExePath
     $runs = @(Get-Process yt-dlp* -ErrorAction SilentlyContinue |
             Where-Object { Test-ResolverPath $_.Path $dir (Join-Path $env:LOCALAPPDATA 'dev.lumen.player\yt-dlp-update') } |
-            ForEach-Object { "$($_.Id)/$($_.StartTime.Ticks)" })
+            # One that ends while it is read has no start time any more, and is not running.
+            ForEach-Object { if ($began = $_.StartTime) { "$($_.Id)/$($began.Ticks)" } })
     foreach ($run in $runs) {
         if ($script:resolvedBy.ContainsKey($run)) { continue }
         # Gone again before it could be asked: tried once more on the next look.
