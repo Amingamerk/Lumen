@@ -65,6 +65,9 @@ pub enum GateError {
     Superseded,
 }
 
+/// The cool-down at which a job that goes on by itself after each one stops
+/// instead, counted over one run of it.
+pub const UNATTENDED_COOL_DOWNS: u32 = 3;
 const SPACING: Duration = Duration::from_secs(1);
 /// Between two yt-dlp runs. One the user waits for may come [`SPACING`] after a
 /// background one; what it saves is added to the wait of the next background
@@ -619,6 +622,25 @@ mod tests {
                 Err(GateError::CoolingDown)
             );
         }
+    }
+
+    #[tokio::test]
+    async fn the_step_fades_by_the_hour_also_across_a_restart() {
+        let f = fixture();
+        let limited = || Verdict::RateLimited { retry_after: None };
+        // Three limits, each waited out and followed by a success.
+        for wait in [60, 120, 240] {
+            run(&f.gate, Kind::Api, limited()).await.unwrap();
+            f.clock.advance(wait * SECOND);
+            run(&f.gate, Kind::Api, Verdict::Success).await.unwrap();
+        }
+        f.clock.advance(2 * 3_600 * SECOND);
+        let restarted = Gate::new(f.clock.clone(), path(&f.dir));
+
+        run(&restarted, Kind::Api, limited()).await.unwrap();
+
+        let until_ms = restarted.now_ms() + 120_000;
+        assert_eq!(restarted.view(), GateView::CoolingDown { until_ms });
     }
 
     #[tokio::test]

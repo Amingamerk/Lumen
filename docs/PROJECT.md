@@ -198,14 +198,24 @@ ordinary user's client and stay quiet.
   Keep yt-dlp updated, since it tracks current client versions.
 - **Conservative rate limits** per service, with exponential backoff and jitter. Honor `429` and `Retry-After`
   immediately and pause the affected feature for a cool-down instead of retrying. The wait is at least 1 h when
-  `yt-dlp` says the account is "rate-limited by YouTube" and after a `429` for the Spotify library account, as
-  for the playback account. Each service's gate runs one
+  `yt-dlp` says the account is "rate-limited by YouTube" (unless a bot check came with that message, which
+  pauses until Resume) and after a `429` for the Spotify library account, as for the playback account.
+  Otherwise the wait doubles from 60 s to 1 h with each limit. A success does not set it back: the step falls by
+  one for each full hour after a cool-down has ended, also across a restart, and never below the number of
+  cool-downs since the last success. Each service's gate runs one
   request at a time: 1 s apart, 5 s between `yt-dlp` runs. What the user waits for (a play, a search, a hit page)
   goes ahead of queued background work (matching, imports, refills, resolving ahead); that changes only who is
   next. A `yt-dlp` run the user waits for may start 1 s after a background one, as when a pick ends the resolve
   ahead; the time it saves is added to the wait of the next background run, so there are no more runs over time,
   and two runs the user waits for stay 5 s apart. One pair goes closer: SoundCloud's address request follows the song lookup that named it after 150 ms,
   unless another request came between.
+- **Unattended jobs give up.** A Spotify import, a Spotify update and matching go on by themselves after a
+  cool-down, and stop at the third one of a run, keeping what they have. For the import and the update a run is
+  one start: at launch, after a sign-in, or by a button. It shows as stopped, and can be started again by hand
+  or goes on at the next launch. Matching shows as waiting and goes on with **Resume matching**, a new Spotify
+  import, update or sign-in, or the next launch. Its count starts again after a run that got to its end with no
+  SoundCloud cool-down left over, since the end of one starts another run, which counts on. A song the user picks
+  still gets its one search.
 - **Cache everything cacheable:** metadata, search results, artwork, Spotify -> YouTube matches, stream URLs
   with their expiry. Never ask twice for something already known.
 - **Resolve only what is needed:** the current track and the next 1-2. No resolving whole playlists up front.

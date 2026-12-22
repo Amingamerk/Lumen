@@ -584,10 +584,17 @@ YouTube, Spotify and SoundCloud each have a gate, with the same rules and a stat
 - One run at a time, at least 1 s after the previous run ended, and 5 s between two `yt-dlp` runs. A
   `yt-dlp` run the user waits for may start 1 s after a background one; the next background run waits that much
   longer.
-- A `429` cools down for 60 s, doubling to 1 h while no request succeeds, or for the `Retry-After` time if that
-  is longer. Jitter only lengthens a wait. A bot check cools down the same way and also pauses.
+- A `429` cools down for 60 s, doubling to 1 h with each one, or for the `Retry-After` time if that is longer.
+  Jitter only lengthens a wait. A bot check cools down the same way and also pauses.
+- A success does not end the doubling. The step falls by one for each full hour after a cool-down has ended,
+  worked out from the saved end of it, so also across a restart. It never counts for less than the number of
+  cool-downs since the last success.
 - Two limits cool down for at least 1 h: `yt-dlp`'s "rate-limited by YouTube" message, as an error or a warning,
   and a `429` for the Spotify library, as the playback account's gate does. A longer `Retry-After` still wins.
+  The 1 h does not apply when a bot check came with the `yt-dlp` message: the gate pauses until Resume then,
+  and cools down by the step.
+- A job that goes on by itself after a cool-down stops at the third one of a run: a Spotify import, a Spotify
+  update and matching. It keeps what it has and shows as stopped (matching: waiting, with **Resume matching**).
 - The third failure in a row pauses. A connection that never opened (DNS, refused, unreachable) counts nothing.
 - A pause ends only with Resume, which sends nothing and keeps a running cool-down. For Spotify, **Resume
   import** does it.

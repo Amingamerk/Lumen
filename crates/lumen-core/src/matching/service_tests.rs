@@ -1223,6 +1223,123 @@ async fn a_soundcloud_cool_down_does_not_stop_matching() {
     assert_eq!(f.state(), MatchState::Done);
 }
 
+const SLOWED_DOWN: &str = "the music services asked Lumen to slow down 3 times";
+
+#[tokio::test]
+async fn the_third_cool_down_of_a_run_stops_matching_until_the_user_resumes() {
+    let f = fixture(1);
+    f.tokens();
+    f.metadata(None);
+    for _ in 0..3 {
+        f.youtube_http.answer(status(429));
+    }
+
+    f.matcher.run().await;
+
+    assert_eq!(f.state(), waits(SLOWED_DOWN));
+    // Nothing that happens by itself starts it again, and nothing is held.
+    f.matcher.run().await;
+    assert!(!f.matcher.youtube_changed());
+    assert!(!f.matcher.soundcloud_changed());
+    assert_eq!(f.youtube_http.sent(), 3);
+    assert!(f.matcher.turn.try_lock().is_ok());
+
+    f.found("videosong01");
+    f.matcher.resume();
+    f.matcher.run().await;
+
+    assert_eq!(f.video(1).as_deref(), Some("videosong01"));
+    assert_eq!(f.state(), MatchState::Done);
+}
+
+#[tokio::test]
+async fn a_song_the_user_picks_is_searched_while_matching_is_stopped() {
+    let f = fixture(1);
+    f.tokens();
+    f.metadata(None);
+    for _ in 0..3 {
+        f.youtube_http.answer(status(429));
+    }
+    f.matcher.run().await;
+    assert_eq!(f.state(), waits(SLOWED_DOWN));
+    f.clock.advance(Duration::from_secs(3_600));
+    f.found("videosong01");
+
+    assert!(f.matcher.match_now(id(1), || true).await);
+
+    assert_eq!(f.video(1).as_deref(), Some("videosong01"));
+}
+
+#[tokio::test]
+async fn a_run_that_gets_to_its_end_leaves_the_next_one_its_own_cool_downs() {
+    let f = fixture(1);
+    f.tokens();
+    f.metadata(None);
+    let limited_twice = |video: &str| {
+        f.youtube_http.answer(status(429));
+        f.youtube_http.answer(status(429));
+        f.found(video);
+    };
+    limited_twice("videosong01");
+    f.matcher.run().await;
+    assert_eq!(f.state(), MatchState::Done);
+    let import = f.library.begin_spotify_import().unwrap();
+    f.library
+        .store_spotify_page(&[(0, imported(1)), (1, imported(2))], import)
+        .unwrap();
+    limited_twice("videosong02");
+
+    f.matcher.run().await;
+
+    assert_eq!(f.video(2).as_deref(), Some("videosong02"));
+    assert_eq!(f.state(), MatchState::Done);
+}
+
+#[tokio::test]
+async fn resuming_youtube_music_starts_the_count_again() {
+    let f = fixture(1);
+    f.tokens();
+    f.metadata(None);
+    f.youtube_http.answer(status(429));
+    f.youtube_http.answer(status(429));
+    // A bot check, which pauses YouTube Music and starts a cool-down.
+    f.youtube_http.answer(ok("please solve the CAPTCHA"));
+    f.matcher.run().await;
+    assert!(matches!(f.state(), MatchState::Waiting { .. }));
+    f.youtube.resume();
+    f.clock.advance(Duration::from_secs(3_600));
+    assert!(f.matcher.youtube_changed());
+    f.youtube_http.answer(status(429));
+    f.found("videosong01");
+
+    f.matcher.run().await;
+
+    assert_eq!(f.video(1).as_deref(), Some("videosong01"));
+}
+
+#[tokio::test]
+async fn soundcloud_cool_downs_stop_matching_rather_than_start_it_over_and_over() {
+    let f = with_soundcloud(1);
+    nothing_on_youtube(&f);
+    for _ in 0..4 {
+        f.soundcloud_http.answer(status(429));
+    }
+    f.matcher.run().await;
+
+    // As the app does: a run whenever SoundCloud can be asked again, and one
+    // more may follow while it still cools down.
+    for _ in 0..5 {
+        f.matcher.run().await;
+        f.clock.advance(Duration::from_secs(3_600));
+        if f.matcher.soundcloud_changed() {
+            f.matcher.run().await;
+        }
+    }
+
+    assert_eq!(f.soundcloud_http.sent(), 3);
+    assert_eq!(f.state(), waits(SLOWED_DOWN));
+}
+
 #[test]
 fn the_status_has_the_shape_the_ui_expects() {
     let status = MatchStatus {

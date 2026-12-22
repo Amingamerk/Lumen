@@ -20,8 +20,8 @@ pub use cookies::Cookie;
 // The gate and the network seam serve Spotify and SoundCloud too, each with a
 // state file of its own.
 pub use gate::{
-    Gate, GateClock, GateError, GateView, Kind, Lane, Link, PauseReason, SystemClock, Verdict,
-    in_background, inherit,
+    Gate, GateClock, GateError, GateView, Kind, Lane, Link, PauseReason, SystemClock,
+    UNATTENDED_COOL_DOWNS, Verdict, in_background, inherit,
 };
 pub use http::HttpTransport;
 pub use import::Import;

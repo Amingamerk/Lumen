@@ -31,6 +31,9 @@ const UNREADABLE_SESSION: &str = "Lumen could not read the Spotify sign-in";
 /// Said when a pull needs a sign-in and there is none.
 const SIGN_IN_NEEDED: &str = "Spotify needs a new sign-in";
 const COOLING_DOWN: &str = "Spotify asked Lumen to slow down; try again later";
+/// Why a run stops at its [`UNATTENDED_COOL_DOWNS`](crate::sources::youtube::UNATTENDED_COOL_DOWNS)th
+/// cool-down.
+const SLOWED_DOWN: &str = "Spotify asked Lumen to slow down 3 times; try again later";
 const LIBRARY_UNREADABLE: &str = "Lumen could not read its library";
 
 /// Where the import stands. The wire shape is mirrored in `src/lib/ipc.ts`.
@@ -49,7 +52,8 @@ pub enum ImportState {
     },
     /// The gate is paused: only the user resumes it.
     Paused,
-    /// A request failed. Nothing is retried until the user asks.
+    /// A request failed, or Spotify asked too often to slow down. Nothing is
+    /// retried until the user asks, or the app is started again.
     Stopped {
         message: String,
     },
@@ -135,6 +139,8 @@ struct Inner {
     /// kept meanwhile: an update has nothing queued yet to say it needs it.
     updating: bool,
     update: UpdateRun,
+    /// How many cool-downs the run under way has come to.
+    cool_downs: u32,
     /// The playlist to pull once the login that is open is complete.
     pull_target: Option<String>,
     /// How many runs have ended, and the generation of the latest one.
@@ -184,6 +190,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
                 update_attempt: None,
                 updating: false,
                 update: UpdateRun::default(),
+                cool_downs: 0,
                 pull_target: None,
                 ended: 0,
                 ended_generation: 0,
@@ -329,6 +336,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Spotify<S, T, C> {
             if !(inner.update.on && unfinished) {
                 inner.update = UpdateRun::new(update);
             }
+            inner.cool_downs = 0;
             if update {
                 self.change(&mut inner, ImportState::Importing);
             }

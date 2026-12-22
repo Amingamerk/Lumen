@@ -19,10 +19,11 @@ use crate::library::{
     Library, LibraryError, Match, MatchQueue, MatchScores, Waiting, WaitingCursor,
 };
 use crate::secrets::SecretStore;
-use crate::sources::soundcloud::SoundCloud;
+use crate::sources::soundcloud::{SoundCloud, StreamFault};
 use crate::sources::spotify::{LookupError, Spotify};
 use crate::sources::youtube::{
-    GateClock, GateError, GateView, Parsed, ServiceError, SongHit, Transport, YouTube,
+    GateClock, GateError, GateView, Parsed, ServiceError, SongHit, Transport,
+    UNATTENDED_COOL_DOWNS, YouTube,
 };
 
 /// Waited after every search, on top of the gate's spacing, plus up to half as
@@ -43,6 +44,8 @@ const YOUTUBE_PAUSED: &str = "requests to YouTube Music are paused";
 const SPOTIFY_PAUSED: &str = "requests to Spotify are paused";
 const SPOTIFY_EXPIRED: &str = "your Spotify sign-in expired";
 const LIBRARY_FAILED: &str = "Lumen could not use its library";
+/// Why matching stops at its [`UNATTENDED_COOL_DOWNS`]th cool-down.
+const SLOWED_DOWN: &str = "the music services asked Lumen to slow down 3 times";
 const SOUNDCLOUD_OFFLINE: &str = "could not reach SoundCloud";
 const SOUNDCLOUD_UNEXPECTED: &str = "SoundCloud gave an unexpected answer";
 const SOUNDCLOUD_NO_CLIENT_ID: &str = "Lumen could not read SoundCloud's web player";
@@ -145,6 +148,10 @@ struct Inner {
     blocked: Option<Block>,
     /// Why the SoundCloud searches wait for the user.
     soundcloud_held: Option<&'static str>,
+    /// How many cool-downs matching has run into since its count last began:
+    /// at the start of the app, when the user has it go on, and after a run
+    /// that got to its end with no cool-down of SoundCloud's left.
+    cool_downs: u32,
     /// The Tracks about to play.
     first: Vec<Uuid>,
 }
@@ -184,6 +191,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
                 state: MatchState::Idle,
                 blocked: None,
                 soundcloud_held: None,
+                cool_downs: 0,
                 first: Vec::new(),
             }),
             announce: Box::new(announce),
@@ -249,6 +257,10 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
                 }
                 Err(error) => Err(error.into()),
             };
+            let outcome = match outcome {
+                Err(Halt::CoolDown { .. }) if self.too_many_cool_downs() => Err(slowed_down()),
+                other => other,
+            };
             match outcome {
                 // The counts moved, whatever the state says.
                 Ok(()) => {
@@ -271,6 +283,20 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
                 }
             }
         }
+    }
+
+    /// Counts a cool-down that matching ran into. True when that makes too
+    /// many.
+    fn too_many_cool_downs(&self) -> bool {
+        let mut inner = self.lock();
+        inner.cool_downs += 1;
+        inner.cool_downs >= UNATTENDED_COOL_DOWNS
+    }
+
+    /// Whether SoundCloud is cooling down now.
+    fn soundcloud_cools(&self) -> bool {
+        let login = self.soundcloud.ready_login();
+        matches!(login, Err(StreamFault::RateLimited))
     }
 
     /// The song to work on: one about to play, else the next of the queues,
@@ -436,7 +462,16 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
     /// Says how things stand once no song can be asked about.
     fn finish(&self) {
         let (_, total) = self.progress();
-        let held = self.lock().soundcloud_held;
+        // The end of a SoundCloud cool-down starts another run, which goes on
+        // counting where this one stopped.
+        let cooling = self.soundcloud_cools();
+        let held = {
+            let mut inner = self.lock();
+            if !cooling {
+                inner.cool_downs = 0;
+            }
+            inner.soundcloud_held
+        };
         self.show(match held {
             _ if total == 0 => MatchState::Idle,
             Some(message) => MatchState::Waiting {
@@ -476,6 +511,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         let mut inner = self.lock();
         inner.blocked = None;
         inner.soundcloud_held = None;
+        inner.cool_downs = 0;
     }
 
     /// The Resume button: also ends a pause of the Spotify gate, if it is
@@ -495,7 +531,9 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
             return false;
         }
         // A held SoundCloud search still waits for Resume matching.
-        self.lock().blocked = None;
+        let mut inner = self.lock();
+        inner.blocked = None;
+        inner.cool_downs = 0;
         true
     }
 
@@ -579,8 +617,14 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
                 }
                 return Ok(self.library.end_soundcloud_search(id)?);
             }
-            // Cooling down, paused or signed out: the song keeps its search.
-            Err(_) if self.soundcloud.ready_login().is_err() => return Ok(()),
+            // Cooling down, paused or signed out: the song keeps its search. A
+            // cool-down is not waited for here, but it counts as one.
+            Err(_) if self.soundcloud.ready_login().is_err() => {
+                if self.soundcloud_cools() && self.too_many_cool_downs() {
+                    return Err(slowed_down());
+                }
+                return Ok(());
+            }
             // Nothing here is about the song, so no try is counted.
             Err(error) => {
                 return Err(Halt::SoundCloud(match error {
@@ -725,6 +769,11 @@ fn resumed<T>(joined: Result<T, tokio::task::JoinError>) -> T {
         Ok(value) => value,
         Err(error) => std::panic::resume_unwind(error.into_panic()),
     }
+}
+
+/// Matching has waited for the services too often to go on by itself.
+fn slowed_down() -> Halt {
+    Halt::Stop(Block::User, SLOWED_DOWN.to_owned())
 }
 
 /// What a song is searched for by.
