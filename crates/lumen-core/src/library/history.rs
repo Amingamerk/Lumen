@@ -59,6 +59,8 @@ pub trait PlayLog: Send {
     fn started(&self, track: &Track, started_at_ms: u64) -> PlayId;
     /// The play stopped, after `listened` of actual playing.
     fn ended(&self, play: PlayId, listened: Duration, reason: EndReason);
+    /// The player reports `duration_ms` for `track`, which has no length.
+    fn measured(&self, track: &Track, duration_ms: u32);
 }
 
 /// A log that keeps nothing.
@@ -70,6 +72,8 @@ impl PlayLog for NoLog {
     }
 
     fn ended(&self, _: PlayId, _: Duration, _: EndReason) {}
+
+    fn measured(&self, _: &Track, _: u32) {}
 }
 
 /// What the UI is told when the history changes.
@@ -131,6 +135,18 @@ impl Library {
             "UPDATE history SET listened_ms = ?2, end_reason = ?3
              WHERE id = ?1 AND end_reason IS NULL",
             params![sql_int(id), sql_int(listened.as_millis()), reason.name()],
+        )?;
+        Ok(())
+    }
+
+    /// Gives the song `track` is kept as the length `duration_ms`, if it has
+    /// none. A length it has is never changed, and a song not kept stays so.
+    pub fn save_length(&self, track: &Track, duration_ms: u32) -> Result<(), LibraryError> {
+        let conn = self.conn();
+        let id = tracks::kept_as(&conn, track)?;
+        conn.execute(
+            "UPDATE tracks SET duration_ms = ?2 WHERE id = ?1 AND duration_ms = 0",
+            params![id.to_string(), duration_ms],
         )?;
         Ok(())
     }

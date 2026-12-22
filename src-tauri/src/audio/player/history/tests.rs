@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use super::*;
 use crate::audio::{EngineEvent, FakeEngine, FakeTracks};
 use crate::catalog::SourceRef;
-use crate::library::HistoryWriter;
+use crate::library::{HistoryWriter, Library};
 use crate::recs::StaticRecommender;
 use crate::sources::youtube::testing::FakeClock;
 
@@ -25,11 +25,15 @@ enum Logged {
 }
 
 #[derive(Clone, Default)]
-struct Journal(Arc<Mutex<Vec<Logged>>>);
+struct Journal {
+    plays: Arc<Mutex<Vec<Logged>>>,
+    /// The lengths reported, each with how much had been logged by then.
+    lengths: Arc<Mutex<Vec<(usize, u32)>>>,
+}
 
 impl PlayLog for Journal {
     fn started(&self, track: &Track, started_at_ms: u64) -> PlayId {
-        let mut all = self.0.lock().unwrap();
+        let mut all = self.plays.lock().unwrap();
         all.push(Logged::Started {
             title: track.title.clone(),
             at_ms: started_at_ms,
@@ -40,17 +44,22 @@ impl PlayLog for Journal {
     }
 
     fn ended(&self, play: PlayId, listened: Duration, reason: EndReason) {
-        self.0.lock().unwrap().push(Logged::Ended {
+        self.plays.lock().unwrap().push(Logged::Ended {
             play,
             listened,
             reason,
         });
     }
+
+    fn measured(&self, _: &Track, duration_ms: u32) {
+        let logged = self.plays.lock().unwrap().len();
+        self.lengths.lock().unwrap().push((logged, duration_ms));
+    }
 }
 
 impl Journal {
     fn all(&self) -> Vec<Logged> {
-        self.0.lock().unwrap().clone()
+        self.plays.lock().unwrap().clone()
     }
 
     fn starts(&self) -> usize {
@@ -148,6 +157,96 @@ fn nothing_is_logged_until_the_audio_starts() {
             at_ms: NOW_MS + 3_000
         }]
     );
+}
+
+impl Journal {
+    fn lengths(&self) -> Vec<u32> {
+        let lengths = self.lengths.lock().unwrap();
+        lengths.iter().map(|&(_, length)| length).collect()
+    }
+}
+
+#[test]
+fn the_length_of_a_song_stored_without_one_is_told_once() {
+    let mut rig = rig();
+    rig.play("Paper", 1);
+    for second in 1..30 {
+        rig.engine.fake().position = secs(second);
+        rig.player.on_engine_event(EngineEvent::Progress);
+    }
+    rig.player.toggle_play().unwrap();
+    rig.player.toggle_play().unwrap();
+
+    assert_eq!(rig.journal.lengths(), [200_000]);
+    // After the play it belongs to, which keeps a song new to the library.
+    assert_eq!(rig.journal.lengths.lock().unwrap()[0].0, 1);
+}
+
+#[test]
+fn a_length_that_comes_after_the_audio_is_told_then() {
+    let mut rig = rig();
+    rig.choose("Paper", 1);
+    rig.player.on_engine_event(EngineEvent::Loaded);
+    assert!(rig.journal.lengths().is_empty());
+
+    rig.engine.fake().duration = secs(57);
+    rig.player.on_engine_event(EngineEvent::Duration);
+
+    assert_eq!(rig.journal.lengths(), [57_000]);
+}
+
+#[test]
+fn a_song_that_has_a_length_is_not_measured() {
+    let mut rig = rig();
+    let row = TrackRow {
+        duration_ms: 180_000,
+        ..song("Paper", 1)
+    };
+    let (key, _) = rig
+        .player
+        .begin_stream(SourceRef::youtube("video000001"), row);
+    rig.player.finish_stream(key, Ok(stream())).unwrap();
+    rig.open();
+
+    assert!(rig.journal.lengths().is_empty());
+}
+
+/// The library's songs, as the app's lookup reads them.
+struct InLibrary(Arc<Library>);
+
+impl TrackLookup for InLibrary {
+    fn track(&self, id: Uuid) -> Option<Track> {
+        self.0.track(id).ok().flatten()
+    }
+}
+
+#[test]
+fn a_restored_queue_has_the_length_the_song_played_with() {
+    let library = Arc::new(crate::library::testing::memory().0);
+    let track = Track {
+        duration_ms: 0,
+        ..FakeTracks::track(1)
+    };
+    let id = library.keep(&track).unwrap();
+    let writer = Arc::new(HistoryWriter::start(Arc::clone(&library), |_| {}).unwrap());
+    let mut rig = rig();
+    rig.player.set_log(Box::new(Arc::clone(&writer)));
+    rig.player
+        .set_tracks(Box::new(InLibrary(Arc::clone(&library))));
+    rig.player.play_list(vec![id], 0).unwrap();
+    let fetch = rig.player.due_fetch().expect("a fetch is due");
+    rig.player.finish_fetch(fetch.ticket, Ok(stream())).unwrap();
+    rig.open();
+    let saved = rig.player.saved_queue().unwrap();
+    rig.player.shutdown();
+    assert!(writer.finish());
+
+    let mut next = self::rig();
+    next.player.set_tracks(Box::new(InLibrary(library)));
+    let state = next.player.restore_queue(saved).unwrap();
+
+    assert_eq!(state.duration_ms, 200_000);
+    assert_eq!(state.current.unwrap().track.duration_ms, 200_000);
 }
 
 #[test]

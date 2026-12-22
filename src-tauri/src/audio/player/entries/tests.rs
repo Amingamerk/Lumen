@@ -511,6 +511,8 @@ impl PlayLog for Reasons {
     fn ended(&self, play: crate::library::PlayId, _: Duration, reason: EndReason) {
         self.0.lock().unwrap()[play as usize - 1].1 = Some(reason);
     }
+
+    fn measured(&self, _: &Track, _: u32) {}
 }
 
 #[test]

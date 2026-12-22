@@ -21,6 +21,8 @@ pub(super) struct Listen {
     listened: Duration,
     /// When the sound last started, while it sounds.
     since: Option<Duration>,
+    /// The log has been told the length the engine reports.
+    measured: bool,
 }
 
 impl<E: Engine> Player<E> {
@@ -107,6 +109,26 @@ impl<E: Engine> Player<E> {
             (None, true) => self.begin_listen(key),
             (None, false) => {}
         }
+        self.note_length();
+    }
+
+    /// Tells the log, once a play, the length of a song stored without one.
+    /// After the play's start, which keeps a song new to the library.
+    fn note_length(&mut self) {
+        if self.listen.as_ref().is_none_or(|listen| listen.measured) {
+            return;
+        }
+        let length = millis(self.engine.duration());
+        if length == 0 {
+            return;
+        }
+        let Some(track) = self.loggable().filter(|track| track.duration_ms == 0) else {
+            return;
+        };
+        self.log.measured(&track, length);
+        if let Some(listen) = &mut self.listen {
+            listen.measured = true;
+        }
     }
 
     fn begin_listen(&mut self, key: Option<u32>) {
@@ -127,6 +149,7 @@ impl<E: Engine> Player<E> {
             play,
             listened: Duration::ZERO,
             since: Some(self.clock.monotonic()),
+            measured: false,
         });
     }
 
