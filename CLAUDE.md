@@ -67,6 +67,7 @@ lumen/
 │     ├─ paths.rs        app folder locations (data, cache, backups, bin)
 │     ├─ guard.rs        keeps long-running loops and ticketed tasks safe across panics
 │     ├─ sync.rs         poison-tolerant mutex helper
+│     ├─ rate_limit.rs   `Retry-After` parsing and the wait after a 429 (lyrics, cover art)
 │     ├─ secrets.rs      atomic two-slot secret storage (Credential Manager via keyring-core on Windows; secrets_unix.rs encrypted file store on Linux)
 │     ├─ state/          navigation, pages, search and catalog state
 │     ├─ catalog/        domain shapes, static fixtures (tests and `--list` seeding), views

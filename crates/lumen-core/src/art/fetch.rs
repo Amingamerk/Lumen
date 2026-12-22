@@ -2,13 +2,14 @@
 
 use std::future::Future;
 use std::sync::OnceLock;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use reqwest::Url;
 use reqwest::header::{ACCEPT, RETRY_AFTER};
 use reqwest::redirect::Policy;
 
 use super::host;
+use crate::rate_limit::retry_after;
 
 /// The largest picture that is read; a cover is tens of kilobytes.
 const MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -105,34 +106,5 @@ impl Fetch for HttpFetch {
             body.extend_from_slice(&chunk);
         }
         Ok(body)
-    }
-}
-
-/// The wait a `Retry-After` header asks for, from seconds or an HTTP date.
-fn retry_after(value: &str) -> Option<Duration> {
-    let value = value.trim();
-    if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Some(Duration::from_secs(value.parse().unwrap_or(u64::MAX)));
-    }
-    let date = httpdate::parse_http_date(value).ok()?;
-    Some(date.duration_since(SystemTime::now()).unwrap_or_default())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn retry_after_reads_seconds_and_dates() {
-        assert_eq!(retry_after("90"), Some(Duration::from_secs(90)));
-        assert_eq!(retry_after(" 5 "), Some(Duration::from_secs(5)));
-        // A date in the past asks for no wait.
-        assert_eq!(
-            retry_after("Wed, 21 Oct 2015 07:28:00 GMT"),
-            Some(Duration::ZERO)
-        );
-        assert_eq!(retry_after("soon"), None);
-        assert_eq!(retry_after("-3"), None);
-        assert_eq!(retry_after(""), None);
     }
 }

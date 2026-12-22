@@ -1,14 +1,16 @@
 //! Anonymous LRCLIB client: HTTPS only, strict host check (`lrclib.net`),
 //! no cookies, no redirects, no retries, short timeout, and bounded body size.
 
-use std::time::Duration;
+use std::future::Future;
+use std::time::{Duration, Instant};
 
-use reqwest::header::{ACCEPT, USER_AGENT};
+use reqwest::header::{ACCEPT, RETRY_AFTER, USER_AGENT};
 use reqwest::redirect::Policy;
 use reqwest::{Response, StatusCode, Url};
 use serde::Deserialize;
 
 use super::{LyricsError, LyricsLookup, LyricsProvider, LyricsQuery};
+use crate::rate_limit::{Hold, retry_after};
 
 const LRCLIB_HOST: &str = "lrclib.net";
 const LRCLIB_ENDPOINT: &str = "https://lrclib.net/api/get";
@@ -19,6 +21,15 @@ const MAX_BODY: usize = 256 * 1024;
 pub struct LrclibClient {
     client: reqwest::Client,
     user_agent: String,
+    /// The wait after a 429, for as long as the client lives.
+    hold: Hold,
+}
+
+/// What of LRCLIB's reply a lookup reads. The body is read on success only.
+struct Answer {
+    status: StatusCode,
+    retry_after: Option<Duration>,
+    body: Vec<u8>,
 }
 
 impl LrclibClient {
@@ -32,8 +43,69 @@ impl LrclibClient {
             .build()
             .map_err(|_| LyricsError::Network)?;
         let user_agent = format!("Lumen/{}", env!("CARGO_PKG_VERSION"));
-        Ok(Self { client, user_agent })
+        Ok(Self {
+            client,
+            user_agent,
+            hold: Hold::default(),
+        })
     }
+
+    async fn send(&self, url: Url) -> Result<Answer, LyricsError> {
+        let response = self
+            .client
+            .get(url)
+            .header(USER_AGENT, &self.user_agent)
+            .header(ACCEPT, "application/json")
+            .send()
+            .await
+            .map_err(|_| LyricsError::Network)?;
+
+        let status = response.status();
+        let retry_after = response
+            .headers()
+            .get(RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .and_then(retry_after);
+        let body = if status.is_success() {
+            read_bounded(response).await?
+        } else {
+            Vec::new()
+        };
+        Ok(Answer {
+            status,
+            retry_after,
+            body,
+        })
+    }
+}
+
+/// One lookup over `send`, which is not called while `hold` is running.
+async fn lookup_with<F>(
+    hold: &Hold,
+    query: &LyricsQuery,
+    clock: impl Fn() -> Instant,
+    send: impl FnOnce(Url) -> F,
+) -> Result<LyricsLookup, LyricsError>
+where
+    F: Future<Output = Result<Answer, LyricsError>>,
+{
+    let url = build_url(LRCLIB_ENDPOINT, query)?;
+    if hold.is_held(clock()) {
+        return Err(LyricsError::RateLimited);
+    }
+    let answer = send(url).await?;
+    if answer.status == StatusCode::NOT_FOUND {
+        return Ok(LyricsLookup::NotFound);
+    }
+    if answer.status == StatusCode::TOO_MANY_REQUESTS {
+        // The clock is read again: the wait starts when the reply arrives.
+        hold.limited(answer.retry_after, clock());
+        return Err(LyricsError::RateLimited);
+    }
+    if !answer.status.is_success() {
+        return Err(LyricsError::Unexpected);
+    }
+    decode_response(&answer.body)
 }
 
 /// Builds and validates the LRCLIB request URL, enforcing HTTPS and `lrclib.net`.
@@ -115,34 +187,14 @@ fn decode_response(bytes: &[u8]) -> Result<LyricsLookup, LyricsError> {
 
 impl LyricsProvider for LrclibClient {
     async fn lookup(&self, query: &LyricsQuery) -> Result<LyricsLookup, LyricsError> {
-        let url = build_url(LRCLIB_ENDPOINT, query)?;
-        let response = self
-            .client
-            .get(url)
-            .header(USER_AGENT, &self.user_agent)
-            .header(ACCEPT, "application/json")
-            .send()
-            .await
-            .map_err(|_| LyricsError::Network)?;
-
-        let status = response.status();
-        if status == StatusCode::NOT_FOUND {
-            return Ok(LyricsLookup::NotFound);
-        }
-        if status == StatusCode::TOO_MANY_REQUESTS {
-            return Err(LyricsError::RateLimited);
-        }
-        if !status.is_success() {
-            return Err(LyricsError::Unexpected);
-        }
-
-        let body = read_bounded(response).await?;
-        decode_response(&body)
+        lookup_with(&self.hold, query, Instant::now, |url| self.send(url)).await
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
 
     #[test]
@@ -201,5 +253,83 @@ mod tests {
             decode_response(br#"{"syncedLyrics":"  ","plainLyrics":"","instrumental":false}"#)
                 .unwrap();
         assert_eq!(empty, LyricsLookup::NotFound);
+    }
+
+    const MINUTE: Duration = Duration::from_secs(60);
+
+    fn query() -> LyricsQuery {
+        LyricsQuery {
+            track_name: "Track".to_owned(),
+            artist_name: "Artist".to_owned(),
+            album_name: None,
+            duration_secs: None,
+        }
+    }
+
+    /// Looks up at `now` against a fake reply, and counts what was sent.
+    async fn ask(
+        hold: &Hold,
+        now: Instant,
+        sent: &Cell<usize>,
+        status: StatusCode,
+        retry_after: Option<Duration>,
+    ) -> Result<LyricsLookup, LyricsError> {
+        lookup_with(
+            hold,
+            &query(),
+            || now,
+            |_| async move {
+                sent.set(sent.get() + 1);
+                Ok(Answer {
+                    status,
+                    retry_after,
+                    body: br#"{"plainLyrics":"Hi"}"#.to_vec(),
+                })
+            },
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn sends_nothing_after_a_429_until_the_wait_is_over() {
+        for (asked, wait) in [(None, 15 * MINUTE), (Some(60 * MINUTE), 60 * MINUTE)] {
+            let (hold, now, sent) = (Hold::default(), Instant::now(), Cell::new(0));
+            let limited = StatusCode::TOO_MANY_REQUESTS;
+
+            let first = ask(&hold, now, &sent, limited, asked).await;
+            let during = ask(
+                &hold,
+                now + wait - Duration::from_secs(1),
+                &sent,
+                StatusCode::OK,
+                None,
+            )
+            .await;
+
+            assert_eq!(first, Err(LyricsError::RateLimited));
+            assert_eq!(during, Err(LyricsError::RateLimited));
+            assert_eq!(sent.get(), 1);
+
+            let after = ask(&hold, now + wait, &sent, StatusCode::OK, None).await;
+
+            assert!(matches!(after, Ok(LyricsLookup::Found { .. })));
+            assert_eq!(sent.get(), 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn another_failure_holds_nothing_back() {
+        let (hold, now, sent) = (Hold::default(), Instant::now(), Cell::new(0));
+        let failed = StatusCode::INTERNAL_SERVER_ERROR;
+
+        assert_eq!(
+            ask(&hold, now, &sent, failed, None).await,
+            Err(LyricsError::Unexpected)
+        );
+        assert_eq!(
+            ask(&hold, now, &sent, StatusCode::NOT_FOUND, None).await,
+            Ok(LyricsLookup::NotFound)
+        );
+        assert_eq!(sent.get(), 2);
     }
 }

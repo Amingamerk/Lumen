@@ -10,6 +10,7 @@ pub mod logging;
 pub mod matching;
 pub mod paths;
 pub mod queue;
+pub mod rate_limit;
 pub mod recs;
 pub mod release;
 pub mod resolver;
