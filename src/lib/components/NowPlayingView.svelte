@@ -6,15 +6,15 @@
   song here; the tab is disabled when there are none).
 -->
 <script lang="ts">
-  import BroadcastIcon from 'phosphor-svelte/lib/BroadcastIcon';
-  import CornersInIcon from 'phosphor-svelte/lib/CornersInIcon';
-  import CornersOutIcon from 'phosphor-svelte/lib/CornersOutIcon';
-  import ListPlusIcon from 'phosphor-svelte/lib/ListPlusIcon';
-  import PauseIcon from 'phosphor-svelte/lib/PauseIcon';
-  import PlayIcon from 'phosphor-svelte/lib/PlayIcon';
-  import SidebarSimpleIcon from 'phosphor-svelte/lib/SidebarSimpleIcon';
-  import SkipForwardIcon from 'phosphor-svelte/lib/SkipForwardIcon';
-  import XIcon from 'phosphor-svelte/lib/XIcon';
+  import BroadcastIcon from '../icons/BroadcastIcon.svelte';
+  import CornersInIcon from '../icons/CornersInIcon.svelte';
+  import CornersOutIcon from '../icons/CornersOutIcon.svelte';
+  import ListPlusIcon from '../icons/ListPlusIcon.svelte';
+  import PauseIcon from '../icons/PauseIcon.svelte';
+  import PlayIcon from '../icons/PlayIcon.svelte';
+  import SidebarSimpleIcon from '../icons/SidebarSimpleIcon.svelte';
+  import SkipForwardIcon from '../icons/SkipForwardIcon.svelte';
+  import XIcon from '../icons/XIcon.svelte';
   import { describeError } from '../errors';
   import type { LyricsState } from './LyricsPanel.svelte';
   import { untrack } from 'svelte';

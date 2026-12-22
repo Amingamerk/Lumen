@@ -1,7 +1,7 @@
 <!-- The "Imported from Spotify" part of the Library: the import and its liked songs. -->
 <script lang="ts">
   import { untrack } from 'svelte';
-  import DownloadSimpleIcon from 'phosphor-svelte/lib/DownloadSimpleIcon';
+  import DownloadSimpleIcon from '../icons/DownloadSimpleIcon.svelte';
   import { countLabel } from '../format';
   import type { QueuePlacement, SourceKind } from '../ipc';
   import type { LibraryStore } from '../stores/library.svelte';

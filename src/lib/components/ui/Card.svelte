@@ -5,8 +5,8 @@
   only a sign of what a press does on a card that plays.
 -->
 <script lang="ts">
-  import PlayIcon from 'phosphor-svelte/lib/PlayIcon';
-  import BooksIcon from 'phosphor-svelte/lib/BooksIcon';
+  import PlayIcon from '../../icons/PlayIcon.svelte';
+  import BooksIcon from '../../icons/BooksIcon.svelte';
   import type { Snippet } from 'svelte';
   import type { HTMLAttributes } from 'svelte/elements';
   import { releasePointerFocus } from '../../focus';

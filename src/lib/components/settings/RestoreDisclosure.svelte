@@ -1,6 +1,6 @@
 <!-- A collapsed list under a heading with its count, so a long list never stretches Settings. -->
 <script lang="ts">
-  import CaretRightIcon from 'phosphor-svelte/lib/CaretRightIcon';
+  import CaretRightIcon from '../../icons/CaretRightIcon.svelte';
   import type { Snippet } from 'svelte';
   import { releasePointerFocus } from '../../focus';
 

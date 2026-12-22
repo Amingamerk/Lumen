@@ -1,5 +1,5 @@
 <script lang="ts">
-  import VinylRecordIcon from 'phosphor-svelte/lib/VinylRecordIcon';
+  import VinylRecordIcon from '../lib/icons/VinylRecordIcon.svelte';
   import { onMount } from 'svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';
   import PlaylistCard from '../lib/components/PlaylistCard.svelte';

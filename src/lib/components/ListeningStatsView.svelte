@@ -4,8 +4,8 @@
   dependencies.
 -->
 <script lang="ts">
-  import ChartBarIcon from 'phosphor-svelte/lib/ChartBarIcon';
-  import EyeSlashIcon from 'phosphor-svelte/lib/EyeSlashIcon';
+  import ChartBarIcon from '../icons/ChartBarIcon.svelte';
+  import EyeSlashIcon from '../icons/EyeSlashIcon.svelte';
   import { untrack } from 'svelte';
   import { describeError } from '../errors';
   import { releasePointerFocus } from '../focus';

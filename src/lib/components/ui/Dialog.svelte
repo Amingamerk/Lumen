@@ -1,7 +1,7 @@
 <!-- Shared modal dialog shell: backdrop, focus trap, Escape/backdrop close, header and close button. -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import XIcon from 'phosphor-svelte/lib/XIcon';
+  import XIcon from '../../icons/XIcon.svelte';
   import { dialogFocus, releasePointerFocus } from '../../focus';
 
   interface Props {

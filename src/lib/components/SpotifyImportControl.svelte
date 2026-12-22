@@ -4,8 +4,8 @@
   import { formatClock, formatNumber } from '../format';
   import { updateStep } from '../libraryUpdate';
   import type { SpotifyStore } from '../stores/spotify.svelte';
-  import ListChecksIcon from 'phosphor-svelte/lib/ListChecksIcon';
-  import SignOutIcon from 'phosphor-svelte/lib/SignOutIcon';
+  import ListChecksIcon from '../icons/ListChecksIcon.svelte';
+  import SignOutIcon from '../icons/SignOutIcon.svelte';
   import type { MenuItem } from './ui/menu.svelte';
   import ConnectNoticeDialog from './ConnectNoticeDialog.svelte';
   import UpdateActions from './UpdateActions.svelte';

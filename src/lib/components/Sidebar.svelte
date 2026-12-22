@@ -4,15 +4,15 @@
   and pulls it out again; there is no icon rail.
 -->
 <script lang="ts">
-  import ArrowsDownUpIcon from 'phosphor-svelte/lib/ArrowsDownUpIcon';
-  import BooksIcon from 'phosphor-svelte/lib/BooksIcon';
-  import CheckIcon from 'phosphor-svelte/lib/CheckIcon';
-  import CompassIcon from 'phosphor-svelte/lib/CompassIcon';
-  import EyeSlashIcon from 'phosphor-svelte/lib/EyeSlashIcon';
-  import PencilSimpleIcon from 'phosphor-svelte/lib/PencilSimpleIcon';
-  import TrashIcon from 'phosphor-svelte/lib/TrashIcon';
-  import HeartIcon from 'phosphor-svelte/lib/HeartIcon';
-  import HouseIcon from 'phosphor-svelte/lib/HouseIcon';
+  import ArrowsDownUpIcon from '../icons/ArrowsDownUpIcon.svelte';
+  import BooksIcon from '../icons/BooksIcon.svelte';
+  import CheckIcon from '../icons/CheckIcon.svelte';
+  import CompassIcon from '../icons/CompassIcon.svelte';
+  import EyeSlashIcon from '../icons/EyeSlashIcon.svelte';
+  import PencilSimpleIcon from '../icons/PencilSimpleIcon.svelte';
+  import TrashIcon from '../icons/TrashIcon.svelte';
+  import HeartIcon from '../icons/HeartIcon.svelte';
+  import HouseIcon from '../icons/HouseIcon.svelte';
   import { tick, untrack } from 'svelte';
   import { releasePointerFocus } from '../focus';
   import type { LibraryArtist, PlaylistSummary, Route, SourceKind } from '../ipc';

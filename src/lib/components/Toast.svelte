@@ -1,8 +1,8 @@
 <!-- A notice over the app: what went wrong, until it is dismissed or over. -->
 <script lang="ts">
-  import CheckCircleIcon from 'phosphor-svelte/lib/CheckCircleIcon';
-  import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircleIcon';
-  import XIcon from 'phosphor-svelte/lib/XIcon';
+  import CheckCircleIcon from '../icons/CheckCircleIcon.svelte';
+  import WarningCircleIcon from '../icons/WarningCircleIcon.svelte';
+  import XIcon from '../icons/XIcon.svelte';
   import { escapeCloses } from '../dismissed.svelte';
   import IconButton from './ui/IconButton.svelte';
 

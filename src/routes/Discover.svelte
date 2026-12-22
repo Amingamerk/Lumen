@@ -1,6 +1,6 @@
 <script lang="ts">
-  import BroadcastIcon from 'phosphor-svelte/lib/BroadcastIcon';
-  import CompassIcon from 'phosphor-svelte/lib/CompassIcon';
+  import BroadcastIcon from '../lib/icons/BroadcastIcon.svelte';
+  import CompassIcon from '../lib/icons/CompassIcon.svelte';
   import { onMount } from 'svelte';
   import { releasePointerFocus } from '../lib/focus';
   import CoverArt from '../lib/components/CoverArt.svelte';

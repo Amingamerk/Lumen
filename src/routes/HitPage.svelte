@@ -2,12 +2,12 @@
      popular songs and albums of an artist. -->
 <script lang="ts">
   import { untrack } from 'svelte';
-  import ArrowLeftIcon from 'phosphor-svelte/lib/ArrowLeftIcon';
-  import BroadcastIcon from 'phosphor-svelte/lib/BroadcastIcon';
-  import DotsThreeIcon from 'phosphor-svelte/lib/DotsThreeIcon';
-  import MusicNotesIcon from 'phosphor-svelte/lib/MusicNotesIcon';
-  import PlayIcon from 'phosphor-svelte/lib/PlayIcon';
-  import ShuffleIcon from 'phosphor-svelte/lib/ShuffleIcon';
+  import ArrowLeftIcon from '../lib/icons/ArrowLeftIcon.svelte';
+  import BroadcastIcon from '../lib/icons/BroadcastIcon.svelte';
+  import DotsThreeIcon from '../lib/icons/DotsThreeIcon.svelte';
+  import MusicNotesIcon from '../lib/icons/MusicNotesIcon.svelte';
+  import PlayIcon from '../lib/icons/PlayIcon.svelte';
+  import ShuffleIcon from '../lib/icons/ShuffleIcon.svelte';
   import { placeholderArt } from '../lib/art';
   import CoverArt from '../lib/components/CoverArt.svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';

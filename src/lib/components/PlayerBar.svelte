@@ -1,20 +1,20 @@
 <!-- The player's controls. It shows what Rust says and asks Rust for changes. -->
 <script lang="ts">
-  import ArrowsInSimpleIcon from 'phosphor-svelte/lib/ArrowsInSimpleIcon';
-  import ArrowsOutSimpleIcon from 'phosphor-svelte/lib/ArrowsOutSimpleIcon';
-  import CheckIcon from 'phosphor-svelte/lib/CheckIcon';
-  import MoonIcon from 'phosphor-svelte/lib/MoonIcon';
-  import MusicNoteIcon from 'phosphor-svelte/lib/MusicNoteIcon';
-  import PauseIcon from 'phosphor-svelte/lib/PauseIcon';
-  import PlayIcon from 'phosphor-svelte/lib/PlayIcon';
-  import QueueIcon from 'phosphor-svelte/lib/QueueIcon';
-  import RepeatIcon from 'phosphor-svelte/lib/RepeatIcon';
-  import RepeatOnceIcon from 'phosphor-svelte/lib/RepeatOnceIcon';
-  import ShuffleIcon from 'phosphor-svelte/lib/ShuffleIcon';
-  import SkipBackIcon from 'phosphor-svelte/lib/SkipBackIcon';
-  import SkipForwardIcon from 'phosphor-svelte/lib/SkipForwardIcon';
-  import SlidersHorizontalIcon from 'phosphor-svelte/lib/SlidersHorizontalIcon';
-  import SpeakerHifiIcon from 'phosphor-svelte/lib/SpeakerHifiIcon';
+  import ArrowsInSimpleIcon from '../icons/ArrowsInSimpleIcon.svelte';
+  import ArrowsOutSimpleIcon from '../icons/ArrowsOutSimpleIcon.svelte';
+  import CheckIcon from '../icons/CheckIcon.svelte';
+  import MoonIcon from '../icons/MoonIcon.svelte';
+  import MusicNoteIcon from '../icons/MusicNoteIcon.svelte';
+  import PauseIcon from '../icons/PauseIcon.svelte';
+  import PlayIcon from '../icons/PlayIcon.svelte';
+  import QueueIcon from '../icons/QueueIcon.svelte';
+  import RepeatIcon from '../icons/RepeatIcon.svelte';
+  import RepeatOnceIcon from '../icons/RepeatOnceIcon.svelte';
+  import ShuffleIcon from '../icons/ShuffleIcon.svelte';
+  import SkipBackIcon from '../icons/SkipBackIcon.svelte';
+  import SkipForwardIcon from '../icons/SkipForwardIcon.svelte';
+  import SlidersHorizontalIcon from '../icons/SlidersHorizontalIcon.svelte';
+  import SpeakerHifiIcon from '../icons/SpeakerHifiIcon.svelte';
   import { releasePointerFocus } from '../focus';
   import { stageWords } from '../loading';
   import type { PlaybackStatus, RepeatMode } from '../ipc';

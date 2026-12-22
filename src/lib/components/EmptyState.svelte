@@ -1,9 +1,8 @@
 <script lang="ts">
   import type { Component, Snippet } from 'svelte';
-  import type { IconComponentProps } from 'phosphor-svelte';
 
   interface Props {
-    Icon: Component<IconComponentProps>;
+    Icon: Component<{ size?: number; weight: 'duotone' }>;
     title: string;
     children?: Snippet;
     actions?: Snippet;

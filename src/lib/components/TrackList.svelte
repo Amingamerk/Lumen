@@ -1,6 +1,6 @@
 <!-- Songs as rows, drawn a window at a time. A click anywhere on a row plays it. -->
 <script lang="ts">
-  import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
+  import PlusIcon from '../icons/PlusIcon.svelte';
   import { releasePointerFocus } from '../focus';
   import { formatDuration, UNPLAYABLE } from '../format';
   import type { QueuePlacement, SourceKind, TrackRow } from '../ipc';

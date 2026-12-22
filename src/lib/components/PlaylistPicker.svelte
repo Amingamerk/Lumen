@@ -1,6 +1,6 @@
 <!-- Chooses the playlist a song goes into, or makes a new one for it. -->
 <script lang="ts">
-  import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
+  import PlusIcon from '../icons/PlusIcon.svelte';
   import { releasePointerFocus } from '../focus';
   import { countLabel } from '../format';
   import type { PlaylistSummary } from '../ipc';

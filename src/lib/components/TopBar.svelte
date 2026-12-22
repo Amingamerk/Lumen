@@ -5,8 +5,8 @@
   page, with the panels open or shut.
 -->
 <script lang="ts">
-  import EyeSlashIcon from 'phosphor-svelte/lib/EyeSlashIcon';
-  import XIcon from 'phosphor-svelte/lib/XIcon';
+  import EyeSlashIcon from '../icons/EyeSlashIcon.svelte';
+  import XIcon from '../icons/XIcon.svelte';
   import { releasePointerFocus } from '../focus';
   import BrandMark from './BrandMark.svelte';
   import ChromeIcon from './ui/ChromeIcon.svelte';

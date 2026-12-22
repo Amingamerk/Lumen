@@ -4,12 +4,12 @@
   player bar. A press on its background moves the window, which has no title bar.
 -->
 <script lang="ts">
-  import ArrowsOutIcon from 'phosphor-svelte/lib/ArrowsOutIcon';
-  import MusicNoteIcon from 'phosphor-svelte/lib/MusicNoteIcon';
-  import PauseIcon from 'phosphor-svelte/lib/PauseIcon';
-  import PlayIcon from 'phosphor-svelte/lib/PlayIcon';
-  import SkipBackIcon from 'phosphor-svelte/lib/SkipBackIcon';
-  import SkipForwardIcon from 'phosphor-svelte/lib/SkipForwardIcon';
+  import ArrowsOutIcon from '../icons/ArrowsOutIcon.svelte';
+  import MusicNoteIcon from '../icons/MusicNoteIcon.svelte';
+  import PauseIcon from '../icons/PauseIcon.svelte';
+  import PlayIcon from '../icons/PlayIcon.svelte';
+  import SkipBackIcon from '../icons/SkipBackIcon.svelte';
+  import SkipForwardIcon from '../icons/SkipForwardIcon.svelte';
   import { stageWords } from '../loading';
   import type { PlaybackStatus } from '../ipc';
   import type { MiniPlayerStore } from '../stores/miniPlayer.svelte';

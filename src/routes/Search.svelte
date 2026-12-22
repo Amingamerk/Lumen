@@ -1,6 +1,6 @@
 <script lang="ts">
-  import MagnifyingGlassIcon from 'phosphor-svelte/lib/MagnifyingGlassIcon';
-  import XIcon from 'phosphor-svelte/lib/XIcon';
+  import MagnifyingGlassIcon from '../lib/icons/MagnifyingGlassIcon.svelte';
+  import XIcon from '../lib/icons/XIcon.svelte';
   import { onMount } from 'svelte';
   import ConnectNoticeDialog from '../lib/components/ConnectNoticeDialog.svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';
