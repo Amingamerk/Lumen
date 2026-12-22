@@ -408,9 +408,10 @@ turn at **Matching**, from that row; with the playback account connected it queu
 
 An import is `idle`, `importing`, `coolingDown` (it goes on by itself), `paused` (the Spotify gate), `stopped` (a
 failed request or sign-in, or the third cool-down of one run; it waits for the user, or for the next launch or
-background update to take it up, see `docs/PROJECT.md` 3c), `expired` or `done`. Its progress is kept in the library, so an unfinished one goes on after a restart. **Cancel import** forgets
-the sign-in and keeps the songs already read. After the import, **Forget Spotify sign-in** does the same while the
-sign-in is still kept for lookups; if it expired during them, logging in again only saves the new one.
+background update to take it up, see `docs/PROJECT.md` 3c), `expired` or `done`. Its progress is kept in the
+library, so an unfinished one goes on after a restart. **Cancel import** forgets the sign-in and keeps the songs
+already read. After the import, **Forget Spotify sign-in** does the same while the sign-in is still kept for lookups;
+if it expired during them, logging in again only saves the new one.
 
 The Spotify Session is read-only and kept only while import work is pending: a page still to read, or a song
 whose ISRC Matching has not looked up yet (never one a Search hit brought into a playlist). After the last of either, or a cancel, it is removed from Credential
