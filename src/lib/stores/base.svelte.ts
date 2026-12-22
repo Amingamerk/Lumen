@@ -119,6 +119,20 @@ export class BooleanSettingStore extends FailableStore {
 }
 
 /**
+ * Waits for subscriptions started together, adding each stop function to `stops`. It
+ * throws the first failure only once all have settled, so none is left listening.
+ */
+export async function subscribeAll(
+  stops: (() => void)[],
+  subscriptions: Promise<() => void>[],
+): Promise<void> {
+  const settled = await Promise.allSettled(subscriptions);
+  for (const result of settled) if (result.status === 'fulfilled') stops.push(result.value);
+  const failed = settled.find((result) => result.status === 'rejected');
+  if (failed) throw failed.reason;
+}
+
+/**
  * Subscribes before fetching the initial snapshot so events arriving while the
  * initial read is in flight are never missed, and guarantees the returned stop
  * function cleans up the listener even if the initial fetch rejects.

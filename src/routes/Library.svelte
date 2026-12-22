@@ -26,6 +26,7 @@
   import EmptyState from '../lib/components/EmptyState.svelte';
   import { escapeCloses, useDismissals } from '../lib/dismissed.svelte';
   import { countLabel } from '../lib/format';
+  import { useKeptView } from '../lib/pageMemory';
   import type {
     AccountStatus,
     LibraryArtist,
@@ -107,9 +108,19 @@
     youtube: { kind: 'liked', source: 'youtube', special: null },
   };
 
-  let kind = $state<LibraryKind>('all');
-  let source = $state<SourceKind | null>(null);
-  let special = $state<Special>(null);
+  /** What going back to this page brings again. */
+  interface KeptView {
+    kind: LibraryKind;
+    source: SourceKind | null;
+    special: Special;
+    sort: LibrarySort;
+    view: LibraryViewMode;
+  }
+
+  const { kept, keep } = useKeptView<KeptView>();
+  let kind = $state<LibraryKind>(kept?.kind ?? 'all');
+  let source = $state<SourceKind | null>(kept?.source ?? null);
+  let special = $state<Special>(kept?.special ?? null);
 
   /** The tab Rust's other pages land us on is the page, before the first paint. */
   $effect.pre(() => {
@@ -122,8 +133,9 @@
     untrack(() => library.go('collections'));
   });
 
-  let sort = $state<LibrarySort>('newest');
-  let view = $state<LibraryViewMode>('grid');
+  let sort = $state<LibrarySort>(kept?.sort ?? 'newest');
+  let view = $state<LibraryViewMode>(kept?.view ?? 'grid');
+  $effect(() => keep({ kind, source, special, sort, view }));
 
   function pickKind(next: LibraryKind) {
     kind = next;

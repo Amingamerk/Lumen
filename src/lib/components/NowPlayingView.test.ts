@@ -214,6 +214,20 @@ describe('NowPlayingView Related tab', () => {
     expect(screen.getByRole('menu')).toBeTruthy();
   });
 
+  it('closes an open menu when the song changes', async () => {
+    const { bridge, player } = open();
+    bridge.relatedByTrack.t1 = related();
+    await fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    await fireEvent.contextMenu(await screen.findByRole('button', { name: 'Play Lamplighter' }));
+    await screen.findByRole('menu');
+
+    player.state = playerState({
+      current: { key: 2, track: tracks()[1], autoplay: false, alone: false },
+    });
+
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  });
+
   it('drops an answer for a song that has gone', async () => {
     const { bridge, player } = open();
     const first = deferred<TrackRow[]>();

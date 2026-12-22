@@ -11,6 +11,7 @@
   import UpdateNotice from './lib/components/UpdateNotice.svelte';
   import WindowControls from './lib/components/WindowControls.svelte';
   import { gateCause, provideDismissals } from './lib/dismissed.svelte';
+  import { preloadWhenIdle } from './lib/idlePreload';
   import { lazy } from './lib/lazy.svelte';
   import { shortcutFor } from './lib/shortcuts';
   import Home from './routes/Home.svelte';
@@ -83,6 +84,22 @@
   let nowPlayingOpen = $state(false);
   $effect(() => {
     if (!player.state?.current) untrack(closeNowPlaying);
+  });
+  // Once the first screen is there, the pages a click is likely to want are loaded in
+  // the background. Only their code: nothing is mounted and no data is asked for.
+  const firstScreen = $derived(
+    store.navigation !== null &&
+      (route?.view !== 'home' || catalog.home !== null || catalog.error !== null),
+  );
+  $effect(() => {
+    if (!firstScreen || mini.on) return;
+    return untrack(() =>
+      preloadWhenIdle(
+        [libraryPage, searchPage, playlistPage, discoverPage, nowPlayingView].map(
+          (page) => () => page.preload(),
+        ),
+      ),
+    );
   });
   /** Whether Rust has the window fullscreen; Now Playing turns the whole screen into its stage. */
   let fullscreen = $state(false);
@@ -369,7 +386,13 @@
 {/snippet}
 
 {#snippet mainView()}
-  <MainFrame view={route?.view} {pageKey}>
+  <MainFrame
+    view={route?.view}
+    {pageKey}
+    entry={store.navigation?.entry}
+    ahead={store.navigation?.canGoForward}
+    covered={nowPlayingOpen}
+  >
     <ErrorBanner
       sources={failable}
       {expired}

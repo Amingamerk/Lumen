@@ -2,6 +2,11 @@ import type { AppSnapshot, NavigationState, PanelWidths, Route } from '../ipc';
 import type { FakeContext } from './fakeContext';
 import { snapshot } from './fixtures';
 
+interface Place {
+  route: Route;
+  entry: number;
+}
+
 export function createFakeNavigation(
   ctx: FakeContext,
   { announce = true, hasPlaylist }: { announce?: boolean; hasPlaylist: (id: string) => boolean },
@@ -9,9 +14,11 @@ export function createFakeNavigation(
   const handlers = new Set<(navigation: NavigationState) => void>();
   let revision = 0;
   let current: Route = { view: 'home' };
+  let entry = 0;
+  let entries = 0;
   // The route history, as Rust keeps it: the nearest place is last.
-  const behind: Route[] = [];
-  const ahead: Route[] = [];
+  const behind: Place[] = [];
+  const ahead: Place[] = [];
 
   /** Announces `current` the way Rust does. */
   function show() {
@@ -20,23 +27,25 @@ export function createFakeNavigation(
       queueOpen: false,
       canGoBack: behind.length > 0,
       canGoForward: ahead.length > 0,
+      entry,
       revision: ++revision,
     });
   }
 
   function goTo(route: Route) {
     if (JSON.stringify(route) !== JSON.stringify(current)) {
-      behind.push(current);
+      behind.push({ route: current, entry });
       ahead.length = 0;
       current = route;
+      entry = ++entries;
     }
   }
 
-  function step(from: Route[], to: Route[]) {
+  function step(from: Place[], to: Place[]) {
     const next = from.pop();
     if (!next) return;
-    to.push(current);
-    current = next;
+    to.push({ route: current, entry });
+    ({ route: current, entry } = next);
     show();
   }
 
@@ -113,6 +122,7 @@ export function createFakeNavigation(
     // Like Rust: a page whose playlist is gone gives way to the Library.
     if (current.view === 'playlist' && current.id === id) {
       current = { view: 'library' };
+      entry = ++entries;
       show();
     }
   }

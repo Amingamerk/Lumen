@@ -1,4 +1,5 @@
 import { describeError, setFailure } from '../errors';
+import { subscribeAll } from './base.svelte';
 import type {
   Bridge,
   PlayerPosition,
@@ -63,16 +64,23 @@ export class PlayerStore {
     const stops: (() => void)[] = [];
     try {
       // Listen first, so a change made while the snapshot is in flight still arrives.
-      stops.push(await this.#bridge.onPlayerChanged((state) => this.#apply(state)));
-      stops.push(await this.#bridge.onPlayerPosition((position) => this.#tick(position)));
-      stops.push(await this.#bridge.onSpotifyAdSkipped(() => this.#sayAdSkipped()));
-      stops.push(await this.#bridge.onSleepTimerChanged((timer) => (this.sleepTimer = timer)));
+      let timerHeard = false;
+      await subscribeAll(stops, [
+        this.#bridge.onPlayerChanged((state) => this.#apply(state)),
+        this.#bridge.onPlayerPosition((position) => this.#tick(position)),
+        this.#bridge.onSpotifyAdSkipped(() => this.#sayAdSkipped()),
+        this.#bridge.onSleepTimerChanged((timer) => {
+          timerHeard = true;
+          this.sleepTimer = timer;
+        }),
+      ]);
       const [state, timer] = await Promise.all([
         this.#bridge.getPlayerState(),
         this.#bridge.getSleepTimer(),
       ]);
-      this.#apply(state);
-      this.sleepTimer = timer;
+      // What an event has already said is at least as new as this answer.
+      if (state.revision > this.#revision) this.#apply(state);
+      if (!timerHeard) this.sleepTimer = timer;
     } catch (error) {
       setFailure(this, error);
     }
