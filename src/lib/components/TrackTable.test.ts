@@ -148,7 +148,7 @@ describe('TrackTable', () => {
     expect(within(scroller).getByRole('table').getAttribute('aria-rowcount')).toBe('12');
 
     await fireEvent.click(within(scroller).getAllByRole('button', { name: /^Play Track 3 by / })[0]);
-    expect(onplay).toHaveBeenCalledWith(2);
+    expect(onplay).toHaveBeenCalledWith(2, undefined, rows[2]);
     scroller.remove();
   });
 

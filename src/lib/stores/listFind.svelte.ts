@@ -8,7 +8,7 @@ type Load = (offset: number, limit: number) => Promise<{ total: number; tracks: 
 export interface Found {
   list: string;
   text: string;
-  rows: TrackWindow;
+  tracks: TrackWindow;
 }
 
 /**
@@ -46,9 +46,9 @@ export class ListFind {
       const before = this.found;
       // The same question about a changed list: rows further down stay on
       // screen until theirs arrive.
-      if (before?.list === asked.list && before.text === asked.text) rows.keepRowsOf(before.rows);
+      if (before?.list === asked.list && before.text === asked.text) rows.keepRowsOf(before.tracks);
       rows.seed(first);
-      this.found = { list: asked.list, text: asked.text, rows };
+      this.found = { list: asked.list, text: asked.text, tracks: rows };
     }
     this.#busy = false;
   }

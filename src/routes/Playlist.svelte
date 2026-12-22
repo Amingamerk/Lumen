@@ -100,7 +100,7 @@
     if (found) tracks.show(0, 1);
   });
 
-  const hits = $derived(found ? countLabel(found.rows.total ?? 0, 'match', 'matches') : '');
+  const hits = $derived(found ? countLabel(found.tracks.total ?? 0, 'match', 'matches') : '');
   let spoken = $state('');
   $effect(() => {
     void wanted;
@@ -330,7 +330,7 @@
       <EmptyState Icon={MusicNotesIcon} title="No songs here yet">
         Press the plus on a song in the search results or your library to put it in this playlist.
       </EmptyState>
-    {:else if found && found.rows.total === 0}
+    {:else if found && found.tracks.total === 0}
       <EmptyState Icon={MusicNotesIcon} title="Nothing matches">
         No song here has “{found.text}” in its title, artist or album.
       </EmptyState>
@@ -338,7 +338,7 @@
       <section aria-labelledby="playlist-tracks">
         <h2 id="playlist-tracks" class="sr-only">Songs</h2>
         <TrackTable
-          tracks={found?.rows ?? tracks}
+          tracks={found?.tracks ?? tracks}
           labelledby="playlist-tracks"
           onplay={play}
           liked={(trackId) => library.isLiked(trackId)}

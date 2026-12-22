@@ -261,7 +261,7 @@ describe('Playlist filter', () => {
 
   it('asks one question at a time and drops an answer that is out of date', async () => {
     const { bridge } = await openLong();
-    const first = deferred<void>();
+    const first = deferred<undefined>();
     bridge.beforeFind = (text) => (text === 's' ? first.promise : undefined);
 
     await type('s');
@@ -269,19 +269,19 @@ describe('Playlist filter', () => {
     await type('harbor');
     expect(bridge.finds.map((asked) => asked.text)).toEqual(['s']);
 
-    first.resolve();
+    first.resolve(undefined);
     await shown(['3', '8']);
     expect(bridge.finds.map((asked) => asked.text)).toEqual(['s', 'harbor']);
   });
 
   it('drops an answer that comes after the box was cleared', async () => {
     const { bridge } = await openLong();
-    const first = deferred<void>();
+    const first = deferred<undefined>();
     bridge.beforeFind = () => first.promise;
     await type('harbor');
 
     await type('');
-    first.resolve();
+    first.resolve(undefined);
     await first.promise;
     await new Promise((done) => setTimeout(done));
 
