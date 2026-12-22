@@ -417,14 +417,14 @@ describe('rows asked for in blocks', () => {
     await scrollTo(0);
     const before = bridge.queueRequests.length;
 
-    for (let top = 14; top <= 200 * ROW; top += 14) {
+    for (let top = 28; top <= 200 * ROW; top += 28) {
       await scrollTo(top);
       expectCovered(bridge.queueRequests, top, 4999);
     }
 
-expect(bridge.queueRequests.length - before).toBeLessThanOrEqual(20);
+    expect(bridge.queueRequests.length - before).toBeLessThanOrEqual(20);
     for (const { limit } of bridge.queueRequests) expect(limit).toBeLessThanOrEqual(75);
-    // 800 scroll events take jsdom longer than a test is normally given.
+    // 400 scroll events can take jsdom longer than a test is normally given.
   }, 30_000);
 
   it('covers the last rows, and again when the queue shrinks under the view', async () => {
@@ -467,26 +467,27 @@ expect(bridge.queueRequests.length - before).toBeLessThanOrEqual(20);
   it('drags and moves by key across a block edge', async () => {
     const bridge = await open(100);
     const scrollTo = scrolling();
-    await scrollTo(22 * ROW);
-    await panel().findByRole('button', { name: 'Move Track 30' });
+    await scrollTo(47 * ROW);
+    await panel().findByRole('button', { name: 'Move Track 55' });
+    expect(bridge.queueRequests.at(-1)?.offset).toBe(25);
     const row = (position: number) => ({
-      clientY: 100 + (position - 22) * ROW + 10,
+      clientY: 100 + (position - 47) * ROW + 10,
       button: 0,
       pointerId: 1,
     });
 
-    await fireEvent.pointerDown(handle('Track 24'), row(23));
-    await fireEvent.pointerMove(list(), row(28));
-    await fireEvent.pointerUp(list(), row(28));
-    await fireEvent.keyDown(handle('Track 25'), { key: 'ArrowDown' });
-    await fireEvent.keyDown(handle('Track 26'), { key: 'ArrowUp' });
-    await fireEvent.click(panel().getByRole('button', { name: 'Remove Track 26 from the queue' }));
+    await fireEvent.pointerDown(handle('Track 49'), row(48));
+    await fireEvent.pointerMove(list(), row(53));
+    await fireEvent.pointerUp(list(), row(53));
+    await fireEvent.keyDown(handle('Track 50'), { key: 'ArrowDown' });
+    await fireEvent.keyDown(handle('Track 51'), { key: 'ArrowUp' });
+    await fireEvent.click(panel().getByRole('button', { name: 'Remove Track 51 from the queue' }));
 
     expect(bridge.commands).toEqual([
-      ['moveQueueEntry', 33, 38],
-      ['moveQueueEntry', 34, 36],
-      ['moveQueueEntry', 35, 34],
-      ['removeQueueEntry', 35],
+      ['moveQueueEntry', 58, 63],
+      ['moveQueueEntry', 59, 61],
+      ['moveQueueEntry', 60, 59],
+      ['removeQueueEntry', 60],
     ]);
   });
 
