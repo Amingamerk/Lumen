@@ -129,7 +129,8 @@ fn build_and_run(
             let logs = logs.clone();
             let timer = timer.clone();
             let paths = paths.clone();
-            move |app| {
+            let failed = timer.clone();
+            let setup = move |app: &mut tauri::App| -> Result<(), Box<dyn std::error::Error>> {
                 // The single-instance plugin has run by now: a second launch has
                 // already exited, so the log's files may rotate.
                 logs.rotate_from_now();
@@ -192,7 +193,9 @@ fn build_and_run(
                 ipc::media::start(app.handle());
                 timer.mark("media");
                 Ok(())
-            }
+            };
+            // Tauri panics on a failed setup, so nothing after `run` would write it.
+            move |app| setup(app).inspect_err(|_| failed.finish())
         })
         .invoke_handler(tauri::generate_handler![
             ipc::release::get_available_update,
