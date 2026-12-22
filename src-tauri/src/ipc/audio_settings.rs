@@ -292,8 +292,12 @@ pub async fn set_crossfade(
 }
 
 #[tauri::command]
-pub fn get_audio_devices(player: State<'_, PlayerHandle>) -> Vec<AudioDevice> {
-    player.with(|p| p.audio_devices())
+pub async fn get_audio_devices(
+    player: State<'_, PlayerHandle>,
+) -> Result<Vec<AudioDevice>, IpcError> {
+    let player = player.inner().clone();
+    // The player's lock and mpv's answer are waited for off the window's thread.
+    blocking(move || Ok(player.with(|p| p.audio_devices()))).await
 }
 
 #[tauri::command]
