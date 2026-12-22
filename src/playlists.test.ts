@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it } from 'vitest';
 import App from './lib/testing/app';
 import { appStores, fakeBridge, playerState, showSearch } from './lib/testing';
+import { trackSlice } from './lib/testing/fixtures';
 import { deferred } from './lib/testing/deferred';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Main' }));
@@ -288,6 +289,39 @@ describe('a playlist page', () => {
     await waitFor(() => expect(pageTitle()).toBe('Library'));
     expect(bridge.commands).toEqual([['deletePlaylist', 'night-shift']]);
     expect(await sidebar().findByText('No playlists yet')).toBeTruthy();
+  });
+
+  it('deletes a playlist that is filtered without asking for it again', async () => {
+    const bridge = fakeBridge();
+    // As Tauri delivers them: the page hears the playlist is gone a task before
+    // it is told to leave, and what it asks in between is answered after that.
+    const later = <A extends unknown[], R>(ask: (...args: A) => Promise<R>) =>
+      (...args: A) =>
+        new Promise<R>((done, failed) => setTimeout(() => ask(...args).then(done, failed)));
+    const onNavigationChanged = bridge.onNavigationChanged.bind(bridge);
+    bridge.onNavigationChanged = (handler) =>
+      onNavigationChanged((change) => setTimeout(() => handler(change)));
+    bridge.findInPlaylist = later(bridge.findInPlaylist.bind(bridge));
+    bridge.getPlaylistSlice = later(bridge.getPlaylistSlice.bind(bridge));
+    bridge.lists[0].entries = trackSlice(0, 10, 10).tracks;
+    await openNightShift(bridge);
+    await fireEvent.input(main().getByRole('searchbox', { name: 'Search in this playlist' }), {
+      target: { value: 'track' },
+    });
+    await main().findByText('10 matches');
+
+    await chooseMore('Delete playlist');
+    await fireEvent.click(
+      within(await screen.findByRole('dialog', { name: 'Delete this playlist?' })).getByRole(
+        'button',
+        { name: /^Delete the playlist/ },
+      ),
+    );
+
+    await waitFor(() => expect(pageTitle()).toBe('Library'));
+    // Long enough for any answer still on its way.
+    await new Promise((done) => setTimeout(done, 20));
+    expect(screen.queryByText(/there is no playlist/)).toBeNull();
   });
 
   it('cancels the delete question on Escape', async () => {

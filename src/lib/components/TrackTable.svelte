@@ -37,6 +37,11 @@
      * every row drawn.
      */
     compact?: boolean;
+    /**
+     * Whether the rows are what a filter left: a row's place in the whole list is
+     * then known only once the row is, and it has no number before that.
+     */
+    filtered?: boolean;
     /** Whether a row's menu offers "Play on" each source. Off where `onplay` ignores the source. */
     bySource?: boolean;
     /** The id of the heading that names the list. */
@@ -62,7 +67,7 @@
     onmove?: (position: number, track: TrackRow, to: number) => void;
   }
 
-  let { tracks, labelledby, compact = false, bySource = true, onplay, liked, onlike, onadd, onqueue, onremove, onmove }: Props = $props();
+  let { tracks, labelledby, compact = false, filtered = false, bySource = true, onplay, liked, onlike, onadd, onqueue, onremove, onmove }: Props = $props();
 
   const connected = usePlayback();
   const radio = useRadio();
@@ -204,7 +209,7 @@
         }) : [])}
       >
         <span class="track-number" role="cell">
-          <TrackIndex number={formatNumber(place + 1)} {current} {playable} />
+          <TrackIndex number={track || !filtered ? formatNumber(place + 1) : ''} {current} {playable} />
         </span>
         {#if track}
           {@const artists = track.artists.join(', ')}

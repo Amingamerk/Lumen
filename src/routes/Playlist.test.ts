@@ -242,6 +242,7 @@ describe('Playlist filter', () => {
     await type('zebra');
 
     await screen.findByRole('heading', { name: 'Nothing matches' });
+    expect(screen.getByText(/Press Escape in the search box to see every song\./)).toBeTruthy();
     expect(screen.getByText('10 songs')).toBeTruthy();
     expect(numbers()).toEqual([]);
   });
@@ -286,6 +287,45 @@ describe('Playlist filter', () => {
     await new Promise((done) => setTimeout(done));
 
     expect(numbers().slice(0, 3)).toEqual(['1', '2', '3']);
+  });
+
+  it('drops the old matches when a search fails, until one works again', async () => {
+    const { bridge } = await openLong();
+    const whole = () => waitFor(() => expect(numbers().slice(0, 3)).toEqual(['1', '2', '3']));
+    const fail = () => (bridge.beforeFind = () => Promise.reject('the library failed'));
+    await type('harbor');
+    await shown(['3', '8']);
+
+    fail();
+    await type('paper');
+    await whole();
+    expect(screen.queryByText('2 matches')).toBeNull();
+
+    bridge.beforeFind = null;
+    await type('harbor');
+    await shown(['3', '8']);
+
+    fail();
+    await type('paper');
+    await whole();
+    await type('');
+    await whole();
+    expect(screen.queryByText('2 matches')).toBeNull();
+  });
+
+  it('keeps the box it has the keyboard in when the list gets short', async () => {
+    const { bridge } = await openLong(entries().slice(0, 8));
+    (box() as HTMLInputElement).focus();
+    await type('harbor');
+    await bridge.removeFromPlaylist('long', 0, 'f0');
+    await screen.findByText('7 songs');
+
+    await fireEvent.keyDown(box(), { key: 'Escape' });
+    await waitFor(() => expect(numbers()).toHaveLength(7));
+    expect(document.activeElement).toBe(box());
+
+    await fireEvent.blur(box());
+    await waitFor(() => expect(screen.queryByRole('searchbox')).toBeNull());
   });
 
   it('follows the playlist while the filter is on', async () => {

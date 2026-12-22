@@ -131,6 +131,23 @@ describe('TrackTable', () => {
     scroller.remove();
   });
 
+  it('numbers a filtered row only once it is known', async () => {
+    const tracks = { total: 2, row: () => undefined, show: () => {}, stop: () => {} };
+    const { rerender } = render(TrackTable, {
+      tracks,
+      labelledby: 'heading',
+      compact: true,
+      onplay: () => {},
+    });
+    const numbers = () =>
+      [...document.querySelectorAll('.track-number')].map((cell) => cell.textContent?.trim());
+    expect(numbers()).toEqual(['1', '2']);
+
+    await rerender({ filtered: true });
+
+    expect(numbers()).toEqual(['', '']);
+  });
+
   it('lists plain rows, all drawn and slim, in compact mode', async () => {
     const rows = trackSlice(0, 12, 12).tracks;
     const onplay = vi.fn();

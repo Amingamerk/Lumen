@@ -37,11 +37,16 @@ export class ListFind {
     this.#busy = true;
     while (this.#next) {
       const asked = this.#next;
-      // The loader says what went wrong; the next key press asks again.
+      // The loader says what went wrong.
       const first = await asked.load(0, PAGE_SIZE).catch(() => null);
       if (this.#next !== asked) continue;
       this.#next = null;
-      if (!first) continue;
+      // Matches of another text, or of the list as it was, could be played or
+      // removed as if they were these: none are shown until a search works.
+      if (!first) {
+        this.found = null;
+        continue;
+      }
       const rows = new TrackWindow(asked.load, first.total);
       const before = this.found;
       // The same question about a changed list: rows further down stay on

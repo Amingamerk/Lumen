@@ -78,7 +78,9 @@
   const SAY_AFTER_MS = 800;
 
   let typed = $state('');
-  const wanted = $derived(typed.trim());
+  // Nothing is searched for once the playlist is gone: the page stays a moment
+  // longer, until it is told to leave.
+  const wanted = $derived(playlist ? typed.trim() : '');
   const finder = new ListFind();
   const found = $derived(wanted && finder.found?.list === id ? finder.found : null);
 
@@ -110,6 +112,9 @@
     const timer = setTimeout(() => (spoken = words), SAY_AFTER_MS);
     return () => clearTimeout(timer);
   });
+
+  /** A box in use stays, however short the list gets: taking it drops the focus. */
+  let boxFocused = $state(false);
 
   function clearOnEscape(event: KeyboardEvent) {
     if (event.key !== 'Escape' || !typed) return;
@@ -294,7 +299,7 @@
           <DotsThreeIcon size={32} weight="bold" aria-hidden="true" />
         </IconButton>
       </Tooltip>
-      {#if playlist.trackCount >= FILTER_FROM || wanted}
+      {#if playlist.trackCount >= FILTER_FROM || typed || boxFocused}
         <div class="find">
           {#if hits}<span class="text-ink-faint text-meta" aria-hidden="true">{hits}</span>{/if}
           <ChromeIcon name="searchSmall" />
@@ -308,6 +313,8 @@
             autocomplete="off"
             spellcheck="false"
             onkeydown={clearOnEscape}
+            onfocus={() => (boxFocused = true)}
+            onblur={() => (boxFocused = false)}
           />
           <p class="sr-only" role="status" data-testid="found-spoken">{spoken}</p>
         </div>
@@ -332,13 +339,15 @@
       </EmptyState>
     {:else if found && found.tracks.total === 0}
       <EmptyState Icon={MusicNotesIcon} title="Nothing matches">
-        No song here has “{found.text}” in its title, artist or album.
+        No song here has “{found.text}” in its title, artist or album. Press Escape in the search box
+        to see every song.
       </EmptyState>
     {:else}
       <section aria-labelledby="playlist-tracks">
         <h2 id="playlist-tracks" class="sr-only">Songs</h2>
         <TrackTable
           tracks={found?.tracks ?? tracks}
+          filtered={found !== null}
           labelledby="playlist-tracks"
           onplay={play}
           liked={(trackId) => library.isLiked(trackId)}
