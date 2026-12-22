@@ -22,9 +22,13 @@ export function createAppActions(
   const openPlaylist = (id: string) => void getStore().navigate({ view: 'playlist', id });
 
   /** Makes a playlist, then opens it. */
-  async function createAndOpen(name: string) {
-    const made = await getPlaylists().create(name);
-    if (made) openPlaylist(made.id);
+  /** Why it could not be made, or `null` once it is open. */
+  async function createAndOpen(name: string): Promise<string | null> {
+    const playlists = getPlaylists();
+    const made = await playlists.create(name);
+    if (!made) return playlists.error;
+    openPlaylist(made.id);
+    return null;
   }
 
   /** Makes a playlist for the song being chosen for, and puts it in. */
