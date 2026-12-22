@@ -89,6 +89,12 @@
 
   const current = $derived(player.state?.current ?? null);
   const isPlaying = $derived(player.state?.status === 'playing');
+  // A song on its way counts as playing, so the backdrop does not stop between two songs.
+  const resting = $derived(
+    !isPlaying &&
+      player.state?.status !== 'loading' &&
+      player.state?.status !== 'reconnecting',
+  );
 
   /** What the Lyrics tab and its panel share: one fetch per song, cached in Rust. */
   let lyrics = $state.raw<LyricsState>({ loading: false, error: null, lyrics: null });
@@ -250,7 +256,12 @@
   aria-label="Now playing view"
   use:dialogFocus={{ onclose: closeView, initial: '[data-close]', trap: false }}
 >
-  <NowPlayingBackdrop artId={current?.track.hasArt ? current.track.id : null} {fullscreen} {mini} />
+  <NowPlayingBackdrop
+    artId={current?.track.hasArt ? current.track.id : null}
+    {fullscreen}
+    {mini}
+    {resting}
+  />
 
   {#if ontogglesidebar && !fullscreen}
     <div class="now-playing-sidebar-toggle">

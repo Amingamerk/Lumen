@@ -1,7 +1,8 @@
 <!--
   The ambient backdrop of Now Playing: the cached 64px thumbnail of each song, blown up
   and blurred. A new song's layer fades in over the old one, which is dropped once it is
-  covered. The drift stands still while the window is hidden or is the mini player.
+  covered. The drift stands still while nothing plays, while the window is hidden or
+  without focus, and in the mini player. The fade goes on even then.
 -->
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
@@ -14,9 +15,11 @@
     fullscreen?: boolean;
     /** Whether the window is the mini player. */
     mini?: boolean;
+    /** Whether nothing plays. */
+    resting?: boolean;
   }
 
-  let { artId, fullscreen = false, mini = false }: Props = $props();
+  let { artId, fullscreen = false, mini = false, resting = false }: Props = $props();
 
   const CROSSFADE_MS = 800;
   let layers = $state<string[]>([]);
@@ -56,7 +59,7 @@
 
 <div
   class="now-playing-backdrop"
-  class:paused={hidden || blurred || mini}
+  class:paused={hidden || blurred || mini || resting}
   class:crossfading={layers.length > 1}
   class:fullscreen
   aria-hidden="true"
