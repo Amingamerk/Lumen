@@ -325,8 +325,9 @@ async fn repeated_429s_without_a_retry_after_wait_longer_each_time() {
     assert_eq!(host.asked().len(), 2);
 }
 
-/// Asks for one refused picture and returns how long nothing else is fetched.
-async fn wait_after_refusals(retry_after: Option<Duration>, refusals: u32) -> Duration {
+/// Has one picture refused `refusals` times in a row, then checks that nothing
+/// else is fetched for `wait` after the last, to the second.
+async fn assert_waits(retry_after: Option<Duration>, refusals: u32, wait: Duration) {
     let refusal = FetchError::RateLimited { retry_after };
     let host = FakeHost::default().serving(COVER, Err(refusal));
     let dir = tempfile::tempdir().unwrap();
@@ -343,11 +344,17 @@ async fn wait_after_refusals(retry_after: Option<Duration>, refusals: u32) -> Du
     // Another picture, one the host does not have: asked for only once the
     // wait is over.
     let other = "https://i.ytimg.com/vi/other/hq720.jpg";
-    let started = clock.now();
-    while cache.get(other, Size::Small).await == Err(ArtError::BackedOff) {
-        clock.advance(Duration::from_secs(1));
-    }
-    clock.now() - started
+    let second = Duration::from_secs(1);
+    clock.advance(wait - second);
+    let during = cache.get(other, Size::Small).await;
+    assert_eq!(during, Err(ArtError::BackedOff), "{retry_after:?}");
+    clock.advance(second);
+    let after = cache.get(other, Size::Small).await;
+    assert_eq!(
+        after,
+        Err(ArtError::Fetch(FetchError::Status(404))),
+        "{retry_after:?}"
+    );
 }
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -356,24 +363,24 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 #[tokio::test]
 async fn a_short_retry_after_does_not_cut_the_doubled_wait() {
     for asked in [Duration::ZERO, Duration::from_secs(5)] {
-        assert_eq!(wait_after_refusals(Some(asked), 1).await, FIRST_BACKOFF);
-        assert_eq!(wait_after_refusals(Some(asked), 3).await, 4 * FIRST_BACKOFF);
+        assert_waits(Some(asked), 1, FIRST_BACKOFF).await;
+        assert_waits(Some(asked), 3, 4 * FIRST_BACKOFF).await;
     }
 }
 
 #[tokio::test]
 async fn a_long_retry_after_is_kept_up_to_a_day() {
     let an_hour = 60 * MINUTE;
-    assert_eq!(wait_after_refusals(Some(an_hour), 1).await, an_hour);
+    assert_waits(Some(an_hour), 1, an_hour).await;
     for absurd in [2 * DAY, Duration::from_secs(u64::MAX)] {
-        assert_eq!(wait_after_refusals(Some(absurd), 1).await, DAY);
+        assert_waits(Some(absurd), 1, DAY).await;
     }
 }
 
 #[tokio::test]
 async fn the_doubled_wait_stops_at_fifteen_minutes() {
-    assert_eq!(wait_after_refusals(None, 12).await, 15 * MINUTE);
-    assert_eq!(wait_after_refusals(Some(MINUTE), 12).await, 15 * MINUTE);
+    assert_waits(None, 12, 15 * MINUTE).await;
+    assert_waits(Some(MINUTE), 12, 15 * MINUTE).await;
 }
 
 #[tokio::test]
