@@ -622,6 +622,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_step_fades_by_the_hour_also_across_a_restart() {
+        let f = fixture();
+        let limited = || Verdict::RateLimited { retry_after: None };
+        // Three limits, each waited out and followed by a success.
+        for wait in [60, 120, 240] {
+            run(&f.gate, Kind::Api, limited()).await.unwrap();
+            f.clock.advance(wait * SECOND);
+            run(&f.gate, Kind::Api, Verdict::Success).await.unwrap();
+        }
+        f.clock.advance(2 * 3_600 * SECOND);
+        let restarted = Gate::new(f.clock.clone(), path(&f.dir));
+
+        run(&restarted, Kind::Api, limited()).await.unwrap();
+
+        let until_ms = restarted.now_ms() + 120_000;
+        assert_eq!(restarted.view(), GateView::CoolingDown { until_ms });
+    }
+
+    #[tokio::test]
     async fn a_failed_save_pauses_until_a_resume_can_be_saved() {
         let f = fixture();
         // A folder where the file belongs makes every save fail.

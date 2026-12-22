@@ -11,13 +11,16 @@ use super::policy::{GateState, PauseReason};
 
 const VERSION: u32 = 1;
 
-/// The file's content. Every field is required.
+/// The file's content. Every field is required but the one that files of
+/// earlier versions lack. Those versions skip it, so the number stays.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Stored {
     version: u32,
     cooldown_until_ms: u64,
     rate_limits: u32,
+    #[serde(default)]
+    unanswered_limits: Option<u32>,
     failures: u32,
     // Without this a missing `paused` would read as "not paused".
     #[serde(deserialize_with = "Option::deserialize")]
@@ -44,6 +47,8 @@ impl StateFile {
             Ok(stored) if stored.version == VERSION => GateState {
                 cooldown_until_ms: stored.cooldown_until_ms,
                 rate_limits: stored.rate_limits,
+                // The step of an earlier file counted these.
+                unanswered: stored.unanswered_limits.unwrap_or(stored.rate_limits),
                 failures: stored.failures,
                 paused: stored.paused,
             },
@@ -58,6 +63,7 @@ impl StateFile {
             version: VERSION,
             cooldown_until_ms: state.cooldown_until_ms,
             rate_limits: state.rate_limits,
+            unanswered_limits: Some(state.unanswered),
             failures: state.failures,
             paused: state.paused,
         })?;
@@ -147,6 +153,7 @@ mod tests {
             let state = GateState {
                 cooldown_until_ms: 1_700_000_000_000,
                 rate_limits: 3,
+                unanswered: 1,
                 failures: 2,
                 paused,
             };
@@ -163,6 +170,7 @@ mod tests {
         let state = GateState {
             cooldown_until_ms: 5,
             rate_limits: 1,
+            unanswered: 0,
             failures: 2,
             paused: Some(PauseReason::BotCheck),
         };
@@ -172,8 +180,30 @@ mod tests {
         let written = std::fs::read_to_string(dir.path().join("youtube-gate.json")).unwrap();
         assert_eq!(
             written,
-            r#"{"version":1,"cooldownUntilMs":5,"rateLimits":1,"failures":2,"paused":"botCheck"}"#
+            concat!(
+                r#"{"version":1,"cooldownUntilMs":5,"rateLimits":1,"unansweredLimits":0,"#,
+                r#""failures":2,"paused":"botCheck"}"#
+            )
         );
+    }
+
+    #[test]
+    fn a_file_of_an_earlier_version_keeps_its_cool_down_and_step() {
+        let dir = TempDir::new();
+        let earlier =
+            r#"{"version":1,"cooldownUntilMs":5,"rateLimits":3,"failures":1,"paused":null}"#;
+        std::fs::write(dir.path().join("youtube-gate.json"), earlier).unwrap();
+
+        let loaded = file(&dir).load();
+
+        let kept = GateState {
+            cooldown_until_ms: 5,
+            rate_limits: 3,
+            unanswered: 3,
+            failures: 1,
+            paused: None,
+        };
+        assert_eq!(loaded, kept);
     }
 
     #[test]
