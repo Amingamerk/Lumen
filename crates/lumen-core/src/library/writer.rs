@@ -24,6 +24,10 @@ enum Job {
         listened: Duration,
         reason: EndReason,
     },
+    Length {
+        track: Box<Track>,
+        duration_ms: u32,
+    },
     Stop,
 }
 
@@ -79,6 +83,11 @@ impl HistoryWriter {
                         } => {
                             if let Err(error) = library.end_play(id, listened, reason) {
                                 tracing::warn!("could not close play {id}: {error}");
+                            }
+                        }
+                        Job::Length { track, duration_ms } => {
+                            if let Err(error) = library.save_length(&track, duration_ms) {
+                                tracing::warn!("could not save a song's length: {error}");
                             }
                         }
                         Job::Stop => break,
@@ -148,6 +157,15 @@ impl PlayLog for HistoryWriter {
             reason,
         });
     }
+
+    fn measured(&self, track: &Track, duration_ms: u32) {
+        // Also in a private session: it is no history, and a song not kept
+        // gets no row.
+        self.send(Job::Length {
+            track: Box::new(track.clone()),
+            duration_ms,
+        });
+    }
 }
 
 impl PlayLog for Arc<HistoryWriter> {
@@ -157,6 +175,10 @@ impl PlayLog for Arc<HistoryWriter> {
 
     fn ended(&self, play: PlayId, listened: Duration, reason: EndReason) {
         HistoryWriter::ended(self, play, listened, reason);
+    }
+
+    fn measured(&self, track: &Track, duration_ms: u32) {
+        HistoryWriter::measured(self, track, duration_ms);
     }
 }
 
@@ -208,6 +230,77 @@ mod tests {
 
         assert_eq!(writer.started(&song(2), START_MS), 42);
         assert!(writer.finish());
+    }
+
+    fn unmeasured(n: u128) -> Track {
+        Track {
+            duration_ms: 0,
+            ..song(n)
+        }
+    }
+
+    #[test]
+    fn a_measured_length_fills_only_a_length_that_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, _) = library_at(&dir.path().join("lumen.db"));
+        let library = Arc::new(library);
+        let writer = HistoryWriter::start(Arc::clone(&library), |_| {}).unwrap();
+        // As the player holds it.
+        let writer = Arc::new(writer);
+        let log: Box<dyn PlayLog> = Box::new(Arc::clone(&writer));
+        let known = song(2);
+
+        log.started(&unmeasured(1), START_MS);
+        log.measured(&unmeasured(1), 214_000);
+        log.started(&known, START_MS);
+        log.measured(&known, known.duration_ms + 5_000);
+        // A second report changes nothing either.
+        log.measured(&unmeasured(1), 100_000);
+        assert!(writer.finish());
+
+        let length = |track: &Track| library.track(track.id).unwrap().unwrap().duration_ms;
+        assert_eq!(length(&unmeasured(1)), 214_000);
+        assert_eq!(length(&known), known.duration_ms);
+    }
+
+    #[test]
+    fn a_length_is_saved_for_the_song_its_source_is_kept_as() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, _) = library_at(&dir.path().join("lumen.db"));
+        library.keep(&unmeasured(1)).unwrap();
+        // A Search row of the same song has an id of its own.
+        let seen_again = Track {
+            id: song(9).id,
+            ..unmeasured(1)
+        };
+
+        library.save_length(&seen_again, 214_000).unwrap();
+        library.save_length(&unmeasured(3), 90_000).unwrap();
+
+        let kept = library.track(song(1).id).unwrap().unwrap();
+        assert_eq!(kept.duration_ms, 214_000);
+        assert!(library.track(song(3).id).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_private_session_still_fills_the_length_of_a_kept_song() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, _) = library_at(&dir.path().join("lumen.db"));
+        let library = Arc::new(library);
+        library.keep(&unmeasured(1)).unwrap();
+        let writer = HistoryWriter::start_with_private_flag(
+            Arc::clone(&library),
+            Arc::new(AtomicBool::new(true)),
+            |_| {},
+        )
+        .unwrap();
+
+        writer.measured(&unmeasured(1), 214_000);
+        assert!(writer.finish());
+
+        let kept = library.track(song(1).id).unwrap().unwrap();
+        assert_eq!(kept.duration_ms, 214_000);
+        assert!(library.plays().is_empty());
     }
 
     #[test]

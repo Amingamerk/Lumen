@@ -59,7 +59,7 @@ impl Library {
 
 /// The id `track` is kept under: its own if that Track holds one of its refs,
 /// else that of the first ref known, else its own.
-fn kept_as(conn: &Connection, track: &Track) -> Result<Uuid, LibraryError> {
+pub(super) fn kept_as(conn: &Connection, track: &Track) -> Result<Uuid, LibraryError> {
     let mut known = None;
     for reference in &track.sources {
         let held = holder(conn, reference)?;

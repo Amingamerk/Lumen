@@ -511,6 +511,8 @@ impl PlayLog for Plays {
     }
 
     fn ended(&self, _: PlayId, _: Duration, _: EndReason) {}
+
+    fn measured(&self, _: &Track, _: u32) {}
 }
 
 #[test]
