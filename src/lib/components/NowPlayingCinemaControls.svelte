@@ -19,6 +19,7 @@
   import SeekBar from './SeekBar.svelte';
   import IconButton from './ui/IconButton.svelte';
   import LoadingRing from './ui/LoadingRing.svelte';
+  import SecondsLeft from './ui/SecondsLeft.svelte';
   import Tooltip from './ui/Tooltip.svelte';
   import VolumeSlider from './VolumeSlider.svelte';
 
@@ -94,22 +95,30 @@
         </IconButton>
       </Tooltip>
 
-      <LoadingRing {status} stage={player.state?.loadingStage} entry={current?.key}>
-        <Tooltip label={playing ? 'Pause' : 'Play'} side="top">
-          <IconButton
-            label={playing ? 'Pause' : 'Play'}
-            variant="accent"
-            disabled={idle}
-            onclick={(e) => press(e, () => player.togglePlay())}
-          >
-            {#if playing}
-              <PauseIcon size={20} weight="fill" aria-hidden="true" />
-            {:else}
-              <PlayIcon size={20} weight="fill" aria-hidden="true" />
-            {/if}
-          </IconButton>
-        </Tooltip>
-      </LoadingRing>
+      <!-- No words here, so the seconds hang under the button. -->
+      <span class="relative flex">
+        <LoadingRing {status} stage={player.state?.loadingStage} entry={current?.key}>
+          <Tooltip label={playing ? 'Pause' : 'Play'} side="top">
+            <IconButton
+              label={playing ? 'Pause' : 'Play'}
+              variant="accent"
+              disabled={idle}
+              onclick={(e) => press(e, () => player.togglePlay())}
+            >
+              {#if playing}
+                <PauseIcon size={20} weight="fill" aria-hidden="true" />
+              {:else}
+                <PlayIcon size={20} weight="fill" aria-hidden="true" />
+              {/if}
+            </IconButton>
+          </Tooltip>
+        </LoadingRing>
+        <SecondsLeft
+          {status}
+          stage={player.state?.loadingStage}
+          class="absolute top-full left-1/2 -translate-x-1/2 whitespace-nowrap"
+        />
+      </span>
 
       <Tooltip label="Next" side="top">
         <IconButton

@@ -31,6 +31,7 @@
   import ContextMenu from './ui/ContextMenu.svelte';
   import IconButton from './ui/IconButton.svelte';
   import LoadingRing from './ui/LoadingRing.svelte';
+  import SecondsLeft from './ui/SecondsLeft.svelte';
   import { MenuState, type MenuItem } from './ui/menu.svelte';
   import Tooltip from './ui/Tooltip.svelte';
   import VolumeSlider from './VolumeSlider.svelte';
@@ -262,6 +263,7 @@
           <p class="text-ink-soft truncate text-[12px] empty:-mr-2" role="status">
             {stageWords(status, player.state?.loadingStage) ?? WORDS[status]}
           </p>
+          <SecondsLeft {status} stage={player.state?.loadingStage} />
           {#if status === 'error'}
             <button
               type="button"

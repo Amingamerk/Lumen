@@ -347,3 +347,98 @@ fn only_the_next_songs_of_a_radio_are_resolved_ahead() {
     let lookup = player.due_lookup().expect("the next entries are read");
     assert_eq!(lookup.run().len(), 2);
 }
+
+/// The picked song is one its service will not stream.
+fn unavailable(player: &mut Player<FakeEngine>) {
+    let fetch = player.due_fetch().expect("a fetch is due");
+    let no = NoStream {
+        reason: "this song is unavailable".to_owned(),
+        retry: false,
+        skip: true,
+        counts: true,
+    };
+    player.finish_fetch(fetch.ticket, Err(no)).unwrap();
+}
+
+#[test]
+fn a_picked_song_that_cannot_be_played_is_passed_over_once_its_songs_arrive() {
+    let (mut player, _) = rig();
+    let ticket = player.claim_radio();
+    player.start_radio(ticket, id(7), id(7)).unwrap();
+    unavailable(&mut player);
+
+    let state = player.finish_radio(ticket, vec![id(8), id(9)]).unwrap();
+
+    assert_eq!(state.status, PlaybackStatus::Loading);
+    assert_eq!(title(&player), "Track 8");
+    assert_eq!(upcoming(&player), picks(&[9]));
+    let notice = state.skipped.expect("the skip is said");
+    assert!(notice.message.contains("Track 7"), "{}", notice.message);
+    open(&mut player);
+}
+
+#[test]
+fn a_picked_song_that_was_tried_again_is_left_to_that_try() {
+    let (mut player, _) = rig();
+    let ticket = player.claim_radio();
+    player.start_radio(ticket, id(7), id(7)).unwrap();
+    unavailable(&mut player);
+    player.toggle_play().unwrap();
+
+    player.finish_radio(ticket, vec![id(8)]).unwrap();
+
+    assert_eq!(title(&player), "Track 7");
+}
+
+#[test]
+fn a_picked_song_paused_while_it_was_tried_again_stays_paused() {
+    let (mut player, _) = rig();
+    let ticket = player.claim_radio();
+    player.start_radio(ticket, id(7), id(7)).unwrap();
+    unavailable(&mut player);
+    player.toggle_play().unwrap();
+    let again = player.due_fetch().expect("it is asked for again");
+    let paused = player.toggle_play().unwrap();
+    assert_eq!(paused.status, PlaybackStatus::Paused);
+    let no = NoStream {
+        reason: "gone".to_owned(),
+        retry: false,
+        skip: true,
+        counts: false,
+    };
+    player.finish_fetch(again.ticket, Err(no));
+
+    let state = player.finish_radio(ticket, vec![id(8)]).unwrap();
+
+    assert_eq!(title(&player), "Track 7");
+    assert!(
+        !matches!(
+            state.status,
+            PlaybackStatus::Loading | PlaybackStatus::Playing
+        ),
+        "{:?}",
+        state.status
+    );
+}
+
+#[test]
+fn a_radio_waits_for_the_songs_first_run_only_and_not_for_the_retries() {
+    let (mut player, _) = rig();
+    let ticket = player.claim_radio();
+    player.start_radio(ticket, id(7), id(7)).unwrap();
+    let mut told = player.song_served(ticket);
+    let fetch = player.due_fetch().expect("a fetch is due");
+    assert!(told.try_recv().is_err(), "held while the run is under way");
+
+    let no = NoStream {
+        reason: "the network is down".to_owned(),
+        retry: true,
+        skip: true,
+        counts: false,
+    };
+    let state = player.finish_fetch(fetch.ticket, Err(no)).unwrap();
+
+    assert_eq!(state.status, PlaybackStatus::Reconnecting);
+    assert!(told.try_recv().is_ok(), "held through the retries");
+    assert!(player.song_served(ticket).try_recv().is_ok());
+}

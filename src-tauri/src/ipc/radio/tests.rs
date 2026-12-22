@@ -7,7 +7,7 @@ use std::time::Duration;
 use tokio::task::yield_now;
 
 use super::*;
-use crate::audio::{FakeEngine, TrackLookup};
+use crate::audio::{FakeEngine, Media, NoStream, PlaybackStatus, TrackLookup};
 use crate::catalog::{SourceRef, TrackRow};
 use crate::library::testing::{memory, song};
 use crate::library::{Match, MatchScores};
@@ -150,7 +150,38 @@ impl Rig {
                 .start_radio(&self.sink, ticket, seed.id, seed.id)
                 .unwrap()
         );
+        self.resolve_song();
         self.tune_with_grace(ticket, &seed, grace).await
+    }
+
+    /// Answers the fetch the current song waits for, if it waits for one, as
+    /// the watcher does once yt-dlp has run.
+    fn resolve_song(&self) {
+        self.answer_song(Ok(Media::Stream {
+            url: "https://a.googlevideo.com/seed".to_owned(),
+            headers: Vec::new(),
+            expires_at: None,
+        }));
+    }
+
+    fn answer_song(&self, outcome: Result<Media, NoStream>) {
+        self.player.with(|p| {
+            if let Some(fetch) = p.due_fetch() {
+                p.finish_fetch(fetch.ticket, outcome);
+            }
+        });
+    }
+
+    /// A press whose song is still waiting for its stream.
+    fn start(&self, n: u128) -> (RadioTicket, Track) {
+        let ticket = self.player.with(|p| p.claim_radio());
+        let seed = self.library.track(Uuid::from_u128(n)).unwrap().unwrap();
+        assert!(
+            self.player
+                .start_radio(&self.sink, ticket, seed.id, seed.id)
+                .unwrap()
+        );
+        (ticket, seed)
     }
 
     async fn tune(&self, ticket: RadioTicket, seed: &Track) -> Option<String> {
@@ -561,6 +592,7 @@ async fn a_newer_radio_leaves_the_older_ones_answer_out_of_the_queue() {
     rig.player
         .start_radio(&rig.sink, old, first.id, first.id)
         .unwrap();
+    rig.resolve_song();
 
     let answer = async {
         // Fail rather than spin forever should the radio send nothing.
@@ -583,6 +615,218 @@ async fn a_newer_radio_leaves_the_older_ones_answer_out_of_the_queue() {
     assert_eq!(rig.current(), "Song 2");
     assert!(rig.upcoming().is_empty());
     assert_eq!(rig.transport.sent(), 1);
+}
+
+/// Long enough for whatever is on its way to have been sent.
+async fn settle() {
+    tokio::time::sleep(GRACE * 3).await;
+}
+
+#[tokio::test]
+async fn the_songs_run_goes_before_the_related_songs_request() {
+    let rig = rig(1);
+    rig.transport.answer(ok(RADIO));
+    let (ticket, seed) = rig.start(1);
+    let run = async {
+        settle().await;
+        assert_eq!(rig.transport.sent(), 0, "sent ahead of the song's run");
+        rig.resolve_song();
+    };
+
+    let (notice, ()) = tokio::join!(rig.tune(ticket, &seed), run);
+
+    assert_eq!(notice, None);
+    assert_eq!(rig.transport.sent(), 1);
+    assert_eq!(rig.upcoming(), YOUTUBE_SONGS);
+}
+
+#[tokio::test]
+async fn soundclouds_request_is_not_held_back_nor_youtube_given_up_on_meanwhile() {
+    let rig = rig(1);
+    rig.seed(true, true);
+    rig.transport.answer(ok(RADIO));
+    rig.cloud_transport.answer(cloud_answer(RELATED));
+    let (ticket, seed) = rig.start(10);
+    // Longer than the grace a slow service gets.
+    let run = async {
+        settle().await;
+        assert_eq!(rig.sent(), (0, 1));
+        rig.resolve_song();
+    };
+
+    let (notice, ()) = tokio::join!(rig.tune(ticket, &seed), run);
+
+    assert_eq!(notice, None);
+    assert_eq!(rig.upcoming().len(), 7);
+}
+
+/// A radio that waits for nothing ends well within this.
+async fn at_once<F: std::future::Future>(work: F) -> F::Output {
+    let waited = tokio::time::timeout(Duration::from_secs(10), work).await;
+    waited.expect("the radio waited for a song")
+}
+
+#[tokio::test]
+async fn a_radio_on_a_song_that_already_plays_answers_at_once() {
+    let rig = rig(1);
+    rig.player
+        .play_list(&rig.sink, vec![Uuid::from_u128(1)], 0, None)
+        .unwrap();
+    rig.resolve_song();
+    rig.transport.answer(ok(RADIO));
+    let (ticket, seed) = rig.start(1);
+
+    assert_eq!(at_once(rig.tune(ticket, &seed)).await, None);
+
+    assert_eq!(rig.upcoming(), YOUTUBE_SONGS);
+}
+
+#[tokio::test]
+async fn a_kept_answer_does_not_wait_for_the_song() {
+    let rig = rig(2);
+    rig.transport.answer(ok(RADIO));
+    rig.press(1).await;
+    rig.player
+        .play_list(&rig.sink, vec![Uuid::from_u128(2)], 0, None)
+        .unwrap();
+    let (ticket, seed) = rig.start(1);
+
+    assert_eq!(at_once(rig.tune(ticket, &seed)).await, None);
+
+    assert_eq!(rig.transport.sent(), 1);
+    assert_eq!(rig.upcoming()[..4], YOUTUBE_SONGS);
+}
+
+#[tokio::test]
+async fn a_song_that_cannot_be_resolved_does_not_hold_the_radio_back() {
+    let rig = rig(1);
+    rig.transport.answer(ok(RADIO));
+    let (ticket, seed) = rig.start(1);
+    let fail = async {
+        settle().await;
+        rig.answer_song(Err(NoStream {
+            reason: "no stream".to_owned(),
+            retry: false,
+            skip: false,
+            counts: false,
+        }));
+    };
+
+    let both = async { tokio::join!(rig.tune(ticket, &seed), fail) };
+    at_once(both).await;
+
+    assert_eq!(rig.upcoming(), YOUTUBE_SONGS);
+}
+
+#[tokio::test]
+async fn a_picked_song_that_is_unavailable_gives_way_to_its_radio() {
+    let rig = rig(1);
+    rig.transport.answer(ok(RADIO));
+    let (ticket, seed) = rig.start(1);
+    let fail = async {
+        settle().await;
+        rig.answer_song(Err(NoStream {
+            reason: "this song is unavailable".to_owned(),
+            retry: false,
+            skip: true,
+            counts: true,
+        }));
+    };
+
+    let both = async { tokio::join!(rig.tune(ticket, &seed), fail) };
+    at_once(both).await;
+
+    assert_eq!(rig.current(), YOUTUBE_SONGS[0]);
+    assert_eq!(rig.upcoming(), YOUTUBE_SONGS[1..]);
+    assert_eq!(rig.player.state().status, PlaybackStatus::Loading);
+}
+
+#[tokio::test]
+async fn a_radio_is_not_kept_waiting_while_the_song_is_tried_again() {
+    let rig = rig(1);
+    rig.seed(true, true);
+    rig.transport.answer(ok(RADIO));
+    rig.cloud_transport.answer(cloud_answer(RELATED));
+    let (ticket, seed) = rig.start(10);
+    let fail = async {
+        settle().await;
+        rig.answer_song(Err(NoStream {
+            reason: "the network is down".to_owned(),
+            retry: true,
+            skip: true,
+            counts: false,
+        }));
+    };
+
+    let both = async { tokio::join!(rig.tune(ticket, &seed), fail) };
+    at_once(both).await;
+
+    assert_eq!(rig.sent(), (1, 1));
+    assert_eq!(rig.upcoming().len(), 7);
+    assert_eq!(rig.player.state().status, PlaybackStatus::Reconnecting);
+}
+
+#[tokio::test]
+async fn pausing_lets_a_held_request_go_and_the_song_stays_paused() {
+    let rig = rig(1);
+    rig.transport.answer(ok(RADIO));
+    let (ticket, seed) = rig.start(1);
+    let pause = async {
+        settle().await;
+        assert_eq!(rig.transport.sent(), 0);
+        rig.player.toggle(&rig.sink).unwrap();
+    };
+
+    let both = async { tokio::join!(rig.tune(ticket, &seed), pause) };
+    at_once(both).await;
+
+    assert_eq!(rig.transport.sent(), 1);
+    assert_eq!(rig.upcoming(), YOUTUBE_SONGS);
+    assert_eq!(rig.player.state().status, PlaybackStatus::Paused);
+}
+
+#[tokio::test]
+async fn a_newer_radio_ends_a_held_request_without_sending_it() {
+    let rig = rig(2);
+    rig.transport.answer(ok(RADIO));
+    let (old, first) = rig.start(1);
+    let newer = async {
+        settle().await;
+        rig.start(2)
+    };
+
+    let both = async { tokio::join!(rig.tune(old, &first), newer) };
+    let (notice, (ticket, seed)) = at_once(both).await;
+
+    assert_eq!(notice, None);
+    assert_eq!(rig.transport.sent(), 0);
+    assert!(rig.upcoming().is_empty());
+
+    rig.resolve_song();
+    assert_eq!(at_once(rig.tune(ticket, &seed)).await, None);
+    assert_eq!(rig.transport.sent(), 1);
+    assert_eq!(rig.current(), "Song 2");
+    assert_eq!(rig.upcoming(), YOUTUBE_SONGS);
+}
+
+#[tokio::test]
+async fn a_new_list_ends_a_held_request_without_sending_it() {
+    let rig = rig(2);
+    let (ticket, seed) = rig.start(1);
+    let replace = async {
+        settle().await;
+        rig.player
+            .play_list(&rig.sink, vec![Uuid::from_u128(2)], 0, None)
+            .unwrap();
+    };
+
+    let both = async { tokio::join!(rig.tune(ticket, &seed), replace) };
+    let (notice, ()) = at_once(both).await;
+
+    assert_eq!(notice, None);
+    assert_eq!(rig.transport.sent(), 0);
+    assert_eq!(rig.current(), "Song 2");
+    assert!(rig.upcoming().is_empty());
 }
 
 #[test]

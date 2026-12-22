@@ -7,6 +7,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use uuid::Uuid;
 
 use super::account::AccountHandle;
+use super::player::PlayerHandle;
 use super::soundcloud::SoundCloudHandle;
 use super::spotify::SpotifyHandle;
 use super::{IpcError, MAIN_WINDOW, library};
@@ -41,8 +42,8 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
     let service = library::open_shared(app)
         .zip(spotify)
         .map(|(library, spotify)| {
-            let sink = app.clone();
-            Arc::new(Service::new(
+            let (sink, matched) = (app.clone(), app.clone());
+            let service = Service::new(
                 library,
                 spotify,
                 Arc::clone(&youtube),
@@ -52,7 +53,13 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
                     // A failure means the window is gone: nobody is left to tell.
                     let _ = sink.emit_to(MAIN_WINDOW, MATCHING_CHANGED, status);
                 },
-            ))
+            );
+            Arc::new(service.telling_matches(move |track| {
+                if let Some(player) = matched.try_state::<PlayerHandle>() {
+                    // As above.
+                    let _ = player.song_matched(&matched, track);
+                }
+            }))
         });
     app.manage(MatchingHandle(service.clone()));
     let Some(service) = service else {
@@ -113,6 +120,16 @@ pub fn corrected<R: Runtime>(app: &AppHandle<R>) {
         .and_then(|handle| handle.0.clone())
     {
         service.corrected();
+    }
+}
+
+/// The songs about to play: matching takes those that wait for it before all
+/// others. Sends nothing, and does nothing before [`start`].
+pub fn match_first<R: Runtime>(app: &AppHandle<R>, tracks: &[Uuid]) {
+    if let Some(handle) = app.try_state::<MatchingHandle>()
+        && let Some(service) = &handle.0
+    {
+        service.match_first(tracks);
     }
 }
 

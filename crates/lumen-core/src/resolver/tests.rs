@@ -255,14 +255,14 @@ async fn nothing_is_handed_out_before_available_at() {
 
     f.resolve().await.unwrap();
 
-    assert_eq!(f.clock.wall_ms(), (NOW_S + 6) * 1_000);
-    assert_eq!(f.clock.slept(), [Duration::from_secs(6)]);
+    assert_eq!(f.clock.wall_ms(), NOW_S * 1_000 + 5_500);
+    assert_eq!(f.clock.slept(), [Duration::from_millis(5_500)]);
 }
 
 #[tokio::test]
 async fn a_wait_for_available_at_is_told_with_the_time_it_ends() {
     for (available_at, told) in [
-        (Some(NOW_S as f64 + 5.5), Some((NOW_S + 6) * 1_000)),
+        (Some(NOW_S as f64 + 5.5), Some(NOW_S * 1_000 + 5_500)),
         (None, None),
     ] {
         let f = fixture(printing(answer(STREAM, available_at)));
@@ -283,11 +283,85 @@ async fn a_stream_prepared_ahead_waits_only_when_it_is_asked_for() {
 
     let prepared = f.resolver.prepare(&song(VIDEO), || true).await.unwrap();
 
-    assert_eq!(prepared.available_at, Some(NOW_S + 6));
+    assert_eq!(prepared.available_at_ms, Some(NOW_S * 1_000 + 5_500));
     assert!(f.clock.slept().is_empty());
     f.resolve().await.unwrap();
-    assert_eq!(f.clock.slept(), [Duration::from_secs(6)]);
+    assert_eq!(f.clock.slept(), [Duration::from_millis(5_500)]);
     assert_eq!(f.runs(), 1);
+}
+
+#[tokio::test]
+async fn a_fraction_of_a_second_in_available_at_is_kept() {
+    let f = fixture(printing(answer(STREAM, Some(NOW_S as f64 + 5.25))));
+    let (tell, heard) = oneshot::channel();
+
+    f.resolver
+        .resolve_telling(&song(VIDEO), || true, tell)
+        .await
+        .unwrap();
+
+    assert_eq!(f.clock.slept(), [Duration::from_millis(5_250)]);
+    assert_eq!(heard.await.ok(), Some(NOW_S * 1_000 + 5_250));
+}
+
+#[tokio::test]
+async fn a_wait_never_ends_before_available_at() {
+    // Less than a millisecond past a whole one.
+    let f = fixture(printing(answer(STREAM, Some(NOW_S as f64 + 5.000_4))));
+
+    f.resolve().await.unwrap();
+
+    assert_eq!(f.clock.slept(), [Duration::from_millis(5_001)]);
+}
+
+#[tokio::test]
+async fn a_clock_change_neither_lengthens_nor_shortens_the_wait() {
+    for set in [NOW_S - 30, NOW_S + 3] {
+        let f = fixture(printing(answer(STREAM, Some(NOW_S as f64 + 5.5))));
+        f.resolver.prepare(&song(VIDEO), || true).await.unwrap();
+        f.clock.set_wall(set * 1_000);
+        let (tell, heard) = oneshot::channel();
+
+        f.resolver
+            .resolve_telling(&song(VIDEO), || true, tell)
+            .await
+            .unwrap();
+
+        assert_eq!(f.clock.slept(), [Duration::from_millis(5_500)], "{set}");
+        // Told on the clock as it now reads, for a countdown that is right.
+        assert_eq!(heard.await.ok(), Some(set * 1_000 + 5_500), "{set}");
+    }
+}
+
+#[tokio::test]
+async fn a_kept_stream_still_waits_up_to_the_whole_second_after_a_restart() {
+    let (_dir, path) = library_path();
+    let stdout = answer(STREAM, Some(NOW_S as f64 + 5.25));
+    let first = app_run(printing(stdout), &path, signed_in_cookies());
+    first.resolver.prepare(&song(VIDEO), || true).await.unwrap();
+    let second = app_run(Fake::default(), &path, signed_in_cookies());
+
+    second.resolve().await.unwrap();
+
+    assert_eq!(second.runs(), 0);
+    assert_eq!(second.clock.slept(), [Duration::from_secs(6)]);
+}
+
+#[tokio::test]
+async fn a_kept_stream_recovers_once_a_clock_that_was_far_behind_is_put_right() {
+    let (_dir, path) = library_path();
+    let stdout = answer(STREAM, Some(NOW_S as f64 + 5.0));
+    let first = app_run(printing(stdout), &path, signed_in_cookies());
+    first.resolver.prepare(&song(VIDEO), || true).await.unwrap();
+    let second = app_run(Fake::default(), &path, signed_in_cookies());
+
+    second.clock.set_wall((NOW_S - 3_600) * 1_000);
+    assert!(second.resolve().await == Err(ResolveError::AvailableTooLate));
+    second.clock.set_wall((NOW_S + 10) * 1_000);
+    second.resolve().await.unwrap();
+
+    assert_eq!(second.runs(), 0);
+    assert!(second.clock.slept().is_empty());
 }
 
 #[tokio::test]

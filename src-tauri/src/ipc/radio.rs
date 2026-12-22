@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager, Runtime, State};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 use tokio::task::{JoinError, JoinHandle};
 use uuid::Uuid;
 
@@ -246,11 +246,31 @@ fn ask<S: Source + 'static>(
     reference: Option<SourceRef>,
     wanted: impl Fn() -> bool + Send + Sync + 'static,
 ) -> JoinHandle<Heard> {
+    ask_after(source, reference, wanted, None)
+}
+
+/// As [`ask`], but with `after` the request is not sent before that is told. A
+/// kept answer sends none, so it does not wait.
+fn ask_after<S: Source + 'static>(
+    source: Arc<S>,
+    reference: Option<SourceRef>,
+    wanted: impl Fn() -> bool + Send + Sync + 'static,
+    after: Option<oneshot::Receiver<()>>,
+) -> JoinHandle<Heard> {
     // A refill's requests stay behind what the user waits for.
     tokio::spawn(inherit(async move {
         let Some(reference) = reference else {
             return Heard::NotAsked;
         };
+        if let Some(after) = after {
+            let (service, seed) = (Arc::clone(&source), reference.clone());
+            // Read off the async workers: the answers are in the library.
+            let kept = tokio::task::spawn_blocking(move || service.kept_related(&seed).is_some());
+            if !matches!(kept.await, Ok(true)) {
+                // A player that is gone holds nothing back.
+                let _ = after.await;
+            }
+        }
         match source.related(&reference, wanted).await {
             Ok(songs) => Heard::Songs(songs),
             Err(error) => Heard::Failed(error),
@@ -264,36 +284,53 @@ async fn hear(
     soundcloud: JoinHandle<Heard>,
     grace: Duration,
 ) -> (Heard, Heard) {
-    hear_after(youtube, soundcloud, grace, false).await
+    hear_after(youtube, soundcloud, grace, false, std::future::ready(())).await
 }
 
 /// Both answers, with a grace period already running if a kept answer exists.
+/// YouTube Music's does not run while its request is still held back, until
+/// `youtube_free`.
 async fn hear_after(
     mut youtube: JoinHandle<Heard>,
     mut soundcloud: JoinHandle<Heard>,
     grace: Duration,
     already_offered: bool,
+    youtube_free: impl Future<Output = ()>,
 ) -> (Heard, Heard) {
     /// A task that ended without an answer says nothing.
     fn said(joined: Result<Heard, JoinError>) -> Heard {
         joined.unwrap_or(Heard::Failed(ServiceError::Unexpected.into()))
     }
-    async fn rest(other: JoinHandle<Heard>, hurried: bool, grace: Duration) -> Heard {
+    async fn rest(
+        mut other: JoinHandle<Heard>,
+        hurried: bool,
+        grace: Duration,
+        free: impl Future<Output = ()>,
+    ) -> Heard {
         if !hurried {
             return said(other.await);
         }
-        let waited = tokio::time::timeout(grace, other).await;
-        waited.map_or(Heard::Late, said)
+        let grace_over = async {
+            free.await;
+            tokio::time::sleep(grace).await;
+        };
+        tokio::select! {
+            biased;
+            joined = &mut other => said(joined),
+            () = grace_over => Heard::Late,
+        }
     }
     tokio::select! {
         first = &mut youtube => {
             let first = said(first);
-            let second = rest(soundcloud, already_offered || first.has_songs(), grace).await;
+            let hurried = already_offered || first.has_songs();
+            let second = rest(soundcloud, hurried, grace, std::future::ready(())).await;
             (first, second)
         }
         second = &mut soundcloud => {
             let second = said(second);
-            let first = rest(youtube, already_offered || second.has_songs(), grace).await;
+            let hurried = already_offered || second.has_songs();
+            let first = rest(youtube, hurried, grace, youtube_free).await;
             (first, second)
         }
     }
@@ -341,17 +378,25 @@ async fn tune<Y: Source + 'static, S: Source + 'static>(
         let player = player.clone();
         move || player.with(|p| p.awaits_radio(ticket))
     };
-    let youtube = ask(
+    // The song's own yt-dlp run takes the YouTube gate first: the request, and
+    // its grace, wait until the song needs that run no more.
+    let served = || player.with(|p| p.song_served(ticket));
+    let youtube = ask_after(
         services.youtube,
         reference(seed, SourceKind::YouTube),
         wanted(),
+        Some(served()),
     );
     let soundcloud = ask(
         services.soundcloud,
         reference(seed, SourceKind::SoundCloud),
         wanted(),
     );
-    let (youtube, soundcloud) = hear(youtube, soundcloud, services.grace).await;
+    let free = served();
+    let free = async {
+        let _ = free.await;
+    };
+    let (youtube, soundcloud) = hear_after(youtube, soundcloud, services.grace, false, free).await;
 
     let mut offered = recs::Offered::default();
     // What failed, as a sentence's start and its reason.

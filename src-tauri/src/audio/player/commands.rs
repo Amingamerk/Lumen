@@ -27,6 +27,8 @@ impl<E: Engine> Player<E> {
             reported_duration_ms: 0,
             clock: Box::new(SystemClock::default()),
             wake: None,
+            behind_song: Vec::new(),
+            stranded: None,
             tickets: 0,
             ahead: Ahead::default(),
             handover: Handover::default(),
@@ -250,6 +252,8 @@ impl<E: Engine> Player<E> {
     /// After the end or a failure, playing starts the media over.
     pub fn toggle_play(&mut self) -> Option<PlayerState> {
         self.toggles += 1;
+        // From here the user decides whether it plays, not a radio's songs.
+        self.stranded = None;
         if let Some(position) = self.restored_position.take() {
             self.start_entry_at(position);
             return Some(self.commit());

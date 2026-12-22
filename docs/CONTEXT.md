@@ -223,10 +223,12 @@ bar, except on a Search result only Spotify has. The seed plays, or goes on if i
 resumes); any other seed replaces the Queue. When the songs arrive they take the place of the upcoming entries,
 marked as picks, behind whatever the user queued since the press. Rust asks `Source::related` of each service the
 seed has a ref of (its own or its **Match**'s), YouTube Music and SoundCloud, side by side: the kept answer, or one
-request through that service's **Account-safety gate**, never a further page. No search is made to find the seed on
-another service. SoundCloud's blocked, preview and DRM-only songs are left out. An answer is kept in the library for
+request through that service's **Account-safety gate**, never a further page. YouTube Music's request waits until
+the current song's first run for its stream has ended, so that the song's own run goes first; a retry is not waited for. No search is made to find the
+seed on another service. SoundCloud's blocked, preview and DRM-only songs are left out. An answer is kept in the library for
 24 hours for the login that asked; a new login and a disconnect drop that service's. Each service answers on its own:
-once one has brought songs the other has 5 seconds left (a request already sent is let finish, and its answer is still kept). A
+once one has brought songs the other has 5 seconds left, YouTube Music's not counted while its request is held back
+(a request already sent is let finish, and its answer is still kept). A
 newer radio, or a new list (also **Clear queue**), ends one that still waits: it sends nothing more and never changes
 the Queue; moving on in the Queue does not. The services' songs are mixed with up to 25 of the user's own (liked or
 heard, not played lately, and either by an artist of the seed or offered by a service for this or an earlier seed of
@@ -332,7 +334,7 @@ is needed to play it:
 |---|---|
 | `url` | The Stream URL. Sensitive (can include the client IP): never logged or sent to the UI. Kept unencrypted in the library, without any cookie or login header |
 | expiry | When the URL stops working (about 6 h in the Milestone 0 YouTube resolves) |
-| `available_at` | Optional earliest time to use the URL; wait for it before loading |
+| `available_at` | Optional earliest time to use the URL, to the millisecond (the library keeps whole seconds, rounded up); wait for it, on the monotonic clock, before loading |
 | headers | HTTP headers mpv must send, including the pinned `User-Agent` |
 
 The current and next 1-2 queue entries are resolved ahead. HTTP 403, an expired URL or a stall means resolve again; mpv does not do it.

@@ -2,6 +2,8 @@
 //! take the place of the upcoming entries when they arrive. A newer radio or a
 //! new list replaces one that still waits, which then changes nothing.
 
+use tokio::sync::oneshot;
+
 use super::*;
 
 /// One press of Start radio, while its songs are awaited.
@@ -28,7 +30,38 @@ pub struct RadioContext {
     pub upcoming: Vec<Uuid>,
 }
 
+/// A radio request that stands behind the current song's run.
+pub(super) type Behind = (RadioTicket, oneshot::Sender<()>);
+
 impl<E: Engine> Player<E> {
+    /// Told once the current song's first run for its stream has ended, whatever
+    /// came of it, or none is needed, or the radio of `ticket` has been
+    /// replaced. A radio's request waits for it, so that the song's run takes
+    /// the gate first.
+    pub fn song_served(&mut self, ticket: RadioTicket) -> oneshot::Receiver<()> {
+        let (tell, told) = oneshot::channel();
+        self.behind_song.push((ticket, tell));
+        let state = self.state();
+        self.release_behind_song(&state);
+        told
+    }
+
+    /// Lets go of the radio requests nothing holds back any more.
+    pub(super) fn release_behind_song(&mut self, state: &PlayerState) {
+        // Its first run only: a song that is tried again, after waits and
+        // further runs, would keep the radio empty for minutes.
+        let resolving = state.status != PlaybackStatus::Reconnecting
+            && state.loading_stage == Some(LoadingStage::Resolving);
+        for (ticket, tell) in std::mem::take(&mut self.behind_song) {
+            if resolving && self.awaits_radio(ticket) {
+                self.behind_song.push((ticket, tell));
+            } else {
+                // Nobody may be listening.
+                let _ = tell.send(());
+            }
+        }
+    }
+
     /// A radio has been asked for: any that still waits is replaced by it.
     pub fn claim_radio(&mut self) -> RadioTicket {
         let press = self.claim_press();
@@ -137,6 +170,15 @@ impl<E: Engine> Player<E> {
         self.note_radio_picks(first);
         self.serve_radio_seed();
         self.settle_radio();
+        // The picked song was given up on for want of a song after it. Unless
+        // it has been tried again since, the songs are what to go on to.
+        if let Some((key, reason)) = self.stranded.take()
+            && matches!(self.phase, Phase::Failed(_))
+            && self.direct.as_ref().is_some_and(|direct| direct.key == key)
+        {
+            self.set_playing(true);
+            self.skip_entry(&reason);
+        }
         Some(self.commit())
     }
 }

@@ -1318,3 +1318,98 @@ async fn a_song_liked_while_a_batch_is_worked_on_is_matched_next() {
     assert_eq!(f.video(2).as_deref(), Some("videosong02"));
     assert_eq!(f.video(3).as_deref(), Some("videosong03"));
 }
+
+/// The library ids of the songs matching said it found a match for.
+fn told(f: &mut Fixture) -> Arc<Mutex<Vec<Uuid>>> {
+    let told = Arc::<Mutex<Vec<Uuid>>>::default();
+    let sink = Arc::clone(&told);
+    let matcher = f.restarted_matcher();
+    f.matcher = matcher.telling_matches(move |track| sink.lock().unwrap().push(track));
+    told
+}
+
+#[tokio::test]
+async fn songs_coming_up_are_matched_first_with_the_same_requests_and_pauses() {
+    let mut runs = Vec::new();
+    for first in [vec![], vec![id(3), id(4)]] {
+        let mut f = fixture(4);
+        let told = told(&mut f);
+        f.tokens();
+        for video in ["videosong01", "videosong02", "videosong03", "videosong04"] {
+            f.metadata(None);
+            f.found(video);
+        }
+        f.matcher.match_first(&first);
+
+        f.matcher.run().await;
+
+        let order = told.lock().unwrap().clone();
+        let sent = (f.spotify_http.sent(), f.youtube_http.sent());
+        runs.push((order, sent, f.clock.slept()));
+    }
+
+    let [plain, preferred] = runs.try_into().unwrap();
+    assert_eq!(plain.0, [id(1), id(2), id(3), id(4)]);
+    assert_eq!(preferred.0, [id(3), id(4), id(1), id(2)]);
+    assert_eq!((preferred.1, preferred.2), (plain.1, plain.2));
+}
+
+#[tokio::test]
+async fn a_song_coming_up_that_matching_would_not_reach_is_not_asked_about() {
+    let f = fixture(0);
+    // In the Queue, but neither liked nor in a playlist.
+    f.library.keep(&imported(7)).unwrap();
+    f.matcher.match_first(&[id(7), id(8)]);
+
+    f.matcher.run().await;
+
+    assert_eq!((f.spotify_http.sent(), f.youtube_http.sent()), (0, 0));
+}
+
+#[tokio::test]
+async fn a_song_coming_up_goes_to_soundcloud_before_the_others_are_searched() {
+    let mut f = with_soundcloud(2);
+    let told = told(&mut f);
+    f.library
+        .give_up_matching(&imported(2).sources[0].id)
+        .unwrap();
+    let hit = soundcloud_fake::search_track(42, "Paper Lanterns");
+    f.soundcloud_http
+        .answer(ok(soundcloud_fake::search_reply(vec![hit])));
+    f.tokens();
+    f.metadata(None);
+    f.found("videosong01");
+    f.matcher.match_first(&[id(2)]);
+
+    f.matcher.run().await;
+
+    assert_eq!(*told.lock().unwrap(), [id(2), id(1)]);
+}
+
+#[tokio::test]
+async fn a_song_that_steps_in_does_not_lose_another_songs_isrc_hits() {
+    let f = fixture(2);
+    f.tokens();
+    f.metadata(Some(ISRC));
+    f.songs(&[
+        ("videoisrc01", "Paper Lanterns", "Ada Brook"),
+        ("videoisrc02", "Paper Lanterns", "Ada Brook"),
+    ]);
+    f.youtube_http.answer(status(500));
+    f.matcher.run().await;
+
+    f.matcher.match_first(&[id(2)]);
+    f.matcher.resume();
+    f.metadata(None);
+    f.found("videosong02");
+    f.songs(&[("videoother1", "Harbor Night", "Nils Harbor")]);
+    f.matcher.run().await;
+
+    assert_eq!(f.video(2).as_deref(), Some("videosong02"));
+    assert_eq!(f.video(1).as_deref(), Some("videoisrc01"));
+}
+
+/// The library id of the imported song `n`.
+fn id(n: u32) -> Uuid {
+    Uuid::from_u128(u128::from(n))
+}

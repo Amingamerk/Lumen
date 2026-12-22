@@ -3,8 +3,10 @@
 //! that service's own gate, with a pause after every search. What is found (or
 //! not) is kept, so no song is asked about twice. One that keeps failing is
 //! passed over. When none of those wait, each song YouTube Music had nothing
-//! for gets one search on SoundCloud, if an account is connected.
+//! for gets one search on SoundCloud, if an account is connected. The songs
+//! about to play go before all others, in both.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -81,6 +83,8 @@ pub struct MatchStatus {
 }
 
 type Announce = Box<dyn Fn(MatchStatus) + Send + Sync>;
+/// Told the Track the queue found a match for.
+type TellMatch = Box<dyn Fn(Uuid) + Send + Sync>;
 
 /// What stopped matching.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -123,13 +127,10 @@ struct Tally {
     songs: usize,
 }
 
-/// What a song's ISRC search found without settling it. These compete with the
-/// title search, also after a wait or a resume.
-#[derive(Default)]
-struct Leftover {
-    spotify_id: String,
-    hits: Vec<SongHit>,
-}
+/// What a song's ISRC search found without settling it, by Spotify id. These
+/// compete with the title search, also after a wait, a resume or another song
+/// stepping in.
+type Leftovers = HashMap<String, Vec<SongHit>>;
 
 impl From<LibraryError> for Halt {
     fn from(error: LibraryError) -> Self {
@@ -144,6 +145,8 @@ struct Inner {
     blocked: Option<Block>,
     /// Why the SoundCloud searches wait for the user.
     soundcloud_held: Option<&'static str>,
+    /// The Tracks about to play.
+    first: Vec<Uuid>,
 }
 
 pub struct Matcher<S, T, C> {
@@ -153,9 +156,10 @@ pub struct Matcher<S, T, C> {
     soundcloud: Arc<SoundCloud<S, T, C>>,
     clock: C,
     /// Held for a whole run, so one song is matched at a time.
-    turn: tokio::sync::Mutex<Leftover>,
+    turn: tokio::sync::Mutex<Leftovers>,
     inner: Mutex<Inner>,
     announce: Announce,
+    tell_match: TellMatch,
 }
 
 impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
@@ -180,9 +184,25 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
                 state: MatchState::Idle,
                 blocked: None,
                 soundcloud_held: None,
+                first: Vec::new(),
             }),
             announce: Box::new(announce),
+            tell_match: Box::new(|_| {}),
         }
+    }
+
+    /// Calls `tell` with each Track the queue finds a match for.
+    #[must_use]
+    pub fn telling_matches(mut self, tell: impl Fn(Uuid) + Send + Sync + 'static) -> Self {
+        self.tell_match = Box::new(tell);
+        self
+    }
+
+    /// The Tracks about to play, nearest first: those the queue has yet to
+    /// settle are taken before all others, at the same pace. Sends nothing and
+    /// starts no run.
+    pub fn match_first(&self, tracks: &[Uuid]) {
+        self.lock().first = tracks.to_vec();
     }
 
     pub fn status(&self) -> MatchStatus {
@@ -206,28 +226,27 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         let mut tally = None;
         loop {
             let mut settled = None;
-            let outcome = match self.next(MatchQueue::YouTube, &mut youtube).await {
-                Ok(Some(song)) => {
+            let outcome = match self.pick(&mut youtube, &mut soundcloud).await {
+                Ok(Some((queue, song))) => {
                     self.show(MatchState::Matching);
-                    let outcome = self.match_song(&song, &mut leftover).await;
-                    let outcome = self.count_try(&song.spotify_id, outcome);
+                    let outcome = match queue {
+                        MatchQueue::YouTube => {
+                            let outcome = self.match_song(&song, &mut leftover).await;
+                            self.count_try(&song.spotify_id, outcome)
+                        }
+                        MatchQueue::SoundCloud => self.search_soundcloud(&song).await,
+                    };
+                    if self.plays_elsewhere(&song.spotify_id) {
+                        (self.tell_match)(song.track.id);
+                    }
                     settled = Some(song.spotify_id);
                     outcome
                 }
-                Ok(None) => match self.next_for_soundcloud_in(&mut soundcloud).await {
-                    Ok(Some(song)) => {
-                        self.show(MatchState::Matching);
-                        let outcome = self.search_soundcloud(&song).await;
-                        settled = Some(song.spotify_id);
-                        outcome
-                    }
-                    Ok(None) => {
-                        // Songs that went away may have left the sign-in unused.
-                        self.spotify.release_unused();
-                        return self.finish();
-                    }
-                    Err(error) => Err(error.into()),
-                },
+                Ok(None) => {
+                    // Songs that went away may have left the sign-in unused.
+                    self.spotify.release_unused();
+                    return self.finish();
+                }
                 Err(error) => Err(error.into()),
             };
             match outcome {
@@ -252,6 +271,50 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
                 }
             }
         }
+    }
+
+    /// The song to work on: one about to play, else the next of the queues,
+    /// YouTube Music's first.
+    async fn pick(
+        &self,
+        youtube: &mut WaitingCursor,
+        soundcloud: &mut WaitingCursor,
+    ) -> Result<Option<(MatchQueue, Waiting)>, LibraryError> {
+        if let Some(found) = self.next_coming().await? {
+            return Ok(Some(found));
+        }
+        if let Some(song) = self.next(MatchQueue::YouTube, youtube).await? {
+            return Ok(Some((MatchQueue::YouTube, song)));
+        }
+        let song = self.next_for_soundcloud_in(soundcloud).await?;
+        Ok(song.map(|song| (MatchQueue::SoundCloud, song)))
+    }
+
+    /// The song about to play that a queue has yet to settle, if there is one.
+    async fn next_coming(&self) -> Result<Option<(MatchQueue, Waiting)>, LibraryError> {
+        let first = self.lock().first.clone();
+        if first.is_empty() {
+            return Ok(None);
+        }
+        let soundcloud = self.soundcloud_searches();
+        let library = Arc::clone(&self.library);
+        let read = tokio::task::spawn_blocking(move || {
+            let queues = [MatchQueue::YouTube, MatchQueue::SoundCloud];
+            for queue in queues.into_iter().take(1 + usize::from(soundcloud)) {
+                for &track in &first {
+                    if let Some(song) = library.waiting_in(queue, track)? {
+                        return Ok(Some((queue, song)));
+                    }
+                }
+            }
+            Ok(None)
+        });
+        resumed(read.await)
+    }
+
+    /// Whether SoundCloud can be searched now.
+    fn soundcloud_searches(&self) -> bool {
+        self.lock().soundcloud_held.is_none() && self.soundcloud.ready_login().is_ok()
     }
 
     /// The next song of `queue`. Read off the async workers: a new batch reads
@@ -387,7 +450,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         &self,
         cursor: &mut WaitingCursor,
     ) -> Result<Option<Waiting>, LibraryError> {
-        if self.lock().soundcloud_held.is_some() || self.soundcloud.ready_login().is_err() {
+        if !self.soundcloud_searches() {
             return Ok(None);
         }
         self.next(MatchQueue::SoundCloud, cursor).await
@@ -395,7 +458,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
 
     /// The next song to search on SoundCloud, if it can be asked now.
     fn next_for_soundcloud(&self) -> Result<Option<Waiting>, LibraryError> {
-        if self.lock().soundcloud_held.is_some() || self.soundcloud.ready_login().is_err() {
+        if !self.soundcloud_searches() {
             return Ok(None);
         }
         self.library.next_soundcloud_search()
@@ -458,7 +521,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
     }
 
     /// Finds what plays `song` and keeps it, or that nothing does.
-    async fn match_song(&self, song: &Waiting, leftover: &mut Leftover) -> Result<(), Halt> {
+    async fn match_song(&self, song: &Waiting, leftovers: &mut Leftovers) -> Result<(), Halt> {
         // Nothing is asked of either service while YouTube Music cannot be.
         self.youtube
             .ready()
@@ -472,12 +535,6 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         };
         let explicit = meta.as_ref().map(|meta| meta.explicit);
         let track = &song.track;
-        if leftover.spotify_id != id {
-            *leftover = Leftover {
-                spotify_id: id.to_owned(),
-                hits: Vec::new(),
-            };
-        }
         let isrc = meta.and_then(|meta| meta.isrc).or(track.isrc.clone());
         if let Some(isrc) = isrc
             && !song.isrc_missed
@@ -491,14 +548,14 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
                 return self.keep(id, hit, scores);
             }
             self.library.keep_isrc_miss(id)?;
-            leftover.hits = hits;
+            leftovers.insert(id.to_owned(), hits);
             self.pause().await;
         }
         let mut hits = self.search(&query(track)).await?;
         let video = |hit: &SongHit| hit.track.sources.first().map(|source| source.id.clone());
-        for unused in &leftover.hits {
-            if !hits.iter().any(|hit| video(hit) == video(unused)) {
-                hits.push(unused.clone());
+        for unused in leftovers.remove(id).unwrap_or_default() {
+            if !hits.iter().any(|hit| video(hit) == video(&unused)) {
+                hits.push(unused);
             }
         }
         match best(&WEIGHTS, track, explicit, &hits) {

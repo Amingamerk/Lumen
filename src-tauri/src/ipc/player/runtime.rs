@@ -9,6 +9,7 @@ use tokio::time::{self, Instant as TokioInstant, MissedTickBehavior};
 
 use super::super::account::AccountHandle;
 use super::super::library::LibraryHandle;
+use super::super::matching;
 use super::super::playback::AppResolver;
 use super::super::soundcloud::SoundCloudHandle;
 use super::super::{EventSink, IpcError, lock, radio, recovery, spotify_player};
@@ -152,6 +153,10 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, file: Option<PathBuf>) -> anyhow::R
             Box::new(move || spotify_player::connected(&account)),
         )
         .with_web_off(Box::new(move || spotify_player::switched_off(&switch)));
+        let matcher = app.clone();
+        let tracks = tracks.with_match_first(Box::new(move |coming| {
+            matching::match_first(&matcher, coming);
+        }));
         lock(&handle.player).set_tracks(Box::new(tracks));
         match library.saved_queue() {
             Ok(Some(saved)) => restored = handle.restore_queue(saved),

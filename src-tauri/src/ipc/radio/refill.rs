@@ -235,8 +235,14 @@ async fn offered<Y: Source + 'static, S: Source + 'static>(
     // A failure is not told and not tried again: the gates keep their own
     // cool-downs and pauses.
     let already_offered = !offered.youtube.is_empty() || !offered.soundcloud.is_empty();
-    let (youtube, soundcloud) =
-        hear_after(youtube, soundcloud, services.grace, already_offered).await;
+    let (youtube, soundcloud) = hear_after(
+        youtube,
+        soundcloud,
+        services.grace,
+        already_offered,
+        std::future::ready(()),
+    )
+    .await;
     if let Heard::Songs(songs) = youtube {
         offered.youtube = songs;
     }

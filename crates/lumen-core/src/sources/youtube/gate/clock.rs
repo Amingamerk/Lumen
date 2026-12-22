@@ -85,6 +85,11 @@ pub mod fake {
             time.monotonic += by;
         }
 
+        /// Changes the wall clock alone, as a user or a time server would.
+        pub fn set_wall(&self, wall_ms: u64) {
+            self.inner.lock().unwrap().wall_ms = wall_ms;
+        }
+
         pub fn slept(&self) -> Vec<Duration> {
             self.inner.lock().unwrap().slept.clone()
         }
