@@ -168,6 +168,8 @@ pub struct Player<E: Engine> {
     clock: Box<dyn PlayerClock>,
     /// Told of every change.
     wake: Option<Box<dyn Fn() + Send>>,
+    /// The radio requests that wait for the current song's run.
+    behind_song: Vec<radio::Behind>,
     /// The last fetch number given out.
     tickets: u32,
     /// The entries resolved before their turn.
@@ -224,7 +226,9 @@ impl<E: Engine> Player<E> {
         if let Some(wake) = &self.wake {
             wake();
         }
-        self.state()
+        let state = self.state();
+        self.release_behind_song(&state);
+        state
     }
 
     /// Whether real audio is that of the current Queue entry.

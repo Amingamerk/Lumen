@@ -2,6 +2,8 @@
 //! take the place of the upcoming entries when they arrive. A newer radio or a
 //! new list replaces one that still waits, which then changes nothing.
 
+use tokio::sync::oneshot;
+
 use super::*;
 
 /// One press of Start radio, while its songs are awaited.
@@ -28,7 +30,34 @@ pub struct RadioContext {
     pub upcoming: Vec<Uuid>,
 }
 
+/// A radio request that stands behind the current song's run.
+pub(super) type Behind = (RadioTicket, oneshot::Sender<()>);
+
 impl<E: Engine> Player<E> {
+    /// Told once the current song needs no run for its stream any more, or the
+    /// radio of `ticket` has been replaced. A radio's request waits for it, so
+    /// that the song's run takes the gate first.
+    pub fn song_served(&mut self, ticket: RadioTicket) -> oneshot::Receiver<()> {
+        let (tell, told) = oneshot::channel();
+        self.behind_song.push((ticket, tell));
+        let state = self.state();
+        self.release_behind_song(&state);
+        told
+    }
+
+    /// Lets go of the radio requests nothing holds back any more.
+    pub(super) fn release_behind_song(&mut self, state: &PlayerState) {
+        let resolving = state.loading_stage == Some(LoadingStage::Resolving);
+        for (ticket, tell) in std::mem::take(&mut self.behind_song) {
+            if resolving && self.awaits_radio(ticket) {
+                self.behind_song.push((ticket, tell));
+            } else {
+                // Nobody may be listening.
+                let _ = tell.send(());
+            }
+        }
+    }
+
     /// A radio has been asked for: any that still waits is replaced by it.
     pub fn claim_radio(&mut self) -> RadioTicket {
         let press = self.claim_press();

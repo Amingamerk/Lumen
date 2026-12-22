@@ -392,7 +392,8 @@ impl<Y: YtDlp, C: GateClock, S: SecretStore, T: Transport, G: GateClock>
             let args = ytdlp_args(&paths, &session.user_agent, url, CLIENTS);
             self.ytdlp.run(args).await?
         };
-        let stream = stream::read(&output, self.clock.wall_ms());
+        let stream =
+            stream::read(&output, self.clock.wall_ms()).map(|stream| stream.anchored(&self.clock));
         let ran = output.ran.as_deref();
         match &stream {
             Ok(_) => self.ytdlp.report(ran, Health::Worked),
@@ -410,20 +411,22 @@ impl<Y: YtDlp, C: GateClock, S: SecretStore, T: Transport, G: GateClock>
         stream: &StreamInfo,
         mut waiting: Option<oneshot::Sender<u64>>,
     ) -> Result<(), ResolveError> {
-        let at_ms = stream.available_at.unwrap_or(0).saturating_mul(1_000);
         loop {
-            let left = at_ms.saturating_sub(self.clock.wall_ms());
-            if left == 0 {
+            let left = stream.wait_left(&self.clock);
+            if left.is_zero() {
                 return Ok(());
             }
-            if left > MAX_WAIT_MS {
+            if left > Duration::from_millis(MAX_WAIT_MS) {
                 return Err(ResolveError::AvailableTooLate);
             }
             if let Some(waiting) = waiting.take() {
+                // On the wall clock as it reads now, for a countdown to run on.
+                let left_ms = left.as_nanos().div_ceil(1_000_000);
+                let left_ms = u64::try_from(left_ms).unwrap_or(u64::MAX);
                 // Nobody may be listening.
-                let _ = waiting.send(at_ms);
+                let _ = waiting.send(self.clock.wall_ms().saturating_add(left_ms));
             }
-            self.clock.sleep(Duration::from_millis(left)).await;
+            self.clock.sleep(left).await;
         }
     }
 
@@ -452,7 +455,8 @@ impl<Y: YtDlp, C: GateClock, S: SecretStore, T: Transport, G: GateClock>
         let (login, owned) = (login.to_owned(), video.to_owned());
         let stored = self
             .blocking(move |kept| kept.load(&login, &owned, needed))
-            .await??;
+            .await??
+            .anchored(&self.clock);
         self.cache()
             .streams
             .insert(video.to_owned(), stored.clone());

@@ -13,6 +13,10 @@ pub trait TrackLookup: Send + Sync {
         false
     }
 
+    /// The songs that play next: matching takes those that wait for it first.
+    /// Asked before they are read, and asks nothing of any service itself.
+    fn match_first(&self, _: &[Uuid]) {}
+
     /// Why the service `track` plays from will not stream it, if it will not.
     fn unplayable(&self, _: &Track) -> Option<Unplayable> {
         None

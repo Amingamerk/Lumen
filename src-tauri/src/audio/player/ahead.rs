@@ -48,6 +48,8 @@ pub struct Lookup {
     picked: HashMap<u32, SourceKind>,
     /// Entry key and Track id.
     entries: Vec<(u32, Uuid)>,
+    /// The Tracks of all the entries to come, also those read before.
+    coming: Vec<Uuid>,
 }
 
 impl fmt::Debug for Lookup {
@@ -61,6 +63,8 @@ impl fmt::Debug for Lookup {
 impl Lookup {
     /// Reads the library, so it belongs on a blocking thread.
     pub fn run(&self) -> Found {
+        // Told before they are read: a match made after this is told back.
+        self.tracks.match_first(&self.coming);
         let looked = |&(key, id)| {
             let Some(track) = self.tracks.track(id) else {
                 return Looked {
@@ -251,9 +255,8 @@ impl<E: Engine> Player<E> {
         if self.ahead.looking {
             return None;
         }
-        let entries: Vec<(u32, Uuid)> = self
-            .queue
-            .coming(AHEAD)
+        let coming = self.queue.coming(AHEAD);
+        let entries: Vec<(u32, Uuid)> = coming
             .iter()
             .filter(|entry| self.ahead.source(entry.key).is_none())
             .map(|entry| (entry.key, entry.track))
@@ -270,6 +273,7 @@ impl<E: Engine> Player<E> {
             tracks: Arc::clone(&self.tracks),
             picked,
             entries,
+            coming: coming.iter().map(|entry| entry.track).collect(),
         })
     }
 
@@ -303,6 +307,23 @@ impl<E: Engine> Player<E> {
         self.ahead.outdated = self.ahead.looking;
         self.drop_next();
         self.commit()
+    }
+
+    /// Matching found what plays the song `track`. An entry of it that is
+    /// coming up is read again, so that it can be resolved ahead. `None` if
+    /// none is.
+    pub fn song_matched(&mut self, track: Uuid) -> Option<PlayerState> {
+        let coming = self.queue.coming(AHEAD);
+        let mut keys = coming
+            .iter()
+            .filter(|entry| entry.track == track)
+            .map(|entry| entry.key)
+            .peekable();
+        keys.peek()?;
+        for key in keys {
+            self.forget_ahead(key);
+        }
+        Some(self.commit())
     }
 
     #[cfg(test)]

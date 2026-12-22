@@ -6,6 +6,7 @@
 use std::collections::VecDeque;
 
 use rusqlite::{Connection, OptionalExtension, params};
+use uuid::Uuid;
 
 use super::matches::{MATCH_OF_SOURCE, PLACES, waiting, waiting_song};
 use super::{Library, LibraryError, Waiting, sql_int};
@@ -146,14 +147,8 @@ fn front(
     queue: MatchQueue,
     cursor: &mut WaitingCursor,
 ) -> Result<Option<Waiting>, LibraryError> {
-    let mut ask = conn.prepare_cached(&queue.still_sql())?;
     while let Some((spotify_id, track_id)) = cursor.batch.front() {
-        let still: Option<bool> = ask
-            .query_row(params![spotify_id, track_id], |row| row.get(0))
-            .optional()?;
-        if let Some(isrc_missed) = still
-            && let Some(song) = waiting_song(conn, spotify_id.clone(), track_id, isrc_missed)?
-        {
+        if let Some(song) = still_waiting(conn, queue, spotify_id, track_id)? {
             return Ok(Some(song));
         }
         cursor.batch.pop_front();
@@ -161,7 +156,44 @@ fn front(
     Ok(None)
 }
 
+/// The song `spotify_id` of the Track `track_id`, if it waits in `queue`.
+fn still_waiting(
+    conn: &Connection,
+    queue: MatchQueue,
+    spotify_id: &str,
+    track_id: &str,
+) -> Result<Option<Waiting>, LibraryError> {
+    let still: Option<bool> = conn
+        .prepare_cached(&queue.still_sql())?
+        .query_row(params![spotify_id, track_id], |row| row.get(0))
+        .optional()?;
+    let Some(isrc_missed) = still else {
+        return Ok(None);
+    };
+    waiting_song(conn, spotify_id.to_owned(), track_id, isrc_missed)
+}
+
 impl Library {
+    /// The song of the Track `track`, if it waits in `queue`, wherever in it.
+    pub fn waiting_in(
+        &self,
+        queue: MatchQueue,
+        track: Uuid,
+    ) -> Result<Option<Waiting>, LibraryError> {
+        let conn = self.conn();
+        let track = track.to_string();
+        let mut ask = conn.prepare_cached(
+            "SELECT source_id FROM track_sources WHERE track_id = ?1 AND kind = 'spotify'",
+        )?;
+        let ids = ask.query_map([&track], |row| row.get::<_, String>(0))?;
+        for spotify_id in ids {
+            if let Some(song) = still_waiting(&conn, queue, &spotify_id?, &track)? {
+                return Ok(Some(song));
+            }
+        }
+        Ok(None)
+    }
+
     /// The next song of `queue`. It stays the next one until it has been
     /// settled, or another has come in front of it.
     pub fn next_waiting(

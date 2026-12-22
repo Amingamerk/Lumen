@@ -18,6 +18,7 @@
   import SeekBar from './SeekBar.svelte';
   import IconButton from './ui/IconButton.svelte';
   import LoadingRing from './ui/LoadingRing.svelte';
+  import SecondsLeft from './ui/SecondsLeft.svelte';
 
   interface Props {
     player: PlayerStore;
@@ -69,9 +70,14 @@
       {@const track = current.track}
       {@const artists = track.artists.join(', ')}
       <p class="truncate font-semibold" title={track.title}>{track.title}</p>
-      <p class="text-ink-faint truncate text-[12px]" title={artists} role="status">
-        {mini.error ?? stageWords(status, player.state?.loadingStage) ?? WORDS[status] ?? artists}
-      </p>
+      <div class="flex items-baseline gap-1.5">
+        <p class="text-ink-faint min-w-0 truncate text-[12px]" title={artists} role="status">
+          {mini.error ?? stageWords(status, player.state?.loadingStage) ?? WORDS[status] ?? artists}
+        </p>
+        {#if !mini.error}
+          <SecondsLeft {status} stage={player.state?.loadingStage} />
+        {/if}
+      </div>
     {:else}
       <p class="text-ink-soft truncate">Nothing is playing</p>
       {#if mini.error}

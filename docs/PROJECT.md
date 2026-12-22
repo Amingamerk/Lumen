@@ -217,7 +217,10 @@ ordinary user's client and stay quiet.
   nothing is sent. `401`/`403` expires the YouTube Music session; SoundCloud first tries one token refresh and then
   its one re-scrape, each with one retry. A refused refresh (`400`/`401`/`403`) expires the SoundCloud session at once;
   a refresh that fails on `429`, a bot check, `5xx` or the network leaves it. A newer radio or a new list ends a request that still waits. Its songs are resolved only as any queued songs
-  are.
+  are. The song comes first: YouTube Music's request is not sent while the current song still waits for its stream,
+  so the song's `yt-dlp` run takes the gate first, and the 5 s the slower service gets do not count meanwhile. A kept
+  answer waits for nothing. SoundCloud's request goes at once; for a song both services know, its songs are queued
+  together with YouTube Music's.
 - **Refills are paced.** The one thing that asks for a radio by itself is the **refill** (section 4). It asks the
   same one request per service, through the same gates, only for a song with no kept answer, one refill at a time and
   only while a song plays with repeat off. A refill that keeps a Queue going sends requests at most once per 10
@@ -364,6 +367,9 @@ Restoring is manual for now: close Lumen, then copy a backup over `library.db` i
 - YouTube / SoundCloud track -> resolver returns a direct stream URL with its **expiry time** -> hand to mpv.
 - Wait until the stream's `available_at` time, when yt-dlp reports one, before handing the URL to mpv.
   Resolving ahead keeps the stream without waiting; the wait happens when the song is loaded or handed over.
+  The time is kept to the millisecond, rounded up, and waited out on the monotonic clock, so a changed wall clock
+  moves nothing. The library keeps whole seconds, also rounded up. While the song waits, the player bar, the mini
+  player and the fullscreen controls count the seconds down from the time Rust sends.
 - Store each URL's expiry. A YouTube stream is also written to the library (`streams` table), bound to a
   digest of the login's cookies, so a replay after a restart starts no yt-dlp run. It is used again only with at
   least 10 minutes left, only for the same login, and only if it still points at `googlevideo.com`. A new login,
@@ -436,7 +442,12 @@ gate, answered from the search cache when it can be. A listed song can also be k
 match of each of its Spotify ids to itself, so it plays only in the web player, counts as unmatched and is never
 searched again. While the playback account is connected, its Spotify version can be played by itself from the list.
 
-SoundCloud, as built: when no song waits for YouTube Music, each song it found nothing for (also one given up on
+Coming up first, as built: a song in the next two places of the play queue that the matching queue has yet to settle
+is taken before all others, on YouTube Music and then on SoundCloud, with the same pause and the same requests. Only
+the order changes: a song the matching queue would not reach (neither liked nor in a playlist) is not added to it.
+Once it has a match it is read again, so that it can be resolved ahead.
+
+SoundCloud, as built: when no song waits for YouTube Music (songs coming up excepted), each song it found nothing for (also one given up on
 earlier, but not one passed over for failed requests) gets one songs search through the SoundCloud gate, with the
 same query, scoring, cuts and review rules; the explicit mark and the view-count bonus do not apply. Blocked,
 preview and DRM-only songs are left out. It is skipped without a connected account, while the gate is cooling down
@@ -563,7 +574,7 @@ service about them; `--list --keep-list` reopens that library as the last run le
 
 In `src/`, `lib/components/ui/` holds the shared primitives every screen is built from (`Button`, `IconButton`,
 `Chip`, `Card`, `Dialog`, `PageHero`, `Shelf`, `SongShelf`, the track row blocks `TrackIndex`, `TrackTitle`, `PlayingBars` and `RowActions`,
-`ContextMenu` with `menu.svelte.ts`, and `Tooltip`). `AppShell`, `MainFrame` and `TopBar` are the shell; a page
+`ContextMenu` with `menu.svelte.ts`, `SecondsLeft`, and `Tooltip`). `AppShell`, `MainFrame` and `TopBar` are the shell; a page
 with a tinted header tells the top bar its colour through `lib/pageTint.svelte.ts`. The tokens and the styles of
 all of these live in `src/styles/` (imported by `app.css`). `state/history.rs` keeps the back and forward history, and `library/panels.rs`
 the panel widths.

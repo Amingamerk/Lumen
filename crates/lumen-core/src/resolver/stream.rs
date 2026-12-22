@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::time::Duration;
 
 use reqwest::Url;
 use serde::Deserialize;
@@ -12,6 +13,7 @@ use super::process::ProcessOutput;
 use crate::audio::Media;
 use crate::library::StoredStream;
 use crate::sources::soundcloud;
+use crate::sources::youtube::GateClock;
 
 /// Longest `available_at` wait that is accepted.
 pub const MAX_WAIT_MS: u64 = 60_000;
@@ -21,8 +23,12 @@ pub const MAX_WAIT_MS: u64 = 60_000;
 pub struct StreamInfo {
     url: String,
     headers: Vec<(String, String)>,
-    /// Unix seconds before which the URL does not work.
-    pub available_at: Option<u64>,
+    /// Unix milliseconds before which the URL does not work, as yt-dlp said.
+    pub available_at_ms: Option<u64>,
+    /// The same moment on the monotonic clock of who waits for it, so that a
+    /// wall clock changed meanwhile moves nothing. Zero until [`Self::anchored`]:
+    /// the URL works now.
+    works_at: Duration,
     /// Unix seconds after which it stops working.
     pub expires_at: Option<u64>,
 }
@@ -31,7 +37,7 @@ pub struct StreamInfo {
 impl fmt::Debug for StreamInfo {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("StreamInfo")
-            .field("available_at", &self.available_at)
+            .field("available_at_ms", &self.available_at_ms)
             .field("expires_at", &self.expires_at)
             .finish_non_exhaustive()
     }
@@ -43,7 +49,8 @@ impl StreamInfo {
         Some(StoredStream {
             url: self.url.clone(),
             headers: self.headers.clone(),
-            available_at: self.available_at,
+            // The library keeps whole seconds: up, never down.
+            available_at: self.available_at_ms.map(|at| at.div_ceil(1_000)),
             expires_at: self.expires_at?,
         })
     }
@@ -58,7 +65,8 @@ impl StreamInfo {
                 .into_iter()
                 .filter(|(name, _)| !is_secret_header(name))
                 .collect(),
-            available_at: stored.available_at,
+            available_at_ms: stored.available_at.map(|at| at.saturating_mul(1_000)),
+            works_at: Duration::ZERO,
             expires_at: Some(stored.expires_at),
         })
     }
@@ -68,7 +76,8 @@ impl StreamInfo {
         Self {
             url: stream.url,
             headers: stream.headers,
-            available_at: None,
+            available_at_ms: None,
+            works_at: Duration::ZERO,
             expires_at: Some(stream.expires_at),
         }
     }
@@ -79,9 +88,26 @@ impl StreamInfo {
         Self {
             url: url.to_owned(),
             headers: Vec::new(),
-            available_at: None,
+            available_at_ms: None,
+            works_at: Duration::ZERO,
             expires_at: Some(expires_at),
         }
+    }
+
+    /// Fixes the moment the URL starts to work on the monotonic clock of
+    /// `clock`, from what its wall clock says now.
+    pub(super) fn anchored(mut self, clock: &impl GateClock) -> Self {
+        if let Some(at) = self.available_at_ms {
+            let left = Duration::from_millis(at.saturating_sub(clock.wall_ms()));
+            // Read after the wall clock, so the moment is never early.
+            self.works_at = clock.monotonic().saturating_add(left);
+        }
+        self
+    }
+
+    /// How long until the URL works.
+    pub(super) fn wait_left(&self, clock: &impl GateClock) -> Duration {
+        self.works_at.saturating_sub(clock.monotonic())
     }
 
     pub fn media(&self) -> Media {
@@ -115,8 +141,9 @@ pub fn read(output: &ProcessOutput, now_ms: u64) -> Result<StreamInfo, ResolveEr
     let json: YtDlpJson =
         serde_json::from_slice(&output.stdout).map_err(|_| ResolveError::UnexpectedOutput)?;
     let url = googlevideo(&json.url).ok_or(ResolveError::UnexpectedHost)?;
-    let available_at = json.available_at.map(|at| at.ceil() as u64);
-    if available_at.is_some_and(|at| at.saturating_mul(1_000) > now_ms + MAX_WAIT_MS) {
+    // Up to the next millisecond: the URL is never used early.
+    let available_at_ms = json.available_at.map(|at| (at * 1_000.0).ceil() as u64);
+    if available_at_ms.is_some_and(|at| at > now_ms + MAX_WAIT_MS) {
         return Err(ResolveError::AvailableTooLate);
     }
     let expires_at = url_field(&url, "expire").and_then(|at| at.parse().ok());
@@ -128,7 +155,8 @@ pub fn read(output: &ProcessOutput, now_ms: u64) -> Result<StreamInfo, ResolveEr
     Ok(StreamInfo {
         url,
         headers,
-        available_at,
+        available_at_ms,
+        works_at: Duration::ZERO,
         expires_at,
     })
 }

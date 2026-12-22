@@ -170,6 +170,9 @@ impl PlayerHandle {
     }
 }
 
+/// Told of the Tracks about to play.
+type TellComing = Box<dyn Fn(&[Uuid]) + Send + Sync>;
+
 /// The library's Tracks, found by id for the Queue.
 pub(super) struct LibraryTracks {
     library: Arc<Library>,
@@ -179,6 +182,8 @@ pub(super) struct LibraryTracks {
     web_connected: Box<dyn Fn() -> bool + Send + Sync>,
     /// Whether the user has turned web playback off.
     web_off: Box<dyn Fn() -> bool + Send + Sync>,
+    /// Told of the songs about to play.
+    match_first: TellComing,
 }
 
 impl LibraryTracks {
@@ -192,7 +197,14 @@ impl LibraryTracks {
             web_ready,
             web_connected,
             web_off: Box::new(|| false),
+            match_first: Box::new(|_| {}),
         }
+    }
+
+    /// Tells `match_first` of the songs about to play.
+    pub(super) fn with_match_first(mut self, match_first: TellComing) -> Self {
+        self.match_first = match_first;
+        self
     }
 
     pub(super) fn with_web_off(mut self, web_off: Box<dyn Fn() -> bool + Send + Sync>) -> Self {
@@ -208,6 +220,10 @@ impl TrackLookup for LibraryTracks {
 
     fn waiting(&self, id: Uuid) -> bool {
         self.library.spotify_waiting(id).unwrap_or(false)
+    }
+
+    fn match_first(&self, tracks: &[Uuid]) {
+        (self.match_first)(tracks);
     }
 
     fn unplayable(&self, track: &Track) -> Option<Unplayable> {
@@ -319,6 +335,11 @@ impl PlayerHandle {
     /// Reads again what plays the songs to come, after a match changed.
     pub fn matches_changed(&self, sink: &impl EventSink) -> Result<(), IpcError> {
         command(self, sink, |p| Ok(Some(p.matches_changed())))
+    }
+
+    /// Reads the song `track` again if it is coming up, as matching found it.
+    pub fn song_matched(&self, sink: &impl EventSink, track: Uuid) -> Result<(), IpcError> {
+        self.change(sink, |p| p.song_matched(track)).map(drop)
     }
 
     /// Adds a song the library knows to the Queue and announces it.

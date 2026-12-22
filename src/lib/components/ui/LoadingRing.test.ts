@@ -1,22 +1,25 @@
 import { render, screen, waitFor, within } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LoadingStage, PlayerState } from '../../ipc';
 import { MiniPlayerStore } from '../../stores/miniPlayer.svelte';
 import { appStores, fakeBridge, playerState } from '../../testing';
 import MiniPlayer from '../MiniPlayer.svelte';
+import NowPlayingCinemaControls from '../NowPlayingCinemaControls.svelte';
 import PlayerBar from '../PlayerBar.svelte';
 
 const loading = (loadingStage: LoadingStage, more: Partial<PlayerState> = {}) =>
   playerState({ status: 'loading', loadingStage, ...more });
 
-function open(where: 'bar' | 'mini', state: PlayerState | null) {
+function open(where: 'bar' | 'mini' | 'cinema', state: PlayerState | null) {
   const bridge = fakeBridge();
   const { player, library } = appStores(bridge);
   player.state = state;
   if (where === 'bar') {
     render(PlayerBar, { player, library, queueOpen: false, ontogglequeue: vi.fn() });
-  } else {
+  } else if (where === 'mini') {
     render(MiniPlayer, { player, mini: new MiniPlayerStore(bridge) });
+  } else {
+    render(NowPlayingCinemaControls, { player, library });
   }
   const ring = () => screen.queryByRole('progressbar', { name: 'Loading song' });
   const filled = () => Number(ring()?.getAttribute('aria-valuenow'));
@@ -78,5 +81,45 @@ describe('loading words in the player bar', () => {
 
     player.state = loading({ stage: 'resolving' }, { status: 'reconnecting' });
     await waitFor(() => expect(bar.getByText('Reconnecting…')).toBeTruthy());
+  });
+});
+
+describe.each(['bar', 'mini', 'cinema'] as const)('the countdown in the %s', (where) => {
+  afterEach(() => vi.useRealTimers());
+
+  const NOW = 1_700_000_000_000;
+  const left = () => screen.queryByText(/^\d+ s$/);
+  const shown = () => left()?.textContent?.trim();
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+  const waiting = () => loading({ stage: 'waiting', readyAtMs: NOW + 4_500 });
+
+  it('counts down the seconds of the wait, outside anything announced', async () => {
+    vi.useFakeTimers({ now: NOW });
+    open(where, waiting());
+    await pass(0);
+
+    expect(shown()).toBe('5 s');
+    expect(left()?.closest('[role="status"], [aria-live]')).toBeNull();
+    await pass(500);
+    expect(shown()).toBe('4 s');
+    await pass(3_000);
+    expect(shown()).toBe('1 s');
+    await pass(1_000);
+    expect(left()).toBeNull();
+  });
+
+  it('goes when the wait is over before its time', async () => {
+    vi.useFakeTimers({ now: NOW });
+    const { player } = open(where, waiting());
+    await pass(0);
+
+    for (const next of [loading({ stage: 'opening' }), playerState()]) {
+      player.state = next;
+      await pass(0);
+      expect(left()).toBeNull();
+      player.state = waiting();
+      await pass(0);
+      expect(shown()).toBe('5 s');
+    }
   });
 });
