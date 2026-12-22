@@ -53,17 +53,32 @@ pub fn run() -> Result<(), tauri::Error> {
         )),
     };
     if let Err((failure, error)) = &result {
-        logging::start_failed(error);
-        timer.finish();
-        // Written down before the box waits on the user, who may end Lumen there.
-        logs.flush();
-        // A `--list` run is scripted: a box would wait for nobody.
-        if !list {
-            startup::show(&startup::message(*failure, &identifier));
-        }
+        report_failure(*failure, error, list, &identifier, &logs, &timer);
     }
     logs.flush();
     result.map_err(|(_, error)| error)
+}
+
+/// Logs why Lumen could not start and tells the user.
+fn report_failure(
+    failure: Failure,
+    error: &dyn std::fmt::Display,
+    list: bool,
+    identifier: &str,
+    logs: &logging::Logs,
+    timer: &StartTimer,
+) {
+    startup::report(
+        failure,
+        list,
+        identifier,
+        || {
+            logging::start_failed(error);
+            timer.finish();
+            logs.flush();
+        },
+        startup::show,
+    );
 }
 
 /// Whether Tauri stopped in the setup, rather than at the window itself.
@@ -129,7 +144,8 @@ fn build_and_run(
             let logs = logs.clone();
             let timer = timer.clone();
             let paths = paths.clone();
-            let failed = timer.clone();
+            let (failed_stages, failed_logs, failed) =
+                (stages.clone(), logs.clone(), timer.clone());
             let setup = move |app: &mut tauri::App| -> Result<(), Box<dyn std::error::Error>> {
                 // The single-instance plugin has run by now: a second launch has
                 // already exited, so the log's files may rotate.
@@ -194,8 +210,29 @@ fn build_and_run(
                 timer.mark("media");
                 Ok(())
             };
-            // Tauri panics on a failed setup, so nothing after `run` would write it.
-            move |app| setup(app).inspect_err(|_| failed.finish())
+            // Tauri panics on a failed setup, so it is reported and ended here.
+            move |app: &mut tauri::App| -> Result<(), Box<dyn std::error::Error>> {
+                let result = setup(app);
+                startup::end_on_failure(
+                    result,
+                    |error| {
+                        report_failure(
+                            startup::classify(&failed_stages, true),
+                            &error,
+                            list,
+                            &app.config().identifier,
+                            &failed_logs,
+                            &failed,
+                        );
+                    },
+                    |code| {
+                        // No yt-dlp or Deno may outlive the app.
+                        ipc::playback::stop(app.handle());
+                        std::process::exit(code);
+                    },
+                );
+                Ok(())
+            }
         })
         .invoke_handler(tauri::generate_handler![
             ipc::release::get_available_update,
