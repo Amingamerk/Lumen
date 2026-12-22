@@ -72,6 +72,12 @@ Test-Case 'a repeated title is taken once' {
     Assert-Equal @('One', 'Two') @((Select-Songs $names -Count 2).Title) 'titles'
 }
 
+Test-Case 'of two songs with one title the first one''s artists are kept' {
+    $names = @('Play One by First', 'Add One to a playlist', 'Play One by Second', 'Add One to a playlist')
+    $songs = @(Select-Songs $names -Count 1)
+    Assert-Equal 'First' $songs[0].Artists 'artists'
+}
+
 Test-Case 'long mixes only fill up what ordinary songs leave' {
     $names = New-Names '1 hour of rain', 'One', 'Night mix', 'Two'
     Assert-Equal @('One', 'Two') @((Select-Songs $names -Count 2).Title) 'enough songs'
@@ -105,11 +111,12 @@ Test-Case 'songs autoplay added are not counted as the queue' {
     Assert-Equal 0 @(Get-QueueTitles (Select-OwnQueue $names[2..3])).Count 'only autoplay'
 }
 
-Test-Case 'a resolver is this app''s beside the exe or in the data folder' {
+Test-Case 'a resolver is this app''s beside the exe or in the update folder' {
     Assert-Equal $true (Test-ResolverPath 'C:\app\yt-dlp\yt-dlp.exe' 'C:\app' 'C:\data') 'bundled'
-    Assert-Equal $true (Test-ResolverPath 'c:\DATA\yt-dlp-update\versions\1\yt-dlp.exe' 'C:\app' 'C:\data') 'updated'
+    Assert-Equal $true (Test-ResolverPath 'c:\DATA\versions\1\yt-dlp.exe' 'C:\app' 'C:\data') 'updated'
     Assert-Equal $false (Test-ResolverPath 'C:\application\yt-dlp.exe' 'C:\app' 'C:\data') 'another folder with the same start'
     Assert-Equal $false (Test-ResolverPath '' 'C:\app' 'C:\data') 'no path'
+    Assert-Equal $false (Test-ResolverPath '\\server\yt-dlp.exe' 'C:\app' '') 'an empty folder holds nothing'
 }
 
 Test-Case 'titles are told as playlist row numbers' {

@@ -252,7 +252,7 @@ function Invoke-Milestone7 {
                 if ($v.Status -ceq 'Could not play') { throw 'playback stopped instead of skipping' }
                 if ($v.Title -cin $removed.Title, $preview.Title) { throw 'an unplayable song became current' }
                 # The last entry is the same song again: it is current once nothing waits.
-                if (-not @(Get-Queue).Count -and $v.Button -ceq 'Pause' -and -not $v.Status -and $v.Position -lt $v.Duration - 10000) {
+                if (-not @(Get-OwnQueue).Count -and $v.Button -ceq 'Pause' -and -not $v.Status -and $v.Position -lt $v.Duration - 10000) {
                     if ($null -eq $seen.first) { $seen.first = $v.Position }
                     elseif ($null -eq $seen.playing -and $v.Position -gt $seen.first) { $seen.playing = $clock.Elapsed.TotalSeconds }
                 }

@@ -105,7 +105,8 @@ function Select-Songs([string[]]$Names, [int]$Count) {
         $prefix = "Play $t by "
         for ($i = 0; $i -lt $plays.Count; $i++) {
             if ($plays[$i].StartsWith($prefix, [StringComparison]::Ordinal)) {
-                $artists[$t] = $plays[$i].Substring($prefix.Length)
+                # Of songs with one title the first is taken: its button is the one found by name.
+                if (-not $artists.ContainsKey($t)) { $artists[$t] = $plays[$i].Substring($prefix.Length) }
                 $plays.RemoveAt($i)
                 break
             }
@@ -133,10 +134,10 @@ function Select-OwnQueue([string[]]$Names) {
     foreach ($n in $Names) { if ($n -ceq $AutoplayHeading) { return }; $n }
 }
 
-# Whether a yt-dlp process is this app's: the one beside the exe, or the updated one in the app's data folder.
-function Test-ResolverPath([string]$Path, [string]$ExeDir, [string]$DataDir) {
+# Whether a yt-dlp process is this app's: the one beside the exe, or the updated one in the app's update folder.
+function Test-ResolverPath([string]$Path, [string]$ExeDir, [string]$UpdateDir) {
     if (-not $Path) { return $false }
-    foreach ($dir in $ExeDir, $DataDir) { if ($Path.StartsWith($dir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true } }
+    foreach ($dir in $ExeDir, $UpdateDir) { if ($dir -and $Path.StartsWith($dir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true } }
     $false
 }
 
@@ -336,15 +337,19 @@ function Get-Player {
         [pscustomobject]$v
     } catch [System.Windows.Automation.ElementNotAvailableException] { }
 }
-function Get-Queue {
+# The buttons in the queue panel and the heading above autoplay's songs, in order. No other text: a row could be a song
+# named "Move ...".
+function Get-QueueNames {
     $panel = Find-Named 'Queue' 'Group'
     if (-not $panel) { throw 'the queue panel is not open' }
-    # Buttons and that one heading only: a row's text could be a song named "Move ...".
     $button = [System.Windows.Automation.ControlType]::Button
-    $names = @(Get-Descendants $panel | ForEach-Object { $_.Current } |
-            Where-Object { $_.ControlType -eq $button -or $_.Name -ceq $AutoplayHeading } | ForEach-Object Name)
-    Get-QueueTitles (Select-OwnQueue $names)
+    $text = [System.Windows.Automation.ControlType]::Text
+    @(Get-Descendants $panel | ForEach-Object { $_.Current } | Where-Object {
+            $_.ControlType -eq $button -or ($_.ControlType -eq $text -and $_.Name -ceq $AutoplayHeading) } | ForEach-Object Name)
 }
+function Get-Queue { Get-QueueTitles @(Get-QueueNames | Where-Object { $_ -cne $AutoplayHeading }) }
+# Without the songs autoplay added, which it may do whenever the queue runs short.
+function Get-OwnQueue { Get-QueueTitles (Select-OwnQueue (Get-QueueNames)) }
 function Title([int]$Row) { $script:songs[$Row - 1].Title }
 function PlayName([int]$Row) { "Play $(Title $Row) by $($script:songs[$Row - 1].Artists)" }
 function Now {
@@ -356,7 +361,7 @@ function Now {
 function Assert-Queue([int[]]$Rows, [string]$What) {
     $want = @($Rows | ForEach-Object { Title $_ })
     $seen = @{ titles = @() }
-    try { $null = Wait-Until { $seen.titles = @(Get-Queue); Test-SameList $want $seen.titles } 10 'queue' }
+    try { $null = Wait-Until { $seen.titles = @(Get-OwnQueue); Test-SameList $want $seen.titles } 10 'queue' }
     catch { throw "$What - queue shows rows $(Format-Rows $seen.titles $script:songs), expected $(Format-Rows $want $script:songs)" }
 }
 function Assert-Current([int]$Row, [double]$Seconds = 10) {
@@ -391,7 +396,7 @@ function Wait-Button([string]$Button, [string]$What, [double]$Seconds = 10) {
 function Get-Resolvers {
     $dir = Split-Path -Parent $opts.ExePath
     $ids = @(Get-Process yt-dlp* -ErrorAction SilentlyContinue |
-            Where-Object { Test-ResolverPath $_.Path $dir (Join-Path $env:LOCALAPPDATA 'dev.lumen.player') } | ForEach-Object Id)
+            Where-Object { Test-ResolverPath $_.Path $dir (Join-Path $env:LOCALAPPDATA 'dev.lumen.player\yt-dlp-update') } | ForEach-Object Id)
     if ($ids.Count) { $script:resolverSeen = $true }
     $ids
 }
@@ -495,8 +500,14 @@ function Initialize-Playlist([int]$Count = $SongCount, [string]$Source) {
     foreach ($row in 1..$Count) { Add-ToPlaylist $row }
     Open-Playlist
     $want = @(1..$Count | ForEach-Object { PlayName $_ })
-    $got = @(Find-All $app 'Button' | ForEach-Object { $_.Current.Name } | Where-Object { $_ -cin $want })
-    if (-not (Test-SameList $want $got)) { throw "the playlist shows $($got.Count) of $Count rows in order" }
+    # The rows are drawn a moment after the page opens.
+    $deadline = (Get-Date).AddSeconds(5)
+    do {
+        $got = @(Find-All $app 'Button' | ForEach-Object { $_.Current.Name } | Where-Object { $_ -cin $want })
+        $same = Test-SameList $want $got
+        if (-not $same) { Start-Sleep -Milliseconds 250 }
+    } until ($same -or (Get-Date) -gt $deadline)
+    if (-not $same) { throw "the playlist shows $($got.Count) of $Count rows in order: $($got -join '; ')" }
     Log "playlist of $Count songs ready"
 }
 
@@ -557,12 +568,12 @@ try {
         $after = @(1, 8, 6, 2 | ForEach-Object { Title $_ })
         $previous = [Win]::GetForegroundWindow()
         try {
-            $sends = Invoke-KeyMove -Before $before -After $after -Read { Get-Queue } -Send {
+            $sends = Invoke-KeyMove -Before $before -After $after -Read { Get-OwnQueue } -Send {
                 if (-not (Set-AppForeground $app)) { throw 'could not bring the window to the foreground' }
                 Send-AppKey $app (Get-Named "Move $(Title 8)" 'Button') 0x26 0x48 -Extended -MustFocus
             }
         } catch {
-            throw "move up - $($_.Exception.Message); queue shows rows $(Format-Rows @(Get-Queue) $script:songs), expected 1,8,6,2"
+            throw "move up - $($_.Exception.Message); queue shows rows $(Format-Rows @(Get-OwnQueue) $script:songs), expected 1,8,6,2"
         } finally { [void][Win]::SetForegroundWindow($previous) }
         $note = if ($sends -gt 1) { ' (the first key press moved nothing, the second did)' } else { '' }
         "add: 6,7,8,2; play next: 1,6,7,8,2; remove 7: 1,6,8,2; arrow up on 8: 1,8,6,2$note"
@@ -692,10 +703,10 @@ try {
         Press-Player 'Pause'; Wait-Button 'Play' 'pause'
         $listed = 2..8
         Assert-Queue $listed 'before shuffle'
-        $ordered = @(Get-Queue)
+        $ordered = @(Get-OwnQueue)
         Press-Player 'Shuffle'
         $seen = @{}
-        $null = Wait-Until { $seen.q = @(Get-Queue); (Get-Player).Shuffle -ceq 'On' -and -not (Test-SameList $ordered $seen.q) } 10 'shuffle on did not change the order'
+        $null = Wait-Until { $seen.q = @(Get-OwnQueue); (Get-Player).Shuffle -ceq 'On' -and -not (Test-SameList $ordered $seen.q) } 10 'shuffle on did not change the order'
         if (-not (Test-SameList @($ordered | Sort-Object -CaseSensitive) @($seen.q | Sort-Object -CaseSensitive))) { throw 'shuffle changed which songs wait' }
         $shuffled = Format-Rows $seen.q $script:songs
         Press-Player 'Shuffle'
