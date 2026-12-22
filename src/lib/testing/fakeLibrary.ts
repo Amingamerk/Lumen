@@ -32,6 +32,17 @@ export interface FakePlaylist {
   remoteId?: string;
 }
 
+/** The rows holding every word of `text`, each with its place in `list`. */
+function matching(list: TrackRow[], text: string): FoundSlice['tracks'] {
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  return list
+    .map((row, position) => ({ ...row, position }))
+    .filter((row) => {
+      const held = [row.title, ...row.artists, row.album ?? ''].join('\n').toLowerCase();
+      return words.every((word) => held.includes(word));
+    });
+}
+
 export function createFakeLibrary(
   ctx: FakeContext,
   hooks: { onPlaylistDeleted: (id: string) => void },
@@ -187,6 +198,14 @@ export function createFakeLibrary(
       const rows = part.likedIds.map((id) => part.rowsById.get(id) ?? { ...tracks()[0], id });
       return { total: rows.length, offset, tracks: rows.slice(offset, offset + limit) };
     },
+    async findInLiked(text: string, offset: number, limit: number): Promise<FoundSlice> {
+      ctx.calls.push('findInLiked');
+      // Like Rust: the answer is what was liked when it was asked.
+      const rows = part.likedIds.map((id) => part.rowsById.get(id) ?? { ...tracks()[0], id });
+      const hits = matching(rows, text);
+      await part.beforeFind?.(text);
+      return { total: hits.length, offset, tracks: hits.slice(offset, offset + limit) };
+    },
     async getRecentSlice(offset: number, limit: number): Promise<TrackSlice> {
       ctx.calls.push('getRecentSlice');
       const rows = part.played;
@@ -317,13 +336,7 @@ export function createFakeLibrary(
       ctx.calls.push('findInPlaylist');
       part.finds.push({ id, text, offset, limit });
       // Like Rust: the answer is what the list held when it was asked.
-      const words = text.toLowerCase().split(/\s+/).filter(Boolean);
-      const hits = listOf(id)
-        .entries.map((row, position) => ({ ...row, position }))
-        .filter((row) => {
-          const held = [row.title, ...row.artists, row.album ?? ''].join('\n').toLowerCase();
-          return words.every((word) => held.includes(word));
-        });
+      const hits = matching(listOf(id).entries, text);
       await part.beforeFind?.(text);
       return { total: hits.length, offset, tracks: hits.slice(offset, offset + limit) };
     },

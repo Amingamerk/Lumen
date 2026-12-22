@@ -115,6 +115,7 @@ const invokeCases: InvokeCase[] = [
     ['a'],
   ],
   ['getLikedSlice', 'getLikedSlice', [0, 25], 'get_liked_slice', [{ offset: 0, limit: 25 }], { tracks: [] }],
+  ['findInLiked', 'findInLiked', ['harbor', 0, 25], 'find_in_liked', [{ text: 'harbor', offset: 0, limit: 25 }], { tracks: [] }],
   ['getRecentSlice', 'getRecentSlice', [5, 10], 'get_recent_slice', [{ offset: 5, limit: 10 }], { tracks: [] }],
   [
     'playList',

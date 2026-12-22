@@ -205,14 +205,28 @@ export class LibraryStore {
     return this.#window(
       total,
       (offset, limit) => this.#bridge.getLikedSlice(offset, limit),
-      (held) => {
-        // Every row of this list is liked.
-        for (const { id } of held) {
-          this.#remember(id, this.#seen);
-          this.#liked.add(id);
-        }
-      },
+      (held) => this.#learnLiked(held),
     );
+  }
+
+  /** Asks for slices of the liked songs `text` leaves. */
+  findLiked(text: string) {
+    return this.#reporting(async (offset, limit) => {
+      const asked = this.revision;
+      const slice = await this.#bridge.findInLiked(text, offset, limit);
+      // After a like or unlike, this answer may name a song no longer liked. A
+      // newer one is on its way.
+      if (asked === this.revision) this.#learnLiked(slice.tracks);
+      return slice;
+    });
+  }
+
+  /** Every row of a list of liked songs is liked. */
+  #learnLiked(held: TrackRow[]) {
+    for (const { id } of held) {
+      this.#remember(id, this.#seen);
+      this.#liked.add(id);
+    }
   }
 
   /** A new window onto the songs played, the latest first. */
@@ -229,17 +243,28 @@ export class LibraryStore {
     load: (offset: number, limit: number) => Promise<TrackSlice>,
     learn: (held: TrackRow[]) => void,
   ): TrackWindow {
-    return new TrackWindow(async (offset, limit) => {
+    return new TrackWindow(
+      this.#reporting(async (offset, limit) => {
+        const slice = await load(offset, limit);
+        learn(slice.tracks);
+        return slice;
+      }),
+      total,
+    );
+  }
+
+  /** `load`, with the store's error kept in step with how it went. */
+  #reporting(load: (offset: number, limit: number) => Promise<TrackSlice>) {
+    return async (offset: number, limit: number) => {
       try {
         const slice = await load(offset, limit);
         this.error = null;
-        learn(slice.tracks);
         return slice;
       } catch (error) {
         setFailure(this, error);
         throw error;
       }
-    }, total);
+    };
   }
 
   #likes(change: { revision: number; trackId: string; liked: boolean; likedCount: number }) {

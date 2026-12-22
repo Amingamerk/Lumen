@@ -2,7 +2,7 @@ import type { TrackRow } from '../ipc';
 import { PAGE_SIZE, TrackWindow } from './trackWindow.svelte';
 
 /** Asks Rust for some of the rows a filter leaves of a list. */
-type Load = (offset: number, limit: number) => Promise<{ total: number; tracks: TrackRow[] }>;
+export type Load = (offset: number, limit: number) => Promise<{ total: number; tracks: TrackRow[] }>;
 
 /** The rows `text` left of the list `list`. */
 export interface Found {

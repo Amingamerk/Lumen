@@ -12,7 +12,7 @@ use super::player::PlayerHandle;
 use super::private_session::PrivateSessionHandle;
 use super::{EventSink, IpcError, SharedState, blocking, lock, spotify_player};
 use crate::audio::PlayerError;
-use crate::catalog::{Catalog, LONG_PLAYLIST_ID, SourceKind, Track, TrackSlice};
+use crate::catalog::{Catalog, FoundSlice, LONG_PLAYLIST_ID, SourceKind, Track, TrackSlice};
 use crate::library::{
     Backups, HOME_SONGS, HistoryChange, HistoryWriter, Library, LibraryArtist, LibraryError,
     LikeChange, ListeningStats, Opened, QueueSnapshot, SavedQueueWriter, StatsRange,
@@ -431,6 +431,18 @@ pub async fn get_liked_slice(
 ) -> Result<TrackSlice, IpcError> {
     let handle = library.inner().clone();
     blocking(move || Ok(handle.library()?.liked_slice(offset, limit)?)).await
+}
+
+/// The visible window of the liked songs the library page's filter box leaves.
+#[tauri::command]
+pub async fn find_in_liked(
+    library: State<'_, LibraryHandle>,
+    text: String,
+    offset: usize,
+    limit: usize,
+) -> Result<FoundSlice, IpcError> {
+    let handle = library.inner().clone();
+    blocking(move || Ok(handle.library()?.find_in_liked(&text, offset, limit)?)).await
 }
 
 /// The artists of the songs kept, asked for while the library panel shows them.

@@ -120,6 +120,11 @@ export interface LibraryBridge {
   onHistoryChanged(handler: (change: HistoryChanged) => void): Promise<() => void>;
 
   getPlaylists(): Promise<PlaylistsChanged>;
+  /**
+   * Up to `limit` from `offset` of the liked songs whose title, artist or album
+   * holds every word of `text`, each with its place among all of them.
+   */
+  findInLiked(text: string, offset: number, limit: number): Promise<FoundSlice>;
   /** Up to `limit` entries of a playlist from `offset`, in its order. */
   getPlaylistSlice(id: string, offset: number, limit: number): Promise<TrackSlice>;
   /**
@@ -195,6 +200,8 @@ export const libraryBridge: LibraryBridge = {
   onHistoryChanged: (handler) =>
     listen<HistoryChanged>(HISTORY_CHANGED, (event) => handler(event.payload)),
   getPlaylists: () => invoke<PlaylistsChanged>('get_playlists'),
+  findInLiked: (text, offset, limit) =>
+    invoke<FoundSlice>('find_in_liked', { text, offset, limit }),
   getArtworkColor: (trackId) => invoke<string | null>('get_artwork_color', { trackId }),
   getPlaylistSlice: (id, offset, limit) =>
     invoke<TrackSlice>('get_playlist_slice', { id, offset, limit }),

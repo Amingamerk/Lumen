@@ -6,8 +6,10 @@ import {
   soundcloudImport,
   soundcloudStatus,
   spotifyImport,
+  tracks,
   youtubeImport,
 } from '../lib/testing';
+import { deferred } from '../lib/testing/deferred';
 import { readAppCss } from '../lib/testing/css';
 import LibraryPage from '../lib/testing/LibraryPage.svelte';
 import { LibraryStore } from '../lib/stores/library.svelte';
@@ -15,7 +17,7 @@ import { PlaylistsStore } from '../lib/stores/playlists.svelte';
 import { SoundcloudImportStore } from '../lib/stores/soundcloudImport.svelte';
 import { SpotifyStore } from '../lib/stores/spotify.svelte';
 import { YoutubeImportStore } from '../lib/stores/youtubeImport.svelte';
-import type { LibraryArtist } from '../lib/ipc';
+import type { LibraryArtist, TrackRow } from '../lib/ipc';
 
 const css = readAppCss();
 
@@ -362,5 +364,137 @@ describe('the Library header', () => {
     const head = screen.getByRole('heading', { level: 1, name: 'Library' }).parentElement as HTMLElement;
     expect(head.classList.contains('library-head')).toBe(true);
     expect(within(head).getByRole('button', { name: 'Update all' })).toBeTruthy();
+  });
+});
+
+describe('Liked songs filter', () => {
+  const song = (n: number, title: string): TrackRow => ({
+    ...tracks()[0],
+    id: `f${n}`,
+    title,
+    artists: ['Mira Sol'],
+    album: null,
+    unmatched: false,
+  });
+
+  /** Ten liked songs, "Paper Harbor" at places 2 and 7. */
+  async function openLiked(count = 10) {
+    const bridge = fakeBridge();
+    const rows = Array.from({ length: count }, (_, at) =>
+      song(at, at === 2 || at === 7 ? 'Paper Harbor' : `Song ${at}`),
+    );
+    bridge.rowsById = new Map(rows.map((row) => [row.id, row]));
+    bridge.likedIds = rows.map((row) => row.id);
+    const library = new LibraryStore(bridge);
+    await library.connect();
+    const playlists = new PlaylistsStore(bridge);
+    playlists.playlists = [];
+    render(LibraryPage, {
+      playlists,
+      library,
+      spotify: new SpotifyStore(bridge),
+      soundcloudImport: new SoundcloudImportStore(bridge),
+      youtubeImport: new YoutubeImportStore(bridge),
+    });
+    await fireEvent.click(chip('Liked songs'));
+    await screen.findByRole('button', { name: 'Play Song 0 by Mira Sol' });
+    return { bridge, library };
+  }
+
+  const chip = (name: string) => screen.getByRole('radio', { name });
+  const box = () => screen.getByRole('searchbox', { name: 'Search in liked songs' });
+  const type = (text: string) => fireEvent.input(box(), { target: { value: text } });
+  const numbers = () =>
+    [...document.querySelectorAll('[data-track-row] .track-number')].map((cell) =>
+      cell.textContent?.trim(),
+    );
+  const shown = (places: string[]) => waitFor(() => expect(numbers()).toEqual(places));
+  const whole = () => waitFor(() => expect(numbers().slice(0, 3)).toEqual(['1', '2', '3']));
+
+  it('has no box for a few liked songs', async () => {
+    await openLiked(7);
+    expect(screen.queryByRole('searchbox')).toBeNull();
+  });
+
+  it('shows the matching songs under their own places and plays the one pressed', async () => {
+    const { bridge } = await openLiked();
+
+    await type('harbor');
+    await shown(['3', '8']);
+    const plays = screen.getAllByRole('button', { name: 'Play Paper Harbor by Mira Sol' });
+    await fireEvent.click(plays[1]);
+
+    await waitFor(() =>
+      expect(bridge.commands).toContainEqual(['playList', { kind: 'liked' }, 7, 'f7']),
+    );
+  });
+
+  it('shows the hearts of found songs that were never on screen as liked', async () => {
+    const { library } = await openLiked(120);
+
+    await type('song 119');
+    await shown(['120']);
+
+    expect(library.isLiked('f119')).toBe(true);
+  });
+
+  it('shows the whole list again when Escape clears the box', async () => {
+    await openLiked();
+    await type('harbor');
+    await shown(['3', '8']);
+
+    await fireEvent.keyDown(box(), { key: 'Escape' });
+
+    expect((box() as HTMLInputElement).value).toBe('');
+    await whole();
+  });
+
+  it('says so when nothing is found', async () => {
+    await openLiked();
+
+    await type('zebra');
+
+    await screen.findByRole('heading', { name: 'Nothing matches' });
+    expect(screen.getByText(/Press Escape in the search box to see every song\./)).toBeTruthy();
+    expect(numbers()).toEqual([]);
+  });
+
+  it('follows likes and unlikes while the search is open', async () => {
+    const { bridge } = await openLiked();
+    await type('harbor');
+    await shown(['3', '8']);
+
+    await bridge.unlikeTrack('f0');
+    await shown(['2', '7']);
+    await bridge.unlikeTrack('f2');
+    await shown(['6']);
+    await bridge.likeTrack('f2');
+    await shown(['1', '7']);
+  });
+
+  it('keeps a song unliked when an answer from before the unlike comes late', async () => {
+    const { bridge, library } = await openLiked();
+    const first = deferred<undefined>();
+    bridge.beforeFind = () => first.promise;
+    await type('harbor');
+
+    await bridge.unlikeTrack('f2');
+    bridge.beforeFind = null;
+    first.resolve(undefined);
+    await shown(['7']);
+
+    expect(library.isLiked('f2')).toBe(false);
+  });
+
+  it('starts with an empty box after a visit to another tab', async () => {
+    await openLiked();
+    await type('harbor');
+    await shown(['3', '8']);
+
+    await fireEvent.click(chip('All'));
+    await fireEvent.click(chip('Liked songs'));
+
+    expect((box() as HTMLInputElement).value).toBe('');
+    await whole();
   });
 });

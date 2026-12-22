@@ -5,7 +5,7 @@
 use rusqlite::{Connection, Params, Statement};
 use uuid::Uuid;
 
-use super::{LibraryError, tracks};
+use super::{Library, LibraryError, tracks};
 use crate::catalog::{FoundRow, FoundSlice, MAX_SLICE};
 
 /// `text` as it is compared, added to `into`. One letter at a time, so a letter
@@ -81,4 +81,95 @@ pub(super) fn find(
         offset,
         tracks,
     })
+}
+
+impl Library {
+    /// Up to `limit` from `offset` of the liked songs whose title, artist or
+    /// album holds every word of `text`, whatever their case, the newest like
+    /// first, each with its place among all liked songs.
+    pub fn find_in_liked(
+        &self,
+        text: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<FoundSlice, LibraryError> {
+        let conn = self.conn();
+        let mut songs = conn.prepare_cached(
+            "SELECT l.track_id, t.title, t.artists, t.album, l.liked_at
+             FROM likes l JOIN tracks t ON t.id = l.track_id
+             ORDER BY l.liked_at DESC, l.rowid DESC",
+        )?;
+        find(&conn, &mut songs, [], text, offset, limit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use crate::catalog::Track;
+    use crate::library::Library;
+    use crate::library::testing::{START_MS, library_at, memory, song};
+
+    /// The places and titles of what `text` finds among the liked songs.
+    fn found(library: &Library, text: &str) -> Vec<(usize, String)> {
+        let slice = library.find_in_liked(text, 0, 50).unwrap();
+        assert_eq!(slice.total, slice.tracks.len());
+        slice
+            .tracks
+            .into_iter()
+            .map(|found| (found.position, found.row.title))
+            .collect()
+    }
+
+    #[test]
+    fn a_liked_song_is_found_by_title_artist_or_album_at_its_place_newest_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, clock) = library_at(&dir.path().join("lumen.db"));
+        let older = Track {
+            title: "Blåbær".to_owned(),
+            artists: vec!["Søren Åe".to_owned()],
+            album: Some("Café Noir".to_owned()),
+            ..song(1)
+        };
+        library.like(&older).unwrap();
+        clock.advance(Duration::from_secs(1));
+        library.like(&song(2)).unwrap();
+
+        for text in ["BLÅ", "søren", "café noir"] {
+            assert_eq!(found(&library, text), [(1, "Blåbær".to_owned())], "{text}");
+        }
+        assert_eq!(found(&library, "song"), [(0, "Song 2".to_owned())]);
+        let slice = library.find_in_liked("blå", 0, 50).unwrap();
+        assert_eq!(slice.tracks[0].row.added_at, Some(START_MS));
+    }
+
+    #[test]
+    fn a_song_that_is_not_liked_is_not_found() {
+        let (library, _) = memory();
+        library.like(&song(1)).unwrap();
+        library.like(&song(2)).unwrap();
+        let list = library.create_playlist("Other").unwrap().id;
+        library.add_to_playlist(&list, &song(3)).unwrap();
+
+        library.unlike(song(1).id).unwrap();
+
+        assert_eq!(found(&library, "song"), [(0, "Song 2".to_owned())]);
+    }
+
+    #[test]
+    fn liked_songs_found_come_a_slice_at_a_time() {
+        let (library, clock) = memory();
+        for n in 1..=12 {
+            library.like(&song(n)).unwrap();
+            clock.advance(Duration::from_secs(1));
+        }
+
+        // Newest first: "Song 12", "Song 11", "Song 10" and "Song 1".
+        let slice = library.find_in_liked("g 1", 1, 2).unwrap();
+
+        assert_eq!((slice.total, slice.offset), (4, 1));
+        let places: Vec<_> = slice.tracks.iter().map(|found| found.position).collect();
+        assert_eq!(places, [1, 2]);
+    }
 }

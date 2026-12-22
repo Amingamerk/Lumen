@@ -3,7 +3,6 @@
   import { SOURCE_NAMES } from '../lib/sources';
   import MusicNotesIcon from '../lib/icons/MusicNotesIcon.svelte';
   import ArrowsClockwiseIcon from '../lib/icons/ArrowsClockwiseIcon.svelte';
-  import ChromeIcon from '../lib/components/ui/ChromeIcon.svelte';
   import DotsThreeIcon from '../lib/icons/DotsThreeIcon.svelte';
   import EyeSlashIcon from '../lib/icons/EyeSlashIcon.svelte';
   import PencilSimpleIcon from '../lib/icons/PencilSimpleIcon.svelte';
@@ -13,6 +12,8 @@
   import { tick, untrack } from 'svelte';
   import { placeholderArt } from '../lib/art';
   import EmptyState from '../lib/components/EmptyState.svelte';
+  import FilterBox from '../lib/components/FilterBox.svelte';
+  import NothingMatches from '../lib/components/NothingMatches.svelte';
   import TrackTable from '../lib/components/TrackTable.svelte';
   import Button from '../lib/components/ui/Button.svelte';
   import ContextMenu from '../lib/components/ui/ContextMenu.svelte';
@@ -27,7 +28,7 @@
   import type { QueuePlacement, SourceKind, SpotifyImport, TrackRow } from '../lib/ipc';
   import type { PlaylistsStore } from '../lib/stores/playlists.svelte';
   import { HeaderTint } from '../lib/stores/headerTint.svelte';
-  import { ListFind } from '../lib/stores/listFind.svelte';
+  import { ListFilter } from '../lib/stores/listFilter.svelte';
   import { successiveWindows } from '../lib/stores/trackWindow.svelte';
 
   interface Props {
@@ -72,55 +73,20 @@
     if (row) void library.play({ kind: 'playlist', id }, position, row.id, source);
   }
 
-  /** From this many songs on there is a filter box: fewer are seen at a glance. */
-  const FILTER_FROM = 8;
-  /** How long the typing rests before the number of matches is read out. */
-  const SAY_AFTER_MS = 800;
-
-  let typed = $state('');
-  // Nothing is searched for once the playlist is gone: the page stays a moment
-  // longer, until it is told to leave.
-  const wanted = $derived(playlist ? typed.trim() : '');
-  const finder = new ListFind();
-  const found = $derived(wanted && finder.found?.list === id ? finder.found : null);
-
-  // The box starts empty on another playlist.
-  $effect.pre(() => {
-    void id;
-    untrack(() => (typed = ''));
-  });
-  // Asked again when the list changes, so what is shown follows it.
-  $effect(() => {
-    const [list, text] = [id, wanted];
-    void playlists.version(list);
-    void matched;
-    untrack(() => finder.ask(list, text, playlists.findIn(list, text, learn)));
+  const filter = new ListFilter({
+    list: () => id,
+    present: () => playlist !== undefined,
+    follow: () => {
+      void playlists.version(id);
+      void matched;
+    },
+    load: (list, text) => playlists.findIn(list, text, learn),
   });
   // The table shows the matches, so the first song is asked for here: the play
   // button still starts the whole playlist.
   $effect(() => {
-    if (found) tracks.show(0, 1);
+    if (filter.found) tracks.show(0, 1);
   });
-
-  const hits = $derived(found ? countLabel(found.tracks.total ?? 0, 'match', 'matches') : '');
-  let spoken = $state('');
-  $effect(() => {
-    void wanted;
-    const words = hits;
-    spoken = '';
-    if (!words) return;
-    const timer = setTimeout(() => (spoken = words), SAY_AFTER_MS);
-    return () => clearTimeout(timer);
-  });
-
-  /** A box in use stays, however short the list gets: taking it drops the focus. */
-  let boxFocused = $state(false);
-
-  function clearOnEscape(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || !typed) return;
-    event.preventDefault();
-    typed = '';
-  }
 
   // A song that has been matched can be played, so the rows in view are asked
   // for again. They stay until the answers come.
@@ -299,26 +265,12 @@
           <DotsThreeIcon size={32} weight="bold" aria-hidden="true" />
         </IconButton>
       </Tooltip>
-      {#if playlist.trackCount >= FILTER_FROM || typed || boxFocused}
-        <div class="find">
-          {#if hits}<span class="text-ink-faint text-meta" aria-hidden="true">{hits}</span>{/if}
-          <ChromeIcon name="searchSmall" />
-          <input
-            bind:value={typed}
-            class="library-search find-box"
-            type="search"
-            name="playlist-search"
-            aria-label="Search in this playlist"
-            placeholder="Title, artist or album…"
-            autocomplete="off"
-            spellcheck="false"
-            onkeydown={clearOnEscape}
-            onfocus={() => (boxFocused = true)}
-            onblur={() => (boxFocused = false)}
-          />
-          <p class="sr-only" role="status" data-testid="found-spoken">{spoken}</p>
-        </div>
-      {/if}
+      <FilterBox
+        {filter}
+        count={playlist.trackCount}
+        label="Search in this playlist"
+        name="playlist-search"
+      />
     </div>
     {#if playlist.importedFrom === 'spotify'}
       <!-- Always here, so a screen reader reads the words once, when they come. -->
@@ -337,17 +289,14 @@
       <EmptyState Icon={MusicNotesIcon} title="No songs here yet">
         Press the plus on a song in the search results or your library to put it in this playlist.
       </EmptyState>
-    {:else if found && found.tracks.total === 0}
-      <EmptyState Icon={MusicNotesIcon} title="Nothing matches">
-        No song here has “{found.text}” in its title, artist or album. Press Escape in the search box
-        to see every song.
-      </EmptyState>
+    {:else if filter.found && filter.found.tracks.total === 0}
+      <NothingMatches text={filter.found.text} />
     {:else}
       <section aria-labelledby="playlist-tracks">
         <h2 id="playlist-tracks" class="sr-only">Songs</h2>
         <TrackTable
-          tracks={found?.tracks ?? tracks}
-          filtered={found !== null}
+          tracks={filter.found?.tracks ?? tracks}
+          filtered={filter.found !== null}
           labelledby="playlist-tracks"
           onplay={play}
           liked={(trackId) => library.isLiked(trackId)}
@@ -355,7 +304,7 @@
           {onqueue}
           onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
           onremove={(position, row) => void onremove(id, position, row)}
-          onmove={wanted
+          onmove={filter.wanted
             ? undefined
             : (position, row, to) => void playlists.moveEntry(id, position, to, row.id)}
         />
@@ -371,21 +320,6 @@
 {/if}
 
 <style>
-  /* At the far end of the actions; on a line of its own where they wrap. */
-  .find {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-inline-start: auto;
-    color: var(--color-ink-faint);
-  }
-
-  .find-box {
-    flex: none;
-    width: 220px;
-    height: 32px;
-  }
-
   /* Subtle pill on hover for the round hero buttons (not the accent play button). */
   .hero-actions :global(.icon-btn:not(.icon-btn-accent)) {
     transition: background-color 120ms ease, color 120ms ease;

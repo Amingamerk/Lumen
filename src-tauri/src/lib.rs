@@ -306,6 +306,7 @@ fn build_and_run(
             ipc::library::unlike_track,
             ipc::library::get_liked_ids,
             ipc::library::get_liked_slice,
+            ipc::library::find_in_liked,
             ipc::library::get_recent_slice,
             ipc::library::play_list,
             ipc::playlists::get_playlists,

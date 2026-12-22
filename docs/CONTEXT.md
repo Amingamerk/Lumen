@@ -38,6 +38,9 @@ left, with its date added. Only the latest removal can be undone, and only while
 playlist's page shows the entries whose title, artist or album holds every word typed, in any case; each keeps its
 own place, so playing or removing one acts on that entry, and songs are not moved while it is on.
 
+The liked songs have the same box on the Library page. It searches all of them, the matches stay newest first and
+a like or unlike shows in them at once; pressing one plays it in the whole list.
+
 ### Track slice
 Some consecutive rows of one list (`offset`, `limit`, at most 200) with the list's total. The whole list
 stays in Rust; the playlist route asks for the slices it is about to show.

@@ -24,6 +24,8 @@
   import TrackTable from '../lib/components/TrackTable.svelte';
   import IconButton from '../lib/components/ui/IconButton.svelte';
   import EmptyState from '../lib/components/EmptyState.svelte';
+  import FilterBox from '../lib/components/FilterBox.svelte';
+  import NothingMatches from '../lib/components/NothingMatches.svelte';
   import { escapeCloses, useDismissals } from '../lib/dismissed.svelte';
   import { countLabel } from '../lib/format';
   import { useKeptView } from '../lib/pageMemory';
@@ -49,6 +51,7 @@
   import type { SpotifyStore } from '../lib/stores/spotify.svelte';
   import type { YoutubeImportStore } from '../lib/stores/youtubeImport.svelte';
   import type { LibraryPart, LibraryStore } from '../lib/stores/library.svelte';
+  import { ListFilter } from '../lib/stores/listFilter.svelte';
   import { successiveWindows } from '../lib/stores/trackWindow.svelte';
 
   interface Props {
@@ -204,6 +207,17 @@
   const recent = $derived.by(() => {
     void library.revision;
     return nextRecent((total) => library.recentWindow(total));
+  });
+
+  /** Whether Lumen's own liked songs are listed, which have a filter box. */
+  const likedListed = $derived(
+    kind === 'liked' && source === null && special === null && Boolean(summary?.likedCount),
+  );
+  const likedFilter = new ListFilter({
+    list: () => (likedListed ? 'liked' : ''),
+    present: () => likedListed,
+    follow: () => void library.revision,
+    load: (_, text) => library.findLiked(text),
   });
 
   /** What to say of an empty browse, while there is nothing to say yet too. */
@@ -370,25 +384,36 @@
         {onartist}
       />
 
-      {#if kind === 'liked' && source === null && summary?.likedCount}
+      {#if likedListed && summary}
         <section aria-labelledby="library-liked">
-          <h2 id="library-liked" class="shelf-title mb-2">
-            Liked songs <span class="text-ink-faint text-[15px] font-normal">
-              {countLabel(summary.likedCount, 'song', 'songs')}
-            </span>
-          </h2>
-          <TrackTable
-            tracks={liked}
-            labelledby="library-liked"
-            onplay={(position, source) => {
-              const row = liked.row(position);
-              if (row) void library.play({ kind: 'liked' }, position, row.id, source);
-            }}
-            liked={(id) => library.isLiked(id)}
-            onlike={(id) => void library.toggle(id)}
-            {onqueue}
-            onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
-          />
+          <div class="mb-2 flex flex-wrap items-center gap-3">
+            <h2 id="library-liked" class="shelf-title">
+              Liked songs <span class="text-ink-faint text-[15px] font-normal">
+                {countLabel(summary.likedCount, 'song', 'songs')}
+              </span>
+            </h2>
+            <FilterBox
+              filter={likedFilter}
+              count={summary.likedCount}
+              label="Search in liked songs"
+              name="liked-search"
+            />
+          </div>
+          {#if likedFilter.found && likedFilter.found.tracks.total === 0}
+            <NothingMatches text={likedFilter.found.text} />
+          {:else}
+            <TrackTable
+              tracks={likedFilter.found?.tracks ?? liked}
+              filtered={likedFilter.found !== null}
+              labelledby="library-liked"
+              onplay={(position, source, row) =>
+                void library.play({ kind: 'liked' }, position, row.id, source)}
+              liked={(id) => library.isLiked(id)}
+              onlike={(id) => void library.toggle(id)}
+              {onqueue}
+              onadd={(row) => playlists.choose({ trackId: row.id, title: row.title })}
+            />
+          {/if}
         </section>
       {/if}
     </div>
