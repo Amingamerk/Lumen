@@ -72,7 +72,9 @@ describe('a playlist that cannot be made', () => {
 
     await submit(box);
 
-    expect((await sidebar().findByRole('alert')).textContent).toContain('the disk is full');
+    expect(await sidebar().findByRole('textbox', { description: /the disk is full/ })).toBe(box);
+    expect(box.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(namingBox()).toBe(box);
     expect(box.value).toBe('Tunnel mixes');
 
@@ -81,7 +83,7 @@ describe('a playlist that cannot be made', () => {
 
     await waitFor(() => expect(pageTitle()).toBe('Tunnel mixes'));
     expect(namingBox()).toBeNull();
-    expect(sidebar().queryByRole('alert')).toBeNull();
+    expect(sidebar().queryByText(/the disk is full/)).toBeNull();
   });
 
   it('makes one playlist when Enter is pressed twice', async () => {
@@ -103,13 +105,13 @@ describe('a playlist that cannot be made', () => {
     bridge.failCommands = 'the disk is full';
     const box = await typeName('Tunnel mixes');
     await submit(box);
-    await sidebar().findByRole('alert');
+    await sidebar().findByText(/the disk is full/);
 
     await fireEvent.keyDown(box, { key: 'Escape' });
     await fireEvent.click(sidebar().getByRole('button', { name: 'New playlist' }));
 
     expect((namingBox() as HTMLInputElement).value).toBe('');
-    expect(sidebar().queryByRole('alert')).toBeNull();
+    expect(sidebar().queryByText(/the disk is full/)).toBeNull();
   });
 
   it('leaves a box opened after Escape alone when the earlier save answers', async () => {
@@ -125,6 +127,23 @@ describe('a playlist that cannot be made', () => {
 
     await waitFor(() => expect(pageTitle()).toBe('Tunnel mixes'));
     expect((namingBox() as HTMLInputElement).value).toBe('Night drive');
+  });
+
+  it('saves from a box opened after Escape though the earlier save has not answered', async () => {
+    const bridge = await openApp();
+    const answer = deferred<undefined>();
+    bridge.beforeReply = () => answer.promise;
+    await submit(await typeName('Tunnel mixes'));
+    await fireEvent.keyDown(namingBox() as HTMLInputElement, { key: 'Escape' });
+
+    await submit(await typeName('Night drive'));
+    answer.resolve(undefined);
+
+    await waitFor(() => expect(namingBox()).toBeNull());
+    expect(bridge.commands.filter(([command]) => command === 'createPlaylist')).toEqual([
+      ['createPlaylist', 'Tunnel mixes'],
+      ['createPlaylist', 'Night drive'],
+    ]);
   });
 });
 

@@ -180,8 +180,8 @@
     saving = true;
     failure = null;
     const reason = await oncreate(name);
-    saving = false;
     if (asked !== closed) return;
+    saving = false;
     if (reason) {
       failure = reason;
       return;
@@ -194,6 +194,7 @@
 
   function cancelNaming() {
     closed += 1;
+    saving = false;
     failure = null;
     name = '';
     naming = false;
@@ -290,6 +291,8 @@
         type="text"
         name="new-playlist"
         aria-label="Name of the new playlist"
+        aria-invalid={failure ? 'true' : undefined}
+        aria-describedby={failure ? 'new-playlist-failure' : undefined}
         placeholder="Name, then Enter…"
         autocomplete="off"
         spellcheck="false"
@@ -297,7 +300,8 @@
         onblur={() => !name.trim() && cancelNaming()}
       />
       {#if failure}
-        <p class="text-ember mt-1 text-[13px] break-words" role="alert">{failure}</p>
+        <!-- No alert of its own: the banner above the page already reads the reason out. -->
+        <p id="new-playlist-failure" class="text-ember mt-1 text-[13px] break-words">{failure}</p>
       {/if}
     </form>
   {:else}
