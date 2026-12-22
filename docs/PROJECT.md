@@ -258,9 +258,10 @@ ordinary user's client and stay quiet.
 - **The background update waits for use.** A round is due 3 hours plus a random 0-30 minutes after the last one
   started, never sooner, and only if Lumen was used since: a song played, the window came to the front, the user
   did something in it, or it was started. The time of the last round is kept in the library before the round's
-  first request, so restarts and crashes do not repeat it. A round comes at least 20 s after the start or the use
-  that brings it, and a wake or a long absence brings one at most. A clock set back counts the wait anew from then;
-  a clock set forward brings no extra round while Lumen runs.
+  first request, so restarts and crashes do not repeat it. A round comes at least 20 s after the start, or after
+  the first use once the wait is over; use in the last 20 s of the wait may bring it sooner. A wake or a long absence
+  brings one at most. A clock set back counts the wait anew from then; a clock set forward brings no extra round while
+  Lumen runs.
 - **YouTube Music import is paced.** It starts only on request and reads one `browse` page at a time through the
   YouTube Music gate, with a further 1-2 s (random) between pages, so a search or a song can go in between. A `429`,
   a refused session or a failed request stops it, and nothing is retried until the user asks.

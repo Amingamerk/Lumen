@@ -18,7 +18,8 @@ pub const EVERY: Duration = Duration::from_secs(3 * 60 * 60);
 /// The most the random part adds to it.
 pub const SPREAD: Duration = Duration::from_secs(30 * 60);
 /// Waited before every round: after a start it keeps clear of the window
-/// showing, after a wake or a long absence of the first thing the user does.
+/// showing, after a long absence of the first thing the user does. Use that
+/// comes while it runs does not start it over.
 pub const START_DELAY: Duration = Duration::from_secs(20);
 /// The time of the last round, in Unix ms.
 const LAST_ROUND: &str = "auto_update_last_round";
@@ -221,8 +222,11 @@ impl<E: Fn() -> bool> Round<E> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     use std::sync::atomic::AtomicI64;
     use std::sync::{Arc, Mutex};
+
+    use rusqlite::Connection;
 
     use super::*;
     use crate::library::WallClock;
@@ -360,6 +364,7 @@ mod tests {
 
     /// A library and the times at which rounds ran, on one clock.
     struct World {
+        path: PathBuf,
         library: Library,
         wall: Wall,
         rounds: Mutex<Vec<Duration>>,
@@ -372,9 +377,10 @@ mod tests {
                 from: tokio::time::Instant::now(),
                 skew: Arc::default(),
             };
-            let dir = tempfile::tempdir().unwrap().keep();
+            let path = tempfile::tempdir().unwrap().keep().join("lumen.db");
             Self {
-                library: Library::open(&dir.join("lumen.db"), wall.clone()).unwrap(),
+                library: Library::open(&path, wall.clone()).unwrap(),
+                path,
                 wall,
                 rounds: Mutex::default(),
                 enabled: AtomicBool::new(true),
@@ -577,6 +583,28 @@ mod tests {
                 pass(HOUR).await;
                 assert_eq!(world.library.setting(LAST_ROUND).unwrap(), None);
                 world.enabled.store(true, Ordering::SeqCst);
+                pass(3 * HOUR).await;
+            })
+            .await;
+
+        assert_eq!(world.rounds().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_time_that_cannot_be_kept_starts_no_round_until_it_can() {
+        let world = World::new();
+        let sql = |sql: &str| {
+            let library = Connection::open(&world.path).unwrap();
+            library.execute_batch(sql).unwrap();
+        };
+        sql("CREATE TRIGGER refuse BEFORE INSERT ON settings
+             BEGIN SELECT RAISE(ABORT, 'refused'); END");
+
+        world
+            .launch(async |_| {
+                pass(4 * HOUR).await;
+                assert!(world.rounds().is_empty());
+                sql("DROP TRIGGER refuse");
                 pass(3 * HOUR).await;
             })
             .await;

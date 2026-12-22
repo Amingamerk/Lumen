@@ -385,9 +385,9 @@ its sign-in when no work is left, so there the login window opens first and the 
 **Update in the background** (Settings, on by default) runs an update by itself in rounds, one service at a time with
 a pause between, for each service that was imported and is signed in. A round is due three hours plus up to 30 minutes
 after the last one, also across restarts, and only if Lumen was used since: a song played, the window came to the
-front, something was done in it, or it was started. It runs 20 seconds after the start or the use that brings it. It
-never opens a login window, so Spotify, which forgets its sign-in, is mostly left out, and it leaves out a service
-that is cooling down, paused, expired or already running.
+front, something was done in it, or it was started. It runs 20 seconds after the start, or after the
+first use once the wait is over. It never opens a login window, so Spotify, which forgets its sign-in, is mostly left
+out, and it leaves out a service that is cooling down, paused, expired or already running.
 
 Account: SoundCloud and YouTube Music name the account, and another one is refused. Spotify's replies do not, so where
 the last import listed three or more liked songs, the ones read have to end, within the first five pages, in three of
@@ -407,8 +407,8 @@ local files are left out. Pressing a matched row of the liked songs queues the l
 turn at **Matching**, from that row; with the playback account connected it queues them all.
 
 An import is `idle`, `importing`, `coolingDown` (it goes on by itself), `paused` (the Spotify gate), `stopped` (a
-failed request or sign-in, or the third cool-down of one run; nothing is retried until the user asks), `expired` or
-`done`. Its progress is kept in the library, so an unfinished one goes on after a restart. **Cancel import** forgets
+failed request or sign-in, or the third cool-down of one run; it waits for the user, or for the next launch or
+background update to take it up, see `docs/PROJECT.md` 3c), `expired` or `done`. Its progress is kept in the library, so an unfinished one goes on after a restart. **Cancel import** forgets
 the sign-in and keeps the songs already read. After the import, **Forget Spotify sign-in** does the same while the
 sign-in is still kept for lookups; if it expired during them, logging in again only saves the new one.
 
