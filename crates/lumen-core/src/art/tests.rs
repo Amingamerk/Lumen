@@ -1,7 +1,7 @@
 //! Artwork through its public face: addresses in, thumbnails out, with a fake
 //! image host and a clock moved by hand.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -43,11 +43,25 @@ struct FakeHost {
     asked: Arc<Mutex<Vec<String>>>,
     /// While set, no answer comes until it is taken away.
     held: tokio::sync::watch::Sender<bool>,
+    /// Addresses whose answers are held one by one.
+    held_back: tokio::sync::watch::Sender<HashSet<String>>,
 }
 
 impl FakeHost {
     fn hold(&self, held: bool) {
         self.held.send_replace(held);
+    }
+
+    fn hold_back(&self, address: &str) {
+        self.held_back.send_modify(|held| {
+            held.insert(address.to_owned());
+        });
+    }
+
+    fn release(&self, address: &str) {
+        self.held_back.send_modify(|held| {
+            held.remove(address);
+        });
     }
 
     fn serving(self, address: &str, answer: Result<Vec<u8>, FetchError>) -> Self {
@@ -72,6 +86,11 @@ impl Fetch for FakeHost {
         }
         let mut held = self.held.subscribe();
         held.wait_for(|held| !held).await.unwrap();
+        let mut held_back = self.held_back.subscribe();
+        held_back
+            .wait_for(|held| !held.contains(url.as_str()))
+            .await
+            .unwrap();
         self.answers
             .lock()
             .unwrap()
@@ -304,6 +323,102 @@ async fn repeated_429s_without_a_retry_after_wait_longer_each_time() {
         Err(ArtError::BackedOff)
     );
     assert_eq!(host.asked().len(), 2);
+}
+
+/// Asks for one refused picture and returns how long nothing else is fetched.
+async fn wait_after_refusals(retry_after: Option<Duration>, refusals: u32) -> Duration {
+    let refusal = FetchError::RateLimited { retry_after };
+    let host = FakeHost::default().serving(COVER, Err(refusal));
+    let dir = tempfile::tempdir().unwrap();
+    let clock = HandClock::default();
+    let cache = cache_in(dir.path(), &host, &clock, CACHE_CAP_BYTES);
+
+    for _ in 1..refusals {
+        let _ = cache.get(COVER, Size::Small).await;
+        clock.advance(Duration::from_secs(2 * 24 * 60 * 60));
+    }
+    let _ = cache.get(COVER, Size::Small).await;
+    assert_eq!(host.asked().len(), refusals as usize);
+
+    // Another picture, one the host does not have: asked for only once the
+    // wait is over.
+    let other = "https://i.ytimg.com/vi/other/hq720.jpg";
+    let started = clock.now();
+    while cache.get(other, Size::Small).await == Err(ArtError::BackedOff) {
+        clock.advance(Duration::from_secs(1));
+    }
+    clock.now() - started
+}
+
+const MINUTE: Duration = Duration::from_secs(60);
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+#[tokio::test]
+async fn a_short_retry_after_does_not_cut_the_doubled_wait() {
+    for asked in [Duration::ZERO, Duration::from_secs(5)] {
+        assert_eq!(wait_after_refusals(Some(asked), 1).await, FIRST_BACKOFF);
+        assert_eq!(wait_after_refusals(Some(asked), 3).await, 4 * FIRST_BACKOFF);
+    }
+}
+
+#[tokio::test]
+async fn a_long_retry_after_is_kept_up_to_a_day() {
+    let an_hour = 60 * MINUTE;
+    assert_eq!(wait_after_refusals(Some(an_hour), 1).await, an_hour);
+    for absurd in [2 * DAY, Duration::from_secs(u64::MAX)] {
+        assert_eq!(wait_after_refusals(Some(absurd), 1).await, DAY);
+    }
+}
+
+#[tokio::test]
+async fn the_doubled_wait_stops_at_fifteen_minutes() {
+    assert_eq!(wait_after_refusals(None, 12).await, 15 * MINUTE);
+    assert_eq!(wait_after_refusals(Some(MINUTE), 12).await, 15 * MINUTE);
+}
+
+#[tokio::test]
+async fn a_later_shorter_refusal_does_not_cut_a_running_wait() {
+    const FIRST: &str = "https://i.ytimg.com/vi/first/hq720.jpg";
+    const SECOND: &str = "https://i.ytimg.com/vi/second/hq720.jpg";
+    let refusal = |seconds| {
+        Err(FetchError::RateLimited {
+            retry_after: Some(Duration::from_secs(seconds)),
+        })
+    };
+    let host = FakeHost::default()
+        .serving(FIRST, refusal(3_600))
+        .serving(SECOND, refusal(1));
+    host.hold_back(FIRST);
+    host.hold_back(SECOND);
+    let dir = tempfile::tempdir().unwrap();
+    let clock = HandClock::default();
+    let cache = cache_in(dir.path(), &host, &clock, CACHE_CAP_BYTES);
+    let (long_answered, long) = tokio::sync::oneshot::channel();
+
+    // Both are out at once; the long wait is answered first.
+    tokio::join!(
+        async {
+            let _ = cache.get(FIRST, Size::Small).await;
+            long_answered.send(()).unwrap();
+        },
+        async {
+            let _ = cache.get(SECOND, Size::Small).await;
+        },
+        async {
+            while host.asked().len() < 2 {
+                tokio::task::yield_now().await;
+            }
+            host.release(FIRST);
+            long.await.unwrap();
+            host.release(SECOND);
+        },
+    );
+
+    clock.advance(Duration::from_secs(3_599));
+    assert_eq!(
+        cache.get(COVER, Size::Small).await,
+        Err(ArtError::BackedOff)
+    );
 }
 
 #[tokio::test]
