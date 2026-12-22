@@ -446,7 +446,7 @@ function Add-ToPlaylist([int]$Row) {
         Press-Named 'Make and add'
     } else {
         # The picker's button reads as the name and how many songs it holds.
-        $held = if ($Row -eq 2) { '1 track' } else { "$($Row - 1) tracks" }
+        $held = if ($Row -eq 2) { '1 song' } else { "$($Row - 1) songs" }
         $dialog = @{}
         $null = Wait-Until {
             $dialog.choice = @(Find-All $app 'Button' | Where-Object { $_.Current.Name -cmatch "^$Playlist\s*$held$" })[0]
