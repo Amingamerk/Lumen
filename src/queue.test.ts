@@ -16,7 +16,7 @@ const moves = (bridge: ReturnType<typeof fakeBridge>) =>
   bridge.commands.filter(([name]) => name === 'moveQueueEntry');
 
 function openQueue(bridge: ReturnType<typeof fakeBridge>, revision = 1) {
-  bridge.emit({ route: { view: 'home' }, queueOpen: true, canGoBack: false, canGoForward: false, revision });
+  bridge.emit({ route: { view: 'home' }, queueOpen: true, canGoBack: false, canGoForward: false, entry: 0, revision });
 }
 
 /** The app with the panel open on `total` upcoming entries. */

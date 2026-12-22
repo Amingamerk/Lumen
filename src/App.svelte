@@ -369,7 +369,13 @@
 {/snippet}
 
 {#snippet mainView()}
-  <MainFrame view={route?.view} {pageKey}>
+  <MainFrame
+    view={route?.view}
+    {pageKey}
+    entry={store.navigation?.entry}
+    ahead={store.navigation?.canGoForward}
+    covered={nowPlayingOpen}
+  >
     <ErrorBanner
       sources={failable}
       {expired}

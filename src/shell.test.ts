@@ -53,6 +53,7 @@ describe('top bar', () => {
       queueOpen: true,
       canGoBack: false,
       canGoForward: false,
+      entry: 0,
       revision: 1,
     });
     await screen.findByRole('complementary', { name: 'Queue' });
@@ -219,6 +220,7 @@ describe('panels', () => {
       queueOpen: true,
       canGoBack: false,
       canGoForward: false,
+      entry: 0,
       revision: 1,
     });
 

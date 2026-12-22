@@ -17,6 +17,8 @@ export interface NavigationState {
   /** Whether there is an earlier place to go back to. */
   canGoBack: boolean;
   canGoForward: boolean;
+  /** Names this place in the history; back and forward bring it again. */
+  entry: number;
   revision: number;
 }
 

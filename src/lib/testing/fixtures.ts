@@ -129,6 +129,7 @@ export function snapshot(): AppSnapshot {
       queueOpen: false,
       canGoBack: false,
       canGoForward: false,
+      entry: 0,
       revision: 0,
     },
   };

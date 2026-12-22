@@ -350,6 +350,7 @@ mod tests {
                 queue_open: false,
                 can_go_back: true,
                 can_go_forward: false,
+                entry: 1,
                 revision: 1
             }]
         );
@@ -396,6 +397,7 @@ mod tests {
                 queue_open: true,
                 can_go_back: false,
                 can_go_forward: false,
+                entry: 0,
                 revision: 1
             }]
         );
@@ -442,6 +444,7 @@ mod tests {
             queue_open: true,
             can_go_back: true,
             can_go_forward: false,
+            entry: 2,
             revision: 3,
         };
 
@@ -452,6 +455,7 @@ mod tests {
                 "queueOpen": true,
                 "canGoBack": true,
                 "canGoForward": false,
+                "entry": 2,
                 "revision": 3
             })
         );

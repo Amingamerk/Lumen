@@ -182,3 +182,29 @@ describe('window controls', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Minimize' })).toBeNull());
   });
 });
+
+describe('going back', () => {
+  const chip = (name: string) => screen.getByRole<HTMLInputElement>('radio', { name });
+
+  it('shows the Library filter and view as they were left', async () => {
+    await openApp();
+    await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
+    await fireEvent.click(await screen.findByRole('radio', { name: 'Playlists' }));
+    await fireEvent.click(screen.getByRole('button', { name: /library as a list/ }));
+    await fireEvent.click(sidebar().getByRole('link', { name: 'Home' }));
+    await waitFor(() => expect(screen.queryByRole('radio', { name: 'Playlists' })).toBeNull());
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Go back' }));
+
+    await screen.findByRole('radio', { name: 'Playlists' });
+    expect(chip('Playlists').checked).toBe(true);
+    expect(screen.getByRole('button', { name: /library as a grid/ })).toBeTruthy();
+
+    // Opened anew, the Library is as it starts.
+    await fireEvent.click(sidebar().getByRole('link', { name: 'Home' }));
+    await waitFor(() => expect(screen.queryByRole('radio', { name: 'Playlists' })).toBeNull());
+    await fireEvent.click(sidebar().getByRole('link', { name: 'Library' }));
+    await screen.findByRole('radio', { name: 'All' });
+    expect(chip('All').checked).toBe(true);
+  });
+});
