@@ -59,6 +59,7 @@ describe('CatalogStore', () => {
   describe('Home asked for ahead of its page', () => {
     it('is not asked for again when the page opens before the answer', async () => {
       const { bridge, catalog } = setUp();
+      await catalog.connect();
 
       catalog.prefetchHome();
       const leave = catalog.watchHome();
@@ -84,6 +85,7 @@ describe('CatalogStore', () => {
 
     it('is asked for by the page when the early ask failed', async () => {
       const { bridge, catalog } = setUp();
+      await catalog.connect();
       const getHome = bridge.getHome.bind(bridge);
       bridge.getHome = async () => {
         throw 'busy';

@@ -9,6 +9,8 @@ export function lazy<T>(load: () => Promise<{ default: T }>) {
   let wanted = false;
 
   function start(preloading: boolean): Promise<void> {
+    // A click counts only for the load it waited on.
+    wanted = false;
     loading = load().then(
       (module) => {
         component = module.default;
@@ -31,8 +33,8 @@ export function lazy<T>(load: () => Promise<{ default: T }>) {
     /** `undefined` while it loads; a failed load is tried again when next asked. */
     get current(): T | undefined {
       if (!component) {
-        wanted = true;
         if (!loading) void start(false);
+        wanted = true;
       }
       return component;
     },

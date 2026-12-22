@@ -44,6 +44,8 @@ export class CatalogStore {
   #homeWatchers = 0;
   #homeDirty = false;
   #homePending = false;
+  /** Whether every change to Home and the search is heard. */
+  #listening = false;
 
   constructor(bridge: Bridge) {
     this.#bridge = bridge;
@@ -64,6 +66,7 @@ export class CatalogStore {
         this.#bridge.onHistoryChanged(refresh),
         this.#bridge.onPlaylistsChanged(refresh),
       ]);
+      this.#listening = true;
     } catch (error) {
       setFailure(this, error);
     }
@@ -82,9 +85,12 @@ export class CatalogStore {
     };
   }
 
-  /** Asks for Home before its page is there, unless it has been asked for already. */
+  /**
+   * Asks for Home before its page is there, unless it has been asked for already. Without
+   * its changes being heard it is left to the page, so the failure stays on show.
+   */
   prefetchHome(): void {
-    if (this.home === null && !this.#homePending) void this.loadHome();
+    if (this.#listening && this.home === null && !this.#homePending) void this.loadHome();
   }
 
   loadHome(): Promise<void> {

@@ -82,4 +82,33 @@ describe('lazy', () => {
     expect(logged).toHaveBeenCalledExactlyOnceWith(expect.any(String), failure);
     logged.mockRestore();
   });
+
+  it('does not retry a later preload at once for an earlier click', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const load = vi.fn<() => Promise<{ default: string }>>().mockRejectedValue(new Error('gone'));
+    const page = lazy(load);
+    expect(page.current).toBeUndefined();
+    await settled();
+
+    await page.preload();
+    await settled();
+
+    expect(load).toHaveBeenCalledTimes(2);
+    logged.mockRestore();
+  });
+
+  it('does not loop on a load that keeps failing', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const load = vi.fn<() => Promise<{ default: string }>>().mockRejectedValue(new Error('gone'));
+    const page = lazy(load);
+
+    const preloading = page.preload();
+    expect(page.current).toBeUndefined();
+    await preloading;
+    await settled();
+    await settled();
+
+    expect(load).toHaveBeenCalledTimes(2);
+    logged.mockRestore();
+  });
 });
