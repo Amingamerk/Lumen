@@ -187,8 +187,8 @@ function Invoke-Milestone5 {
         Press-Named "Add $(Title 1) to a playlist"
         $null = Get-Named 'Name of a new playlist' 'Edit'
         $choices = Get-ButtonNames
-        if (-not @($choices | Where-Object { $_ -cmatch "^$Playlist\s*\d+ tracks?$" }).Count) { throw 'the picker does not offer the own playlist' }
-        $offered = @($choices | Where-Object { $_ -cmatch "^$($script:ImportedPlaylist)\s*\d+ tracks?$" })
+        if (-not @($choices | Where-Object { $_ -cmatch "^$Playlist\s*\d+ songs?$" }).Count) { throw 'the picker does not offer the own playlist' }
+        $offered = @($choices | Where-Object { $_ -cmatch "^$($script:ImportedPlaylist)\s*\d+ songs?$" })
         Press-Named 'Close'
         if ($offered.Count) { throw 'the picker offers adding songs to the imported playlist' }
         'listed as from Spotify; no rename, remove or reorder control (an own playlist has them); the picker does not offer it'

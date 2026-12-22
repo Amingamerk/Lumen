@@ -6,7 +6,8 @@ Drives the release lumen.exe through a milestone's acceptance checks and prints 
 Milestone 4 (the default): starts the app with --list (a throwaway library, so the user's own library is never touched), sends one
 search, puts the first 8 songs into a new playlist and checks the queue, playback, media keys, the Windows
 media session and Home on it. Needs a signed-in YouTube Music account and an interactive desktop: leave the
-window and the keyboard alone while it runs. Playback is muted.
+window and the keyboard alone while it runs. Playback is muted. Check 5 reads a song's id from that library
+(milestone-check-db.mjs, needs Node 24).
 
 Requests are paced: one search (Enter is sent at most twice, only if no result showed), streams for at most
 those 8 songs, no retries. A song that cannot be played stops the remaining checks.
@@ -105,7 +106,8 @@ function Select-Songs([string[]]$Names, [int]$Count) {
         $prefix = "Play $t by "
         for ($i = 0; $i -lt $plays.Count; $i++) {
             if ($plays[$i].StartsWith($prefix, [StringComparison]::Ordinal)) {
-                $artists[$t] = $plays[$i].Substring($prefix.Length)
+                # Of songs with one title the first is taken: its button is the one found by name.
+                if (-not $artists.ContainsKey($t)) { $artists[$t] = $plays[$i].Substring($prefix.Length) }
                 $plays.RemoveAt($i)
                 break
             }
@@ -125,6 +127,29 @@ function Select-Songs([string[]]$Names, [int]$Count) {
 function Get-QueueTitles([string[]]$ButtonNames) {
     foreach ($n in $ButtonNames) { if ($n -cmatch '^Move (.+)$') { $Matches[1] } }
 }
+
+$AutoplayHeading = 'Up next from recommendations'
+
+# The names in the queue panel up to the songs autoplay added, which differ from run to run.
+function Select-OwnQueue([string[]]$Names) {
+    foreach ($n in $Names) { if ($n -ceq $AutoplayHeading) { return }; $n }
+}
+
+# Whether a yt-dlp process is this app's: the one beside the exe, or the updated one in the app's update folder.
+function Test-ResolverPath([string]$Path, [string]$ExeDir, [string]$UpdateDir) {
+    if (-not $Path) { return $false }
+    foreach ($dir in $ExeDir, $UpdateDir) { if ($dir -and $Path.StartsWith($dir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true } }
+    $false
+}
+
+# What the player bar's words say about the song, or nothing for any other text. A loading song names its stage.
+function ConvertTo-Status([string]$Text) {
+    if ($Text -cin 'Loading…', 'Resolving…', 'Almost ready…', 'Buffering…') { 'Loading…' }
+    elseif ($Text -cin 'Reconnecting…', 'Ended', 'Could not play') { $Text }
+}
+
+# The YouTube id a yt-dlp run was started for, or nothing.
+function Get-ResolvedId([string]$CommandLine) { if ($CommandLine -cmatch 'watch\?v=([\w-]{11})\b') { $Matches[1] } }
 
 # Titles as playlist row numbers, so no song name has to be printed.
 function Format-Rows([string[]]$Titles, [object[]]$Songs) {
@@ -244,9 +269,10 @@ $SongCount = 8
 $script:rows = @()
 $script:halt = $null
 $script:songs = @()
-# Rows that have sounded, and whether a resolve was ever seen: check 5 rests on both.
+# Rows that have sounded. Check 5 rests on this and on the songs seen being resolved.
 $script:played = [Collections.Generic.HashSet[int]]::new()
-$script:resolverSeen = $false
+# The song each yt-dlp process seen was started for.
+$script:resolvedBy = @{}
 $app = $null
 
 function Log([string]$Message) {
@@ -317,17 +343,24 @@ function Get-Player {
                 elseif ($name -ceq 'Shuffle') { $v.Shuffle = [string](Get-Pattern $e 'Toggle').Current.ToggleState }
             } elseif ($type -eq [System.Windows.Automation.ControlType]::Slider) {
                 if ($name -ceq 'Seek') { $r = (Get-Range $e).Current; $v.Position = $r.Value; $v.Duration = $r.Maximum }
-            } elseif ($name -cin 'Loading…', 'Reconnecting…', 'Ended', 'Could not play') { $v.Status = $name }
+            } elseif ($status = ConvertTo-Status $name) { $v.Status = $status }
         }
         [pscustomobject]$v
     } catch [System.Windows.Automation.ElementNotAvailableException] { }
 }
-function Get-Queue {
+# The buttons in the queue panel and the heading above autoplay's songs, in order. No other text: a row could be a song
+# named "Move ...".
+function Get-QueueNames {
     $panel = Find-Named 'Queue' 'Group'
     if (-not $panel) { throw 'the queue panel is not open' }
-    $names = @(Get-Descendants $panel | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button } | ForEach-Object { $_.Current.Name })
-    Get-QueueTitles $names
+    $button = [System.Windows.Automation.ControlType]::Button
+    $text = [System.Windows.Automation.ControlType]::Text
+    @(Get-Descendants $panel | ForEach-Object { $_.Current } | Where-Object {
+            $_.ControlType -eq $button -or ($_.ControlType -eq $text -and $_.Name -ceq $AutoplayHeading) } | ForEach-Object Name)
 }
+function Get-Queue { Get-QueueTitles @(Get-QueueNames | Where-Object { $_ -cne $AutoplayHeading }) }
+# Without the songs autoplay added, which it may do whenever the queue runs short.
+function Get-OwnQueue { Get-QueueTitles (Select-OwnQueue (Get-QueueNames)) }
 function Title([int]$Row) { $script:songs[$Row - 1].Title }
 function PlayName([int]$Row) { "Play $(Title $Row) by $($script:songs[$Row - 1].Artists)" }
 function Now {
@@ -339,7 +372,7 @@ function Now {
 function Assert-Queue([int[]]$Rows, [string]$What) {
     $want = @($Rows | ForEach-Object { Title $_ })
     $seen = @{ titles = @() }
-    try { $null = Wait-Until { $seen.titles = @(Get-Queue); Test-SameList $want $seen.titles } 10 'queue' }
+    try { $null = Wait-Until { $seen.titles = @(Get-OwnQueue); Test-SameList $want $seen.titles } 10 'queue' }
     catch { throw "$What - queue shows rows $(Format-Rows $seen.titles $script:songs), expected $(Format-Rows $want $script:songs)" }
 }
 function Assert-Current([int]$Row, [double]$Seconds = 10) {
@@ -371,12 +404,27 @@ function Wait-Button([string]$Button, [string]$What, [double]$Seconds = 10) {
     catch { throw "$What - the player does not show $Button ($(Now))" }
 }
 
+# The app's yt-dlp processes that run now, each by its id and start time, as Windows uses an id again.
 function Get-Resolvers {
     $dir = Split-Path -Parent $opts.ExePath
-    $ids = @(Get-Process yt-dlp* -ErrorAction SilentlyContinue |
-            Where-Object { $_.Path -and $_.Path.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object Id)
-    if ($ids.Count) { $script:resolverSeen = $true }
-    $ids
+    $runs = @(Get-Process yt-dlp* -ErrorAction SilentlyContinue |
+            Where-Object { Test-ResolverPath $_.Path $dir (Join-Path $env:LOCALAPPDATA 'dev.lumen.player\yt-dlp-update') } |
+            # One that ends while it is read has no start time any more, and is not running.
+            ForEach-Object { if ($began = $_.StartTime) { "$($_.Id)/$($began.Ticks)" } })
+    foreach ($run in $runs) {
+        if ($script:resolvedBy.ContainsKey($run)) { continue }
+        # Gone again before it could be asked: tried once more on the next look.
+        $video = Get-ResolvedId (Get-CimInstance Win32_Process -Filter "ProcessId=$(($run -split '/')[0])" -ErrorAction SilentlyContinue).CommandLine
+        if ($video) { $script:resolvedBy[$run] = $video }
+    }
+    $runs
+}
+# The YouTube Music id of a playlist row, or nothing for a song from elsewhere.
+function Get-YouTubeId([int]$Row) {
+    . (Join-Path $PSScriptRoot 'milestone-check-m5.ps1')
+    $sql = 'SELECT (SELECT source_id FROM track_sources WHERE track_id = e.track_id AND kind = ''youtube'') AS id ' +
+    "FROM playlist_entries e JOIN playlists p ON p.id = e.playlist_id WHERE p.name = $(Format-Sql $Playlist) ORDER BY e.position"
+    @(Invoke-Sql $sql query)[$Row - 1].id
 }
 # Until no stream has been resolved for 8 s, which is longer than the app's 5 s spacing between runs.
 function Wait-Quiet {
@@ -446,7 +494,7 @@ function Add-ToPlaylist([int]$Row) {
         Press-Named 'Make and add'
     } else {
         # The picker's button reads as the name and how many songs it holds.
-        $held = if ($Row -eq 2) { '1 track' } else { "$($Row - 1) tracks" }
+        $held = if ($Row -eq 2) { '1 song' } else { "$($Row - 1) songs" }
         $dialog = @{}
         $null = Wait-Until {
             $dialog.choice = @(Find-All $app 'Button' | Where-Object { $_.Current.Name -cmatch "^$Playlist\s*$held$" })[0]
@@ -478,8 +526,16 @@ function Initialize-Playlist([int]$Count = $SongCount, [string]$Source) {
     foreach ($row in 1..$Count) { Add-ToPlaylist $row }
     Open-Playlist
     $want = @(1..$Count | ForEach-Object { PlayName $_ })
-    $got = @(Find-All $app 'Button' | ForEach-Object { $_.Current.Name } | Where-Object { $_ -cin $want })
-    if (-not (Test-SameList $want $got)) { throw "the playlist shows $($got.Count) of $Count rows in order" }
+    $titleOf = @{}
+    foreach ($row in 1..$Count) { $titleOf[(PlayName $row)] = Title $row }
+    # The rows are drawn a moment after the page opens.
+    $deadline = (Get-Date).AddSeconds(5)
+    do {
+        $got = @(Find-All $app 'Button' | ForEach-Object { $_.Current.Name } | Where-Object { $_ -cin $want })
+        $same = Test-SameList $want $got
+        if (-not $same) { Start-Sleep -Milliseconds 250 }
+    } until ($same -or (Get-Date) -gt $deadline)
+    if (-not $same) { throw "the playlist shows $($got.Count) of $Count rows in order: $(Format-Rows @($got | ForEach-Object { $titleOf[$_] }) $script:songs)" }
     Log "playlist of $Count songs ready"
 }
 
@@ -528,9 +584,9 @@ try {
     Invoke-Check 3 'Add to queue, play next, remove, reorder' {
         if ((Get-Player).Title -cne (Title 5)) { Start-Row 5 }
         $null = Wait-Playing 5
-        Wait-Quiet
-        # Paused, so that editing the queue asks for no streams.
+        # Paused, so that editing the queue asks for no streams, and before the wait, which can outlast a short song.
         Press-Player 'Pause'; Wait-Button 'Play' 'pause'
+        Wait-Quiet
         Open-Playlist
         Press-Named "Add $(Title 2) to the queue"; Assert-Queue 6, 7, 8, 2 'add to queue'
         Press-Named "Queue $(Title 1) to play next"; Assert-Queue 1, 6, 7, 8, 2 'play next'
@@ -540,12 +596,12 @@ try {
         $after = @(1, 8, 6, 2 | ForEach-Object { Title $_ })
         $previous = [Win]::GetForegroundWindow()
         try {
-            $sends = Invoke-KeyMove -Before $before -After $after -Read { Get-Queue } -Send {
+            $sends = Invoke-KeyMove -Before $before -After $after -Read { Get-OwnQueue } -Send {
                 if (-not (Set-AppForeground $app)) { throw 'could not bring the window to the foreground' }
                 Send-AppKey $app (Get-Named "Move $(Title 8)" 'Button') 0x26 0x48 -Extended -MustFocus
             }
         } catch {
-            throw "move up - $($_.Exception.Message); queue shows rows $(Format-Rows @(Get-Queue) $script:songs), expected 1,8,6,2"
+            throw "move up - $($_.Exception.Message); queue shows rows $(Format-Rows @(Get-OwnQueue) $script:songs), expected 1,8,6,2"
         } finally { [void][Win]::SetForegroundWindow($previous) }
         $note = if ($sends -gt 1) { ' (the first key press moved nothing, the second did)' } else { '' }
         "add: 6,7,8,2; play next: 1,6,7,8,2; remove 7: 1,6,8,2; arrow up on 8: 1,8,6,2$note"
@@ -564,20 +620,25 @@ try {
         "Next 5>6, Previous 6>5$note, end of 5 moved on to 6; queue followed each time"
     }
 
-    # Row 7 has not played yet: only resolving ahead can have its stream.
-    Invoke-Check 5 'Skip to a song resolved ahead starts no new resolve' {
+    # Row 7 has not played yet: only resolving ahead can have its stream. The skip lets the app resolve one song further
+    # on, such as one autoplay added, but none it has resolved already.
+    Invoke-Check 5 'Skip to a song resolved ahead resolves nothing again' {
         if ((Get-Player).Title -cne (Title 6)) { Start-Row 6 }
         $null = Wait-Playing 6
         Wait-Quiet
         if ($script:played.Contains(7)) { throw 'SKIP: row 7 had already played, so its stream may be kept from that' }
-        if (-not $script:resolverSeen) { throw 'no yt-dlp process was ever seen, so seeing none now would prove nothing' }
+        $before = @($script:resolvedBy.Values | Sort-Object -Unique)
+        $earlier = @($script:resolvedBy.Keys)
+        $row7 = Get-YouTubeId 7
+        if (-not $row7) { throw 'SKIP: row 7 is not a YouTube Music song' }
+        if ($row7 -cnotin $before) { throw 'row 7 was not seen being resolved ahead' }
         $button = Get-Named 'Next' 'Button' (Get-Named 'Player' 'Group')
-        $started = [Collections.Generic.HashSet[int]]::new()
+        $started = [Collections.Generic.HashSet[string]]::new()
         $seen = @{ first = $null; playing = $null }
         $clock = [Diagnostics.Stopwatch]::StartNew()
         Press $button
         while ($clock.Elapsed.TotalSeconds -lt 10) {
-            foreach ($id in @(Get-Resolvers)) { [void]$started.Add($id) }
+            foreach ($run in @(Get-Resolvers)) { [void]$started.Add($run) }
             if ($null -eq $seen.playing) {
                 $v = Get-Player
                 if ($v -and $v.Title -ceq (Title 7) -and $v.Button -ceq 'Pause' -and -not $v.Status) {
@@ -587,9 +648,14 @@ try {
             }
             Start-Sleep -Milliseconds 100
         }
-        if ($started.Count) { throw "$($started.Count) yt-dlp process(es) started within 10 s of Next" }
+        $new = @($started | Where-Object { $_ -notin $earlier })
+        $unknown = @($new | Where-Object { -not $script:resolvedBy.ContainsKey($_) })
+        if ($unknown.Count) { throw "$($unknown.Count) yt-dlp process(es) started after Next for a song that could not be read" }
+        $again = @($new | Where-Object { $script:resolvedBy[$_] -cin $before })
+        if ($again.Count) { throw "$($again.Count) song(s) resolved earlier were resolved again within 10 s of Next" }
+        if ($new.Count -gt 1) { throw "$($new.Count) yt-dlp processes started within 10 s of Next" }
         if ($null -eq $seen.playing -or $seen.playing -gt 5) { throw "row 7 was not seen moving within 5 s of Next ($(Now))" }
-        "row 7, never played before, clock moving $(Format-Seconds $seen.playing) after Next (it steps once a second); no yt-dlp process in 10 s"
+        "row 7, never played before, clock moving $(Format-Seconds $seen.playing) after Next (it steps once a second); no song resolved again in 10 s, new songs resolved ahead: $($new.Count)"
     }
 
     Invoke-Check 6 'Media keys with the window in the background' {
@@ -675,10 +741,10 @@ try {
         Press-Player 'Pause'; Wait-Button 'Play' 'pause'
         $listed = 2..8
         Assert-Queue $listed 'before shuffle'
-        $ordered = @(Get-Queue)
+        $ordered = @(Get-OwnQueue)
         Press-Player 'Shuffle'
         $seen = @{}
-        $null = Wait-Until { $seen.q = @(Get-Queue); (Get-Player).Shuffle -ceq 'On' -and -not (Test-SameList $ordered $seen.q) } 10 'shuffle on did not change the order'
+        $null = Wait-Until { $seen.q = @(Get-OwnQueue); (Get-Player).Shuffle -ceq 'On' -and -not (Test-SameList $ordered $seen.q) } 10 'shuffle on did not change the order'
         if (-not (Test-SameList @($ordered | Sort-Object -CaseSensitive) @($seen.q | Sort-Object -CaseSensitive))) { throw 'shuffle changed which songs wait' }
         $shuffled = Format-Rows $seen.q $script:songs
         Press-Player 'Shuffle'
@@ -691,12 +757,14 @@ try {
             Seek-NearEnd
             Assert-Current 1 45
             $null = Wait-Playing 1; Assert-Queue $listed 'repeat all wrap'
+            if (@(Get-Queue).Count -ne $listed.Count) { throw 'repeat all is on and autoplay added songs' }
             Press-Player 'Repeat all'
             $null = Wait-Until { (Get-Player).Repeat -ceq 'Repeat one' } 10 'repeat one did not turn on'
             Seek-NearEnd
             $null = Wait-Until { $v = Get-Player; $v.Position -ge $v.Duration - 7000 } 5 'the seek did not land near the end'
             $null = Wait-Until { $v = Get-Player; $v.Title -ceq (Title 1) -and $v.Position -lt 15000 } 45 'repeat one did not start row 1 again'
             $null = Wait-Playing 1; Assert-Queue $listed 'repeat one'
+            if (@(Get-Queue).Count -ne $listed.Count) { throw 'repeat one is on and autoplay added songs' }
         } finally {
             foreach ($i in 1..2) {
                 $mode = (Get-Player).Repeat
@@ -716,13 +784,13 @@ try {
         Start-Sleep 2
         Press-Named 'Home' 'Hyperlink'
         $card = "Play $(Title $row), $($script:songs[$row - 1].Artists)"
-        foreach ($shelf in 'Recently played', 'Liked songs') {
+        foreach ($shelf in 'Listen again', 'Liked songs') {
             $group = Get-Named $shelf 'Group'
             try { $null = Get-Named $card 'Button' $group }
             catch { throw "'$shelf' has no card for row $row" }
         }
         $group = Get-Named 'Your playlists' 'Group'
-        $null = Get-Named "$Playlist, playlist, $SongCount tracks" 'Hyperlink' $group
+        $null = Get-Named "$Playlist, playlist, $SongCount songs" 'Hyperlink' $group
         "row $row, played and liked, is on both song shelves; the playlist of $SongCount is under Your playlists"
     }
 } catch {

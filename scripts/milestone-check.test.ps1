@@ -72,6 +72,12 @@ Test-Case 'a repeated title is taken once' {
     Assert-Equal @('One', 'Two') @((Select-Songs $names -Count 2).Title) 'titles'
 }
 
+Test-Case 'of two songs with one title the first one''s artists are kept' {
+    $names = @('Play One by First', 'Add One to a playlist', 'Play One by Second', 'Add One to a playlist')
+    $songs = @(Select-Songs $names -Count 1)
+    Assert-Equal 'First' $songs[0].Artists 'artists'
+}
+
 Test-Case 'long mixes only fill up what ordinary songs leave' {
     $names = New-Names '1 hour of rain', 'One', 'Night mix', 'Two'
     Assert-Equal @('One', 'Two') @((Select-Songs $names -Count 2).Title) 'enough songs'
@@ -96,6 +102,32 @@ Test-Case 'the queue is read from the move handles, in order' {
 
 Test-Case 'an empty queue has no titles' {
     Assert-Equal 0 @(Get-QueueTitles @('Close queue')).Count 'count'
+}
+
+Test-Case 'songs autoplay added are not counted as the queue' {
+    $names = 'Move A', 'Move B', 'Up next from recommendations', 'Move C'
+    Assert-Equal @('A', 'B') @(Get-QueueTitles (Select-OwnQueue $names)) 'own songs'
+    Assert-Equal @('A', 'B') @(Get-QueueTitles (Select-OwnQueue $names[0..1])) 'no autoplay'
+    Assert-Equal 0 @(Get-QueueTitles (Select-OwnQueue $names[2..3])).Count 'only autoplay'
+}
+
+Test-Case 'a resolver is this app''s beside the exe or in the update folder' {
+    Assert-Equal $true (Test-ResolverPath 'C:\app\yt-dlp\yt-dlp.exe' 'C:\app' 'C:\data') 'bundled'
+    Assert-Equal $true (Test-ResolverPath 'c:\DATA\versions\1\yt-dlp.exe' 'C:\app' 'C:\data') 'updated'
+    Assert-Equal $false (Test-ResolverPath 'C:\application\yt-dlp.exe' 'C:\app' 'C:\data') 'another folder with the same start'
+    Assert-Equal $false (Test-ResolverPath '' 'C:\app' 'C:\data') 'no path'
+    Assert-Equal $false (Test-ResolverPath '\\server\yt-dlp.exe' 'C:\app' '') 'an empty folder holds nothing'
+}
+
+Test-Case 'every stage of loading counts as loading' {
+    foreach ($text in 'Loading…', 'Resolving…', 'Almost ready…', 'Buffering…') { Assert-Equal 'Loading…' (ConvertTo-Status $text) $text }
+    foreach ($text in 'Reconnecting…', 'Ended', 'Could not play') { Assert-Equal $text (ConvertTo-Status $text) $text }
+    Assert-Equal $null (ConvertTo-Status 'Some artist') 'other text'
+}
+
+Test-Case 'the song of a yt-dlp run is read from its command line' {
+    Assert-Equal 'a-b_c1234XY' (Get-ResolvedId 'yt-dlp.exe --retries 1 -- https://music.youtube.com/watch?v=a-b_c1234XY') 'id'
+    Assert-Equal $null (Get-ResolvedId '') 'no command line'
 }
 
 Test-Case 'titles are told as playlist row numbers' {
