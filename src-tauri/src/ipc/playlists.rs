@@ -71,6 +71,22 @@ fn create_and_notify(
     Ok(made)
 }
 
+/// Makes a playlist of the current song and what comes after it. The player is
+/// asked once and let go of before the library is written.
+fn save_queue_and_notify(
+    handle: &LibraryHandle,
+    player: &PlayerHandle,
+    name: &str,
+    sink: &impl EventSink,
+) -> Result<PlaylistSummary, IpcError> {
+    let (alone, ids) = player.songs_ahead();
+    let made = handle
+        .library()?
+        .create_playlist_of(name, alone.as_ref(), &ids)?;
+    announce(handle, &made.id, sink)?;
+    Ok(made)
+}
+
 fn rename_and_notify(
     handle: &LibraryHandle,
     id: &str,
@@ -280,6 +296,20 @@ pub async fn create_playlist<R: Runtime>(
     blocking(move || create_and_notify(&handle, &name, &app)).await
 }
 
+/// Saves what plays and what comes next as a playlist. The songs are taken from
+/// the player here: the UI holds only the rows it shows.
+#[tauri::command]
+pub async fn save_queue_as_playlist<R: Runtime>(
+    app: AppHandle<R>,
+    library: State<'_, LibraryHandle>,
+    player: State<'_, PlayerHandle>,
+    name: String,
+) -> Result<PlaylistSummary, IpcError> {
+    let handle = library.inner().clone();
+    let player = player.inner().clone();
+    blocking(move || save_queue_and_notify(&handle, &player, &name, &app)).await
+}
+
 #[tauri::command]
 pub async fn rename_playlist<R: Runtime>(
     app: AppHandle<R>,
@@ -451,6 +481,37 @@ mod tests {
         assert_eq!(names(&events[0]), [("Night shift", 0)]);
         assert_eq!(names(&events[2]), [("Night shift", 2)]);
         assert_eq!(names(&events[4]), [("Late", 1)]);
+    }
+
+    #[test]
+    fn saving_the_queue_keeps_what_is_ahead_and_leaves_the_queue_alone() {
+        let handle = handle();
+        let sink = RecordingSink::default();
+        for n in 1..=3 {
+            handle.library().unwrap().keep(&song(n)).unwrap();
+        }
+        let player = PlayerHandle::with_tracks(
+            Box::new(crate::audio::FakeEngine::default()),
+            Box::new(crate::audio::FakeTracks::of(3)),
+        );
+        let ids = crate::audio::FakeTracks::ids(3);
+        player.play_list(&sink, ids.clone(), 1, None).unwrap();
+        let before = player.state();
+
+        let made = save_queue_and_notify(&handle, &player, "Tonight", &sink).unwrap();
+
+        assert_eq!(made.track_count, 2);
+        let slice = handle
+            .library()
+            .unwrap()
+            .playlist_slice(&made.id, 0, 5)
+            .unwrap();
+        let saved: Vec<Uuid> = slice.tracks.iter().map(|row| row.id).collect();
+        assert_eq!(saved, ids[1..]);
+        assert_eq!(player.state().queue_revision, before.queue_revision);
+        let events = sink.playlists.borrow();
+        assert_eq!(events.last().unwrap().changed, Some(made.id.clone()));
+        assert_eq!(names(events.last().unwrap()), [("Tonight", 2)]);
     }
 
     #[test]

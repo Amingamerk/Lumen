@@ -110,6 +110,18 @@ export class PlaylistsStore {
     }
   }
 
+  /** Makes a playlist of what plays and what comes next, and says which. */
+  async saveQueue(name: string): Promise<PlaylistSummary | null> {
+    try {
+      const made = await this.#bridge.saveQueueAsPlaylist(name);
+      this.error = null;
+      return made;
+    } catch (error) {
+      setFailure(this, error);
+      return null;
+    }
+  }
+
   rename(id: string, name: string): Promise<boolean> {
     return this.#send(() => this.#bridge.renamePlaylist(id, name));
   }

@@ -40,6 +40,11 @@ export function createAppActions(
     playlists.stopChoosing();
   }
 
+  async function saveQueue(name: string) {
+    const made = await getPlaylists().saveQueue(name);
+    if (made) getPlayer().say(`Saved the queue as “${made.name}”`);
+  }
+
   async function addTo(playlistId: string) {
     const playlists = getPlaylists();
     const player = getPlayer();
@@ -57,5 +62,6 @@ export function createAppActions(
     createAndOpen,
     createAndAdd,
     addTo,
+    saveQueue,
   };
 }

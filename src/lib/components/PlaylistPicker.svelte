@@ -1,4 +1,7 @@
-<!-- Chooses the playlist a song goes into, or makes a new one for it. -->
+<!--
+  Chooses the playlist a song goes into, or makes a new one for it. Without a
+  song it only asks for the name of the playlist the Queue is saved as.
+-->
 <script lang="ts">
   import PlusIcon from '../icons/PlusIcon.svelte';
   import { releasePointerFocus } from '../focus';
@@ -7,17 +10,19 @@
   import Dialog from './ui/Dialog.svelte';
 
   interface Props {
-    /** The song's title, so the person knows which one. */
-    title: string;
+    /** The song's title, so the person knows which one. Absent for the Queue. */
+    title?: string;
     /** `null` until Rust has said. */
-    playlists: PlaylistSummary[] | null;
-    onchoose: (playlistId: string) => void;
-    /** Makes a playlist holding the song. */
+    playlists?: PlaylistSummary[] | null;
+    onchoose?: (playlistId: string) => void;
+    /** Makes a playlist holding the song, or the Queue. */
     oncreate: (name: string) => void;
     onclose: () => void;
   }
 
-  let { title, playlists, onchoose, oncreate, onclose }: Props = $props();
+  let { title, playlists = null, onchoose, oncreate, onclose }: Props = $props();
+
+  const song = $derived(title !== undefined);
 
   let name = $state('');
 
@@ -27,7 +32,11 @@
   }
 </script>
 
-<Dialog title={`Add “${title}” to a playlist`} initial="button, input" {onclose}>
+<Dialog
+  title={song ? `Add “${title}” to a playlist` : 'Save queue as playlist'}
+  initial={song ? 'button, input' : 'input'}
+  {onclose}
+>
   {#if playlists?.length}
     <ul class="picker-list scroller">
       {#each playlists as playlist (playlist.id)}
@@ -37,7 +46,7 @@
             class="nav-link h-11 w-full justify-between gap-3"
             onclick={(event) => {
               releasePointerFocus(event);
-              onchoose(playlist.id);
+              onchoose?.(playlist.id);
             }}
           >
             <span class="min-w-0 truncate">{playlist.name}</span>
@@ -48,7 +57,7 @@
         </li>
       {/each}
     </ul>
-  {:else if playlists}
+  {:else if song && playlists}
     <p class="text-ink-soft text-[15px]">
       You have no playlists yet. Make the first one here.
     </p>
@@ -66,8 +75,12 @@
       bind:value={name}
     />
     <button type="submit" class="chip" disabled={!name.trim()}>
-      <PlusIcon size={16} aria-hidden="true" />
-      <span class="ml-1">Make and add</span>
+      {#if song}
+        <PlusIcon size={16} aria-hidden="true" />
+        <span class="ml-1">Make and add</span>
+      {:else}
+        Save
+      {/if}
     </button>
   </form>
 </Dialog>

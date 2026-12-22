@@ -527,3 +527,87 @@ fn a_playlist_lists_every_track_in_order_repeats_included() {
         Err(LibraryError::NoPlaylist { .. })
     ));
 }
+
+#[test]
+fn a_playlist_made_of_songs_holds_them_in_order_as_often_as_given() {
+    let (library, _) = memory();
+    for n in 1..=3 {
+        library.keep(&song(n)).unwrap();
+    }
+    // 9 is a song the library no longer has.
+    let ids = [3, 1, 9, 3, 2].map(Uuid::from_u128);
+
+    let made = library
+        .create_playlist_of("  Tonight ", None, &ids)
+        .unwrap();
+
+    assert_eq!((made.name.as_str(), made.track_count), ("Tonight", 4));
+    assert_eq!(
+        songs_of(&library, &made.id),
+        ["Song 3", "Song 1", "Song 3", "Song 2"]
+    );
+    assert_eq!(library.playlists().unwrap(), [made]);
+}
+
+#[test]
+fn a_song_new_to_the_library_is_kept_and_comes_first() {
+    let (library, _) = memory();
+    library.keep(&song(2)).unwrap();
+
+    let made = library
+        .create_playlist_of("Mix", Some(&song(1)), &[Uuid::from_u128(2)])
+        .unwrap();
+
+    assert_eq!(songs_of(&library, &made.id), ["Song 1", "Song 2"]);
+}
+
+#[test]
+fn every_one_of_a_long_list_of_songs_goes_into_the_playlist() {
+    let (library, _) = memory();
+    let songs: Vec<_> = (1..=5_000).map(song).collect();
+    let ids: Vec<Uuid> = songs.iter().map(|song| song.id).collect();
+    library
+        .create_playlist_with("source", "Source", &songs)
+        .unwrap();
+
+    let made = library.create_playlist_of("Long", None, &ids).unwrap();
+
+    assert_eq!(made.track_count, 5_000);
+    let last = library.playlist_slice(&made.id, 4_999, 1).unwrap();
+    assert_eq!(last.tracks[0].id, ids[4_999]);
+}
+
+#[test]
+fn a_playlist_of_songs_needs_a_name_and_a_song() {
+    let (library, _) = memory();
+    library.keep(&song(1)).unwrap();
+
+    let blank = library.create_playlist_of(" ", None, &[Uuid::from_u128(1)]);
+    let empty = library.create_playlist_of("Mix", None, &[Uuid::from_u128(9)]);
+
+    assert!(matches!(blank, Err(LibraryError::BlankName)), "{blank:?}");
+    assert!(
+        matches!(empty, Err(LibraryError::NothingToSave)),
+        "{empty:?}"
+    );
+    assert_eq!(library.playlists().unwrap(), []);
+}
+
+#[test]
+fn a_playlist_of_songs_that_fails_leaves_nothing_behind() {
+    let (library, _) = memory();
+    library.keep(&song(2)).unwrap();
+    library
+        .conn()
+        .execute_batch(
+            "CREATE TEMP TRIGGER full BEFORE INSERT ON playlist_entries
+             WHEN NEW.position = 1 BEGIN SELECT RAISE(ABORT, 'full'); END",
+        )
+        .unwrap();
+
+    let failed = library.create_playlist_of("Mix", Some(&song(1)), &[Uuid::from_u128(2)]);
+
+    assert!(failed.is_err());
+    assert_eq!(library.playlists().unwrap(), []);
+    assert_eq!(library.track(Uuid::from_u128(1)).unwrap(), None);
+}

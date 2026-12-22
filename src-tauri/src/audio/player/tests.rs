@@ -1286,3 +1286,14 @@ fn what_the_player_does_by_itself_overtakes_no_press() {
     assert_eq!(track_of(&player.state()), 25);
     assert!(player.is_latest_press(press));
 }
+
+#[test]
+fn a_song_playing_by_itself_is_ahead_as_the_library_would_keep_it() {
+    let (player, _) = playing_alone(1, 1);
+
+    let (alone, ids) = player.songs_ahead();
+
+    assert_eq!(alone, player.current_track());
+    assert_eq!(alone.map(|track| track.id), Some(Uuid::from_u128(1)));
+    assert!(ids.is_empty());
+}

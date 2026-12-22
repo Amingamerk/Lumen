@@ -27,9 +27,10 @@
     player: PlayerStore;
     queue: QueueStore;
     onclose: () => void;
+    onsave?: () => void;
   }
 
-  let { player, queue, onclose }: Props = $props();
+  let { player, queue, onclose, onsave }: Props = $props();
 
   const ROW_HEIGHT = 56;
   const OVERSCAN = 6;
@@ -195,6 +196,7 @@
     {view}
     {upcoming}
     {playedCount}
+    {onsave}
     onToggleView={() => {
       showing = view === 'history' ? 'next' : 'history';
     }}

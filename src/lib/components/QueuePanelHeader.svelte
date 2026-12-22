@@ -10,15 +10,30 @@
     upcoming: number;
     playedCount: number;
     onToggleView: () => void;
+    /** Asks for a name to save the Queue under. */
+    onsave?: () => void;
   }
 
-  let { player, onclose, view, upcoming, playedCount, onToggleView }: Props = $props();
+  let { player, onclose, view, upcoming, playedCount, onToggleView, onsave }: Props = $props();
 
   const current = $derived(player.state?.current ?? null);
 </script>
 
 <div class="flex items-center justify-between gap-3" data-titlebar>
-  <h2 class="shelf-title">Queue</h2>
+  <h2 class="shelf-title mr-auto">Queue</h2>
+  <!-- In the title row: the row under it already holds two buttons. -->
+  {#if onsave && view === 'next' && (current || upcoming > 0)}
+    <button
+      type="button"
+      class="btn btn-secondary btn-sm"
+      onclick={(event) => {
+        releasePointerFocus(event);
+        onsave();
+      }}
+    >
+      Save as playlist
+    </button>
+  {/if}
   <button
     type="button"
     class="step"

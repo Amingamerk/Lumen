@@ -329,6 +329,48 @@ impl Library {
         summary(&conn, id)
     }
 
+    /// Makes a playlist after the others holding `first`, kept if the library
+    /// has not got it, and then the songs `ids`, in their order and as often as
+    /// given. An id the library does not keep is left out. All of it is written,
+    /// or nothing: also when no song is left to write.
+    pub fn create_playlist_of(
+        &self,
+        name: &str,
+        first: Option<&Track>,
+        ids: &[Uuid],
+    ) -> Result<PlaylistSummary, LibraryError> {
+        let name = clean(name)?;
+        let now = super::sql_int(self.now_ms());
+        let id = Uuid::new_v4().to_string();
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO playlists (id, name) VALUES (?1, ?2)",
+            params![id, name],
+        )?;
+        let first = first.map(|track| tracks::ensure(&tx, track)).transpose()?;
+        let mut position: usize = 0;
+        {
+            // The place is counted here: asking the table for each song would
+            // make a long queue slow to save.
+            let mut insert = tx.prepare(
+                "INSERT INTO playlist_entries (playlist_id, position, track_id, added_at)
+                 SELECT ?1, ?2, id, ?4 FROM tracks WHERE id = ?3",
+            )?;
+            for track in first.iter().chain(ids) {
+                // Before the entry goes in: it asks whether one is there.
+                matches::skip_lookup_unless_imported(&tx, *track)?;
+                let track = track.to_string();
+                position += insert.execute(params![id, super::sql_int(position), track, now])?;
+            }
+        }
+        if position == 0 {
+            return Err(LibraryError::NothingToSave);
+        }
+        tx.commit()?;
+        summary(&conn, &id)
+    }
+
     /// Renames a playlist. Giving it the name it has changes nothing.
     pub fn rename_playlist(&self, id: &str, name: &str) -> Result<PlaylistSummary, LibraryError> {
         let name = clean(name)?;

@@ -89,3 +89,47 @@ describe('QueuePanel', () => {
     expect(screen.queryByRole('button', { name: 'Show history' })).toBeNull();
   });
 });
+
+describe('QueuePanel, saving as a playlist', () => {
+  const current = queueSlice(0, 1, 1, 1).items[0];
+  const playing = { key: 9, track: current.track, autoplay: false, alone: false };
+  const offered = () => screen.queryByRole('button', { name: 'Save as playlist' });
+
+  function panel(overrides: Parameters<typeof playerState>[0]) {
+    const bridge = fakeBridge();
+    bridge.snapshotState = playerState(overrides);
+    const { player, queue } = appStores(bridge);
+    player.state = bridge.snapshotState;
+    const onsave = vi.fn();
+    render(QueuePanel, { props: { player, queue, onclose: () => {}, onsave } });
+    return { onsave };
+  }
+
+  it('is offered for songs that come next', async () => {
+    const { onsave } = panel({ upcoming: 2 });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Save as playlist' }));
+
+    expect(onsave).toHaveBeenCalledOnce();
+  });
+
+  it('is offered for a song with nothing after it', () => {
+    panel({ current: playing, upcoming: 0 });
+
+    expect(offered()).toBeTruthy();
+  });
+
+  it('is not offered for an empty queue', () => {
+    panel({ current: null, upcoming: 0 });
+
+    expect(offered()).toBeNull();
+  });
+
+  it('is not offered in the history view', async () => {
+    panel({ current: playing, upcoming: 1, history: 2, queueRevision: 1 });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Show history' }));
+
+    expect(offered()).toBeNull();
+  });
+});

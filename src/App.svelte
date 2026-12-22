@@ -82,6 +82,8 @@
 
   const route = $derived(store.navigation?.route);
   let nowPlayingOpen = $state(false);
+  /** Whether the name to save the Queue under is being asked for. */
+  let savingQueue = $state(false);
   $effect(() => {
     if (!player.state?.current) untrack(closeNowPlaying);
   });
@@ -181,6 +183,7 @@
     createAndOpen,
     createAndAdd,
     addTo,
+    saveQueue,
   } = createAppActions(() => player, () => playlists, () => store);
 
   /** Where every service is connected; prompts elsewhere send the user here. */
@@ -553,7 +556,12 @@
 {#snippet queuePanel()}
   {@const QueuePanel = queuePanelView.current}
   {#if QueuePanel}
-    <QueuePanel {player} {queue} onclose={() => void store.toggleQueue()} />
+    <QueuePanel
+      {player}
+      {queue}
+      onclose={() => void store.toggleQueue()}
+      onsave={() => (savingQueue = true)}
+    />
   {/if}
 {/snippet}
 
@@ -598,6 +606,19 @@
         onchoose={(playlistId) => void addTo(playlistId)}
         oncreate={(name) => void createAndAdd(name)}
         onclose={() => playlists.stopChoosing()}
+      />
+    {/if}
+  {/if}
+
+  {#if savingQueue}
+    {@const PlaylistPicker = playlistPicker.current}
+    {#if PlaylistPicker}
+      <PlaylistPicker
+        oncreate={(name) => {
+          savingQueue = false;
+          void saveQueue(name);
+        }}
+        onclose={() => (savingQueue = false)}
       />
     {/if}
   {/if}

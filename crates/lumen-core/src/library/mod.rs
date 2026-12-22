@@ -82,6 +82,8 @@ pub enum LibraryError {
     Folder(#[from] std::io::Error),
     #[error("a playlist needs a name")]
     BlankName,
+    #[error("there is nothing in the queue to save")]
+    NothingToSave,
     #[error("that song is not one imported from Spotify with a match to change")]
     NotImported,
     #[error("there is no playlist with the id “{id}”")]
