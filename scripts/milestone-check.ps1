@@ -270,7 +270,7 @@ $script:halt = $null
 $script:songs = @()
 # Rows that have sounded. Check 5 rests on this and on the songs seen being resolved.
 $script:played = [Collections.Generic.HashSet[int]]::new()
-# The song each yt-dlp process seen was started for, by process id.
+# The song each yt-dlp process seen was started for.
 $script:resolvedBy = @{}
 $app = $null
 
@@ -403,17 +403,26 @@ function Wait-Button([string]$Button, [string]$What, [double]$Seconds = 10) {
     catch { throw "$What - the player does not show $Button ($(Now))" }
 }
 
+# The app's yt-dlp processes that run now, each by its id and start time, as Windows uses an id again.
 function Get-Resolvers {
     $dir = Split-Path -Parent $opts.ExePath
-    $ids = @(Get-Process yt-dlp* -ErrorAction SilentlyContinue |
-            Where-Object { Test-ResolverPath $_.Path $dir (Join-Path $env:LOCALAPPDATA 'dev.lumen.player\yt-dlp-update') } | ForEach-Object Id)
-    foreach ($id in $ids) {
-        if ($script:resolvedBy.ContainsKey($id)) { continue }
+    $runs = @(Get-Process yt-dlp* -ErrorAction SilentlyContinue |
+            Where-Object { Test-ResolverPath $_.Path $dir (Join-Path $env:LOCALAPPDATA 'dev.lumen.player\yt-dlp-update') } |
+            ForEach-Object { "$($_.Id)/$($_.StartTime.Ticks)" })
+    foreach ($run in $runs) {
+        if ($script:resolvedBy.ContainsKey($run)) { continue }
         # Gone again before it could be asked: tried once more on the next look.
-        $video = Get-ResolvedId (Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue).CommandLine
-        if ($video) { $script:resolvedBy[$id] = $video }
+        $video = Get-ResolvedId (Get-CimInstance Win32_Process -Filter "ProcessId=$(($run -split '/')[0])" -ErrorAction SilentlyContinue).CommandLine
+        if ($video) { $script:resolvedBy[$run] = $video }
     }
-    $ids
+    $runs
+}
+# The YouTube Music id of a playlist row, or nothing for a song from elsewhere.
+function Get-YouTubeId([int]$Row) {
+    . (Join-Path $PSScriptRoot 'milestone-check-m5.ps1')
+    $sql = 'SELECT (SELECT source_id FROM track_sources WHERE track_id = e.track_id AND kind = ''youtube'') AS id ' +
+    "FROM playlist_entries e JOIN playlists p ON p.id = e.playlist_id WHERE p.name = $(Format-Sql $Playlist) ORDER BY e.position"
+    @(Invoke-Sql $sql query)[$Row - 1].id
 }
 # Until no stream has been resolved for 8 s, which is longer than the app's 5 s spacing between runs.
 function Wait-Quiet {
@@ -515,6 +524,8 @@ function Initialize-Playlist([int]$Count = $SongCount, [string]$Source) {
     foreach ($row in 1..$Count) { Add-ToPlaylist $row }
     Open-Playlist
     $want = @(1..$Count | ForEach-Object { PlayName $_ })
+    $titleOf = @{}
+    foreach ($row in 1..$Count) { $titleOf[(PlayName $row)] = Title $row }
     # The rows are drawn a moment after the page opens.
     $deadline = (Get-Date).AddSeconds(5)
     do {
@@ -522,7 +533,7 @@ function Initialize-Playlist([int]$Count = $SongCount, [string]$Source) {
         $same = Test-SameList $want $got
         if (-not $same) { Start-Sleep -Milliseconds 250 }
     } until ($same -or (Get-Date) -gt $deadline)
-    if (-not $same) { throw "the playlist shows $($got.Count) of $Count rows in order: $($got -join '; ')" }
+    if (-not $same) { throw "the playlist shows $($got.Count) of $Count rows in order: $(Format-Rows @($got | ForEach-Object { $titleOf[$_] }) $script:songs)" }
     Log "playlist of $Count songs ready"
 }
 
@@ -616,14 +627,16 @@ try {
         if ($script:played.Contains(7)) { throw 'SKIP: row 7 had already played, so its stream may be kept from that' }
         $before = @($script:resolvedBy.Values | Sort-Object -Unique)
         $earlier = @($script:resolvedBy.Keys)
-        if ($before.Count -lt 2) { throw 'fewer than 2 songs were seen being resolved, so seeing none again would prove nothing' }
+        $row7 = Get-YouTubeId 7
+        if (-not $row7) { throw 'SKIP: row 7 is not a YouTube Music song' }
+        if ($row7 -cnotin $before) { throw 'row 7 was not seen being resolved ahead' }
         $button = Get-Named 'Next' 'Button' (Get-Named 'Player' 'Group')
-        $started = [Collections.Generic.HashSet[int]]::new()
+        $started = [Collections.Generic.HashSet[string]]::new()
         $seen = @{ first = $null; playing = $null }
         $clock = [Diagnostics.Stopwatch]::StartNew()
         Press $button
         while ($clock.Elapsed.TotalSeconds -lt 10) {
-            foreach ($id in @(Get-Resolvers)) { [void]$started.Add($id) }
+            foreach ($run in @(Get-Resolvers)) { [void]$started.Add($run) }
             if ($null -eq $seen.playing) {
                 $v = Get-Player
                 if ($v -and $v.Title -ceq (Title 7) -and $v.Button -ceq 'Pause' -and -not $v.Status) {
@@ -640,7 +653,7 @@ try {
         if ($again.Count) { throw "$($again.Count) song(s) resolved earlier were resolved again within 10 s of Next" }
         if ($new.Count -gt 1) { throw "$($new.Count) yt-dlp processes started within 10 s of Next" }
         if ($null -eq $seen.playing -or $seen.playing -gt 5) { throw "row 7 was not seen moving within 5 s of Next ($(Now))" }
-        "row 7, never played before, clock moving $(Format-Seconds $seen.playing) after Next (it steps once a second); no song resolved again in 10 s, $($new.Count) new one resolved ahead"
+        "row 7, never played before, clock moving $(Format-Seconds $seen.playing) after Next (it steps once a second); no song resolved again in 10 s, new songs resolved ahead: $($new.Count)"
     }
 
     Invoke-Check 6 'Media keys with the window in the background' {
@@ -742,12 +755,14 @@ try {
             Seek-NearEnd
             Assert-Current 1 45
             $null = Wait-Playing 1; Assert-Queue $listed 'repeat all wrap'
+            if (@(Get-Queue).Count -ne $listed.Count) { throw 'repeat all is on and autoplay added songs' }
             Press-Player 'Repeat all'
             $null = Wait-Until { (Get-Player).Repeat -ceq 'Repeat one' } 10 'repeat one did not turn on'
             Seek-NearEnd
             $null = Wait-Until { $v = Get-Player; $v.Position -ge $v.Duration - 7000 } 5 'the seek did not land near the end'
             $null = Wait-Until { $v = Get-Player; $v.Title -ceq (Title 1) -and $v.Position -lt 15000 } 45 'repeat one did not start row 1 again'
             $null = Wait-Playing 1; Assert-Queue $listed 'repeat one'
+            if (@(Get-Queue).Count -ne $listed.Count) { throw 'repeat one is on and autoplay added songs' }
         } finally {
             foreach ($i in 1..2) {
                 $mode = (Get-Player).Repeat
