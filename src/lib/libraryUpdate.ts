@@ -1,6 +1,6 @@
 // What an update of an import says: how far it is, and what it changed.
 
-import { countLabel, formatNumber } from './format';
+import { countLabel, formatClock, formatNumber } from './format';
 import type { SoundcloudImport, SpotifyImport, UpdateChanges, YoutubeImport } from './ipc';
 import type { SourceKind } from './ipc';
 
@@ -18,6 +18,10 @@ export function updateStep(status: AnyImport): string {
   }
   return 'Checking for new songs…';
 }
+
+/** What an update says while the service has asked for a wait. */
+export const updateWait = (untilMs: number): string =>
+  `Asked to slow down, goes on after ${formatClock(untilMs)}`;
 
 /** What an update changed, in the words of its notice. */
 export function changesMessage({ songs, playlists }: UpdateChanges): string {

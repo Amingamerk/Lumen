@@ -3,8 +3,7 @@
   stands while the page shows no one service.
 -->
 <script lang="ts">
-  import { formatClock } from '../format';
-  import { isUpdating, updateStep, type AnyImport } from '../libraryUpdate';
+  import { isUpdating, updateStep, updateWait, type AnyImport } from '../libraryUpdate';
   import type { SourceKind } from '../ipc';
   import { SOURCE_NAMES } from '../sources';
 
@@ -34,7 +33,7 @@
       case 'importing':
         return updateStep(status);
       case 'coolingDown':
-        return `Asked to slow down, goes on after ${formatClock(status.untilMs)}`;
+        return updateWait(status.untilMs);
       case 'stopped':
         return `The update stopped: ${status.message}.`;
       case 'paused':

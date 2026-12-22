@@ -2,7 +2,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { fakeBridge, tracks } from '../lib/testing';
 import { deferred } from '../lib/testing/deferred';
-import type { PullPlaylistResult } from '../lib/ipc';
+import type { PullPlaylistResult, SpotifyImport } from '../lib/ipc';
+import { formatClock } from '../lib/format';
+import { spotifyImport } from '../lib/testing/fixtures';
 import { LibraryStore } from '../lib/stores/library.svelte';
 import { PlaylistsStore } from '../lib/stores/playlists.svelte';
 import Playlist from './Playlist.svelte';
@@ -16,7 +18,8 @@ async function open(importedFrom?: 'spotify' | 'youtube' | 'soundcloud') {
   const playlists = new PlaylistsStore(bridge);
   await playlists.connect();
   const said: string[] = [];
-  render(Playlist, {
+  const view = render(Playlist, {
+    spotify: null,
     playlists,
     library,
     id: 'mine',
@@ -26,7 +29,8 @@ async function open(importedFrom?: 'spotify' | 'youtube' | 'soundcloud') {
     onqueue: () => {},
     onsay: (message: string) => said.push(message),
   });
-  return { bridge, said };
+  const tell = (spotify: SpotifyImport) => view.rerender({ spotify });
+  return { bridge, said, tell };
 }
 
 describe('Playlist', () => {
@@ -86,5 +90,53 @@ describe('Playlist', () => {
       ).toBe(false),
     );
     expect(said).toEqual([]);
+  });
+
+  const untilMs = new Date(2026, 9, 14, 15, 30).getTime();
+  const waiting = () =>
+    spotifyImport({ revision: 1, state: 'coolingDown', untilMs, update: true });
+  const line = `Spotify: Asked to slow down, goes on after ${formatClock(untilMs)}`;
+  const spoken = () => screen.getByRole('status').textContent?.trim();
+
+  it.each([
+    ['goes on', spotifyImport({ revision: 2, state: 'importing', update: true })],
+    ['ends', spotifyImport({ revision: 2, state: 'done', update: true })],
+    ['is cancelled', spotifyImport({ revision: 2, state: 'idle' })],
+  ])('says why a Spotify pull waits, until it %s', async (_, after) => {
+    const { tell } = await open('spotify');
+    // The live region is there before its words, so they are read out.
+    const region = screen.getByRole('status');
+    expect(region.textContent?.trim()).toBe('');
+
+    await tell(waiting());
+    expect(spoken()).toBe(line);
+    expect(screen.getByRole('status')).toBe(region);
+
+    await tell(after);
+    expect(spoken()).toBe('');
+  });
+
+  it('leaves the words alone when the same wait is told again, so they are read once', async () => {
+    const { tell } = await open('spotify');
+    await tell(waiting());
+    const changes: MutationRecord[] = [];
+    const watcher = new MutationObserver((records) => changes.push(...records));
+    watcher.observe(screen.getByRole('status'), {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+
+    await tell({ ...waiting(), revision: 2, read: 3 });
+    changes.push(...watcher.takeRecords());
+    watcher.disconnect();
+
+    expect(changes).toEqual([]);
+  });
+
+  it('says nothing of a Spotify wait on a playlist from another service', async () => {
+    const { tell } = await open('youtube');
+    await tell(waiting());
+    expect(screen.queryByText(line)).toBeNull();
   });
 });
