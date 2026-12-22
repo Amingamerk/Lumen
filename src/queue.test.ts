@@ -386,3 +386,123 @@ describe('removing and clearing', () => {
     await waitFor(() => expect(bridge.queueRequests.length).toBeGreaterThan(before));
   });
 });
+
+// The panel asks for rows in blocks of 25, so most scrolling asks for nothing.
+describe('rows asked for in blocks', () => {
+  const VIEW = 10;
+
+  /** Gives the open panel a height, and returns a way to scroll it to `top` pixels. */
+  function scrolling() {
+    const scroller = list().parentElement as HTMLElement;
+    Object.defineProperty(scroller, 'clientHeight', { value: VIEW * ROW, configurable: true });
+    scroller.getBoundingClientRect = () => new DOMRect(0, 100);
+    return async (top: number) => {
+      list().getBoundingClientRect = () => new DOMRect(0, 100 - top, 320, 300 * ROW);
+      await fireEvent.scroll(scroller);
+    };
+  }
+
+  /** Every row in view at `top` is inside the range asked for last. */
+  function expectCovered(requests: { offset: number; limit: number }[], top: number, total: number) {
+    const { offset, limit } = requests.at(-1) ?? { offset: 0, limit: 0 };
+    expect(offset, `first row at ${top}px`).toBeLessThanOrEqual(Math.floor(top / ROW));
+    expect(offset + limit, `last row at ${top}px`).toBeGreaterThanOrEqual(
+      Math.min(Math.ceil(top / ROW) + VIEW, total),
+    );
+  }
+
+  it('asks at most 20 times over 200 rows, always with every row in view', async () => {
+    const bridge = await open(4999);
+    const scrollTo = scrolling();
+    await scrollTo(0);
+    const before = bridge.queueRequests.length;
+
+    for (let top = 14; top <= 200 * ROW; top += 14) {
+      await scrollTo(top);
+      expectCovered(bridge.queueRequests, top, 4999);
+    }
+
+expect(bridge.queueRequests.length - before).toBeLessThanOrEqual(20);
+    for (const { limit } of bridge.queueRequests) expect(limit).toBeLessThanOrEqual(75);
+    // 800 scroll events take jsdom longer than a test is normally given.
+  }, 30_000);
+
+  it('covers the last rows, and again when the queue shrinks under the view', async () => {
+    const bridge = await open(240);
+    const scrollTo = scrolling();
+
+    await scrollTo((240 - VIEW) * ROW);
+    expectCovered(bridge.queueRequests, (240 - VIEW) * ROW, 240);
+    expect(await panel().findByRole('button', { name: 'Move Track 240' })).toBeTruthy();
+
+    bridge.answerQueue = (offset, limit) => queueSlice(offset, limit, 30, 2);
+    bridge.emitPlayer(playerState({ revision: 2, upcoming: 30, queueRevision: 2 }));
+    await waitFor(() => expect(bridge.queueRequests.at(-1)?.offset).toBeLessThan(30));
+    // jsdom has no layout: a browser pulls the scroll back up to the shorter list.
+    await scrollTo((30 - VIEW) * ROW);
+
+    expect(await panel().findByRole('button', { name: 'Move Track 30' })).toBeTruthy();
+    expectCovered(bridge.queueRequests, (30 - VIEW) * ROW, 30);
+  });
+
+  it('keeps the heading when the first row drawn starts a block', async () => {
+    const bridge = fakeBridge();
+    const answer = (offset: number, limit: number) => {
+      const slice = queueSlice(offset, limit, 100);
+      for (const [index, item] of slice.items.entries()) item.autoplay = offset + index >= 25;
+      return slice;
+    };
+    await open(100, bridge);
+    bridge.answerQueue = answer;
+    const scrollTo = scrolling();
+
+    // Six spare rows above the view: the first row drawn is position 25.
+    await scrollTo(31 * ROW);
+    await panel().findByRole('button', { name: 'Move Track 26' });
+
+    expect(panel().getAllByText('Up next from recommendations')).toHaveLength(1);
+    expect(bridge.queueRequests.at(-1)?.offset).toBe(0);
+  });
+
+  it('drags and moves by key across a block edge', async () => {
+    const bridge = await open(100);
+    const scrollTo = scrolling();
+    await scrollTo(22 * ROW);
+    await panel().findByRole('button', { name: 'Move Track 30' });
+    const row = (position: number) => ({
+      clientY: 100 + (position - 22) * ROW + 10,
+      button: 0,
+      pointerId: 1,
+    });
+
+    await fireEvent.pointerDown(handle('Track 24'), row(23));
+    await fireEvent.pointerMove(list(), row(28));
+    await fireEvent.pointerUp(list(), row(28));
+    await fireEvent.keyDown(handle('Track 25'), { key: 'ArrowDown' });
+    await fireEvent.keyDown(handle('Track 26'), { key: 'ArrowUp' });
+    await fireEvent.click(panel().getByRole('button', { name: 'Remove Track 26 from the queue' }));
+
+    expect(bridge.commands).toEqual([
+      ['moveQueueEntry', 33, 38],
+      ['moveQueueEntry', 34, 36],
+      ['moveQueueEntry', 35, 34],
+      ['removeQueueEntry', 35],
+    ]);
+  });
+
+  it('asks for the history in blocks too', async () => {
+    const bridge = await open(3);
+    bridge.answerHistory = (offset, limit) => queueSlice(offset, limit, 500);
+    bridge.emitPlayer(playerState({ revision: 2, upcoming: 3, history: 500, queueRevision: 2 }));
+    await fireEvent.click(await panel().findByRole('button', { name: 'Show history' }));
+    await waitFor(() => expect(items().length).toBeGreaterThan(0));
+    const scrollTo = scrolling();
+
+    for (let top = 0; top <= 100 * ROW; top += ROW) {
+      await scrollTo(top);
+      expectCovered(bridge.historyRequests, top, 500);
+    }
+
+    expect(bridge.historyRequests.length).toBeLessThanOrEqual(10);
+  });
+});
