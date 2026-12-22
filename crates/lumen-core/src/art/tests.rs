@@ -42,12 +42,12 @@ struct FakeHost {
     answers: Arc<Mutex<HashMap<String, Answer>>>,
     asked: Arc<Mutex<Vec<String>>>,
     /// While set, no answer comes until it is taken away.
-    held: Arc<Mutex<bool>>,
+    held: tokio::sync::watch::Sender<bool>,
 }
 
 impl FakeHost {
     fn hold(&self, held: bool) {
-        *self.held.lock().unwrap() = held;
+        self.held.send_replace(held);
     }
 
     fn serving(self, address: &str, answer: Result<Vec<u8>, FetchError>) -> Self {
@@ -70,9 +70,8 @@ impl Fetch for FakeHost {
         for _ in 0..5 {
             tokio::task::yield_now().await;
         }
-        while *self.held.lock().unwrap() {
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
+        let mut held = self.held.subscribe();
+        held.wait_for(|held| !held).await.unwrap();
         self.answers
             .lock()
             .unwrap()
@@ -691,4 +690,134 @@ async fn the_full_size_counts_against_the_disk_cap() {
     assert_eq!(host.asked(), Vec::<String>::new());
     cache.get(&covers[0], Size::Full).await.unwrap();
     assert_eq!(host.asked(), vec![covers[0].clone()]);
+}
+
+fn numbered(n: u8) -> String {
+    format!("https://i.ytimg.com/vi/cover{n}/hq720.jpg")
+}
+
+/// A cache over an image host that serves covers 0 to `count` and answers none
+/// of them until it is let go.
+fn held_covers(
+    count: u8,
+) -> (
+    FakeHost,
+    tempfile::TempDir,
+    Arc<ArtCache<FakeHost, HandClock>>,
+) {
+    let host = (0..count).fold(FakeHost::default(), |host, n| {
+        host.serving(&numbered(n), Ok(picture(n, 96, 96)))
+    });
+    host.hold(true);
+    let (dir, cache) = open(&host);
+    (host, dir, Arc::new(cache))
+}
+
+type Caller = tokio::task::JoinHandle<Result<(), ArtError>>;
+
+/// Asks for cover `n` and returns once the request has its share in the fetch,
+/// so requests reach the fetch slots in the order of these calls. That needs the
+/// one-thread runtime and a host that is still holding its answers.
+async fn ask(cache: &Arc<ArtCache<FakeHost, HandClock>>, n: u8) -> Caller {
+    let shares = || -> usize {
+        let inflight = lock(&cache.inflight);
+        inflight
+            .values()
+            .map(|cell| Arc::strong_count(cell) - 1)
+            .sum()
+    };
+    let before = shares();
+    let cache_for_task = Arc::clone(cache);
+    let caller = tokio::spawn(async move {
+        let got = cache_for_task.get(&numbered(n), Size::Small).await;
+        got.map(|_| ())
+    });
+    while shares() == before {
+        tokio::task::yield_now().await;
+    }
+    caller
+}
+
+/// Waits for every caller, and fails rather than hangs if one is never served.
+async fn all_served(callers: impl IntoIterator<Item = Caller>) {
+    for caller in callers {
+        let outcome = tokio::time::timeout(Duration::from_secs(20), caller)
+            .await
+            .expect("a caller was never given a fetch slot");
+        assert_eq!(outcome.unwrap(), Ok(()));
+    }
+}
+
+#[tokio::test]
+async fn the_newest_waiting_cover_gets_the_next_fetch_slot() {
+    let (host, _dir, cache) = held_covers(8);
+    let mut callers = Vec::new();
+    for n in 0..8 {
+        callers.push(ask(&cache, n).await);
+    }
+    // Three at once and no more.
+    assert_eq!(host.asked(), [0, 1, 2].map(numbered));
+
+    host.hold(false);
+    all_served(callers).await;
+
+    assert_eq!(host.asked(), [0, 1, 2, 7, 6, 5, 4, 3].map(numbered));
+}
+
+#[tokio::test]
+async fn a_cover_asked_for_again_while_it_waits_counts_as_new() {
+    let (host, _dir, cache) = held_covers(6);
+    let mut callers = Vec::new();
+    for n in [0, 1, 2, 3, 4, 5, 3] {
+        callers.push(ask(&cache, n).await);
+    }
+
+    host.hold(false);
+    all_served(callers).await;
+
+    // Still one fetch for the two who asked for cover 3.
+    assert_eq!(host.asked(), [0, 1, 2, 3, 5, 4].map(numbered));
+}
+
+#[tokio::test]
+async fn callers_that_leave_while_waiting_take_no_fetch_slot_with_them() {
+    let (host, _dir, cache) = held_covers(9);
+    let mut callers = Vec::new();
+    for n in 0..6 {
+        callers.push(ask(&cache, n).await);
+    }
+    for gone in callers.split_off(3) {
+        gone.abort();
+        assert!(gone.await.unwrap_err().is_cancelled());
+    }
+    host.hold(false);
+    all_served(callers).await;
+
+    // None of those gone was fetched, and all three slots are still there.
+    host.hold(true);
+    let mut later = Vec::new();
+    for n in 6..9 {
+        later.push(ask(&cache, n).await);
+    }
+    assert_eq!(host.asked(), [0, 1, 2, 6, 7, 8].map(numbered));
+    host.hold(false);
+    all_served(later).await;
+}
+
+#[tokio::test]
+async fn a_waiting_cover_whose_first_caller_leaves_is_fetched_for_the_next() {
+    let (host, _dir, cache) = held_covers(4);
+    let mut callers = Vec::new();
+    for n in 0..4 {
+        callers.push(ask(&cache, n).await);
+    }
+    let first = callers.pop().unwrap();
+    callers.push(ask(&cache, 3).await);
+    first.abort();
+    assert!(first.await.unwrap_err().is_cancelled());
+
+    host.hold(false);
+    all_served(callers).await;
+
+    assert_eq!(host.asked(), [0, 1, 2, 3].map(numbered));
 }
