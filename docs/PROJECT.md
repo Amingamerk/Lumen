@@ -216,7 +216,8 @@ ordinary user's client and stay quiet.
   nothing kept to go on from: the next background update starts it again, while the sign-in is kept. Matching shows as
   waiting and goes on with **Resume matching**, a new Spotify import, update or sign-in, or the next launch. Its count
   starts again after a run that got to its end with no SoundCloud cool-down left over, since the end of one starts
-  another run, which counts on. A song the user picks still gets its one search.
+  another run, which counts on. A song the user picks still gets its one search, unless
+  one found nothing within the hour.
 - **The first minute after a start is left alone.** Matching and an unfinished Spotify import send nothing until a
   minute after the launch, but a song the user picks, an import, update, **Pull new songs**, **Resume** or **Resume
   matching** they press, and a sign-in they make go on at once and leave no second start behind; a cancel or a

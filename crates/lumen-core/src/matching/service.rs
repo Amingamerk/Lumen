@@ -6,8 +6,10 @@
 //! for gets one search on SoundCloud, if an account is connected. The songs
 //! about to play go before all others, in both. Just after a start the queue
 //! asks nothing until the launch wait is over, or the user starts something.
+//! A search made at a song's turn to play that found nothing is remembered for
+//! a while, apart from the queue, so going back to the song does not repeat it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -39,6 +41,10 @@ const MAX_SONG_TRIES: usize = 3;
 /// The imported songs are counted again after this many songs. In between, the
 /// count moves with each song that got a match.
 const COUNT_EVERY: usize = 50;
+/// How long a search at a song's turn that found nothing is not made again.
+const MISS_KEPT: Duration = Duration::from_secs(60 * 60);
+/// How many such misses are remembered; the oldest goes first.
+const MAX_MISSES: usize = 500;
 
 // Fixed texts: they reach the UI.
 const SIGN_IN: &str = "Log in to YouTube Music to match your songs";
@@ -156,6 +162,9 @@ struct Inner {
     cool_downs: u32,
     /// The Tracks about to play.
     first: Vec<Uuid>,
+    /// The songs a search at their turn found nothing for, and when it was
+    /// answered, oldest first.
+    misses: VecDeque<(Uuid, Duration)>,
 }
 
 pub struct Matcher<S, T, C> {
@@ -197,6 +206,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
                 soundcloud_held: None,
                 cool_downs: 0,
                 first: Vec::new(),
+                misses: VecDeque::new(),
             }),
             announce: Box::new(announce),
             tell_match: Box::new(|_| {}),
@@ -441,8 +451,10 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
     /// to reach it: its title and artists, through YouTube Music's gate. It is
     /// sent only if, when the gate lets it go, `wanted` still says so and the
     /// song still waits. A match is kept as the queue keeps one, unless the song
-    /// got one meanwhile. Nothing else is, so a miss or a failure leaves the
-    /// song its full turn. True if the song has a match now.
+    /// got one meanwhile. Nothing else is written to the library, so a miss or
+    /// a failure leaves the song its full turn. An answered search that found
+    /// nothing usable is remembered for [`MISS_KEPT`], and none is sent for the
+    /// song meanwhile. True if the song has a match now.
     pub async fn match_now(&self, track: Uuid, wanted: impl Fn() -> bool) -> bool {
         match self.search_once(track, wanted).await {
             Ok(matched) => matched,
@@ -451,6 +463,30 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
                 false
             }
         }
+    }
+
+    /// Forgets that a search at the song's turn found nothing, because the user
+    /// asks for it again.
+    pub fn forget_miss(&self, track: Uuid) {
+        self.lock().misses.retain(|&(missed, _)| missed != track);
+    }
+
+    /// Whether a search at the song's turn found nothing a short while ago.
+    fn missed(&self, track: Uuid) -> bool {
+        let now = self.clock.monotonic();
+        let inner = self.lock();
+        let mut misses = inner.misses.iter();
+        misses.any(|&(missed, at)| missed == track && now.saturating_sub(at) < MISS_KEPT)
+    }
+
+    fn keep_miss(&self, track: Uuid) {
+        let at = self.clock.monotonic();
+        let mut inner = self.lock();
+        inner.misses.retain(|&(missed, _)| missed != track);
+        if inner.misses.len() >= MAX_MISSES {
+            inner.misses.pop_front();
+        }
+        inner.misses.push_back((track, at));
     }
 
     async fn search_once(
@@ -463,13 +499,14 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
             let known = self.library.track(track)?;
             return Ok(known.is_some_and(|track| track.playable_source().is_some()));
         };
-        if self.youtube.ready().is_err() {
+        if self.youtube.ready().is_err() || self.missed(track) {
             return Ok(false);
         }
         let query = query(&song.track);
         // The queue runs on while the search waits at the gate.
         let waits = || matches!(self.library.song_to_match(track), Ok(Some(_)));
-        let wanted = || wanted() && waits();
+        // Another search for the song may have missed it meanwhile.
+        let wanted = || wanted() && waits() && !self.missed(track);
         let hits = self.youtube.song_hits_if(&query, wanted).await;
         let id = song.spotify_id.as_str();
         // It may have come to this song meanwhile: its match stays.
@@ -483,6 +520,7 @@ impl<S: SecretStore, T: Transport, C: GateClock + Clone> Matcher<S, T, C> {
         let found = best(&WEIGHTS, &song.track, explicit, &hits)
             .and_then(|(hit, scores)| Some((found_match(id, hit, scores)?, hit)));
         let Some((found, hit)) = found else {
+            self.keep_miss(track);
             return Ok(false);
         };
         self.library.keep_found(&found, &hit.track)?;

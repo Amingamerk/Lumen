@@ -280,8 +280,12 @@ impl<E: Engine> Player<E> {
     pub(super) fn retry_entry(&mut self) {
         // With nothing to ask for, the entry is read again: a match may have
         // been made since.
-        if self.direct.as_ref().is_some_and(|d| d.source.is_none()) {
+        let sourceless = self.direct.as_ref().filter(|d| d.source.is_none());
+        if let Some(key) = sourceless.map(|d| d.key) {
             self.skipped = None;
+            // Also for a search that is only asked for once the web player,
+            // which comes first, has failed the song.
+            self.tried_again = Some(key);
             self.start_entry();
             return;
         }

@@ -273,3 +273,57 @@ fn a_match_asked_for_after_a_failure_goes_on_from_where_the_song_had_come_to() {
     rig.resolve();
     assert_eq!(rig.last_load(), (stream("v1"), 50));
 }
+
+#[test]
+fn only_trying_again_asks_to_search_whatever_the_last_search_found() {
+    let mut rig = unmatched(2, &[1]);
+    rig.play(2, 0);
+    let first = rig.player.due_match().unwrap();
+    assert!(!first.again);
+    rig.player.finish_match(first.ticket);
+
+    // Going back to the song is no new try.
+    rig.player.previous_track().unwrap();
+    let back = rig.player.due_match().unwrap();
+    assert!(!back.again);
+
+    // Stopped on it with the reason, "Try again" is one.
+    rig.player.toggle_play();
+    rig.player.finish_match(back.ticket).unwrap();
+    rig.player.toggle_play().unwrap();
+
+    assert!(rig.player.due_match().unwrap().again);
+}
+
+/// A song the web player failed and no search placed, stopped with the reason.
+fn failed_and_unfound() -> Rig {
+    let mut rig = unmatched(1, &[1]);
+    rig.ready(true);
+    rig.play(1, 0);
+    rig.event(EngineEvent::Failed);
+    rig.finds_nothing();
+    rig
+}
+
+#[test]
+fn trying_again_still_searches_after_the_web_player_fails_the_song_once_more() {
+    let mut rig = failed_and_unfound();
+
+    rig.player.toggle_play().unwrap();
+    // The web player comes first.
+    assert_eq!(rig.asked(), None);
+    rig.event(EngineEvent::Failed);
+
+    assert!(rig.player.due_match().unwrap().again);
+}
+
+#[test]
+fn a_try_that_came_to_play_asks_for_no_search_of_its_own_later() {
+    let mut rig = failed_and_unfound();
+    rig.player.toggle_play().unwrap();
+    rig.opens(200);
+
+    rig.event(EngineEvent::Failed);
+
+    assert!(!rig.player.due_match().unwrap().again);
+}

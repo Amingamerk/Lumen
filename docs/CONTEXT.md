@@ -530,6 +530,8 @@ there is one. Without a stored Spotify Session it matches by title, artists and 
 
 A song that has to play before the queue reaches it gets one search of its own, by title and artists, through the
 same gate. A Match it finds is kept; a miss or a failure keeps nothing, so the queue still gives the song its turn.
+An answered search that found nothing is remembered in memory for an hour and not sent again, unless the user presses
+**Try again**.
 
 When no song waits for YouTube Music, each song it had nothing for gets one SoundCloud search with the same
 scoring, if an account is connected and its gate is ready; it takes that up again by itself once the account can be

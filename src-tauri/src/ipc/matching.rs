@@ -152,6 +152,16 @@ pub fn match_first<R: Runtime>(app: &AppHandle<R>, tracks: &[Uuid]) {
     }
 }
 
+/// Forgets that the search at a song's turn found nothing, as the user asks to
+/// try it again. Does nothing before [`start`].
+pub fn forget_miss<R: Runtime>(app: &AppHandle<R>, track: Uuid) {
+    if let Some(handle) = app.try_state::<MatchingHandle>()
+        && let Some(service) = &handle.0
+    {
+        service.forget_miss(track);
+    }
+}
+
 /// The one search a song gets at its turn to play. Sends nothing before
 /// [`start`], or without a library.
 pub async fn match_now<R: Runtime>(app: &AppHandle<R>, track: Uuid, wanted: impl Fn() -> bool) {

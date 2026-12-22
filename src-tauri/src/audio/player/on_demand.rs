@@ -15,6 +15,9 @@ pub struct MatchRequest {
     /// Names this request: an answer to another one is stale.
     pub ticket: u32,
     pub track: Uuid,
+    /// The user asked to try again: it is searched whatever a search before
+    /// found.
+    pub again: bool,
 }
 
 #[derive(Debug)]
@@ -34,6 +37,7 @@ impl<E: Engine> Player<E> {
         let request = MatchRequest {
             ticket: self.tickets,
             track,
+            again: self.tried_again.take() == Some(key),
         };
         self.wanted = Some(Wanted {
             request,
@@ -60,6 +64,7 @@ impl<E: Engine> Player<E> {
         self.skips = 0;
         self.unfound.clear();
         self.web_failures = 0;
+        self.tried_again = None;
     }
 
     /// The search to make, handed out once.

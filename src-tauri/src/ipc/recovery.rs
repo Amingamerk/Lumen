@@ -66,6 +66,9 @@ pub async fn watch<R: Runtime>(
         let (app, player) = (app.clone(), Arc::clone(&player));
         // On its own: it may wait its turn at the gate behind matching.
         tauri::async_runtime::spawn(async move {
+            if request.again {
+                matching::forget_miss(&app, request.track);
+            }
             let wanted = || lock(&player).awaits_match(request.ticket);
             let searching = matching::match_now(&app, request.track, wanted);
             search_to_the_end(&player, &app, request.ticket, searching).await;
