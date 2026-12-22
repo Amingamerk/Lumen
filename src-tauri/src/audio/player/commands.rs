@@ -252,6 +252,8 @@ impl<E: Engine> Player<E> {
     /// After the end or a failure, playing starts the media over.
     pub fn toggle_play(&mut self) -> Option<PlayerState> {
         self.toggles += 1;
+        // From here the user decides whether it plays, not a radio's songs.
+        self.stranded = None;
         if let Some(position) = self.restored_position.take() {
             self.start_entry_at(position);
             return Some(self.commit());

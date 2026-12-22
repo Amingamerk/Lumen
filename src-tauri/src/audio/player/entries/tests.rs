@@ -1066,6 +1066,28 @@ fn a_late_match_of_the_next_song_does_not_cost_the_one_after_it_a_second_run() {
 }
 
 #[test]
+fn a_late_match_with_the_video_being_resolved_does_not_end_that_run() {
+    let mut rig = rig(3);
+    unmatched(&rig, 2);
+    rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
+    rig.open();
+    let found = rig.player.due_lookup().expect("a lookup is due").run();
+    rig.player.learn(found);
+    let after = rig.player.due_ahead().expect("the song after is resolved");
+
+    let mut matched = FakeTracks::track(2);
+    matched.sources = vec![after.source.clone()];
+    rig.tracks.add(matched);
+    rig.player.song_matched(Uuid::from_u128(2)).unwrap();
+    rig.player.review_ahead();
+    let found = rig.player.due_lookup().expect("it is read again").run();
+    rig.player.learn(found);
+    rig.player.review_ahead();
+
+    assert!(rig.player.awaits_ahead(after.ticket), "the run goes on");
+}
+
+#[test]
 fn a_match_for_a_song_that_is_not_coming_up_changes_nothing() {
     let mut rig = rig(5);
     rig.player.play_list(FakeTracks::ids(5), 0).unwrap();

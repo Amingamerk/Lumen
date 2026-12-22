@@ -391,6 +391,37 @@ fn a_picked_song_that_was_tried_again_is_left_to_that_try() {
 }
 
 #[test]
+fn a_picked_song_paused_while_it_was_tried_again_stays_paused() {
+    let (mut player, _) = rig();
+    let ticket = player.claim_radio();
+    player.start_radio(ticket, id(7), id(7)).unwrap();
+    unavailable(&mut player);
+    player.toggle_play().unwrap();
+    let again = player.due_fetch().expect("it is asked for again");
+    let paused = player.toggle_play().unwrap();
+    assert_eq!(paused.status, PlaybackStatus::Paused);
+    let no = NoStream {
+        reason: "gone".to_owned(),
+        retry: false,
+        skip: true,
+        counts: false,
+    };
+    player.finish_fetch(again.ticket, Err(no));
+
+    let state = player.finish_radio(ticket, vec![id(8)]).unwrap();
+
+    assert_eq!(title(&player), "Track 7");
+    assert!(
+        !matches!(
+            state.status,
+            PlaybackStatus::Loading | PlaybackStatus::Playing
+        ),
+        "{:?}",
+        state.status
+    );
+}
+
+#[test]
 fn a_radio_waits_for_the_songs_first_run_only_and_not_for_the_retries() {
     let (mut player, _) = rig();
     let ticket = player.claim_radio();

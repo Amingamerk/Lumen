@@ -214,11 +214,11 @@ impl<E: Engine> Player<E> {
                         .as_ref()
                         .is_some_and(|source| !self.ahead.ready(source, now_ms));
                 // A match that arrives meanwhile does not end it, as it would
-                // have to run again.
+                // have to run again, unless it is the very same source.
                 let next = coming.iter().find(|source| {
                     current.as_ref() != Some(*source)
                         && self.may_prepare(source, now_ms)
-                        && !self.ahead.matched_since(source)
+                        && (*source == running || !self.ahead.matched_since(source))
                 });
                 // Until the library has been read, it may still be the one.
                 !in_the_way && next.map_or(!all_known, |source| source == running)
