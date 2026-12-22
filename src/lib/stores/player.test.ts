@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NowPlaying } from '../ipc';
-import { fakeBridge, playerState } from '../testing';
+import { deferred, fakeBridge, playerState } from '../testing';
 import { PlayerStore } from './player.svelte';
 
 async function connected(bridge = fakeBridge()) {
@@ -103,6 +103,60 @@ describe('player store', () => {
       ['clearQueue'],
       ['switchSource', 'soundcloud'],
     ]);
+  });
+
+  it('subscribes to everything at once, and reads only when all are on', async () => {
+    const bridge = fakeBridge();
+    const first = deferred<null>();
+    const subscribe = bridge.onPlayerChanged.bind(bridge);
+    bridge.onPlayerChanged = (handler) => first.promise.then(() => subscribe(handler));
+
+    const connecting = new PlayerStore(bridge).connect();
+    await Promise.resolve();
+
+    expect(bridge.calls).toEqual(['onPlayerPosition', 'onSpotifyAdSkipped', 'onSleepTimerChanged']);
+    first.resolve(null);
+    (await connecting)();
+    expect(bridge.calls).toContain('getPlayerState');
+    expect(bridge.playerListeners).toBe(0);
+  });
+
+  it('stops the listeners that came late when one could not start', async () => {
+    const bridge = fakeBridge();
+    const late = deferred<null>();
+    const subscribe = bridge.onSleepTimerChanged.bind(bridge);
+    bridge.onSleepTimerChanged = (handler) => late.promise.then(() => subscribe(handler));
+    bridge.onPlayerChanged = async () => {
+      throw 'no events';
+    };
+    const player = new PlayerStore(bridge);
+
+    const connecting = player.connect();
+    await Promise.resolve();
+    late.resolve(null);
+    (await connecting)();
+
+    expect(player.error).toBe('no events');
+    expect(bridge.playerListeners).toBe(0);
+  });
+
+  it('keeps what an event said over an older answer to the first read', async () => {
+    const bridge = fakeBridge();
+    const player = new PlayerStore(bridge);
+    bridge.getPlayerState = async () => {
+      bridge.emitPlayer(playerState({ revision: 4, positionMs: 100 }));
+      bridge.emitPosition({ revision: 4, positionMs: 900 });
+      return playerState({ revision: 4, positionMs: 100 });
+    };
+    bridge.getSleepTimer = async () => {
+      bridge.emitSleepTimer({ kind: 'endOfTrack' });
+      return { kind: 'off' };
+    };
+
+    await player.connect();
+
+    expect(player.positionMs).toBe(900);
+    expect(player.sleepTimer).toEqual({ kind: 'endOfTrack' });
   });
 
   it('drops an older snapshot or event', async () => {

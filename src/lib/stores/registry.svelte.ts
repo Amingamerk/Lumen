@@ -111,10 +111,15 @@ export function connectAppStores(stores: AppStores, updateReport: UpdateReport):
   stores.soundcloudImport.onstatus = (status) => updateReport.see('soundcloud', status);
   stores.spotify.onstatus = (status) => updateReport.see('spotify', status);
 
+  let disconnected = false;
   const connections = [
     stores.store.connect(),
     stores.audioSettings.connect(),
-    stores.catalog.connect(),
+    // Home is asked for as soon as its changes are heard, not when its page is there.
+    stores.catalog.connect().then((disconnect) => {
+      if (!disconnected) stores.catalog.prefetchHome();
+      return disconnect;
+    }),
     stores.library.connect(),
     stores.playlists.connect(),
     stores.player.connect(),
@@ -136,6 +141,7 @@ export function connectAppStores(stores: AppStores, updateReport: UpdateReport):
   ];
 
   return () => {
+    disconnected = true;
     for (const connection of connections) void connection.then((disconnect) => disconnect());
   };
 }

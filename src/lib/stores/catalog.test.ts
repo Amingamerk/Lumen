@@ -56,6 +56,51 @@ describe('CatalogStore', () => {
     leave();
   });
 
+  describe('Home asked for ahead of its page', () => {
+    it('is not asked for again when the page opens before the answer', async () => {
+      const { bridge, catalog } = setUp();
+      await catalog.connect();
+
+      catalog.prefetchHome();
+      const leave = catalog.watchHome();
+
+      await vi.waitFor(() => expect(catalog.home).not.toBeNull());
+      catalog.prefetchHome();
+      expect(bridge.calls.filter((call) => call === 'getHome')).toHaveLength(1);
+      leave();
+    });
+
+    it('is asked for again when the library changed while the answer was on its way', async () => {
+      const { bridge, catalog } = setUp();
+      await catalog.connect();
+      catalog.prefetchHome();
+
+      await bridge.likeTrack('t1');
+      const leave = catalog.watchHome();
+
+      await vi.waitFor(() => expect(catalog.home?.liked.map((row) => row.id)).toEqual(['t1']));
+      expect(bridge.calls.filter((call) => call === 'getHome')).toHaveLength(2);
+      leave();
+    });
+
+    it('is asked for by the page when the early ask failed', async () => {
+      const { bridge, catalog } = setUp();
+      await catalog.connect();
+      const getHome = bridge.getHome.bind(bridge);
+      bridge.getHome = async () => {
+        throw 'busy';
+      };
+      catalog.prefetchHome();
+      await vi.waitFor(() => expect(catalog.error).toBe('busy'));
+      bridge.getHome = getHome;
+
+      const leave = catalog.watchHome();
+
+      await vi.waitFor(() => expect(catalog.home).not.toBeNull());
+      leave();
+    });
+  });
+
   describe('Home after a library event', () => {
     it('shows a new like after one event while Home is active', async () => {
       const { bridge, catalog } = setUp();
