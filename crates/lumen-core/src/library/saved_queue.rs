@@ -1,7 +1,7 @@
 //! The queue and the song it was on, written down so a new launch can put them
 //! back paused where they were.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 use super::{Library, LibraryError, sql_int};
@@ -55,6 +55,12 @@ impl SavedQueue {
         self.rows().map(|(entry, _)| *entry).collect()
     }
 
+    /// Whether writing this and `other` gives the same rows: all but the
+    /// position.
+    pub(super) fn same_rows(&self, other: &Self) -> bool {
+        self.rows().eq(other.rows())
+    }
+
     /// The songs in play order, each with the role the table keeps for it.
     fn rows(&self) -> impl Iterator<Item = (&SavedEntry, &'static str)> {
         self.history
@@ -82,13 +88,14 @@ impl Library {
                 insert.execute(params![sql_int(position), track, role, entry.autoplay])?;
             }
         }
-        tx.execute(
-            "INSERT INTO saved_queue_state (id, position_ms) VALUES (1, ?1)
-             ON CONFLICT (id) DO UPDATE SET position_ms = excluded.position_ms",
-            [sql_int(queue.position_ms)],
-        )?;
+        write_position(&tx, queue.position_ms)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Moves the position of the queue saved last, leaving its songs.
+    pub(super) fn save_queue_position(&self, position_ms: u64) -> Result<(), LibraryError> {
+        write_position(&self.conn(), position_ms)
     }
 
     /// Forgets the saved queue, so the next start restores nothing. An empty
@@ -152,11 +159,19 @@ impl Library {
     }
 }
 
+fn write_position(conn: &Connection, position_ms: u64) -> Result<(), LibraryError> {
+    conn.execute(
+        "INSERT INTO saved_queue_state (id, position_ms) VALUES (1, ?1)
+         ON CONFLICT (id) DO UPDATE SET position_ms = excluded.position_ms",
+        [sql_int(position_ms)],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use rusqlite::Connection;
     use uuid::Uuid;
 
     use super::*;

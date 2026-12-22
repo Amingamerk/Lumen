@@ -43,16 +43,12 @@ impl SavedQueueWriter {
         let thread = thread::Builder::new()
             .name("saved-queue-writer".to_owned())
             .spawn(move || {
+                let mut on_disk = OnDisk::default();
                 while let Ok(job) = queue.recv() {
                     match job {
-                        Job::Save(Some(snapshot)) => {
-                            if let Err(error) = write(&library, *snapshot) {
+                        Job::Save(saved) => {
+                            if let Err(error) = on_disk.write(&library, saved.map(|s| *s)) {
                                 tracing::warn!("could not save the queue: {error}");
-                            }
-                        }
-                        Job::Save(None) => {
-                            if let Err(error) = library.clear_saved_queue() {
-                                tracing::warn!("could not clear the saved queue: {error}");
                             }
                         }
                         Job::Stop => break,
@@ -100,18 +96,51 @@ impl SavedQueueWriter {
     }
 }
 
-fn write(library: &Library, snapshot: QueueSnapshot) -> Result<(), LibraryError> {
-    let QueueSnapshot { mut queue, alone } = snapshot;
-    if let Some(track) = alone {
-        queue.current.track = library.keep(&track)?;
+/// The queue the worker last wrote whole, as it was handed over, or nothing
+/// when that is not known: at the start, once cleared, after a failed write.
+#[derive(Default)]
+struct OnDisk(Option<QueueSnapshot>);
+
+impl OnDisk {
+    /// Writes `saved`: its position alone while its songs are the ones on disk,
+    /// else all of it.
+    fn write(
+        &mut self,
+        library: &Library,
+        saved: Option<QueueSnapshot>,
+    ) -> Result<(), LibraryError> {
+        let Some(mut saved) = saved else {
+            self.0 = None;
+            return library.clear_saved_queue();
+        };
+        if self
+            .0
+            .as_ref()
+            .is_some_and(|held| held.alone == saved.alone && held.queue.same_rows(&saved.queue))
+        {
+            return library.save_queue_position(saved.queue.position_ms);
+        }
+        self.0 = None;
+        let given = saved.queue.current.track;
+        if let Some(track) = &saved.alone {
+            saved.queue.current.track = library.keep(track)?;
+        }
+        library.save_queue(&saved.queue)?;
+        saved.queue.current.track = given;
+        self.0 = Some(saved);
+        Ok(())
     }
-    library.save_queue(&queue)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use rusqlite::Connection;
+    use uuid::Uuid;
+
     use super::*;
-    use crate::library::testing::{memory, song};
+    use crate::library::testing::{library_at, memory, song};
 
     #[test]
     fn shutdown_flushes_the_latest_saved_queue_before_stopping() {
@@ -184,5 +213,216 @@ mod tests {
                 expected
             );
         }
+    }
+
+    /// A library in a file that keeps songs 1 to 4 and counts the queue rows
+    /// written to it, and a second connection to it.
+    fn counted(dir: &Path) -> (Arc<Library>, Connection) {
+        let path = dir.join("lumen.db");
+        let (library, _) = library_at(&path);
+        for n in 1..=4 {
+            library.keep(&song(n)).unwrap();
+        }
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE row_writes (kind TEXT);
+             CREATE TRIGGER row_in AFTER INSERT ON saved_queue
+             BEGIN INSERT INTO row_writes VALUES ('in'); END;
+             CREATE TRIGGER row_up AFTER UPDATE ON saved_queue
+             BEGIN INSERT INTO row_writes VALUES ('up'); END;
+             CREATE TRIGGER row_out AFTER DELETE ON saved_queue
+             BEGIN INSERT INTO row_writes VALUES ('out'); END;",
+        )
+        .unwrap();
+        (Arc::new(library), conn)
+    }
+
+    /// The queue rows written since this was last asked.
+    fn rows_written(conn: &Connection) -> usize {
+        conn.execute("DELETE FROM row_writes", []).unwrap()
+    }
+
+    fn queue(history: &[u128], current: u128, upcoming: &[u128], position_ms: u64) -> SavedQueue {
+        let entry = |n: &u128| song(*n).id.into();
+        SavedQueue {
+            history: history.iter().map(entry).collect(),
+            current: entry(&current),
+            upcoming: upcoming.iter().map(entry).collect(),
+            position_ms,
+        }
+    }
+
+    /// Writes as the worker does, but here and now.
+    fn written(on_disk: &mut OnDisk, library: &Library, snapshot: Option<QueueSnapshot>) {
+        // A write that fails is for the next one to make good.
+        let _ = on_disk.write(library, snapshot);
+    }
+
+    #[test]
+    fn a_save_of_the_same_queue_writes_only_the_position() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, conn) = counted(dir.path());
+        let mut disk = OnDisk::default();
+        written(
+            &mut disk,
+            &library,
+            Some(queue(&[1], 2, &[3], 1_000).into()),
+        );
+        assert_eq!(rows_written(&conn), 3);
+
+        written(
+            &mut disk,
+            &library,
+            Some(queue(&[1], 2, &[3], 21_000).into()),
+        );
+
+        assert_eq!(rows_written(&conn), 0);
+        assert_eq!(
+            library.saved_queue().unwrap(),
+            Some(queue(&[1], 2, &[3], 21_000))
+        );
+    }
+
+    #[test]
+    fn a_changed_queue_is_written_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, conn) = counted(dir.path());
+        let mut disk = OnDisk::default();
+        written(
+            &mut disk,
+            &library,
+            Some(queue(&[1], 2, &[3, 4], 1_000).into()),
+        );
+        let mut picked = queue(&[1, 2], 3, &[4], 4_000);
+        picked.upcoming[0].autoplay = true;
+        let changes = [
+            // Another order of what waits, as shuffle makes.
+            queue(&[1], 2, &[4, 3], 2_000),
+            // The same songs in the same order, on the next one.
+            queue(&[1, 2], 4, &[3], 3_000),
+            queue(&[1, 2], 3, &[4], 3_500),
+            // Only who picked a song.
+            picked,
+            // An entry fewer.
+            queue(&[1, 2], 3, &[], 5_000),
+        ];
+
+        for changed in changes {
+            rows_written(&conn);
+            written(&mut disk, &library, Some(changed.clone().into()));
+
+            assert!(rows_written(&conn) > 0, "{changed:?}");
+            assert_eq!(library.saved_queue().unwrap(), Some(changed));
+        }
+    }
+
+    #[test]
+    fn after_a_failed_write_the_queue_is_written_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, conn) = counted(dir.path());
+        let mut disk = OnDisk::default();
+        written(&mut disk, &library, Some(queue(&[], 1, &[], 1_000).into()));
+        conn.execute_batch(
+            "CREATE TRIGGER full BEFORE INSERT ON saved_queue
+             BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+        .unwrap();
+        written(&mut disk, &library, Some(queue(&[1], 2, &[], 0).into()));
+        conn.execute_batch("DROP TRIGGER full;").unwrap();
+
+        written(
+            &mut disk,
+            &library,
+            Some(queue(&[1], 2, &[], 20_000).into()),
+        );
+
+        assert_eq!(
+            library.saved_queue().unwrap(),
+            Some(queue(&[1], 2, &[], 20_000))
+        );
+    }
+
+    #[test]
+    fn a_queue_saved_again_after_it_was_emptied_is_written_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, conn) = counted(dir.path());
+        let mut disk = OnDisk::default();
+        written(
+            &mut disk,
+            &library,
+            Some(queue(&[1], 2, &[3], 1_000).into()),
+        );
+        written(&mut disk, &library, None);
+        rows_written(&conn);
+
+        written(
+            &mut disk,
+            &library,
+            Some(queue(&[1], 2, &[3], 2_000).into()),
+        );
+
+        assert_eq!(rows_written(&conn), 3);
+        assert_eq!(
+            library.saved_queue().unwrap(),
+            Some(queue(&[1], 2, &[3], 2_000))
+        );
+    }
+
+    #[test]
+    fn a_song_playing_by_itself_moves_on_by_its_position_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, conn) = counted(dir.path());
+        let mut disk = OnDisk::default();
+        // The player's id for the song is not the one the library holds.
+        let mut seen_again = song(2);
+        seen_again.id = Uuid::from_u128(9);
+        let alone = |track: &Track, position_ms| {
+            let mut queue = queue(&[], 9, &[], position_ms);
+            queue.current = track.id.into();
+            Some(QueueSnapshot {
+                queue,
+                alone: Some(track.clone()),
+            })
+        };
+        written(&mut disk, &library, alone(&seen_again, 1_000));
+        rows_written(&conn);
+
+        written(&mut disk, &library, alone(&seen_again, 21_000));
+
+        assert_eq!(rows_written(&conn), 0);
+        assert_eq!(
+            library.saved_queue().unwrap(),
+            Some(queue(&[], 2, &[], 21_000))
+        );
+
+        // What is learned of the song since is still kept.
+        seen_again.album = Some("Learned late".to_owned());
+        written(&mut disk, &library, alone(&seen_again, 41_000));
+
+        let album: String = conn
+            .query_row(
+                "SELECT album FROM tracks WHERE id = ?1",
+                [song(2).id.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(album, "Learned late");
+    }
+
+    #[test]
+    fn the_worker_remembers_what_it_wrote_between_saves() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, conn) = counted(dir.path());
+        let writer = SavedQueueWriter::start(Arc::clone(&library)).unwrap();
+
+        writer.save(Some(queue(&[1], 2, &[3], 1_000).into()));
+        writer.save(Some(queue(&[1], 2, &[3], 21_000).into()));
+        assert!(writer.finish());
+
+        assert_eq!(rows_written(&conn), 3);
+        assert_eq!(
+            library.saved_queue().unwrap(),
+            Some(queue(&[1], 2, &[3], 21_000))
+        );
     }
 }
