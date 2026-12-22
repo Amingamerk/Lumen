@@ -3,7 +3,7 @@
 //! is shared with the pages that read the whole library too.
 
 use std::collections::HashSet;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,10 +15,13 @@ use super::taste::{PickContext, WEIGHTS};
 use super::{Near, Recommender};
 use crate::library::{Library, LibraryError};
 
-/// How long changes are gathered before the library is read again, so that a
-/// running import or matching does not have it read for every row.
+/// How long changes are gathered before the library is read again, so that
+/// writes that come together, as at the end of one play and the start of the
+/// next, are read once.
 const GATHER: Duration = Duration::from_secs(1);
-/// The fastest sustained import or matching can make a new copy useful.
+/// No two reads for a change are closer than this: a running matching or import
+/// changes the library for hours. A skip or a like reaches the picks this late
+/// at most, well before a pick made now gets to play.
 const MIN_READ_INTERVAL: Duration = Duration::from_secs(10);
 /// How long the first read waits, so that it does not slow the start. A change
 /// ends the wait, and a page that asks first reads for both.
@@ -77,9 +80,27 @@ fn keep_up(library: &Weak<Library>, copy: &SharedCopy, changes: &Receiver<()>) {
     });
 }
 
-/// Debounces an isolated change, and caps reads during a sustained burst.
+/// The changes [`keep_up_with`] waits for, and the clock it times them by.
+trait Changes {
+    fn now(&self) -> Instant;
+    /// The next change, waiting `limit` at most.
+    fn next(&self, limit: Duration) -> Result<(), RecvTimeoutError>;
+}
+
+impl Changes for Receiver<()> {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn next(&self, limit: Duration) -> Result<(), RecvTimeoutError> {
+        self.recv_timeout(limit)
+    }
+}
+
+/// Reads once, then after changes: what comes together is read once, and no two
+/// reads for a change are closer than the minimum interval.
 fn keep_up_with(
-    changes: &Receiver<()>,
+    changes: &impl Changes,
     gather: Duration,
     minimum_interval: Duration,
     mut refresh: impl FnMut() -> bool,
@@ -87,37 +108,21 @@ fn keep_up_with(
     if !refresh() {
         return;
     }
-    let mut last_read = Instant::now();
-    loop {
-        if changes.recv().is_err() {
+    let mut last_read = changes.now();
+    while changes.next(Duration::MAX).is_ok() {
+        let due = (last_read + minimum_interval).max(changes.now() + gather);
+        let mut open = true;
+        // By the clock, so that changes that never pause cannot put it off.
+        while open && changes.now() < due {
+            let left = due.saturating_duration_since(changes.now());
+            open = changes.next(left) != Err(RecvTimeoutError::Disconnected);
+        }
+        // Taken before the read: a change told from here on is read again.
+        while changes.next(Duration::ZERO).is_ok() {}
+        if !refresh() || !open {
             return;
         }
-        let mut last_change = Instant::now();
-        let mut repeated = false;
-        loop {
-            let now = Instant::now();
-            let quiet = gather.saturating_sub(now.duration_since(last_change));
-            let interval = minimum_interval.saturating_sub(now.duration_since(last_read));
-            let wait = if repeated { quiet.min(interval) } else { quiet };
-            let disconnected = match changes.recv_timeout(wait) {
-                Ok(()) => {
-                    repeated = true;
-                    last_change = Instant::now();
-                    continue;
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => false,
-                Err(mpsc::RecvTimeoutError::Disconnected) => true,
-            };
-            while changes.try_recv().is_ok() {}
-            if !refresh() {
-                return;
-            }
-            last_read = Instant::now();
-            if disconnected {
-                return;
-            }
-            break;
-        }
+        last_read = changes.now();
     }
 }
 

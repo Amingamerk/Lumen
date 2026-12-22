@@ -477,20 +477,22 @@ impl Snapshot {
 
     /// The songs held back from a pick, the one heard longest ago first. What
     /// the Queue has passed counts as heard, also a song that failed before it
-    /// made a sound.
+    /// made a sound, and as heard after the rest: `history` may be newer than
+    /// the copy.
     fn lately(&self, weights: &Weights, history: &[Uuid]) -> Vec<usize> {
-        let mut lately = Vec::new();
-        if weights.no_repeat > 0 {
-            let mut held = HashSet::new();
-            let passed = history
-                .iter()
-                .filter_map(|id| Some(self.tracks.get(id)?.song));
-            for place in self.recent.iter().rev().copied().chain(passed) {
-                if held.insert(place) {
-                    lately.push(place);
-                }
-            }
+        if weights.no_repeat == 0 {
+            return Vec::new();
         }
+        let passed = history
+            .iter()
+            .rev()
+            .filter_map(|id| Some(self.tracks.get(id)?.song));
+        let mut held = HashSet::new();
+        let mut lately: Vec<usize> = passed
+            .chain(self.recent.iter().copied())
+            .filter(|&place| held.insert(place))
+            .collect();
+        lately.reverse();
         lately
     }
 
