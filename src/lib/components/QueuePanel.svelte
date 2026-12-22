@@ -15,7 +15,7 @@
   import { dropGap, isSamePlace } from '../reorder';
   import type { PlayerStore } from '../stores/player.svelte';
   import type { QueueStore } from '../stores/queue.svelte';
-  import { positionsIn } from '../virtual';
+  import { pagesCovering, positionsIn } from '../virtual';
   import { virtualScroll } from '../virtualScroll.svelte';
   import RadioButton from './RadioButton.svelte';
   import QueuePanelHeader from './QueuePanelHeader.svelte';
@@ -34,6 +34,8 @@
 
   const ROW_HEIGHT = 56;
   const OVERSCAN = 6;
+  /** Rows are asked for in blocks of this many, so most scrolling asks for none. */
+  const BLOCK = 25;
   /** How near an edge a drag starts to scroll, and how far it goes each frame. */
   const EDGE = 40;
   const STEP = 8;
@@ -59,9 +61,13 @@
   });
   const range = $derived(virtual.range);
   const positions = $derived(positionsIn(range));
-  // One row more than is drawn: a heading depends on the row before it.
-  const offset = $derived(Math.max(0, range.start - 1));
-  const limit = $derived(range.end - offset);
+  // The blocks holding every row drawn, and the one before: a heading depends on
+  // the row before it. Numbers, so the effect runs only when a block changes.
+  const blocks = $derived(
+    pagesCovering({ start: Math.max(0, range.start - 1), end: range.end }, BLOCK),
+  );
+  const offset = $derived((blocks[0] ?? 0) * BLOCK);
+  const limit = $derived(blocks.length * BLOCK);
 
   $effect(() => {
     if (queueRevision === undefined || limit <= 0) return;
