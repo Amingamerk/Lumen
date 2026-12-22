@@ -4,13 +4,13 @@
   bottom bar.
 -->
 <script lang="ts">
-  import PauseIcon from 'phosphor-svelte/lib/PauseIcon';
-  import PlayIcon from 'phosphor-svelte/lib/PlayIcon';
-  import RepeatIcon from 'phosphor-svelte/lib/RepeatIcon';
-  import RepeatOnceIcon from 'phosphor-svelte/lib/RepeatOnceIcon';
-  import ShuffleIcon from 'phosphor-svelte/lib/ShuffleIcon';
-  import SkipBackIcon from 'phosphor-svelte/lib/SkipBackIcon';
-  import SkipForwardIcon from 'phosphor-svelte/lib/SkipForwardIcon';
+  import PauseIcon from '../icons/PauseIcon.svelte';
+  import PlayIcon from '../icons/PlayIcon.svelte';
+  import RepeatIcon from '../icons/RepeatIcon.svelte';
+  import RepeatOnceIcon from '../icons/RepeatOnceIcon.svelte';
+  import ShuffleIcon from '../icons/ShuffleIcon.svelte';
+  import SkipBackIcon from '../icons/SkipBackIcon.svelte';
+  import SkipForwardIcon from '../icons/SkipForwardIcon.svelte';
   import { releasePointerFocus } from '../focus';
   import type { RepeatMode } from '../ipc';
   import type { LibraryStore } from '../stores/library.svelte';

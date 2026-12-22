@@ -1,5 +1,5 @@
 <script lang="ts">
-  import XIcon from 'phosphor-svelte/lib/XIcon';
+  import XIcon from '../icons/XIcon.svelte';
   import { releasePointerFocus } from '../focus';
   import type { PlayerStore } from '../stores/player.svelte';
 

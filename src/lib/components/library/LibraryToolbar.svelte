@@ -4,10 +4,10 @@
 </script>
 
 <script lang="ts">
-  import ArrowsDownUpIcon from 'phosphor-svelte/lib/ArrowsDownUpIcon';
-  import CheckIcon from 'phosphor-svelte/lib/CheckIcon';
-  import ListIcon from 'phosphor-svelte/lib/ListIcon';
-  import TableIcon from 'phosphor-svelte/lib/TableIcon';
+  import ArrowsDownUpIcon from '../../icons/ArrowsDownUpIcon.svelte';
+  import CheckIcon from '../../icons/CheckIcon.svelte';
+  import ListIcon from '../../icons/ListIcon.svelte';
+  import TableIcon from '../../icons/TableIcon.svelte';
   import Chip from '../ui/Chip.svelte';
   import ContextMenu from '../ui/ContextMenu.svelte';
   import IconButton from '../ui/IconButton.svelte';

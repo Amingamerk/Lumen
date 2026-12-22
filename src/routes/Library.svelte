@@ -5,11 +5,11 @@
   the songs themselves a tap away from a tile or a chip.
 -->
 <script lang="ts">
-  import BooksIcon from 'phosphor-svelte/lib/BooksIcon';
-  import HeartIcon from 'phosphor-svelte/lib/HeartIcon';
-  import ClockCounterClockwiseIcon from 'phosphor-svelte/lib/ClockCounterClockwiseIcon';
-  import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircleIcon';
-  import XIcon from 'phosphor-svelte/lib/XIcon';
+  import BooksIcon from '../lib/icons/BooksIcon.svelte';
+  import HeartIcon from '../lib/icons/HeartIcon.svelte';
+  import ClockCounterClockwiseIcon from '../lib/icons/ClockCounterClockwiseIcon.svelte';
+  import WarningCircleIcon from '../lib/icons/WarningCircleIcon.svelte';
+  import XIcon from '../lib/icons/XIcon.svelte';
   import { untrack, type ComponentProps } from 'svelte';
   import LibraryGrid from '../lib/components/library/LibraryGrid.svelte';
   import LibraryToolbar, {

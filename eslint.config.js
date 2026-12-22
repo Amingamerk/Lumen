@@ -20,6 +20,14 @@ export default defineConfig(
     },
   },
   {
+    // phosphor-svelte's own icons carry all six weights each; use src/lib/icons.
+    files: ['src/**/*.{ts,svelte}'],
+    ignores: ['src/**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: ['phosphor-svelte', 'phosphor-svelte/*'] }],
+    },
+  },
+  {
     files: ['src/**/*.{ts,svelte}'],
     rules: {
       // Rust pushes state changes; the UI never polls.

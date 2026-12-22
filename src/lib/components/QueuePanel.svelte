@@ -5,8 +5,8 @@
   plays it: Rust passes over the rows before it, or plays a played row again.
 -->
 <script lang="ts">
-  import DotsSixVerticalIcon from 'phosphor-svelte/lib/DotsSixVerticalIcon';
-  import XIcon from 'phosphor-svelte/lib/XIcon';
+  import DotsSixVerticalIcon from '../icons/DotsSixVerticalIcon.svelte';
+  import XIcon from '../icons/XIcon.svelte';
   import { onDestroy, tick } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
   import { releasePointerFocus } from '../focus';

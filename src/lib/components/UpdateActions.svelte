@@ -3,8 +3,8 @@
   anything else the service has. Without `onupdate` only the menu is drawn.
 -->
 <script lang="ts">
-  import DotsThreeIcon from 'phosphor-svelte/lib/DotsThreeIcon';
-  import DownloadSimpleIcon from 'phosphor-svelte/lib/DownloadSimpleIcon';
+  import DotsThreeIcon from '../icons/DotsThreeIcon.svelte';
+  import DownloadSimpleIcon from '../icons/DownloadSimpleIcon.svelte';
   import ContextMenu from './ui/ContextMenu.svelte';
   import IconButton from './ui/IconButton.svelte';
   import { MenuState, type MenuItem } from './ui/menu.svelte';

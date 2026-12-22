@@ -1,7 +1,7 @@
 <!-- A newer release exists. Nothing is installed from here. -->
 <script lang="ts">
-  import ArrowCircleUpIcon from 'phosphor-svelte/lib/ArrowCircleUpIcon';
-  import XIcon from 'phosphor-svelte/lib/XIcon';
+  import ArrowCircleUpIcon from '../icons/ArrowCircleUpIcon.svelte';
+  import XIcon from '../icons/XIcon.svelte';
   import { escapeCloses } from '../dismissed.svelte';
   import { releasePointerFocus } from '../focus';
   import IconButton from './ui/IconButton.svelte';

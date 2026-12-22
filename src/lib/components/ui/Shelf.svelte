@@ -3,8 +3,8 @@
   deep. Buttons step through it a page at a time when not everything fits.
 -->
 <script lang="ts">
-  import CaretLeftIcon from 'phosphor-svelte/lib/CaretLeftIcon';
-  import CaretRightIcon from 'phosphor-svelte/lib/CaretRightIcon';
+  import CaretLeftIcon from '../../icons/CaretLeftIcon.svelte';
+  import CaretRightIcon from '../../icons/CaretRightIcon.svelte';
   import type { Snippet } from 'svelte';
   import { releasePointerFocus } from '../../focus';
   import IconButton from './IconButton.svelte';

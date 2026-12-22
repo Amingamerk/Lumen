@@ -1,5 +1,5 @@
 <script lang="ts">
-  import XIcon from 'phosphor-svelte/lib/XIcon';
+  import XIcon from '../icons/XIcon.svelte';
   import { escapeCloses, gateCause, useDismissals } from '../dismissed.svelte';
   import { formatDateTime, formatTotalDuration } from '../format';
   import type { GateView, PauseReason, SessionCheck } from '../ipc';

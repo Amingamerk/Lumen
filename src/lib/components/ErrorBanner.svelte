@@ -3,8 +3,8 @@
   failure any store reports, until it is closed or over.
 -->
 <script lang="ts">
-  import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircleIcon';
-  import XIcon from 'phosphor-svelte/lib/XIcon';
+  import WarningCircleIcon from '../icons/WarningCircleIcon.svelte';
+  import XIcon from '../icons/XIcon.svelte';
   import { escapeCloses, useDismissals } from '../dismissed.svelte';
   import { releasePointerFocus } from '../focus';
   import IconButton from './ui/IconButton.svelte';

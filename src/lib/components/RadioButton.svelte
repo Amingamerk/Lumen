@@ -1,6 +1,6 @@
 <!-- The button on a song row or the player bar that starts a radio from that song. -->
 <script lang="ts">
-  import BroadcastIcon from 'phosphor-svelte/lib/BroadcastIcon';
+  import BroadcastIcon from '../icons/BroadcastIcon.svelte';
   import { releasePointerFocus } from '../focus';
 
   interface Props {

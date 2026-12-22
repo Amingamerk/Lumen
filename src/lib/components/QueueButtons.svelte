@@ -1,7 +1,7 @@
 <!-- Two buttons on a song row: play it after the current song, or add it to the end of the queue. -->
 <script lang="ts">
-  import ListPlusIcon from 'phosphor-svelte/lib/ListPlusIcon';
-  import SkipForwardIcon from 'phosphor-svelte/lib/SkipForwardIcon';
+  import ListPlusIcon from '../icons/ListPlusIcon.svelte';
+  import SkipForwardIcon from '../icons/SkipForwardIcon.svelte';
   import { releasePointerFocus } from '../focus';
   import type { QueuePlacement } from '../ipc';
 

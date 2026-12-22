@@ -17,8 +17,8 @@
 </script>
 
 <script lang="ts">
-  import MusicNotesSimpleIcon from 'phosphor-svelte/lib/MusicNotesSimpleIcon';
-  import TextAlignLeftIcon from 'phosphor-svelte/lib/TextAlignLeftIcon';
+  import MusicNotesSimpleIcon from '../icons/MusicNotesSimpleIcon.svelte';
+  import TextAlignLeftIcon from '../icons/TextAlignLeftIcon.svelte';
   import { untrack } from 'svelte';
   import { describeError } from '../errors';
   import { releasePointerFocus } from '../focus';

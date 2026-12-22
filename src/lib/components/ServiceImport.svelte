@@ -1,6 +1,6 @@
 <!-- Shared "Imported from YouTube Music / SoundCloud" view: the import bar and its liked songs. -->
 <script lang="ts">
-  import DownloadSimpleIcon from 'phosphor-svelte/lib/DownloadSimpleIcon';
+  import DownloadSimpleIcon from '../icons/DownloadSimpleIcon.svelte';
   import { countLabel, formatNumber } from '../format';
   import { updateStep } from '../libraryUpdate';
   import type { ServiceImportStatus, ServiceImportStore } from '../stores/serviceImport.svelte';

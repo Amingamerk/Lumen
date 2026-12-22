@@ -4,8 +4,8 @@
 -->
 <script lang="ts">
   import type { Attachment } from 'svelte/attachments';
-  import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
-  import XIcon from 'phosphor-svelte/lib/XIcon';
+  import PlusIcon from '../icons/PlusIcon.svelte';
+  import XIcon from '../icons/XIcon.svelte';
   import { releasePointerFocus } from '../focus';
   import { formatDate, formatDuration, formatNumber, UNPLAYABLE } from '../format';
   import type { QueuePlacement, SourceKind, TrackRow } from '../ipc';

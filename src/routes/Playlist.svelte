@@ -1,14 +1,14 @@
 <!-- The page behind a playlist route: a local playlist and its songs. -->
 <script lang="ts">
   import { SOURCE_NAMES } from '../lib/sources';
-  import MusicNotesIcon from 'phosphor-svelte/lib/MusicNotesIcon';
-  import ArrowsClockwiseIcon from 'phosphor-svelte/lib/ArrowsClockwiseIcon';
-  import DotsThreeIcon from 'phosphor-svelte/lib/DotsThreeIcon';
-  import EyeSlashIcon from 'phosphor-svelte/lib/EyeSlashIcon';
-  import PencilSimpleIcon from 'phosphor-svelte/lib/PencilSimpleIcon';
-  import PlayIcon from 'phosphor-svelte/lib/PlayIcon';
-  import ShuffleIcon from 'phosphor-svelte/lib/ShuffleIcon';
-  import TrashIcon from 'phosphor-svelte/lib/TrashIcon';
+  import MusicNotesIcon from '../lib/icons/MusicNotesIcon.svelte';
+  import ArrowsClockwiseIcon from '../lib/icons/ArrowsClockwiseIcon.svelte';
+  import DotsThreeIcon from '../lib/icons/DotsThreeIcon.svelte';
+  import EyeSlashIcon from '../lib/icons/EyeSlashIcon.svelte';
+  import PencilSimpleIcon from '../lib/icons/PencilSimpleIcon.svelte';
+  import PlayIcon from '../lib/icons/PlayIcon.svelte';
+  import ShuffleIcon from '../lib/icons/ShuffleIcon.svelte';
+  import TrashIcon from '../lib/icons/TrashIcon.svelte';
   import { tick, untrack } from 'svelte';
   import { placeholderArt } from '../lib/art';
   import EmptyState from '../lib/components/EmptyState.svelte';

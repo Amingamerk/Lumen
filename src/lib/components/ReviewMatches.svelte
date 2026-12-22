@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
-  import ListChecksIcon from 'phosphor-svelte/lib/ListChecksIcon';
+  import ListChecksIcon from '../icons/ListChecksIcon.svelte';
   import { releasePointerFocus } from '../focus';
   import { countLabel, formatDuration } from '../format';
   import type { ReviewRow } from '../ipc';

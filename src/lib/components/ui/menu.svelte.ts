@@ -3,7 +3,7 @@ import type { Component } from 'svelte';
 
 export interface MenuItem {
   label: string;
-  Icon?: Component<{ size?: number; 'aria-hidden'?: 'true' }>;
+  Icon?: Component<{ size?: number; weight?: 'regular'; 'aria-hidden'?: 'true' }>;
   onselect: () => void;
   disabled?: boolean;
   /** Draws a line above it. */

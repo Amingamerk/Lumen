@@ -4,7 +4,7 @@
   with `data-track-row`, and its own play button does the playing.
 -->
 <script lang="ts">
-  import PlayIcon from 'phosphor-svelte/lib/PlayIcon';
+  import PlayIcon from '../../icons/PlayIcon.svelte';
   import PlayingBars from './PlayingBars.svelte';
 
   interface Props {

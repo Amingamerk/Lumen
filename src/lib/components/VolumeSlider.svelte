@@ -1,7 +1,7 @@
 <script lang="ts">
-  import SpeakerHighIcon from 'phosphor-svelte/lib/SpeakerHighIcon';
-  import SpeakerLowIcon from 'phosphor-svelte/lib/SpeakerLowIcon';
-  import SpeakerXIcon from 'phosphor-svelte/lib/SpeakerXIcon';
+  import SpeakerHighIcon from '../icons/SpeakerHighIcon.svelte';
+  import SpeakerLowIcon from '../icons/SpeakerLowIcon.svelte';
+  import SpeakerXIcon from '../icons/SpeakerXIcon.svelte';
   import { latestOnly } from '../latest';
   import IconButton from './ui/IconButton.svelte';
   import Tooltip from './ui/Tooltip.svelte';

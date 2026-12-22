@@ -1,6 +1,6 @@
 <!-- A heart that likes or unlikes a song. The state is Rust's; this shows it. -->
 <script lang="ts">
-  import HeartIcon from 'phosphor-svelte/lib/HeartIcon';
+  import HeartIcon from '../icons/HeartIcon.svelte';
   import { releasePointerFocus } from '../focus';
 
   interface Props {

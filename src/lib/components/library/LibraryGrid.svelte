@@ -1,5 +1,5 @@
 <script lang="ts">
-  import HeartIcon from 'phosphor-svelte/lib/HeartIcon';
+  import HeartIcon from '../../icons/HeartIcon.svelte';
   import CoverArt from '../CoverArt.svelte';
   import LibraryCollectionSection from '../LibraryCollectionSection.svelte';
   import SourceBadge from '../SourceBadge.svelte';
