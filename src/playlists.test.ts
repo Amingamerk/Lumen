@@ -75,6 +75,12 @@ describe('a playlist that cannot be made', () => {
     expect(await sidebar().findByRole('textbox', { description: /the disk is full/ })).toBe(box);
     expect(box.getAttribute('aria-invalid')).toBe('true');
     expect(screen.getAllByRole('alert')).toHaveLength(1);
+
+    // Failing alike again says it again, so a screen reader hears it.
+    const said = screen.getByRole('alert');
+    await submit(box);
+    await waitFor(() => expect(said.isConnected).toBe(false));
+    expect(await screen.findByRole('alert')).not.toBe(said);
     expect(namingBox()).toBe(box);
     expect(box.value).toBe('Tunnel mixes');
 

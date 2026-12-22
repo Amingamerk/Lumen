@@ -24,6 +24,8 @@ export function createAppActions(
   /** Makes a playlist, then opens it. Says why it could not be made, or `null`. */
   async function createAndOpen(name: string): Promise<string | null> {
     const playlists = getPlaylists();
+    // A second try that fails alike is a new message, so it is read out again.
+    playlists.error = null;
     const made = await playlists.create(name);
     if (!made) return playlists.error;
     openPlaylist(made.id);
