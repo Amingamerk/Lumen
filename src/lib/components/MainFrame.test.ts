@@ -137,6 +137,35 @@ describe('MainFrame', () => {
     expect(page.scrollTop).toBe(100);
   });
 
+  it('lets go of a restoring under way when it is taken down', async () => {
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect = disconnect;
+      },
+    );
+    const { container, rerender, unmount } = open('playlist', 'playlist/0');
+    const page = scroller(container);
+    const room = { value: 1000 };
+    clamped(page, room);
+    page.scrollTop = 600;
+    await show(rerender, 1);
+    room.value = 100;
+    await show(rerender, 0);
+    const removed = vi.spyOn(window, 'removeEventListener');
+    expect(disconnect).not.toHaveBeenCalled();
+
+    unmount();
+
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(removed.mock.calls.map(([name]) => name)).toEqual(
+      expect.arrayContaining(['wheel', 'pointerdown', 'keydown']),
+    );
+    removed.mockRestore();
+  });
+
   it('keeps the place while something covers the page', async () => {
     const { container, rerender } = open('playlist', 'playlist/0');
     const page = scroller(container);

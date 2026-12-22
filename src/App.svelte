@@ -373,6 +373,7 @@
     view={route?.view}
     {pageKey}
     entry={store.navigation?.entry}
+    ahead={store.navigation?.canGoForward}
     covered={nowPlayingOpen}
   >
     <ErrorBanner

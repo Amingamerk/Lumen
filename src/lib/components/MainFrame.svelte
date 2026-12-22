@@ -18,12 +18,14 @@
      * the top; one gone back to is where it was left.
      */
     entry: number | undefined;
+    /** Whether there is a place to go forward to. */
+    ahead?: boolean;
     /** Something such as Now Playing hides the page for now. */
     covered?: boolean;
     children: Snippet;
   }
 
-  let { view, pageKey, entry, covered = false, children }: Props = $props();
+  let { view, pageKey, entry, ahead = false, covered = false, children }: Props = $props();
 
   const tint = providePageTint();
   const memory = providePageMemory(() => entry);
@@ -52,6 +54,7 @@
       if (!wasCovered && !giveUp) memory.keep(shownEntry, { scroll: scroller.scrollTop });
       giveUp?.();
       const moved = next !== shownEntry;
+      memory.show(shownEntry, next, ahead);
       shownEntry = next;
       wasCovered = hidden;
       if (moved) scroller.scrollTop = 0;

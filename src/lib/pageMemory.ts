@@ -13,11 +13,26 @@ interface Place {
 
 export class PageMemory {
   readonly #places = new Map<number, Place>();
+  /** The highest entry shown; Rust numbers new places upwards. */
+  #newest = 0;
 
   constructor(readonly entry: () => number | undefined) {}
 
   get(entry: number | undefined): Place | undefined {
     return entry === undefined ? undefined : this.#places.get(entry);
+  }
+
+  /**
+   * The page went from the entry `left` to `next`. A new page with nothing
+   * `ahead` dropped what was ahead of `left`, so that is forgotten here too.
+   */
+  show(left: number | undefined, next: number | undefined, ahead: boolean): void {
+    if (next === undefined || next <= this.#newest) return;
+    this.#newest = next;
+    if (ahead || left === undefined) return;
+    for (const entry of this.#places.keys()) {
+      if (entry > left) this.#places.delete(entry);
+    }
   }
 
   /** Adds to what is known of `entry`; the one kept longest ago goes first. */
