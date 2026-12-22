@@ -217,9 +217,9 @@ ordinary user's client and stay quiet.
   nothing is sent. `401`/`403` expires the YouTube Music session; SoundCloud first tries one token refresh and then
   its one re-scrape, each with one retry. A refused refresh (`400`/`401`/`403`) expires the SoundCloud session at once;
   a refresh that fails on `429`, a bot check, `5xx` or the network leaves it. A newer radio or a new list ends a request that still waits. Its songs are resolved only as any queued songs
-  are. The song comes first: YouTube Music's request is not sent while the current song still waits for its stream,
-  so the song's `yt-dlp` run takes the gate first, and the 5 s the slower service gets do not count meanwhile. A kept
-  answer waits for nothing. SoundCloud's request goes at once; for a song both services know, its songs are queued
+  are. The song comes first: YouTube Music's request is not sent before the current song's first run for its
+  stream has ended, whatever came of it, so the song's `yt-dlp` run takes the gate first, and the 5 s the slower
+  service gets do not count meanwhile. A retry of the song is not waited for. A kept answer waits for nothing. SoundCloud's request goes at once; for a song both services know, its songs are queued
   together with YouTube Music's.
 - **Refills are paced.** The one thing that asks for a radio by itself is the **refill** (section 4). It asks the
   same one request per service, through the same gates, only for a song with no kept answer, one refill at a time and

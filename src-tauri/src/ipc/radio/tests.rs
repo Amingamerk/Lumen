@@ -741,6 +741,31 @@ async fn a_picked_song_that_is_unavailable_gives_way_to_its_radio() {
     assert_eq!(rig.player.state().status, PlaybackStatus::Loading);
 }
 
+#[tokio::test]
+async fn a_radio_is_not_kept_waiting_while_the_song_is_tried_again() {
+    let rig = rig(1);
+    rig.seed(true, true);
+    rig.transport.answer(ok(RADIO));
+    rig.cloud_transport.answer(cloud_answer(RELATED));
+    let (ticket, seed) = rig.start(10);
+    let fail = async {
+        settle().await;
+        rig.answer_song(Err(NoStream {
+            reason: "the network is down".to_owned(),
+            retry: true,
+            skip: true,
+            counts: false,
+        }));
+    };
+
+    let both = async { tokio::join!(rig.tune(ticket, &seed), fail) };
+    at_once(both).await;
+
+    assert_eq!(rig.sent(), (1, 1));
+    assert_eq!(rig.upcoming().len(), 7);
+    assert_eq!(rig.player.state().status, PlaybackStatus::Reconnecting);
+}
+
 #[test]
 fn the_seed_is_kept_and_read_back_with_its_match() {
     let library = Arc::new(memory().0);

@@ -224,7 +224,7 @@ resumes); any other seed replaces the Queue. When the songs arrive they take the
 marked as picks, behind whatever the user queued since the press. Rust asks `Source::related` of each service the
 seed has a ref of (its own or its **Match**'s), YouTube Music and SoundCloud, side by side: the kept answer, or one
 request through that service's **Account-safety gate**, never a further page. YouTube Music's request waits until
-the current song no longer waits for its stream, so that the song's own run goes first. No search is made to find the
+the current song's first run for its stream has ended, so that the song's own run goes first; a retry is not waited for. No search is made to find the
 seed on another service. SoundCloud's blocked, preview and DRM-only songs are left out. An answer is kept in the library for
 24 hours for the login that asked; a new login and a disconnect drop that service's. Each service answers on its own:
 once one has brought songs the other has 5 seconds left, YouTube Music's not counted while its request is held back

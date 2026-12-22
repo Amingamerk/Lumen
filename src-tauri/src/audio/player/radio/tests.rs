@@ -389,3 +389,25 @@ fn a_picked_song_that_was_tried_again_is_left_to_that_try() {
 
     assert_eq!(title(&player), "Track 7");
 }
+
+#[test]
+fn a_radio_waits_for_the_songs_first_run_only_and_not_for_the_retries() {
+    let (mut player, _) = rig();
+    let ticket = player.claim_radio();
+    player.start_radio(ticket, id(7), id(7)).unwrap();
+    let mut told = player.song_served(ticket);
+    let fetch = player.due_fetch().expect("a fetch is due");
+    assert!(told.try_recv().is_err(), "held while the run is under way");
+
+    let no = NoStream {
+        reason: "the network is down".to_owned(),
+        retry: true,
+        skip: true,
+        counts: false,
+    };
+    let state = player.finish_fetch(fetch.ticket, Err(no)).unwrap();
+
+    assert_eq!(state.status, PlaybackStatus::Reconnecting);
+    assert!(told.try_recv().is_ok(), "held through the retries");
+    assert!(player.song_served(ticket).try_recv().is_ok());
+}

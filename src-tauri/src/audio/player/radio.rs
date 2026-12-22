@@ -34,9 +34,10 @@ pub struct RadioContext {
 pub(super) type Behind = (RadioTicket, oneshot::Sender<()>);
 
 impl<E: Engine> Player<E> {
-    /// Told once the current song needs no run for its stream any more, or the
-    /// radio of `ticket` has been replaced. A radio's request waits for it, so
-    /// that the song's run takes the gate first.
+    /// Told once the current song's first run for its stream has ended, whatever
+    /// came of it, or none is needed, or the radio of `ticket` has been
+    /// replaced. A radio's request waits for it, so that the song's run takes
+    /// the gate first.
     pub fn song_served(&mut self, ticket: RadioTicket) -> oneshot::Receiver<()> {
         let (tell, told) = oneshot::channel();
         self.behind_song.push((ticket, tell));
@@ -47,7 +48,10 @@ impl<E: Engine> Player<E> {
 
     /// Lets go of the radio requests nothing holds back any more.
     pub(super) fn release_behind_song(&mut self, state: &PlayerState) {
-        let resolving = state.loading_stage == Some(LoadingStage::Resolving);
+        // Its first run only: a song that is tried again, after waits and
+        // further runs, would keep the radio empty for minutes.
+        let resolving = state.status != PlaybackStatus::Reconnecting
+            && state.loading_stage == Some(LoadingStage::Resolving);
         for (ticket, tell) in std::mem::take(&mut self.behind_song) {
             if resolving && self.awaits_radio(ticket) {
                 self.behind_song.push((ticket, tell));
