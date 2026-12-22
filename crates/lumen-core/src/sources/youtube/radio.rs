@@ -474,6 +474,14 @@ mod tests {
         assert_eq!(cached, Ok(first));
     }
 
+    /// Waits until the first request is out. One turn of the runtime is not
+    /// always enough: the request reads the library on another thread first.
+    async fn first_sent(f: &Fixture) {
+        while f.transport.sent() == 0 {
+            yield_now().await;
+        }
+    }
+
     #[tokio::test]
     async fn writing_a_radio_cache_does_not_block_the_async_worker() {
         let f = fixture();
@@ -482,9 +490,7 @@ mod tests {
             let service = Arc::clone(&f.service);
             async move { service.radio(SEED, || true).await }
         });
-        while f.transport.sent() == 0 {
-            yield_now().await;
-        }
+        first_sent(&f).await;
         let library = Arc::clone(&f.library);
         let (ready, is_ready) = mpsc::channel();
         let (release, wait) = mpsc::channel();
@@ -630,7 +636,7 @@ mod tests {
             let service = Arc::clone(&f.service);
             async move { service.radio("firstVideo1", || true).await }
         });
-        yield_now().await;
+        first_sent(&f).await;
         let waiting = tokio::spawn({
             let (service, wanted) = (Arc::clone(&f.service), Arc::clone(&wanted));
             async move {
@@ -661,7 +667,7 @@ mod tests {
             tokio::spawn(async move { service.radio(SEED, || true).await })
         };
         let first = ask();
-        yield_now().await;
+        first_sent(&f).await;
         let second = ask();
         yield_now().await;
 
@@ -734,7 +740,7 @@ mod tests {
             let service = Arc::clone(&f.service);
             async move { service.radio(SEED, || true).await }
         });
-        yield_now().await;
+        first_sent(&f).await;
 
         f.service.disconnect(|_| {}).unwrap();
         held.send(ok(RADIO)).unwrap();
