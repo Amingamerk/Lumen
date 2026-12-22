@@ -202,11 +202,10 @@ impl<E: Engine> Player<E> {
                     && current
                         .as_ref()
                         .is_some_and(|source| !self.ahead.ready(source, now_ms));
-                let next = coming.iter().find(|source| {
-                    current.as_ref() != Some(*source) && self.may_prepare(source, now_ms)
-                });
-                // Until the library has been read, it may still be the one.
-                !in_the_way && next.map_or(!all_known, |source| source == running)
+                // One still coming up finishes, also when a nearer one has
+                // turned up: given up now, it would have to run again. Until
+                // the library has been read, it may still be one.
+                !in_the_way && (!all_known || coming.contains(running))
             }
         };
         if !wanted {

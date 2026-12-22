@@ -1031,6 +1031,41 @@ fn a_song_matched_before_its_turn_is_resolved_ahead() {
 }
 
 #[test]
+fn a_late_match_of_the_next_song_does_not_cost_the_one_after_it_a_second_run() {
+    let mut rig = rig(3);
+    unmatched(&rig, 2);
+    rig.player.play_list(FakeTracks::ids(3), 0).unwrap();
+    rig.open();
+    let found = rig.player.due_lookup().expect("a lookup is due").run();
+    rig.player.learn(found);
+    let after = rig.player.due_ahead().expect("the song after is resolved");
+    assert_eq!(after.source.id, "v3");
+
+    // Matching reaches the next song while that run is under way.
+    let mut matched = FakeTracks::track(2);
+    matched.sources = vec![SourceRef {
+        kind: SourceKind::SoundCloud,
+        id: "22".to_owned(),
+    }];
+    rig.tracks.add(matched);
+    rig.player.song_matched(Uuid::from_u128(2)).unwrap();
+    rig.player.review_ahead();
+    let found = rig.player.due_lookup().expect("it is read again").run();
+    rig.player.learn(found);
+    rig.player.review_ahead();
+
+    assert!(rig.player.awaits_ahead(after.ticket), "the run goes on");
+    rig.player
+        .finish_ahead(after.ticket, Ok(Some(NOW_S + 21_600)));
+    let next = rig.player.due_ahead().expect("then the next song's");
+    assert_eq!(next.source.id, "22");
+    rig.player
+        .finish_ahead(next.ticket, Ok(Some(NOW_S + 21_600)));
+    rig.player.review_ahead();
+    assert_eq!(rig.player.due_ahead(), None, "one run for each");
+}
+
+#[test]
 fn a_match_for_a_song_that_is_not_coming_up_changes_nothing() {
     let mut rig = rig(5);
     rig.player.play_list(FakeTracks::ids(5), 0).unwrap();
