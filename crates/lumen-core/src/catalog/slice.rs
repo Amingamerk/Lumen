@@ -19,6 +19,24 @@ pub struct TrackSlice {
     pub tracks: Vec<TrackRow>,
 }
 
+/// A row of a filtered list, with its place in the whole list, counted from 0.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FoundRow {
+    pub position: usize,
+    #[serde(flatten)]
+    pub row: TrackRow,
+}
+
+/// Some consecutive rows of those a filter left of a list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FoundSlice {
+    /// How many rows the filter left.
+    pub total: usize,
+    /// The first of them that was asked for, counted from 0.
+    pub offset: usize,
+    pub tracks: Vec<FoundRow>,
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -53,5 +71,23 @@ mod tests {
                 }]
             })
         );
+    }
+
+    #[test]
+    fn a_found_row_reaches_the_ui_as_a_row_with_its_place() {
+        let slice = FoundSlice {
+            total: 1,
+            offset: 0,
+            tracks: vec![FoundRow {
+                position: 7,
+                row: TrackRow::untagged("Harbor".to_owned()),
+            }],
+        };
+
+        let sent = serde_json::to_value(slice).unwrap();
+
+        assert_eq!(sent["tracks"][0]["position"], 7);
+        assert_eq!(sent["tracks"][0]["title"], "Harbor");
+        assert_eq!(sent["tracks"][0]["durationMs"], 0);
     }
 }

@@ -132,6 +132,13 @@ export class TrackWindow<Row = TrackRow> {
     }
   }
 
+  /** Takes rows already asked for as the first page. */
+  seed(first: Slice<Row>): void {
+    this.#keep(0, first.tracks);
+    this.total = first.total;
+    this.#due = this.#due.filter((page) => page !== 0);
+  }
+
   /**
    * Takes over the rows another window holds, to show until this one's own
    * arrive. Their pages are asked for again when the window reaches them.

@@ -7,6 +7,7 @@ import type {
   PlaylistSummary,
   PullPlaylistResult,
   TrackRow,
+  TrackSlice,
 } from '../ipc';
 import { TrackWindow } from './trackWindow.svelte';
 
@@ -79,11 +80,30 @@ export class PlaylistsStore {
     total: number | null = null,
     learn?: (held: TrackRow[]) => void,
   ): TrackWindow {
+    return new TrackWindow(
+      this.#slicesOf((offset, limit) => this.#bridge.getPlaylistSlice(id, offset, limit), learn),
+      total,
+    );
+  }
+
+  /** Asks for slices of the entries `text` leaves of one playlist. */
+  findIn(id: string, text: string, learn?: (held: TrackRow[]) => void) {
+    return this.#slicesOf(
+      (offset, limit) => this.#bridge.findInPlaylist(id, text, offset, limit),
+      learn,
+    );
+  }
+
+  /** `ask`, with its failures told of once for each place asked about. */
+  #slicesOf(
+    ask: (offset: number, limit: number) => Promise<TrackSlice>,
+    learn?: (held: TrackRow[]) => void,
+  ) {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- closure-local failure tracker, never read reactively
     const failedOffsets = new Set<number>();
-    return new TrackWindow(async (offset, limit) => {
+    return async (offset: number, limit: number) => {
       try {
-        const slice = await this.#bridge.getPlaylistSlice(id, offset, limit);
+        const slice = await ask(offset, limit);
         failedOffsets.delete(offset);
         this.error = null;
         learn?.(slice.tracks);
@@ -95,7 +115,7 @@ export class PlaylistsStore {
         }
         throw error;
       }
-    }, total);
+    };
   }
 
   /** Makes a playlist and says which. The list follows the event. */

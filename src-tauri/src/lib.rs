@@ -309,6 +309,7 @@ fn build_and_run(
             ipc::library::play_list,
             ipc::playlists::get_playlists,
             ipc::playlists::get_playlist_slice,
+            ipc::playlists::find_in_playlist,
             ipc::playlists::create_playlist,
             ipc::playlists::save_queue_as_playlist,
             ipc::playlists::rename_playlist,

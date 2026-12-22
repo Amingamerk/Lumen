@@ -34,7 +34,9 @@ entries, and removing one moves the later ones up. Deleting a playlist removes i
 Tracks, likes and history stay. Playlists keep the order they were made in; reordering comes later. A playlist
 the user made has no source of its own; its songs do. A song taken
 out of a playlist can be put back from the notice that says so (**undo**, or Ctrl+Z): at its place or the nearest one
-left, with its date added. Only the latest removal can be undone, and only while Lumen runs.
+left, with its date added. Only the latest removal can be undone, and only while Lumen runs. The filter box on a
+playlist's page shows the entries whose title, artist or album holds every word typed, in any case; each keeps its
+own place, so playing or removing one acts on that entry, and songs are not moved while it is on.
 
 ### Track slice
 Some consecutive rows of one list (`offset`, `limit`, at most 200) with the list's total. The whole list

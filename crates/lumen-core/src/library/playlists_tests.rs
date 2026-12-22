@@ -820,3 +820,147 @@ fn undo_says_the_song_is_no_longer_known() {
     assert!(matches!(refused, Err(LibraryError::UndoNoSong)));
     assert_eq!(songs_of(&library, &id), ["Song 2"]);
 }
+
+/// The song `n` under a title, artists and album of its own.
+fn named(n: u128, title: &str, artists: &[&str], album: Option<&str>) -> Track {
+    Track {
+        title: title.to_owned(),
+        artists: artists.iter().map(|name| (*name).to_owned()).collect(),
+        album: album.map(str::to_owned),
+        ..song(n)
+    }
+}
+
+/// A playlist holding `songs`, and its id.
+fn playlist_of(library: &Library, songs: &[Track]) -> String {
+    let id = library.create_playlist("Find").unwrap().id;
+    for song in songs {
+        library.add_to_playlist(&id, song).unwrap();
+    }
+    id
+}
+
+/// The places and titles of what `text` finds in the playlist.
+fn found(library: &Library, id: &str, text: &str) -> Vec<(usize, String)> {
+    let slice = library.find_in_playlist(id, text, 0, 50).unwrap();
+    assert_eq!(slice.total, slice.tracks.len());
+    slice
+        .tracks
+        .into_iter()
+        .map(|found| (found.position, found.row.title))
+        .collect()
+}
+
+fn mixed_songs() -> Vec<Track> {
+    vec![
+        named(1, "Blåbærsyltetøj", &["Søren Åe"], Some("Café Noir")),
+        named(2, "Night Drive", &["Mira Sol", "ÆRØ"], None),
+        named(3, "Morning", &["Juno Park"], Some("Low Tide")),
+    ]
+}
+
+#[test]
+fn a_song_is_found_by_its_title_artist_or_album_in_any_case() {
+    let (library, _) = memory();
+    let id = playlist_of(&library, &mixed_songs());
+
+    for text in [
+        "BLÅBÆR",
+        "syltetØj",
+        "søren åe",
+        "SØREN",
+        "café",
+        "CAFÉ NOIR",
+    ] {
+        assert_eq!(
+            found(&library, &id, text),
+            [(0, "Blåbærsyltetøj".to_owned())],
+            "{text}"
+        );
+    }
+    // The second artist counts too.
+    assert_eq!(found(&library, &id, "ærø"), [(1, "Night Drive".to_owned())]);
+    assert_eq!(found(&library, &id, "low t"), [(2, "Morning".to_owned())]);
+}
+
+#[test]
+fn several_words_may_stand_in_any_order_and_in_any_of_the_fields() {
+    let (library, _) = memory();
+    let id = playlist_of(&library, &mixed_songs());
+
+    assert_eq!(
+        found(&library, &id, "tide  juno"),
+        [(2, "Morning".to_owned())]
+    );
+    assert_eq!(
+        found(&library, &id, " drive night "),
+        [(1, "Night Drive".to_owned())]
+    );
+    // Every word has to be there.
+    assert_eq!(found(&library, &id, "night juno"), []);
+}
+
+#[test]
+fn signs_that_mean_something_to_sql_are_ordinary_characters() {
+    let (library, _) = memory();
+    let id = playlist_of(
+        &library,
+        &[
+            named(1, "100% Pure", &["a_b"], None),
+            named(2, "1000 Pure", &["axb"], None),
+            named(3, "Say \"Yes\"", &["O'Neil"], Some("Back\\slash")),
+        ],
+    );
+
+    assert_eq!(found(&library, &id, "0%"), [(0, "100% Pure".to_owned())]);
+    assert_eq!(found(&library, &id, "a_b"), [(0, "100% Pure".to_owned())]);
+    for text in ["\"yes\"", "o'neil", "back\\slash"] {
+        assert_eq!(
+            found(&library, &id, text),
+            [(2, "Say \"Yes\"".to_owned())],
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_song_that_is_in_the_playlist_twice_is_found_at_both_places() {
+    let (library, clock) = library_at(&tempfile::tempdir().unwrap().keep().join("lumen.db"));
+    let id = library.create_playlist("Twice").unwrap().id;
+    for n in [1, 2, 1] {
+        library.add_to_playlist(&id, &song(n)).unwrap();
+        clock.advance(Duration::from_secs(60));
+    }
+
+    let slice = library.find_in_playlist(&id, "song 1", 0, 50).unwrap();
+
+    let places: Vec<_> = slice
+        .tracks
+        .iter()
+        .map(|found| (found.position, found.row.added_at))
+        .collect();
+    assert_eq!(places, [(0, Some(START_MS)), (2, Some(START_MS + 120_000))]);
+}
+
+#[test]
+fn songs_found_come_a_slice_at_a_time() {
+    let (library, _) = memory();
+    let songs: Vec<Track> = (1..=12).map(song).collect();
+    let id = playlist_of(&library, &songs);
+
+    // "Song 1", "Song 10", "Song 11" and "Song 12".
+    let slice = library.find_in_playlist(&id, "g 1", 1, 2).unwrap();
+
+    assert_eq!((slice.total, slice.offset), (4, 1));
+    let places: Vec<_> = slice.tracks.iter().map(|found| found.position).collect();
+    assert_eq!(places, [9, 10]);
+}
+
+#[test]
+fn a_search_in_a_playlist_that_is_gone_is_refused() {
+    let (library, _) = memory();
+
+    let error = library.find_in_playlist("gone", "a", 0, 50).unwrap_err();
+
+    assert!(matches!(error, LibraryError::NoPlaylist { .. }));
+}

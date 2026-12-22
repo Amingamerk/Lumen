@@ -13,7 +13,7 @@ use super::spotify::{self, SpotifyHandle};
 use super::youtube_import::YoutubeImportHandle;
 use super::{EventSink, IpcError, SharedState, lock};
 use crate::catalog::SourceKind;
-use crate::catalog::{Track, TrackSlice};
+use crate::catalog::{FoundSlice, Track, TrackSlice};
 use crate::library::{IgnoredPlaylist, PlaylistSummary};
 use crate::sources::youtube::in_background;
 use crate::state::Route;
@@ -300,6 +300,24 @@ pub async fn get_playlist_slice(
 ) -> Result<TrackSlice, IpcError> {
     let handle = library.inner().clone();
     blocking(move || Ok(handle.library()?.playlist_slice(&id, offset, limit)?)).await
+}
+
+/// The visible window of the songs the playlist page's filter box leaves.
+#[tauri::command]
+pub async fn find_in_playlist(
+    library: State<'_, LibraryHandle>,
+    id: String,
+    text: String,
+    offset: usize,
+    limit: usize,
+) -> Result<FoundSlice, IpcError> {
+    let handle = library.inner().clone();
+    blocking(move || {
+        Ok(handle
+            .library()?
+            .find_in_playlist(&id, &text, offset, limit)?)
+    })
+    .await
 }
 
 #[tauri::command]

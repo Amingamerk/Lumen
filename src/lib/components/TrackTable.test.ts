@@ -131,6 +131,23 @@ describe('TrackTable', () => {
     scroller.remove();
   });
 
+  it('numbers a filtered row only once it is known', async () => {
+    const tracks = { total: 2, row: () => undefined, show: () => {}, stop: () => {} };
+    const { rerender } = render(TrackTable, {
+      tracks,
+      labelledby: 'heading',
+      compact: true,
+      onplay: () => {},
+    });
+    const numbers = () =>
+      [...document.querySelectorAll('.track-number')].map((cell) => cell.textContent?.trim());
+    expect(numbers()).toEqual(['1', '2']);
+
+    await rerender({ filtered: true });
+
+    expect(numbers()).toEqual(['', '']);
+  });
+
   it('lists plain rows, all drawn and slim, in compact mode', async () => {
     const rows = trackSlice(0, 12, 12).tracks;
     const onplay = vi.fn();
@@ -148,7 +165,7 @@ describe('TrackTable', () => {
     expect(within(scroller).getByRole('table').getAttribute('aria-rowcount')).toBe('12');
 
     await fireEvent.click(within(scroller).getAllByRole('button', { name: /^Play Track 3 by / })[0]);
-    expect(onplay).toHaveBeenCalledWith(2);
+    expect(onplay).toHaveBeenCalledWith(2, undefined, rows[2]);
     scroller.remove();
   });
 

@@ -8,6 +8,7 @@ import type {
   SourceKind,
   TrackRow,
   TrackSlice,
+  FoundSlice,
 } from './types';
 
 /** An artist of the songs kept. Mirrors src-tauri/src/library/artists.rs. */
@@ -121,6 +122,11 @@ export interface LibraryBridge {
   getPlaylists(): Promise<PlaylistsChanged>;
   /** Up to `limit` entries of a playlist from `offset`, in its order. */
   getPlaylistSlice(id: string, offset: number, limit: number): Promise<TrackSlice>;
+  /**
+   * Up to `limit` from `offset` of the entries whose title, artist or album
+   * holds every word of `text`, each with its place in the playlist.
+   */
+  findInPlaylist(id: string, text: string, offset: number, limit: number): Promise<FoundSlice>;
   // The answer to each of these arrives as an event.
   createPlaylist(name: string): Promise<PlaylistSummary>;
   /**
@@ -192,6 +198,8 @@ export const libraryBridge: LibraryBridge = {
   getArtworkColor: (trackId) => invoke<string | null>('get_artwork_color', { trackId }),
   getPlaylistSlice: (id, offset, limit) =>
     invoke<TrackSlice>('get_playlist_slice', { id, offset, limit }),
+  findInPlaylist: (id, text, offset, limit) =>
+    invoke<FoundSlice>('find_in_playlist', { id, text, offset, limit }),
   createPlaylist: (name) => invoke<PlaylistSummary>('create_playlist', { name }),
   saveQueueAsPlaylist: (name) =>
     invoke<PlaylistSummary>('save_queue_as_playlist', { name }),
