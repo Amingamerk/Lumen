@@ -143,8 +143,22 @@
     padding-right: 8px;
   }
 
-  .track-table[data-dated] .track-line {
-    grid-template-columns: 40px minmax(0, 1.6fr) minmax(0, 1fr) 104px 76px var(--end);
+  .track-table .track-date {
+    display: none;
+  }
+
+  /*
+   * Only a wide table has room for the date. Asked with `min-width`, so that
+   * this rule, which outranks the plain ones, never holds for a narrower table.
+   */
+  @container (min-width: 760px) {
+    .track-table .track-date {
+      display: block;
+    }
+
+    .track-table[data-dated] .track-line {
+      grid-template-columns: 40px minmax(0, 1.6fr) minmax(0, 1fr) 104px 76px var(--end);
+    }
   }
 
   /*
@@ -299,17 +313,7 @@
     background: var(--color-raise);
   }
 
-  /* A narrower table gives up the date, then the album, then the sources. */
-  @container (max-width: 759px) {
-    .track-table .track-date {
-      display: none;
-    }
-
-    .track-table[data-dated] .track-line {
-      grid-template-columns: 40px minmax(0, 1.6fr) minmax(0, 1fr) 76px var(--end);
-    }
-  }
-
+  /* A table without room for the date gives up the album, then the sources. */
   @container (max-width: 599px) {
     .track-table .track-album {
       display: none;
