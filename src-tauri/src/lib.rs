@@ -117,6 +117,7 @@ fn build_and_run(
             ipc::window_state::on_window_event(window, event);
             ipc::tray::on_window_event(window, event);
             ipc::window_controls::on_window_event(window, event);
+            ipc::auto_update::on_window_event(window, event);
             // Without the main window the login window would keep Lumen alive.
             if window.label() == ipc::MAIN_WINDOW && matches!(event, WindowEvent::Destroyed) {
                 // If this fails, the user can still close it by hand.
@@ -234,7 +235,7 @@ fn build_and_run(
                 Ok(())
             }
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(ipc::auto_update::noting_use(tauri::generate_handler![
             ipc::release::get_available_update,
             ipc::release::open_release_page,
             ipc::about::get_about_info,
@@ -377,7 +378,7 @@ fn build_and_run(
             ipc::review::keep_spotify_match,
             ipc::review::play_spotify_match,
             ipc::diagnostics::open_logs_folder,
-        ])
+        ]))
         .build(context)?
         .run(move |app, event| {
             if matches!(event, RunEvent::Exit) {

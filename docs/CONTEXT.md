@@ -382,10 +382,12 @@ same paced client as an update, and adds only the songs the playlist does not ho
 out: a song the user removed stays out, a name the user chose stays, and a hidden playlist stays hidden. Spotify forgets
 its sign-in when no work is left, so there the login window opens first and the playlist is pulled once the user is in.
 
-**Update in the background** (Settings, on by default) runs an update by itself 20 seconds after start and then every
-three hours, one service at a time with a pause between, for each service that was imported and is signed in. It never
-opens a login window, so Spotify, which forgets its sign-in, is mostly left out, and it leaves out a service that is
-cooling down, paused, expired or already running.
+**Update in the background** (Settings, on by default) runs an update by itself in rounds, one service at a time with
+a pause between, for each service that was imported and is signed in. A round is due three hours plus up to 30 minutes
+after the last one, also across restarts, and only if Lumen was used since: a song played, the window came to the
+front, something was done in it, or it was started. It runs 20 seconds after the start or the use that brings it. It
+never opens a login window, so Spotify, which forgets its sign-in, is mostly left out, and it leaves out a service
+that is cooling down, paused, expired or already running.
 
 Account: SoundCloud and YouTube Music name the account, and another one is refused. Spotify's replies do not, so where
 the last import listed three or more liked songs, the ones read have to end, within the first five pages, in three of
@@ -404,11 +406,11 @@ an imported playlist once all its songs are read; one song is one Track however 
 local files are left out. Pressing a matched row of the liked songs queues the list's songs that have had their
 turn at **Matching**, from that row; with the playback account connected it queues them all.
 
-An import is `idle`, `importing`, `coolingDown` (it goes on by itself), `paused` (the Spotify gate), `stopped`
-(a failed request or sign-in; nothing is retried until the user asks), `expired` or `done`. Its progress is kept in
-the library, so an unfinished one goes on after a restart. **Cancel import** forgets the sign-in and keeps the
-songs already read. After the import, **Forget Spotify sign-in** does the same while the sign-in is still kept
-for lookups; if it expired during them, logging in again only saves the new one.
+An import is `idle`, `importing`, `coolingDown` (it goes on by itself), `paused` (the Spotify gate), `stopped` (a
+failed request or sign-in, or the third cool-down of one run; nothing is retried until the user asks), `expired` or
+`done`. Its progress is kept in the library, so an unfinished one goes on after a restart. **Cancel import** forgets
+the sign-in and keeps the songs already read. After the import, **Forget Spotify sign-in** does the same while the
+sign-in is still kept for lookups; if it expired during them, logging in again only saves the new one.
 
 The Spotify Session is read-only and kept only while import work is pending: a page still to read, or a song
 whose ISRC Matching has not looked up yet (never one a Search hit brought into a playlist). After the last of either, or a cancel, it is removed from Credential
@@ -514,10 +516,11 @@ artists. An ISRC search that gave no single hit is remembered and not made again
 service's Account-safety gate, and every search is followed by a pause of 2-3 s. A song with no Match is
 remembered and not searched again. A song whose lookup or search gets no usable answer three times is passed
 over until the next import (being offline, signed out or slowed down does not count).
-Matching is `idle`, `matching`, `coolingDown` (it goes on by itself), `waiting` (YouTube Music signed out or
-paused, which it takes up again by itself once that service can be asked; or a failed request, a Spotify pause or
-an expired Spotify sign-in, which wait for the user) or `done`. It starts when an import finishes and when Lumen
-starts. **Resume matching** ends a Spotify pause only if there is one. Without a stored Spotify Session it matches by title, artists and length alone.
+Matching is `idle`, `matching`, `coolingDown` (it goes on by itself), `waiting` (YouTube Music signed out or paused,
+which it takes up again by itself once that service can be asked; or a failed request, a Spotify pause, an expired
+Spotify sign-in or the third cool-down of one run, which wait for the user) or `done`. It starts when an import
+finishes and when Lumen starts. **Resume matching** ends a Spotify pause only if there is one. Without a stored
+Spotify Session it matches by title, artists and length alone.
 
 A song that has to play before the queue reaches it gets one search of its own, by title and artists, through the
 same gate. A Match it finds is kept; a miss or a failure keeps nothing, so the queue still gives the song its turn.
