@@ -48,10 +48,26 @@ const LOOK_WHILE_STARTING: Duration = Duration::from_millis(200);
 /// And close to its end, where the page moves on to something of its own.
 const LOOK_NEAR_END: Duration = Duration::from_millis(150);
 
+/// A load this soon after the one before is one of several presses on the way
+/// past songs: its page waits until they have stopped for this long. A load
+/// that follows a song's end or failure was not pressed for and never waits.
+const SETTLE: Duration = Duration::from_millis(400);
+
+/// What a page that is not asked for yet waits for.
+#[derive(Clone, Copy)]
+enum Wait {
+    /// The presses to stop, by this time of the driver's clock.
+    Until(Duration),
+    /// Play, as it was paused while it waited.
+    Play,
+}
+
 /// The load in progress.
 struct Playing {
     generation: u64,
     session: Session,
+    /// `None` once its page has been asked for.
+    wait: Option<Wait>,
 }
 
 pub struct Driver<P, E> {
@@ -64,6 +80,9 @@ pub struct Driver<P, E> {
     playing: Option<Playing>,
     /// The generation of a load that has been taken and is not `playing` yet.
     loading: Option<u64>,
+    /// When the engine took the last load. `None` if the next one is not to
+    /// wait.
+    loaded_at: Option<Duration>,
     volume: u8,
     /// Whether there may be a window.
     open: bool,
@@ -91,6 +110,7 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
             clock: Box::new(clock),
             playing: None,
             loading: None,
+            loaded_at: None,
             volume: 100,
             open: false,
             muted: None,
@@ -173,6 +193,8 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         self.playing = None;
         let _ = guard::caught(self.mute()).await;
         let _ = guard::caught(self.destroy()).await;
+        // What follows a failure was not pressed for.
+        self.loaded_at = None;
         if let Some(generation) = generation {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 (self.emit)(generation, EngineEvent::Failed);
@@ -195,6 +217,13 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         // No song plays on while nothing can be counted.
         if self.handle.history_lost() {
             self.fail().await;
+            return;
+        }
+        // Nothing is read for a page that has not been asked for.
+        if let Some(wait) = self.playing.as_ref().and_then(|playing| playing.wait) {
+            if matches!(wait, Wait::Until(due) if (self.clock)() >= due) {
+                self.ask_held(generation).await;
+            }
             return;
         }
         let reading = self.page.read(self.volume).await;
@@ -296,14 +325,24 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
                 track,
                 title,
                 start,
-            } => self.load(generation, &track, &title, start).await,
+                at,
+            } => self.load(generation, &track, &title, start, at).await,
             Command::Playing(wanted) => {
                 let now = (self.clock)();
+                let mut resumed = None;
                 if let Some(playing) = &mut self.playing {
                     playing.session.set_playing(wanted, now);
+                    match playing.wait {
+                        Some(_) if !wanted => playing.wait = Some(Wait::Play),
+                        Some(Wait::Play) => resumed = Some(playing.generation),
+                        _ => {}
+                    }
                 }
                 if !wanted {
                     self.silence().await;
+                }
+                if let Some(generation) = resumed {
+                    self.ask_held(generation).await;
                 }
             }
             Command::Seek(position) => {
@@ -325,17 +364,77 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         }
     }
 
-    async fn load(&mut self, generation: u64, track: &str, title: &str, start: Duration) {
+    /// Takes up a load the engine took `at`. Its page is asked for at once,
+    /// unless it came in quick succession with the one before.
+    async fn load(
+        &mut self,
+        generation: u64,
+        track: &str,
+        title: &str,
+        start: Duration,
+        at: Duration,
+    ) {
         // The window that is open falls silent before it goes anywhere. One that
         // will not is closed, and the new song gets a window of its own.
         self.loading = Some(generation);
         self.silence().await;
-        let session = Session::new(track, title, start, (self.clock)());
+        // Left already, while the driver was busy: what the engine wants now
+        // comes behind it. Only its time is kept, as it was a press all the same.
+        if self.handle.is_overtaken(generation) {
+            self.loading = None;
+            self.loaded_at = Some(at);
+            return;
+        }
+        let now = (self.clock)();
+        // By when each was made: the driver may get to them much later.
+        let quick = self
+            .loaded_at
+            .is_some_and(|before| at.saturating_sub(before) < SETTLE);
+        // The song before is not to go on while this one waits.
+        if quick && self.open && self.page.leave().await.is_err() {
+            self.destroy().await;
+        }
+        let session = Session::new(track, title, start, now);
         self.playing = Some(Playing {
             generation,
             session,
+            wait: quick.then_some(Wait::Until(now + SETTLE)),
         });
         self.loading = None;
+        // Before the page is asked for, as a failure there forgets it.
+        self.loaded_at = Some(at);
+        if !quick {
+            self.ask().await;
+        }
+    }
+
+    /// Asks for the page of a load that has waited, unless it is no longer to
+    /// be had.
+    async fn ask_held(&mut self, generation: u64) {
+        // The engine has moved on: what it wants instead is on its way.
+        if !self.handle.is_current(generation) {
+            self.playing = None;
+            return;
+        }
+        // The gate may have stopped since the engine asked it.
+        if !self.handle.gate().allows_start() {
+            self.fail().await;
+            return;
+        }
+        self.ask().await;
+    }
+
+    /// Asks for the page of the load in `playing`.
+    async fn ask(&mut self) {
+        let now = (self.clock)();
+        let Some(playing) = &mut self.playing else {
+            return;
+        };
+        playing.wait = None;
+        playing.session.asked(now);
+        let generation = playing.generation;
+        let track = playing.session.track().to_owned();
+        self.handle.asked(generation);
         let new = !self.open;
         self.open = true;
         // One that is open is seen for its next page, which may start the song
@@ -343,7 +442,7 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         if !new {
             self.page.save_memory().await;
         }
-        if self.page.open(track).await.is_err() {
+        if self.page.open(&track).await.is_err() {
             self.fail().await;
             return;
         }
@@ -377,8 +476,12 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
     /// The song played to its end. Unless the player loads another Spotify song
     /// now, or stops this one to keep the window, it goes.
     async fn end(&mut self, generation: u64) {
+        // What follows an end was not pressed for: it does not wait, and a
+        // press right after it is the first one.
+        self.loaded_at = None;
         (self.emit)(generation, EngineEvent::Ended);
         self.take_commands().await;
+        self.loaded_at = None;
         if self.playing.as_ref().map(|p| p.generation) == Some(generation) {
             self.close().await;
         }
@@ -395,6 +498,8 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
 
     async fn give_up(&mut self, generation: u64) {
         self.close().await;
+        // The player goes on by itself: that load does not wait.
+        self.loaded_at = None;
         (self.emit)(generation, EngineEvent::Failed);
     }
 
@@ -422,6 +527,10 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
         let generation = self.live_generation();
         self.destroy().await;
         if let Some(generation) = generation {
+            // The player goes on by itself, unless the song was left already.
+            if self.handle.is_current(generation) {
+                self.loaded_at = None;
+            }
             (self.emit)(generation, EngineEvent::Failed);
         }
         false
@@ -464,6 +573,14 @@ impl<P: Page, E: FnMut(u64, EngineEvent) + Send> Driver<P, E> {
 
     fn interval(&self) -> Duration {
         match &self.playing {
+            Some(Playing {
+                wait: Some(Wait::Until(due)),
+                ..
+            }) => due.saturating_sub((self.clock)()),
+            Some(Playing {
+                wait: Some(Wait::Play),
+                ..
+            }) => LOOK_EVERY,
             Some(playing) if playing.session.near_end() => LOOK_NEAR_END,
             Some(playing) if !playing.session.started() => LOOK_WHILE_STARTING,
             _ => LOOK_EVERY,

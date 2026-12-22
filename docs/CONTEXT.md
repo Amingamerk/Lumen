@@ -494,10 +494,10 @@ requests. It stops at the first `429` (for `Retry-After`, at least an hour), ref
 and status, never its address. A refusal, a rejected session or a challenge holds until the playback account signs
 in again (**Disconnect**, then **Connect**); a cool-down cannot be shortened. Its history is one row in the library;
 if it cannot be read or written, Spotify playback is off. It never waits: a refused song plays its Match. The same
-row keeps the times of the track starts (a load left before it played counts as one) and licence requests of the
-last 30 minutes, which the check scripts cap themselves by, and counts **Spotify ads**, as seen, skipped and fell
-back, with nothing of the ad itself; neither stops anything. It is not the **Account-safety gate**, which paces the
-requests Lumen sends itself.
+row keeps the times of the track starts (a load whose page was asked for and left before it played counts as one)
+and licence requests of the last 30 minutes, which the check scripts cap themselves by, and counts **Spotify ads**,
+as seen, skipped and fell back, with nothing of the ad itself; neither stops anything. It is not the **Account-safety
+gate**, which paces the requests Lumen sends itself.
 
 ### Match
 A cached mapping from a Spotify Track to a playable `YouTube` (else `SoundCloud`) `SourceRef`, with its
