@@ -118,9 +118,11 @@ impl<E: Engine> Player<E> {
         };
         let play = self.log.started(&track, self.clock.wall_ms());
         let entry = self.queue.current().filter(|entry| entry.key == key);
+        let song = entry.map_or(track.id, |entry| entry.track);
+        self.recommender.heard(song);
         self.listen = Some(Listen {
             key,
-            track: entry.map_or(track.id, |entry| entry.track),
+            track: song,
             own: entry.is_none_or(|entry| !entry.autoplay),
             play,
             listened: Duration::ZERO,

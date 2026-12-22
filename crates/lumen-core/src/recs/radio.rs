@@ -247,6 +247,8 @@ fn mix(
                     current,
                     upcoming: &queued,
                     failed: &[],
+                    // The library was just read.
+                    heard: &[],
                     near: Near {
                         songs: &[seed.track],
                         offered: Some(&related_ids),

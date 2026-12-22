@@ -8,7 +8,7 @@ use super::*;
 use crate::catalog::{
     Catalog, LONG_PLAYLIST_ID, Playability, SourceKind, SourceRef, Track, Unplayable,
 };
-use crate::library::testing::{library_at, memory, song as base};
+use crate::library::testing::{START_MS, library_at, memory, song as base};
 use crate::library::{EndReason, Library, Match, MatchScores, SoundcloudSong};
 use crate::sources::youtube::testing::FakeClock;
 
@@ -130,6 +130,7 @@ impl Shelf {
                     current: id(current),
                     upcoming: &upcoming,
                     failed: &[],
+                    heard: &[],
                     near: Near::default(),
                 },
             )
@@ -656,6 +657,7 @@ fn pick_near(shelf: &Shelf, near: &[u128], offered: &[u128], upcoming: &[u128]) 
         current: id(1),
         upcoming: &upcoming,
         failed: &[],
+        heard: &[],
         near: Near {
             songs: &near,
             offered: Some(&offered),
@@ -687,4 +689,98 @@ fn a_copy_of_an_offered_song_is_related() {
     shelf.library.like(&song(2)).unwrap();
 
     assert_eq!(pick_near(&shelf, &[], &[20], &[]), Some(3));
+}
+
+/// The next of a fixed run of numbers below `below` (xorshift), so that a
+/// failure comes again.
+fn roll(state: &mut u64, below: u64) -> u64 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    *state % below
+}
+
+/// With a copy that has every play, a pick is the one of the rule before the
+/// copy could be older: of songs all held back, the first that may come, in the
+/// order of the copy's plays and then of what else the Queue passed.
+#[test]
+fn a_pick_from_a_current_copy_follows_the_order_of_the_copy() {
+    let mut state = 0x9e37_79b9_7f4a_7c15;
+    for case in 0..20_000 {
+        let count = 3 + u128::from(roll(&mut state, 4));
+        let songs = (1..=count)
+            .map(|n| LibrarySong {
+                track: song(n),
+                liked: roll(&mut state, 3) == 0,
+                barred: false,
+            })
+            .collect();
+        // The plays of earlier launches, then those of this one.
+        let earlier: Vec<u128> = (0..roll(&mut state, 8))
+            .map(|_| 1 + u128::from(roll(&mut state, count as u64)))
+            .collect();
+        let launch: Vec<u128> = (0..roll(&mut state, 6))
+            .map(|_| 1 + u128::from(roll(&mut state, count as u64)))
+            .collect();
+        let plays = earlier.iter().chain(&launch).zip(0..).map(|(&n, at)| Play {
+            track_id: id(n),
+            started_at_ms: at * 1_000,
+            listened_ms: 200_000,
+            end: Some(EndReason::Finished),
+        });
+        let listening = Listening {
+            songs,
+            plays: plays.collect(),
+        };
+        // What sounded in this launch, each once, the latest last.
+        let mut sounded: Vec<u128> = Vec::new();
+        for &n in &launch {
+            sounded.retain(|&has| has != n);
+            sounded.push(n);
+        }
+        // Passed without a sound here: a restored or a failed pick. Every song
+        // with no play is one, so that all are held back.
+        let played = |n: &u128| earlier.contains(n) || launch.contains(n);
+        let mut passed: Vec<u128> = (1..=count)
+            .filter(|n| !sounded.contains(n) && (!played(n) || roll(&mut state, 2) == 0))
+            .collect();
+        passed.extend(&sounded);
+        let current = 1 + u128::from(roll(&mut state, count as u64));
+
+        // The copy's songs, the one heard longest ago first.
+        let mut order: Vec<u128> = Vec::new();
+        for &n in earlier.iter().chain(&launch) {
+            order.retain(|&has| has != n);
+            order.push(n);
+        }
+        let unheard: Vec<u128> = passed
+            .iter()
+            .copied()
+            .filter(|n| !order.contains(n))
+            .collect();
+        order.extend(unheard);
+        let before = order.into_iter().find(|&n| n != current);
+
+        let recent: Vec<Uuid> = passed.iter().copied().map(id).collect();
+        let heard: Vec<Uuid> = sounded.iter().copied().map(id).collect();
+        let pick = Snapshot::new(&WEIGHTS, &listening).pick_with_tail(
+            &WEIGHTS,
+            START_MS,
+            PickContext {
+                recently_played: &recent,
+                tail: &[],
+                current: id(current),
+                upcoming: &[],
+                failed: &[],
+                heard: &heard,
+                near: Near::default(),
+            },
+        );
+
+        assert_eq!(
+            pick.map(|id| id.as_u128()),
+            before,
+            "case {case}: earlier {earlier:?}, launch {launch:?}, passed {passed:?}, current {current}"
+        );
+    }
 }
